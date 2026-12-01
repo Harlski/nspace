@@ -5,4 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
+- Public Directory portal chrome is client-only. `directoryRoomNameVisible` uses floor distance (XZ), inclusive of 3 tiles. `directoryIdenticonWorldSize` maps a 40px target through the ortho scale, then clamps to 0.78 of the pillar width.

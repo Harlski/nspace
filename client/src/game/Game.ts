@@ -151,6 +151,12 @@ import {
   peekIdenticonTexture,
 } from "./identiconTexture.js";
 import {
+  directoryIdenticonDip,
+  directoryIdenticonLocalY,
+  directoryIdenticonWorldSize,
+  directoryRoomNameVisible,
+} from "./directoryPortalChrome.js";
+import {
   createBillboardRoot,
   disposeBillboardRoot,
   makeFallbackBillboardTexture,
@@ -959,6 +965,22 @@ function directoryPreviewPlayerCount(roomId: string): number {
     hash = Math.imul(hash, 16777619);
   }
   return 1 + ((hash >>> 0) % 12);
+}
+
+/** Owner face that hovers inside a Public Rooms teleporter. */
+function createDirectoryIdenticonSprite(): THREE.Sprite {
+  const mat = new THREE.SpriteMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.center.set(0.5, 0.5);
+  sprite.renderOrder = 1000;
+  sprite.userData[SKIP_BLOCK_PICK_AND_BOUNDS] = true;
+  sprite.raycast = () => {};
+  sprite.scale.set(1, 1, 1);
+  return sprite;
 }
 
 /** Person icon then occupant count, stacked above a directory room name. */
@@ -14366,9 +14388,19 @@ export class Game {
     }
     delete marker.userData.directoryOccupancySprite;
     delete marker.userData.directoryOccupancyCount;
+    const face = marker.userData.directoryIdenticonSprite as THREE.Sprite | undefined;
+    if (face) {
+      marker.remove(face);
+      const faceMat = face.material;
+      if (faceMat instanceof THREE.SpriteMaterial) {
+        faceMat.map = null;
+        faceMat.dispose();
+      }
+    }
+    delete marker.userData.directoryIdenticonSprite;
   }
 
-  /** Name pill above each Public Directory teleporter, with the owner's identicon. */
+  /** Room name above each Public Directory teleporter. The owner face is a separate sprite. */
   private syncDirectoryTeleporterLabels(): void {
     const show = normalizeRoomId(this.roomId) === PUBLIC_DIRECTORY_ROOM_ID;
     for (const [k, marker] of this.teleporterMarkerMeshes) {
@@ -14400,19 +14432,21 @@ export class Game {
         this.disposeDirectoryNameSprite(marker);
         continue;
       }
+      const faceReady = owner
+        ? Boolean(marker.userData.directoryIdenticonSprite)
+        : !marker.userData.directoryIdenticonSprite;
       if (
         existingName === name &&
         existingOwner === owner &&
         existingCount === playerCount &&
-        marker.userData.directoryNameSprite
+        marker.userData.directoryNameSprite &&
+        faceReady
       ) {
         continue;
       }
       this.disposeDirectoryNameSprite(marker);
-      const { sprite, texture, canvas, identiconDisc } = createNameLabelSprite(
-        name,
-        { identiconSlot: Boolean(owner) }
-      );
+      const { sprite } = createNameLabelSprite(name);
+      sprite.visible = false;
       marker.add(sprite);
       marker.userData.directoryNameSprite = sprite;
       marker.userData.directoryNameText = name;
@@ -14420,27 +14454,77 @@ export class Game {
       marker.userData.directoryOccupancyCount = playerCount;
       if (playerCount > 0) {
         const { sprite: occupancy } = createOccupancyLabelSprite(playerCount);
+        occupancy.visible = false;
         marker.add(occupancy);
         marker.userData.directoryOccupancySprite = occupancy;
       }
-      if (owner && identiconDisc) {
-        void identiconDataUrl(owner).then(
-          (url) => {
-            if (!url || marker.userData.directoryNameSprite !== sprite) return;
-            const img = new Image();
-            img.onload = () => {
-              if (marker.userData.directoryNameSprite !== sprite) return;
-              paintNameLabelIdenticon(canvas, texture, identiconDisc, img);
-            };
-            img.src = url;
-          },
-          () => {
-            /* keep the empty disc if the face cannot be drawn */
-          }
-        );
-      }
+      this.syncDirectoryIdenticonSprite(marker, owner);
     }
     this.layoutDirectoryTeleporterLabels();
+  }
+
+  /** Owner face in the portal. The cached texture is shared, so only the material is released. */
+  private syncDirectoryIdenticonSprite(marker: THREE.Object3D, owner: string): void {
+    if (!owner) return;
+    const sprite = createDirectoryIdenticonSprite();
+    marker.add(sprite);
+    marker.userData.directoryIdenticonSprite = sprite;
+    const ownerAtPaint = owner;
+    void loadIdenticonTexture(owner).then(
+      (tex) => {
+        if (marker.userData.directoryNameOwner !== ownerAtPaint) return;
+        const current = marker.userData.directoryIdenticonSprite as THREE.Sprite | undefined;
+        if (!current) return;
+        const mat = current.material;
+        if (!(mat instanceof THREE.SpriteMaterial)) return;
+        mat.map = tex;
+        mat.needsUpdate = true;
+      },
+      () => {
+        /* leave the sprite blank if the face cannot be drawn */
+      }
+    );
+  }
+
+  /**
+   * Hide directory names until the viewer is close, and bob the identicon
+   * inside the top of the pillar. Returns true while a face is hovering so
+   * the frame keeps painting.
+   */
+  private updateDirectoryPortalChrome(nowMs: number): boolean {
+    if (normalizeRoomId(this.roomId) !== PUBLIC_DIRECTORY_ROOM_ID) return false;
+    const playerX = this.selfMesh ? this.selfMesh.position.x : this.cameraLookAt.x;
+    const playerZ = this.selfMesh ? this.selfMesh.position.z : this.cameraLookAt.z;
+    const timeSec = nowMs * 0.001;
+    let hovering = false;
+    for (const marker of this.teleporterMarkerMeshes.values()) {
+      const close = directoryRoomNameVisible(
+        playerX,
+        playerZ,
+        marker.position.x,
+        marker.position.z,
+      );
+      const name = marker.userData.directoryNameSprite as THREE.Sprite | undefined;
+      if (name) name.visible = close;
+      const occupancy = marker.userData.directoryOccupancySprite as THREE.Sprite | undefined;
+      if (occupancy) occupancy.visible = close;
+      const face = marker.userData.directoryIdenticonSprite as THREE.Sprite | undefined;
+      if (!face) continue;
+      hovering = true;
+      face.visible = true;
+      const diameter = face.scale.x;
+      const dip = directoryIdenticonDip(
+        timeSec,
+        marker.position.x + marker.position.z,
+        diameter,
+      );
+      face.position.set(
+        0,
+        directoryIdenticonLocalY(TERRAIN_TILE_DOOR_MARKER_HEIGHT, diameter, dip),
+        0,
+      );
+    }
+    return hovering;
   }
 
   private layoutDirectoryTeleporterLabels(): void {
@@ -14469,25 +14553,36 @@ export class Game {
       const occupancy = marker.userData.directoryOccupancySprite as
         | THREE.Sprite
         | undefined;
-      if (!occupancy) continue;
-      const ow = occupancy.userData.nameLabelTexW as number | undefined;
-      const oh = occupancy.userData.nameLabelTexH as number | undefined;
-      if (!ow || !oh) continue;
-      let occH = this.pixelToWorldY(DIRECTORY_OCCUPANCY_SCREEN_HEIGHT_PX);
-      let occW = occH * (ow / oh);
-      const occMax = this.pixelToWorldX(120);
-      if (occW > occMax) {
-        const s = occMax / occW;
-        occW *= s;
-        occH *= s;
+      if (occupancy) {
+        const ow = occupancy.userData.nameLabelTexW as number | undefined;
+        const oh = occupancy.userData.nameLabelTexH as number | undefined;
+        if (ow && oh) {
+          let occH = this.pixelToWorldY(DIRECTORY_OCCUPANCY_SCREEN_HEIGHT_PX);
+          let occW = occH * (ow / oh);
+          const occMax = this.pixelToWorldX(120);
+          if (occW > occMax) {
+            const s = occMax / occW;
+            occW *= s;
+            occH *= s;
+          }
+          occupancy.scale.set(occW, occH, 1);
+          occupancy.position.set(
+            0,
+            sprite.position.y + worldH / 2 + this.pixelToWorldY(4) + occH / 2,
+            0
+          );
+        }
       }
-      occupancy.scale.set(occW, occH, 1);
-      occupancy.position.set(
-        0,
-        sprite.position.y + worldH / 2 + this.pixelToWorldY(4) + occH / 2,
-        0
-      );
+      const face = marker.userData.directoryIdenticonSprite as THREE.Sprite | undefined;
+      if (face) {
+        const diameter = directoryIdenticonWorldSize(
+          this.pixelToWorldY(1),
+          TERRAIN_TILE_DOOR_MARKER_SIZE,
+        );
+        face.scale.set(diameter, diameter, 1);
+      }
     }
+    this.updateDirectoryPortalChrome(performance.now());
   }
 
   /** Configured one-way teleporter (not pending). */
@@ -17708,6 +17803,7 @@ export class Game {
 
     const hasMineableSparkles = this.updateMineableBlockSparkles();
     const hasSignpostHintMotion = this.updateSignpostHintSprites();
+    const hasDirectoryPortalHover = this.updateDirectoryPortalChrome(renderNow);
     const hasTutorialMineHighlight = this.tutorialMineHighlightTile !== null;
     const hasTutorialAttentionCue = this.tutorialAttentionCueGroups.size > 0;
     const hasMosquitoTagCues =
@@ -17721,6 +17817,7 @@ export class Game {
       visualActive ||
       hasMineableSparkles ||
       hasSignpostHintMotion ||
+      hasDirectoryPortalHover ||
       hasTutorialMineHighlight ||
       hasTutorialAttentionCue ||
       hasMosquitoTagCues ||
