@@ -8,7 +8,7 @@
 
 ## Summary
 
-_Add a one-line roll-up here when the buffer gets long._
+Public Rooms shows a portal name only when the viewer is close, and uses the Hub zoom cap with a centered camera.
 
 ---
 
@@ -22,6 +22,7 @@ _Add a one-line roll-up here when the buffer gets long._
 
 - Public Directory teleporters keep the owner identicon as its own sprite in the top center of the pillar. World size is `directoryIdenticonWorldSize` (40px screen target, capped at 0.78 of `TERRAIN_TILE_DOOR_MARKER_SIZE`). A small dip keeps the hover inside the pillar.
 - The room-name pill no longer reserves an identicon slot. The name and the occupancy chip are `visible` only while `directoryRoomNameVisible` is true (viewer within 3 tiles on XZ). `updateDirectoryPortalChrome` runs from the frame loop and from label layout.
+- Public Rooms (`directory`) uses `HUB_MAX_ZOOM_FRUSTUM` (22.9) for both the room zoom and the frustum cap. `roomNeedsFrustumFit` stays off there, so a long hall does not shift the orthographic window to include every corner.
 
 ### Server
 

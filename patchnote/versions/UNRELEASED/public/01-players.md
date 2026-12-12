@@ -7,3 +7,4 @@
 
 - In Public Rooms, each portal keeps the owner's face in the top center. The face scales with zoom and stays inside the portal.
 - The room name, and how many people are in that room, appear when you come within 3 blocks of the portal.
+- [FIX] Public Rooms zooms like the Hub. The camera stays centered on you as the hall gets longer, and the view no longer stretches to fit the whole floor.
