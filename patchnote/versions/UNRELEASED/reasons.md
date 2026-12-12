@@ -8,7 +8,7 @@
 
 ## Summary
 
-Public Rooms shows a portal name only when the viewer is close, uses the Hub zoom cap with a centered camera, and puts the top five likes on a podium with a gold glow when someone is inside.
+Public Rooms shows a portal name only when the viewer is close, uses the Hub zoom cap with a centered camera, and puts the top five likes on a gold floor podium. Saved tiles in front of that podium are left empty.
 
 ---
 
@@ -26,7 +26,7 @@ Public Rooms shows a portal name only when the viewer is close, uses the Hub zoo
 
 ### Server
 
-- Public Directory podium: `nextDirectoryPodium` keeps the top five room ids for 30 minutes (`DIRECTORY_PODIUM_REFRESH_MS`) and refills a seat immediately when a room leaves the public list. `reconcilePublicDirectory` places that order on `DIRECTORY_PODIUM_SLOTS` and keeps admin-moved tiles for everyone else, behind the podium. `targetRoomOccupied` is true only for a real occupant, so the client can glow that pillar gold without treating the dev preview count as a crowd.
+- Public Directory podium: `nextDirectoryPodium` keeps the top five room ids for 30 minutes (`DIRECTORY_PODIUM_REFRESH_MS`) and refills a seat immediately when a room leaves the public list. `reconcilePublicDirectory` places that order on `DIRECTORY_PODIUM_SLOTS` and keeps admin-moved tiles behind the podium. Saved tiles with `z` in front of the back hall are ignored, so a previously saved row grid cannot sit in the gaps around the five. The hall bounds always cover `directoryPodiumFloorTiles`, and `syncDirectoryPodiumFloor` paints those tiles `DIRECTORY_PODIUM_FLOOR_RGB` (removed base tiles stay removed). `targetRoomOccupied` is true only for a real occupant, so the client can glow that pillar gold without treating the dev preview count as a crowd.
 
 ### payment-intent-service
 
