@@ -5,4 +5,4 @@
 
 ---
 
-In Public Rooms, a portal shows its room name only when you walk up to it. The owner's face stays on the portal. The view stays centered like the Hub, and a long hall no longer stretches the picture.
+In Public Rooms, a portal shows its room name only when you walk up to it. The owner's face stays on the portal. The view stays centered like the Hub, and a long hall no longer stretches the picture. The five most-liked rooms stand on a podium by the door.

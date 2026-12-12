@@ -8,7 +8,7 @@
 
 ## Summary
 
-Public Rooms shows a portal name only when the viewer is close, and uses the Hub zoom cap with a centered camera.
+Public Rooms shows a portal name only when the viewer is close, uses the Hub zoom cap with a centered camera, and puts the top five likes on a podium with a gold glow when someone is inside.
 
 ---
 
@@ -26,7 +26,7 @@ Public Rooms shows a portal name only when the viewer is close, and uses the Hub
 
 ### Server
 
-- _(none in this change set)_
+- Public Directory podium: `nextDirectoryPodium` keeps the top five room ids for 30 minutes (`DIRECTORY_PODIUM_REFRESH_MS`) and refills a seat immediately when a room leaves the public list. `reconcilePublicDirectory` places that order on `DIRECTORY_PODIUM_SLOTS` and keeps admin-moved tiles for everyone else, behind the podium. `targetRoomOccupied` is true only for a real occupant, so the client can glow that pillar gold without treating the dev preview count as a crowd.
 
 ### payment-intent-service
 
