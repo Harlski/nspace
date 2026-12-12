@@ -20,7 +20,8 @@ _Add a one-line roll-up here when the buffer gets long._
 
 ### Client
 
-- _(none in this change set)_
+- Public Directory teleporters keep the owner identicon as its own sprite in the top center of the pillar. World size is `directoryIdenticonWorldSize` (40px screen target, capped at 0.78 of `TERRAIN_TILE_DOOR_MARKER_SIZE`). A small dip keeps the hover inside the pillar.
+- The room-name pill no longer reserves an identicon slot. The name and the occupancy chip are `visible` only while `directoryRoomNameVisible` is true (viewer within 3 tiles on XZ). `updateDirectoryPortalChrome` runs from the frame loop and from label layout.
 
 ### Server
 

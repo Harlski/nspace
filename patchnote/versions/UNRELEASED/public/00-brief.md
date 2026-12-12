@@ -5,4 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
+In Public Rooms, a portal shows its room name only when you walk up to it. The owner's face stays on the portal.
