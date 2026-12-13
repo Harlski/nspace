@@ -5,4 +5,6 @@
 
 ---
 
-- [OPS] No new environment variables, Docker changes, or migrations. Restart the game server so a saved Public Rooms hall picks up the podium: front teleporters move onto it or back behind it, and the podium floor is painted gold.
+_(Draft — not published.)_
+
+- _Deploy / config deltas vs previous patch-notes version._
