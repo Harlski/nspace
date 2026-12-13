@@ -63,6 +63,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `TURNSTILE_SECRET_KEY` | server | Cloudflare Turnstile secret. When unset, Mining Challenge does not open new holds |
 | `TURNSTILE_SITE_KEY` | server | Public Turnstile site key, sent on welcome as `turnstileSiteKey` so the claim bar can render the captcha |
 | `DEPLOY_RESTART_HOOK_SECRET` | server | Optional. When set (≥16 chars), enables **`POST /api/hooks/pre-deploy-restart`** with `Authorization: Bearer …` for CI/VPS scripts (see [deploy-github-docker.md](deploy-github-docker.md)) |
+| `NSPACE_INTEGRATION_KEYS` | server | Optional. Comma-separated `keyId:secret:scope\|scope` Integration Keys for **`/api/integrations/v1/*`** (secret ≥32 chars). Unset: those routes return 404. See [integrations.md](integrations.md) |
 | `TERMS_PRIVACY_ACCEPTANCE_STORE_FILE` | server | Optional JSON path for per-wallet Terms/Privacy acknowledgement (default `server/data/terms-privacy-acceptance.json`; merged read with legacy `legal-consent.json` when unset) |
 | `PLAYER_LAST_SESSION_STORE_FILE` | server | Optional JSON path for last disconnect room/tile per wallet (default `server/data/player-last-sessions.json`; used by `resume=1` reconnect within **10 minutes**) |
 | `FEEDBACK_STORE_FILE` | server | Optional JSON path for player feedback tickets (default `server/data/feedback/tickets.json`) |

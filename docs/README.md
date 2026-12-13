@@ -42,6 +42,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 |----------|----------|
 | [SECURITY-REVIEW.md](SECURITY-REVIEW.md) | Checklist before making the repo public; production reminders |
 | [JWT-SECURITY-ISSUE.md](JWT-SECURITY-ISSUE.md) | JWT startup rules + link to archived audit |
+| [integrations.md](integrations.md) | Integration Events (Nimiq Live / Resident): signing, event catalogue, Header Announcements |
 | [nim-payout-tracing.md](nim-payout-tracing.md) | `NIM_PAYOUT_TX_TRACE` log reference (Payout Service) |
 | [payout-cutover-runbook.md](payout-cutover-runbook.md) | Hard cutover from in-process payouts to the sidecar |
 | [toremove/README.md](toremove/README.md) | **Local-only** incident log (`LEARNEDLESSONS.md` next to it — not in git); see [AGENTS.md](../AGENTS.md) |

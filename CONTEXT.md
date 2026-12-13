@@ -1083,3 +1083,26 @@ aggregates, the hourly activity digest, and one wallet's login history. It does 
 player HTTP, send Telegram, or flush payouts. The game stays the public face of `/analytics`
 and the admin dossier, and fails those reads if this service is down; play continues.
 _Avoid_: analytics worker, stats service, log service, event log service.
+
+## Integrations
+
+**Integration**:
+A trusted outside service that may ask Nimiq Space for effects: Nimiq Live (the Twitch faucet)
+today, Resident later. Not a player, not an admin. See [docs/integrations.md](docs/integrations.md).
+_Avoid_: bot, webhook, partner, plugin.
+
+**Integration Key**:
+One Integration's credential: a key id, a shared secret, and the scopes it may use. Every
+request is signed with it.
+_Avoid_: API key (unqualified), token, hook secret.
+
+**Integration Event**:
+A request from an Integration for one catalogued effect, such as `banner`. The server decides
+whether and how it shows. Carries an idempotency key so a retry never shows twice.
+_Avoid_: command, action (that is the Integration's side), webhook call.
+
+**Header Announcement**:
+A short-lived line that takes over the in-game header marquee for a few seconds, then hands
+back to the streak and news rotation. First producer: a Nimiq Live draw winner.
+_Avoid_: news message (that is admin-set and rotating), toast, notification, banner (that is
+the event type name only).

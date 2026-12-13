@@ -11,6 +11,19 @@ import { timingSafeEqual } from "node:crypto";
 import { createNonce, consumeNonce, verifySession, isGuestSession } from "./auth.js";
 import { registerQrPayLoginRoutes } from "./qrPayLoginRoutes.js";
 import { resolvePublicBaseUrl } from "./publicBaseUrl.js";
+import { headerAnnouncements } from "./headerAnnouncements.js";
+import {
+  INTEGRATION_HEADER_KEY,
+  INTEGRATION_HEADER_SIGNATURE,
+  INTEGRATION_HEADER_TIMESTAMP,
+  parseIntegrationKeys,
+  verifyIntegrationRequest,
+} from "./integrations/signature.js";
+import {
+  createIntegrationEventHandler,
+  parseIntegrationEvent,
+  scopeForEventType,
+} from "./integrations/events.js";
 import { issueWalletSessionFromSignedLogin } from "./walletLoginSession.js";
 import {
   getAdminChatMessageDetail,
@@ -36,6 +49,7 @@ import {
 import {
   addClient,
   broadcastRestartPendingNotice,
+  broadcastHeaderAnnouncement,
   broadcastRoomCatalogRefresh,
   broadcastShopAccessState,
   deliverAchievementUnlocksForWallet,
@@ -465,6 +479,10 @@ app.use((req, res, next) => {
     req.method === "POST" &&
     req.path === "/api/advertise/campaigns/upload-image"
   ) {
+    return next();
+  }
+  /** Integration routes verify an HMAC over the raw body, so they parse it themselves. */
+  if (req.path.startsWith("/api/integrations/")) {
     return next();
   }
   return jsonBody(req, res, next);
@@ -2628,11 +2646,71 @@ app.get("/api/header-marquee", async (_req, res) => {
       marqueeStreakSeconds: settings.marqueeStreakSeconds,
       marqueeMessageSeconds: settings.marqueeMessageSeconds,
       leaderboard,
+      announcements: headerAnnouncements.active(),
     });
   } catch (e) {
     console.error("[api/header-marquee]", e);
     res.status(500).json({ error: "internal" });
   }
+});
+
+/**
+ * Integration Events (Nimiq Live, Resident): signed, scoped, idempotent requests for a
+ * catalogued effect. See docs/integrations.md. Returns 404 when no Integration Key is set.
+ */
+const integrationKeyConfig = parseIntegrationKeys(process.env.NSPACE_INTEGRATION_KEYS);
+if (integrationKeyConfig.rejected.length > 0) {
+  console.warn(
+    `[integrations] ignored NSPACE_INTEGRATION_KEYS entries (bad id or secret under 32 chars): ${integrationKeyConfig.rejected.join(", ")}`
+  );
+}
+const handleIntegrationEvent = createIntegrationEventHandler({
+  nowMs: () => Date.now(),
+  showBanner: (a) => {
+    headerAnnouncements.add(a);
+    broadcastHeaderAnnouncement(a);
+  },
+});
+const integrationRawBody = express.raw({ type: () => true, limit: "16kb" });
+
+app.post("/api/integrations/v1/events", integrationRawBody, (req, res) => {
+  if (integrationKeyConfig.keys.size === 0) {
+    res.status(404).json({ error: "not_configured" });
+    return;
+  }
+  const raw: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    res.status(400).json({ error: "bad_json" });
+    return;
+  }
+  const parsed = parseIntegrationEvent(body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const auth = verifyIntegrationRequest({
+    keys: integrationKeyConfig.keys,
+    keyId: req.get(INTEGRATION_HEADER_KEY),
+    timestamp: req.get(INTEGRATION_HEADER_TIMESTAMP),
+    signature: req.get(INTEGRATION_HEADER_SIGNATURE),
+    method: req.method,
+    path: "/api/integrations/v1/events",
+    body: raw,
+    nowMs: Date.now(),
+    requiredScope: scopeForEventType(parsed.event.type),
+  });
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  const outcome = handleIntegrationEvent(auth.key.keyId, parsed.event);
+  console.info(
+    `[integrations] ${auth.key.keyId} ${parsed.event.type} ${parsed.event.idempotencyKey} -> ${outcome.status}${outcome.body.duplicate ? " (duplicate)" : ""}`
+  );
+  res.status(outcome.status).json(outcome.body);
 });
 
 /** Backward-compat redirect. */

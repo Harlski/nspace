@@ -2495,6 +2495,12 @@ html.nspace-mobile-landscape .player-menu {
   color: #fef3c7;
 }
 
+/* Header Announcement (e.g. a Nimiq Live draw winner): same slot, gold so it reads as an event. */
+.hud-header-marquee__news--announcement {
+  color: #fcd34d;
+  letter-spacing: 0.01em;
+}
+
 .hud {
   /* Fallback until JS sets `--hud-below-top-wrap` from measured `.hud-top-wrap` height */
   --hud-below-top-wrap: calc(52px + env(safe-area-inset-top, 0px));

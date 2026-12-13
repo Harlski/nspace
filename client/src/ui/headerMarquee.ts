@@ -7,13 +7,36 @@ type LeaderboardRow = {
   identicon: string;
 };
 
+export type HeaderAnnouncement = {
+  id: string;
+  text: string;
+  /** Milliseconds left to show it, from the server (no absolute time: avoids clock skew). */
+  remainingMs: number;
+};
+
 type MarqueePayload = {
   visible: boolean;
   newsMessages: string[];
   marqueeStreakSeconds: number;
   marqueeMessageSeconds: number;
   leaderboard: LeaderboardRow[];
+  /** Header Announcements still running when this payload was built. */
+  announcements?: HeaderAnnouncement[];
 };
+
+const ANNOUNCE_EVENT = "nspace:header-announcement";
+/** Shorter than this is not worth taking over the marquee for. */
+const ANNOUNCE_MIN_MS = 1_500;
+const ANNOUNCE_MAX_MS = 60_000;
+const ANNOUNCE_SEEN_CAP = 200;
+
+/**
+ * Show a Header Announcement in the mounted header marquee (no-op when none is mounted,
+ * e.g. the mobile play host). Called for `headerAnnouncement` WebSocket messages.
+ */
+export function announceInHeaderMarquee(a: HeaderAnnouncement): void {
+  window.dispatchEvent(new CustomEvent<HeaderAnnouncement>(ANNOUNCE_EVENT, { detail: a }));
+}
 
 type HeaderMarqueeOpts = {
   onPlayerProfileOpen?: (walletId: string, displayName: string) => void;
@@ -320,6 +343,13 @@ function renderNews(target: HTMLElement, text: string): void {
   target.appendChild(p);
 }
 
+function renderAnnouncement(target: HTMLElement, text: string): void {
+  target.replaceChildren();
+  const p = h("p", "hud-header-marquee__news hud-header-marquee__news--announcement");
+  p.textContent = text;
+  target.appendChild(p);
+}
+
 /**
  * In-game header marquee: login-streak ticker and/or rotating announcements (`/admin/header`).
  */
@@ -345,6 +375,13 @@ export function mountHeaderMarquee(
   let cancelled = false;
   /** Bumps on each `applyFromPayload` so stale timers / transitionend ignore superseded runs. */
   let marqueeApplyId = 0;
+
+  /** Last poll result, re-applied when an announcement run ends. */
+  let lastPayload: MarqueePayload | null = null;
+  const announceQueue: HeaderAnnouncement[] = [];
+  const announceSeen = new Set<string>();
+  let announceTimer: ReturnType<typeof setTimeout> | null = null;
+  let announcing = false;
 
   let aIsFront = true;
 
@@ -571,17 +608,75 @@ export function mountHeaderMarquee(
       if (!Array.isArray(j.newsMessages)) {
         j.newsMessages = j.newsMessage ? [String(j.newsMessage)] : [];
       }
-      applyFromPayload(j);
+      lastPayload = j;
+      for (const a of Array.isArray(j.announcements) ? j.announcements : []) {
+        enqueueAnnouncement(a);
+      }
+      if (!announcing) applyFromPayload(j);
     } catch {
       /* ignore */
     }
   }
+
+  function enqueueAnnouncement(a: HeaderAnnouncement): void {
+    const id = String(a?.id ?? "");
+    const text = String(a?.text ?? "").trim();
+    const ms = Number(a?.remainingMs);
+    if (!id || !text || !Number.isFinite(ms) || ms < ANNOUNCE_MIN_MS) return;
+    if (announceSeen.has(id)) return;
+    announceSeen.add(id);
+    if (announceSeen.size > ANNOUNCE_SEEN_CAP) {
+      const oldest = announceSeen.values().next().value;
+      if (oldest !== undefined) announceSeen.delete(oldest);
+    }
+    announceQueue.push({ id, text, remainingMs: Math.min(ANNOUNCE_MAX_MS, ms) });
+    if (!announcing) showNextAnnouncement();
+  }
+
+  /** One announcement at a time; when the queue empties, the regular marquee resumes. */
+  function showNextAnnouncement(): void {
+    if (cancelled) return;
+    if (announceTimer !== null) {
+      clearTimeout(announceTimer);
+      announceTimer = null;
+    }
+    const next = announceQueue.shift();
+    if (!next) {
+      announcing = false;
+      if (lastPayload) {
+        applyFromPayload(lastPayload);
+      } else {
+        clearPanels();
+        host.hidden = true;
+      }
+      return;
+    }
+    announcing = true;
+    marqueeApplyId++;
+    clearRotate();
+    clearPanels();
+    host.hidden = false;
+    host.classList.remove("hud-header-marquee-root--fading");
+    renderAnnouncement(panelA, next.text);
+    panelA.classList.add("hud-header-marquee__panel--front");
+    announceTimer = setTimeout(showNextAnnouncement, next.remainingMs);
+  }
+
+  const onAnnounce = (ev: Event): void => {
+    enqueueAnnouncement((ev as CustomEvent<HeaderAnnouncement>).detail);
+  };
+  window.addEventListener(ANNOUNCE_EVENT, onAnnounce);
 
   void pull();
   pollTimer = setInterval(() => void pull(), POLL_MS);
 
   return () => {
     cancelled = true;
+    window.removeEventListener(ANNOUNCE_EVENT, onAnnounce);
+    if (announceTimer !== null) {
+      clearTimeout(announceTimer);
+      announceTimer = null;
+    }
     clearRotate();
     clearPanels();
     if (pollTimer !== null) {

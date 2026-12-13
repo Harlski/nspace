@@ -77,6 +77,7 @@ import { WorldcupBallEdgeMarker } from "./worldcup/ballEdgeMarker.js";
 // (no season gate), so they are imported unconditionally even when the World Cup is off.
 import { flagEmoji } from "./worldcup/countries.js";
 import { soleFlagCode } from "./ui/flags.js";
+import { announceInHeaderMarquee } from "./ui/headerMarquee.js";
 import { showCountryPickerModal } from "./worldcup/countryPickerModal.js";
 import { isOrthogonallyAdjacentToFloorTile, snapFloorTile, blockKey } from "./game/grid.js";
 import { remotePlayerIsNpc } from "./remotePlayerNpc.js";
@@ -5838,6 +5839,14 @@ function enterGame(
     }
     if (msg.type === "achievementCelebration") {
       game.showAchievementCelebration(msg.address);
+      return;
+    }
+    if (msg.type === "headerAnnouncement") {
+      announceInHeaderMarquee({
+        id: msg.id,
+        text: msg.text,
+        remainingMs: msg.durationMs,
+      });
       return;
     }
     if (msg.type === "serverNotice") {

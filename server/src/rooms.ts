@@ -2086,6 +2086,13 @@ type OutMsg =
   /** Echo for RTT / latency HUD (see `clientPing` inbound). */
   | { type: "clientPong"; id: number }
   | {
+      /** Header Announcement: a short-lived line that takes over the header marquee. */
+      type: "headerAnnouncement";
+      id: string;
+      text: string;
+      durationMs: number;
+    }
+  | {
       type: "serverNotice";
       kind: "restart_pending";
       /** Seconds until the server process is expected to exit (operator-scheduled). */
@@ -5004,6 +5011,20 @@ function broadcastAll(msg: OutMsg): void {
       if (c.ws.readyState === 1) c.ws.send(payload);
     }
   }
+}
+
+/** Push a Header Announcement to every connected game client (all rooms). */
+export function broadcastHeaderAnnouncement(a: {
+  id: string;
+  text: string;
+  durationMs: number;
+}): void {
+  broadcastAll({
+    type: "headerAnnouncement",
+    id: a.id,
+    text: a.text,
+    durationMs: a.durationMs,
+  } satisfies OutMsg);
 }
 
 /** Broadcast maintenance countdown to every connected game client (all rooms). */

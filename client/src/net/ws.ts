@@ -815,6 +815,13 @@ export type ServerMessage =
       address: string;
     }
   | {
+      /** Header Announcement (e.g. a Nimiq Live draw winner) for the header marquee. */
+      type: "headerAnnouncement";
+      id: string;
+      text: string;
+      durationMs: number;
+    }
+  | {
       type: "serverNotice";
       kind: "restart_pending";
       etaSeconds: number;
