@@ -1,0 +1,619 @@
+/**
+ * Wilds DOM HUD: HP bar, activity chip, right-hand action rail (Eat / Bag / Build),
+ * bag sheet, build column, toasts and the knocked-out card. Laid out inside the game
+ * canvas so landscape letterboxing never pushes it off screen. Touch first, minimal text.
+ */
+import type { Inventory, SelfWire, WildsDefs, ZoneWire } from "./types.js";
+
+const STYLE_ID = "wilds-hud-style";
+
+const CSS = `
+.wilds-hud{position:fixed;inset:0;pointer-events:none;z-index:40;font:500 14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f8fafc}
+.wilds-hud *{box-sizing:border-box}
+.wilds-top{position:absolute;left:calc(10px + env(safe-area-inset-left,0px));top:calc(var(--wilds-top, 56px) + 6px);display:flex;flex-direction:column;align-items:flex-start;gap:5px;width:min(230px,calc(100% - 110px))}
+.wilds-hp{pointer-events:auto;display:flex;align-items:center;gap:6px;width:100%;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.78);backdrop-filter:blur(6px)}
+.wilds-hp-bar{flex:1;height:10px;border-radius:999px;background:rgba(255,255,255,.15);overflow:hidden}
+.wilds-hp-fill{height:100%;width:100%;border-radius:999px;background:linear-gradient(90deg,#22c55e,#4ade80);transition:width .2s ease,background .2s}
+.wilds-hp-fill.low{background:linear-gradient(90deg,#dc2626,#f87171)}
+.wilds-hp-num{text-align:right;font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+.wilds-ping{font-size:11px;opacity:.7;text-align:right;white-space:nowrap}
+
+.wilds-hp.hit{animation:wilds-shake .25s}
+@keyframes wilds-shake{0%,100%{transform:none}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.wilds-x{pointer-events:auto;border:0;border-radius:999px;width:32px;height:32px;background:rgba(255,255,255,.14);color:inherit;font-size:16px;cursor:pointer}
+.wilds-rail{position:absolute;right:calc(10px + env(safe-area-inset-right,0px));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px}
+@media (max-height:500px){.wilds-rail{top:calc(var(--wilds-top, 44px) + 50px);transform:none;gap:6px}.wilds-rail .wilds-btn{width:48px;height:48px;font-size:21px}.wilds-btn small{display:none}}
+.wilds-btn{pointer-events:auto;position:relative;width:56px;height:56px;border-radius:18px;border:1px solid rgba(255,255,255,.18);background:rgba(15,23,42,.82);color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.wilds-btn:active{transform:scale(.94)}
+.wilds-btn.on{background:#2563eb;border-color:#93c5fd}
+.wilds-btn[disabled]{opacity:.45}
+.wilds-btn small{position:absolute;bottom:-14px;left:0;right:0;font-size:10px;text-align:center;opacity:.85;text-shadow:0 1px 2px #000}
+.wilds-badge{position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#f59e0b;color:#111;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.wilds-sheet{pointer-events:auto;position:absolute;left:0;right:0;bottom:0;max-height:min(50vh,360px);display:none;flex-direction:column;background:rgba(15,23,42,.96);border-radius:18px 18px 0 0;padding:12px 14px calc(14px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.35)}
+.wilds-sheet.on{display:flex}
+@media (min-width:760px){.wilds-sheet{left:auto;right:84px;bottom:auto;top:50%;transform:translateY(-50%);width:340px;border-radius:18px}}
+.wilds-sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.wilds-sheet-head h3{margin:0;font-size:16px}
+.wilds-sheet-body{overflow:auto;-webkit-overflow-scrolling:touch}
+.wilds-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}
+.wilds-cell{position:relative;height:52px;border:0;border-radius:12px;background:rgba(255,255,255,.07);color:inherit;font-size:26px;line-height:52px;text-align:center;padding:0;cursor:pointer;touch-action:manipulation}
+.wilds-cell em{position:absolute;right:4px;bottom:2px;font:700 12px/1 system-ui,sans-serif;font-style:normal;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px #000}
+.wilds-menu{pointer-events:auto;position:fixed;z-index:70;min-width:150px;padding:6px;border-radius:14px;background:rgba(15,23,42,.97);box-shadow:0 10px 30px rgba(0,0,0,.45);font:500 14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f8fafc}
+.wilds-menu b{display:block;padding:6px 10px 4px;font-size:12px;opacity:.7;font-weight:600}
+.wilds-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.wilds-menu button:hover,.wilds-menu button:active{background:rgba(255,255,255,.1)}
+.wilds-hurt{position:absolute;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 70px 18px rgba(239,68,68,.85)}
+.wilds-hurt.on{animation:wilds-hurt .45s ease-out}
+@keyframes wilds-hurt{0%{opacity:1}100%{opacity:0}}
+.wilds-item{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px;border-radius:12px;background:rgba(255,255,255,.07)}
+.wilds-item b{font-size:24px;line-height:1}
+.wilds-item span{font-size:12px;opacity:.85;text-align:center}
+.wilds-item em{font-style:normal;font-weight:700;font-variant-numeric:tabular-nums}
+.wilds-hint{font-size:13px;opacity:.8;margin:10px 2px 0}
+.wilds-row{display:flex;gap:8px;margin-top:10px}
+.wilds-pill{pointer-events:auto;flex:1;min-height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:inherit;font:inherit;cursor:pointer}
+.wilds-buildbar{pointer-events:auto;position:absolute;right:calc(10px + env(safe-area-inset-right,0px));top:calc(var(--wilds-top, 44px) + 50px);max-height:calc(100% - var(--wilds-top, 44px) - var(--wilds-bottom, 10px) - 60px);display:none;flex-direction:column;align-items:center;gap:4px;padding:4px;border-radius:16px;background:rgba(15,23,42,.88)}
+.wilds-buildbar.on{display:flex}
+.wilds-hud.building .wilds-rail{display:none}
+.wilds-blocks{display:flex;flex-direction:column;gap:4px;overflow-y:auto;min-height:0;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.wilds-blocks::-webkit-scrollbar{display:none}
+.wilds-blk{flex:none;width:46px;height:52px;border-radius:12px;border:2px solid transparent;background:rgba(255,255,255,.06);color:inherit;padding:3px 0 0;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;touch-action:manipulation}
+.wilds-blk i{width:24px;height:24px;border-radius:6px;box-shadow:inset 0 -5px 0 rgba(0,0,0,.25)}
+.wilds-blk span{font-size:9px;line-height:1;white-space:nowrap;letter-spacing:-.02em}
+.wilds-blk span .short{color:#fca5a5}
+.wilds-blk.armed{border-color:#93c5fd;background:rgba(37,99,235,.4)}
+.wilds-blk.poor{opacity:.4}
+.wilds-bb{flex:none;width:46px;height:40px;border-radius:12px;border:0;background:rgba(255,255,255,.1);color:inherit;font-size:20px;cursor:pointer;touch-action:manipulation}
+.wilds-bb.on{background:#b91c1c}
+@media (max-height:500px){.wilds-buildbar{top:auto;max-height:none;bottom:var(--hud-nimiq-pay-bottom-inset, 10px);right:calc(84px + env(safe-area-inset-right,0px));max-width:calc(100% - 320px);flex-direction:row}.wilds-blocks{flex-direction:row;overflow-x:auto;overflow-y:hidden}.wilds-bb{height:52px}}
+.wilds-toasts{display:flex;flex-direction:column;align-items:center;gap:6px}
+.wilds-toast{padding:7px 12px;border-radius:10px;background:rgba(15,23,42,.88);font-size:13px;animation:wilds-in .18s ease-out;max-width:100%}
+.wilds-toast.warn{background:rgba(127,29,29,.92)}
+@keyframes wilds-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.wilds-modal{pointer-events:auto;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:60;padding:16px}
+.wilds-card{width:min(340px,100%);background:#0f172a;color:#f8fafc;border-radius:18px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.5);font:500 14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wilds-card h3{margin:0 0 6px;font-size:18px}
+.wilds-card p{margin:0 0 12px;opacity:.85}
+.wilds-card .wilds-items{margin-bottom:14px}
+.wilds-card .wilds-row button{min-height:48px}
+.wilds-card .primary{background:#2563eb;border-color:#93c5fd}
+.wilds-zone{pointer-events:auto;display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.7);font-size:12px;white-space:nowrap}
+.wilds-zone b{font-weight:700}
+.wilds-zone i{font-style:normal;opacity:.7}
+.wilds-abilities{pointer-events:auto;display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
+.wilds-ab{border:0;min-width:34px;height:30px;padding:0 7px;border-radius:999px;background:rgba(88,28,135,.82);color:#fff;font:600 13px/1 system-ui,sans-serif;display:flex;align-items:center;gap:3px;cursor:pointer;touch-action:manipulation}
+.wilds-ab sup{font-size:10px;opacity:.9}
+.wilds-btn .cd{position:absolute;inset:0;border-radius:18px;background:rgba(0,0,0,.55);transform-origin:bottom;pointer-events:none}
+.wilds-offer{width:min(420px,100%)}
+.wilds-offer-list{display:flex;flex-direction:column;gap:10px;margin-top:4px}
+.wilds-offer-pick{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 12px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:inherit;font:inherit;text-align:left;cursor:pointer;touch-action:manipulation}
+.wilds-offer-pick:active{transform:scale(.98)}
+.wilds-offer-pick b{display:block;font-size:15px}
+.wilds-offer-pick span{display:block;font-size:13px;opacity:.8}
+.wilds-offer-pick .ic{font-size:30px;flex:none;width:40px;text-align:center}
+.wilds-offer-pick .lvl{margin-left:auto;font-size:12px;opacity:.7;flex:none}
+.wilds-kicker{font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
+.wilds-lost{display:flex;flex-wrap:wrap;gap:4px 10px;margin:0 0 14px;font-size:15px;font-variant-numeric:tabular-nums}
+.wilds-card .sub{font-size:13px;opacity:.7;margin:0 0 12px}
+@media (max-height:500px){.wilds-offer-list{flex-direction:row}.wilds-offer-pick{flex-direction:column;text-align:center;gap:4px;flex:1}.wilds-offer-pick .lvl{margin:0}.wilds-offer{width:min(560px,100%)}}
+`;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls?: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** Stop taps on HUD controls from reaching the game canvas underneath. */
+function shield(e: HTMLElement): HTMLElement {
+  for (const ev of ["pointerdown", "pointerup", "click", "touchstart", "wheel"]) {
+    e.addEventListener(ev, (x) => x.stopPropagation(), { passive: true });
+  }
+  return e;
+}
+
+export function formatCostHtml(cost: Inventory, defs: WildsDefs, have?: Inventory): string {
+  return Object.entries(cost)
+    .map(([id, n]) => {
+      const short = have && (have[id] ?? 0) < (n ?? 0);
+      const icon = defs.items[id]?.icon ?? id;
+      return `<span class="${short ? "short" : ""}">${n}${icon}</span>`;
+    })
+    .join(" ");
+}
+
+export type WildsHudActions = {
+  onArmRecipe(recipe: string | null): void;
+  onToggleRemove(on: boolean): void;
+  onBuildOpen(open: boolean): void;
+  onEat(): void;
+  onPickAbility(id: string): void;
+  /** Screen rect of the game canvas; the HUD is laid out inside it (landscape letterboxing). */
+  frameRect(): DOMRect | null;
+};
+
+export class WildsHud {
+  private readonly root: HTMLElement;
+  private readonly hp: HTMLElement;
+  private readonly hpFill: HTMLElement;
+  private readonly hpNum: HTMLElement;
+  private readonly ping: HTMLElement;
+  private readonly hurt: HTMLElement;
+  private menu: HTMLElement | null = null;
+  private readonly toasts: HTMLElement;
+  private readonly bagBtn: HTMLButtonElement;
+  private readonly bagBadge: HTMLElement;
+  private readonly buildBtn: HTMLButtonElement;
+  private readonly eatBtn: HTMLButtonElement;
+  private readonly eatBadge: HTMLElement;
+  private readonly eatCd: HTMLElement;
+  private readonly zoneChip: HTMLElement;
+  private readonly abilityRow: HTMLElement;
+  private offerModal: HTMLElement | null = null;
+  private offerKey = "";
+  private eatReadyAt = 0;
+  private eatCdMs = 4000;
+  private readonly sheet: HTMLElement;
+  private readonly sheetTitle: HTMLElement;
+  private readonly sheetBody: HTMLElement;
+  private readonly buildBar: HTMLElement;
+  private readonly blockList: HTMLElement;
+  private readonly removeBtn: HTMLButtonElement;
+  private panel: "bag" | null = null;
+  private buildOpen = false;
+  private lastArmed: string | null = null;
+  private frameKey = "";
+  private self: SelfWire | null = null;
+  private defs: WildsDefs | null = null;
+  private armed: string | null = null;
+  private removeMode = false;
+  private raf = 0;
+  private mounted = false;
+
+  constructor(private readonly actions: WildsHudActions) {
+    if (!document.getElementById(STYLE_ID)) {
+      const st = document.createElement("style");
+      st.id = STYLE_ID;
+      st.textContent = CSS;
+      document.head.appendChild(st);
+    }
+    this.root = el("div", "wilds-hud");
+    const top = el("div", "wilds-top");
+    this.hp = shield(el("div", "wilds-hp"));
+    this.hp.append(el("span", undefined, "❤️"));
+    const bar = el("div", "wilds-hp-bar");
+    this.hpFill = el("div", "wilds-hp-fill");
+    bar.append(this.hpFill);
+    this.hpNum = el("span", "wilds-hp-num", "100/100");
+    this.ping = el("span", "wilds-ping", "");
+    this.hp.append(bar, this.hpNum, this.ping);
+
+    this.hurt = el("div", "wilds-hurt");
+    this.toasts = el("div", "wilds-toasts");
+    this.zoneChip = shield(el("div", "wilds-zone"));
+    this.abilityRow = shield(el("div", "wilds-abilities"));
+    top.append(this.zoneChip, this.hp, this.abilityRow, this.toasts);
+
+    const rail = el("div", "wilds-rail");
+    this.bagBtn = this.railButton("🎒", "Bag", () => this.togglePanel("bag"));
+    this.bagBadge = el("span", "wilds-badge", "0");
+    this.bagBtn.append(this.bagBadge);
+    this.buildBtn = this.railButton("🔨", "Build", () => (this.buildOpen ? this.exitBuild() : this.openBuild()));
+    this.eatBtn = this.railButton("🍽️", "Eat", () => this.actions.onEat());
+    this.eatBadge = el("span", "wilds-badge", "0");
+    this.eatCd = el("span", "cd");
+    this.eatBtn.append(this.eatBadge, this.eatCd);
+    rail.append(this.eatBtn, this.bagBtn, this.buildBtn);
+
+    this.sheet = shield(el("div", "wilds-sheet"));
+    const head = el("div", "wilds-sheet-head");
+    this.sheetTitle = el("h3");
+    const close = el("button", "wilds-x", "✕");
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", () => this.togglePanel(null));
+    head.append(this.sheetTitle, close);
+    this.sheetBody = el("div", "wilds-sheet-body");
+    this.sheet.append(head, this.sheetBody);
+
+    // Build column (replaces the rail while open): close, remove toggle, block swatches with cost.
+    this.buildBar = shield(el("div", "wilds-buildbar"));
+    this.blockList = el("div", "wilds-blocks");
+    this.removeBtn = el("button", "wilds-bb", "🗑️");
+    this.removeBtn.setAttribute("aria-label", "Remove my blocks");
+    this.removeBtn.addEventListener("click", () => this.setRemoveMode(!this.removeMode));
+    const done = el("button", "wilds-bb", "✕");
+    done.setAttribute("aria-label", "Done building");
+    done.addEventListener("click", () => this.exitBuild());
+    this.buildBar.append(done, this.removeBtn, this.blockList);
+
+    this.root.append(this.hurt, top, rail, this.sheet, this.buildBar);
+  }
+
+  private railButton(icon: string, label: string, onClick: () => void): HTMLButtonElement {
+    const b = el("button", "wilds-btn", icon);
+    b.setAttribute("aria-label", label);
+    b.append(el("small", undefined, label));
+    b.addEventListener("click", onClick);
+    shield(b);
+    return b;
+  }
+
+  mount(): void {
+    if (this.mounted) return;
+    this.mounted = true;
+    document.body.appendChild(this.root);
+    const loop = () => {
+      this.tickActivity();
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  unmount(): void {
+    if (!this.mounted) return;
+    this.mounted = false;
+    cancelAnimationFrame(this.raf);
+    this.root.remove();
+    this.panel = null;
+    this.armed = null;
+    this.removeMode = false;
+    this.buildOpen = false;
+    this.frameKey = "";
+    this.sheet.classList.remove("on");
+    this.buildBar.classList.remove("on");
+    this.toasts.replaceChildren();
+    this.closeMenu();
+    this.offerModal?.remove();
+    this.offerModal = null;
+    this.offerKey = "";
+  }
+
+  setZone(zone: ZoneWire): void {
+    this.zoneChip.replaceChildren(
+      el("i", undefined, `Zone ${zone.index}/${zone.total}`),
+      el("b", undefined, zone.name)
+    );
+  }
+
+  /** Show or hide the Build button (building is server-gated, currently off). */
+  setBuildingEnabled(on: boolean): void {
+    this.buildBtn.style.display = on ? "" : "none";
+    if (!on && this.buildOpen) this.exitBuild();
+  }
+
+  setDefs(defs: WildsDefs): void {
+    this.defs = defs;
+    this.render();
+  }
+
+  setSelf(self: SelfWire): void {
+    const prevHp = this.self?.hp ?? self.hp;
+    this.self = self;
+    const f = Math.max(0, Math.min(1, self.hp / Math.max(1, self.maxHp)));
+    this.hpFill.style.width = `${f * 100}%`;
+    this.hpFill.classList.toggle("low", f <= 0.3);
+    this.hpNum.textContent = `${self.hp}/${self.maxHp}`;
+    if (self.hp < prevHp) {
+      this.hp.classList.remove("hit");
+      void this.hp.offsetWidth;
+      this.hp.classList.add("hit");
+    }
+    let total = 0;
+    for (const n of Object.values(self.inv)) total += n ?? 0;
+    this.bagBadge.textContent = String(total);
+    this.bagBadge.style.display = total > 0 ? "" : "none";
+    const food = self.inv.cookedFish ?? 0;
+    this.eatBadge.textContent = String(food);
+    this.eatBadge.style.display = food > 0 ? "" : "none";
+    this.eatBtn.style.display = food > 0 || (self.inv.fish ?? 0) > 0 ? "" : "none";
+    this.eatBtn.disabled = food <= 0;
+    this.eatReadyAt = performance.now() + self.eatInMs;
+    this.renderAbilities(self);
+    this.renderOffer(self);
+    this.render();
+  }
+
+  private renderAbilities(self: SelfWire): void {
+    const defs = this.defs;
+    this.abilityRow.replaceChildren();
+    if (!defs) return;
+    for (const [id, n] of Object.entries(self.run.abilities)) {
+      if (!n) continue;
+      const d = defs.abilities[id];
+      if (!d) continue;
+      const b = el("button", "wilds-ab", d.icon);
+      b.setAttribute("aria-label", d.name);
+      if (n > 1) b.append(el("sup", undefined, `×${n}`));
+      b.addEventListener("click", () => this.toast(`${d.icon} ${d.name}${n > 1 ? ` ×${n}` : ""}: ${d.desc}`));
+      this.abilityRow.append(b);
+    }
+  }
+
+  /** Pick-one-of-three card shown on entering a zone. A pick is required; it's one tap. */
+  private renderOffer(self: SelfWire): void {
+    const offer = self.run.offer;
+    const key = offer ? `${self.run.zone}:${offer.join(",")}` : "";
+    if (key === this.offerKey) return;
+    this.offerKey = key;
+    this.offerModal?.remove();
+    this.offerModal = null;
+    const defs = this.defs;
+    if (!offer || !defs || !this.mounted) return;
+    const wrap = shield(el("div", "wilds-modal"));
+    const card = el("div", "wilds-card wilds-offer");
+    card.append(el("div", "wilds-kicker", `Zone ${self.run.zone}`), el("h3", undefined, "Pick an ability"));
+    const list = el("div", "wilds-offer-list");
+    for (const id of offer) {
+      const d = defs.abilities[id];
+      if (!d) continue;
+      const have = self.run.abilities[id] ?? 0;
+      const b = el("button", "wilds-offer-pick");
+      const text = el("div");
+      text.append(el("b", undefined, d.name), el("span", undefined, d.desc));
+      b.append(el("span", "ic", d.icon), text);
+      if (d.maxStacks > 1) b.append(el("span", "lvl", `${have + 1}/${d.maxStacks}`));
+      b.addEventListener("click", () => {
+        wrap.remove();
+        this.offerModal = null;
+        this.actions.onPickAbility(id);
+      });
+      list.append(b);
+    }
+    card.append(list);
+    wrap.append(card);
+    document.body.append(wrap);
+    this.offerModal = wrap;
+  }
+
+  setRtt(ms: number): void {
+    this.ping.textContent = ms > 0 ? `${Math.round(ms)}ms` : "";
+  }
+
+  toast(text: string, tone: "info" | "warn" = "info"): void {
+    const t = el("div", `wilds-toast ${tone}`, text);
+    this.toasts.append(t);
+    while (this.toasts.children.length > 3) this.toasts.firstElementChild?.remove();
+    setTimeout(() => t.remove(), tone === "warn" ? 3200 : 2400);
+  }
+
+  isArmed(): string | null {
+    return this.armed;
+  }
+
+  isRemoveMode(): boolean {
+    return this.removeMode;
+  }
+
+  /** True while the build bar is open (taps on outlined tiles build). */
+  isBuilding(): boolean {
+    return this.buildOpen;
+  }
+
+  /** True if the bag can pay for at least one block. */
+  canAffordAny(): boolean {
+    return Object.keys(this.defs?.recipes ?? {}).some((id) => this.affordable(id));
+  }
+
+  private affordable(id: string): boolean {
+    const r = this.defs?.recipes[id];
+    if (!r) return false;
+    const inv = this.self?.inv ?? {};
+    for (const [item, n] of Object.entries(r.cost)) if ((inv[item] ?? 0) < (n ?? 0)) return false;
+    return true;
+  }
+
+  private openBuild(): void {
+    this.panel = null;
+    this.buildOpen = true;
+    this.removeMode = false;
+    const ids = Object.keys(this.defs?.recipes ?? {});
+    const pick =
+      (this.lastArmed && this.affordable(this.lastArmed) && this.lastArmed) ||
+      ids.find((id) => this.affordable(id)) ||
+      null;
+    this.armed = pick;
+    this.actions.onArmRecipe(pick);
+    this.actions.onToggleRemove(false);
+    this.actions.onBuildOpen(true);
+    this.render();
+  }
+
+  private exitBuild(): void {
+    this.buildOpen = false;
+    this.armed = null;
+    this.removeMode = false;
+    this.actions.onArmRecipe(null);
+    this.actions.onToggleRemove(false);
+    this.actions.onBuildOpen(false);
+    this.render();
+  }
+
+  private arm(id: string): void {
+    this.armed = id;
+    this.lastArmed = id;
+    this.removeMode = false;
+    this.actions.onToggleRemove(false);
+    this.actions.onArmRecipe(id);
+    this.render();
+  }
+
+  private setRemoveMode(on: boolean): void {
+    this.removeMode = on;
+    if (on) {
+      this.armed = null;
+      this.actions.onArmRecipe(null);
+    }
+    this.actions.onToggleRemove(on);
+    this.render();
+  }
+
+  private togglePanel(p: "bag" | null): void {
+    this.panel = this.panel === p ? null : p;
+    if (this.panel && this.buildOpen) this.exitBuild();
+    this.render();
+  }
+
+  /**
+   * Keep the HUD inside the game frame (letterboxed on desktop and landscape phones), below
+   * the game's top bar and clear of the avatar button in the bottom-right corner.
+   */
+  private syncFrame(): void {
+    const r = this.actions.frameRect();
+    if (!r || r.width <= 0) return;
+    const topWrap = document.querySelector(".hud-top-wrap")?.getBoundingClientRect();
+    const pm = document.querySelector(".player-menu__trigger-row")?.getBoundingClientRect();
+    const top = topWrap && topWrap.height > 0 ? Math.round(topWrap.bottom - r.top) : 56;
+    const bottom = pm && pm.height > 0 ? Math.round(r.bottom - pm.top + 8) : 10;
+    const key = [r.left, r.top, r.width, r.height, top, bottom].map(Math.round).join(":");
+    if (key === this.frameKey) return;
+    this.frameKey = key;
+    const st = this.root.style;
+    st.left = `${Math.round(r.left)}px`;
+    st.top = `${Math.round(r.top)}px`;
+    st.width = `${Math.round(r.width)}px`;
+    st.height = `${Math.round(r.height)}px`;
+    st.right = "auto";
+    st.bottom = "auto";
+    st.setProperty("--wilds-top", `${top}px`);
+    st.setProperty("--wilds-bottom", `${bottom}px`);
+  }
+
+  private tickActivity(): void {
+    this.syncFrame();
+    const left = Math.max(0, this.eatReadyAt - performance.now());
+    this.eatCd.style.transform = `scaleY(${Math.min(1, left / this.eatCdMs)})`;
+  }
+
+  /** Red edge flash when you take damage. */
+  flashDamage(): void {
+    this.hurt.classList.remove("on");
+    void this.hurt.offsetWidth;
+    this.hurt.classList.add("on");
+  }
+
+  /** Small action menu at a screen point (right-click / long-press on a world object). */
+  showMenu(x: number, y: number, title: string, items: Array<{ label: string; run(): void }>): void {
+    this.closeMenu();
+    const m = shield(el("div", "wilds-menu"));
+    m.append(el("b", undefined, title));
+    for (const it of items) {
+      const b = el("button", undefined, it.label);
+      b.addEventListener("click", () => {
+        this.closeMenu();
+        it.run();
+      });
+      m.append(b);
+    }
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    m.style.left = `${Math.max(8, Math.min(x + 6, innerWidth - r.width - 8))}px`;
+    m.style.top = `${Math.max(8, Math.min(y + 6, innerHeight - r.height - 8))}px`;
+    this.menu = m;
+    // Close on the next press anywhere else.
+    const away = (e: Event) => {
+      if (this.menu && e.target instanceof Node && this.menu.contains(e.target)) return;
+      window.removeEventListener("pointerdown", away, true);
+      this.closeMenu();
+    };
+    setTimeout(() => window.addEventListener("pointerdown", away, true), 0);
+  }
+
+  closeMenu(): void {
+    this.menu?.remove();
+    this.menu = null;
+  }
+
+  private render(): void {
+    const defs = this.defs;
+    const inv = this.self?.inv ?? {};
+    this.bagBtn.classList.toggle("on", this.panel === "bag");
+    this.buildBtn.classList.toggle("on", this.buildOpen);
+    this.sheet.classList.toggle("on", this.panel !== null);
+    this.buildBar.classList.toggle("on", this.buildOpen);
+    this.root.classList.toggle("building", this.buildOpen);
+    this.removeBtn.classList.toggle("on", this.removeMode);
+    if (defs && this.buildOpen) this.renderBlocks(defs, inv);
+    if (!defs || !this.panel) return;
+    this.sheetBody.replaceChildren();
+    this.sheetTitle.textContent = "Bag";
+    const grid = el("div", "wilds-items");
+    for (const [id, n] of Object.entries(inv)) {
+      if (!n) continue;
+      const d = defs.items[id];
+      const c = el("button", "wilds-cell", d?.icon ?? "?");
+      c.setAttribute("aria-label", d?.name ?? id);
+      c.append(el("em", undefined, String(n)));
+      c.addEventListener("click", () => this.toast(`${d?.icon ?? ""} ${d?.name ?? id}`));
+      grid.append(c);
+    }
+    this.sheetBody.append(grid.childElementCount === 0 ? el("p", "wilds-hint", "Empty") : grid);
+  }
+
+  private renderBlocks(defs: WildsDefs, inv: Inventory): void {
+    const scroll = [this.blockList.scrollLeft, this.blockList.scrollTop];
+    this.blockList.replaceChildren();
+    for (const [id, r] of Object.entries(defs.recipes)) {
+      const b = el("button", "wilds-blk");
+      b.setAttribute("aria-label", r.name);
+      b.title = r.name;
+      b.classList.toggle("armed", this.armed === id && !this.removeMode);
+      b.classList.toggle("poor", !this.affordable(id));
+      const sw = el("i");
+      sw.style.background = `#${r.colorRgb.toString(16).padStart(6, "0")}`;
+      const cost = el("span");
+      cost.innerHTML = formatCostHtml(r.cost, defs, inv);
+      b.append(sw, cost);
+      b.addEventListener("click", () => {
+        if (!this.affordable(id)) {
+          this.toast(`${r.name}: ${Object.entries(r.cost).map(([k, n]) => `${n}${defs.items[k]?.icon ?? k}`).join(" ")}`, "warn");
+          return;
+        }
+        this.arm(id);
+      });
+      this.blockList.append(b);
+    }
+    this.blockList.scrollLeft = scroll[0]!;
+    this.blockList.scrollTop = scroll[1]!;
+  }
+
+  showCleared(abilities: number): void {
+    const wrap = shield(el("div", "wilds-modal"));
+    const card = el("div", "wilds-card");
+    card.append(
+      el("h3", undefined, "🏔️ Summit reached"),
+      el("p", "sub", `${abilities} abilit${abilities === 1 ? "y" : "ies"} · bag kept`)
+    );
+    const row = el("div", "wilds-row");
+    const ok = el("button", "wilds-pill primary", "OK");
+    ok.addEventListener("click", () => wrap.remove());
+    row.append(ok);
+    card.append(row);
+    wrap.append(card);
+    document.body.append(wrap);
+  }
+
+  showKnockedOut(lost: Inventory, defs: WildsDefs | null): void {
+    const wrap = shield(el("div", "wilds-modal"));
+    const card = el("div", "wilds-card");
+    card.append(el("h3", undefined, "Knocked out"));
+    const items = Object.entries(lost).filter(([, n]) => (n ?? 0) > 0);
+    if (items.length > 0) {
+      card.append(el("p", "sub", "Bag left where you fell · 20 min"));
+      const row = el("div", "wilds-lost");
+      for (const [id, n] of items) row.append(el("span", undefined, `${defs?.items[id]?.icon ?? "?"}${n}`));
+      card.append(row);
+    }
+    const row = el("div", "wilds-row");
+    const ok = el("button", "wilds-pill primary", "OK");
+    ok.addEventListener("click", () => wrap.remove());
+    row.append(ok);
+    card.append(row);
+    wrap.append(card);
+    document.body.append(wrap);
+  }
+}

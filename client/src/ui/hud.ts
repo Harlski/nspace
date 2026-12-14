@@ -6781,17 +6781,14 @@ export function createHud(
   nimClaimBar.hidden = true;
   nimClaimBar.setAttribute("aria-live", "polite");
   let nimClaimFadeTimer: ReturnType<typeof setTimeout> | null = null;
+  // Progress shows on a world-space bar over the gold block; this panel only carries denial
+  // hints (guest wallet, restriction) and the Turnstile check.
   nimClaimBar.innerHTML = `
-    <div class="nim-claim-bar__label"></div>
     <div class="nim-claim-bar__track">
       <div class="nim-claim-bar__fill"></div>
     </div>
     <div class="nim-claim-bar__hint"></div>
   `;
-  const nimClaimLabel = nimClaimBar.querySelector(
-    ".nim-claim-bar__label"
-  ) as HTMLElement | null;
-  if (nimClaimLabel) nimClaimLabel.textContent = t("mining.claimLabel");
   const nimClaimFill = nimClaimBar.querySelector(
     ".nim-claim-bar__fill"
   ) as HTMLElement | null;
@@ -18905,9 +18902,19 @@ export function createHud(
         clearMiningChallengeWidget();
         return;
       }
+      const denied = state.denied === true || Boolean(state.hint?.trim());
+      if (!denied) {
+        nimClaimBar.classList.remove(
+          "nim-claim-bar--fading",
+          "nim-claim-bar--adjacent",
+          "nim-claim-bar--denied"
+        );
+        nimClaimBar.hidden = true;
+        clearMiningChallengeWidget();
+        return;
+      }
       nimClaimBar.classList.remove("nim-claim-bar--fading");
       nimClaimBar.hidden = false;
-      const denied = state.denied === true || Boolean(state.hint?.trim());
       nimClaimBar.classList.toggle("nim-claim-bar--denied", denied);
       const p = Math.max(0, Math.min(1, state.progress));
       if (nimClaimFill) {

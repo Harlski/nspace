@@ -1975,6 +1975,13 @@ export class Game {
   private tileClickHandler:
     | ((x: number, z: number, layer?: 0 | 1) => void)
     | null = null;
+  /** Room features (e.g. Wilds) may consume a primary tap before it becomes a walk. */
+  private worldContextInterceptor: ((clientX: number, clientY: number) => boolean) | null = null;
+  private hideSelfNameTag = false;
+  private worldTapInterceptor: ((clientX: number, clientY: number) => boolean) | null =
+    null;
+  /** Per-frame callbacks for room feature visuals; return true while animating. */
+  private readonly frameHooks = new Set<(dtSec: number, nowMs: number) => boolean>();
   /**
    * When Movement Watch is active in the room, report client-only clicks
    * (unwalkable / mine) for admin Click Markers.
@@ -2067,6 +2074,11 @@ export class Game {
   private readonly tutorialMineHighlightRing: THREE.Mesh;
   private readonly tutorialMineHighlightRingMat: THREE.MeshBasicMaterial;
   private tutorialMineHighlightTile: { x: number; z: number } | null = null;
+  /** World-space claim progress bar floating over the gold block being mined. */
+  private readonly blockClaimBar = new THREE.Group();
+  private readonly blockClaimBarFill: THREE.Mesh;
+  /** Block under the claim bar; `frac` < 0 = indeterminate (walking there / waiting on server). */
+  private blockClaimBarState: { x: number; z: number; y: number; frac: number } | null = null;
   /**
    * Client-local Attention Marker for the current Tutorial Step Coach target
    * (not in the shared `attentionMarkers` layer — per-wallet mine slots).
@@ -3138,6 +3150,20 @@ export class Game {
     this.tutorialMineHighlightRing.visible = false;
     this.scene.add(this.tutorialMineHighlightRing);
 
+    const claimBarMesh = (w: number, h: number, color: number, opacity: number): THREE.Mesh => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false })
+      );
+      m.renderOrder = 110;
+      return m;
+    };
+    this.blockClaimBarFill = claimBarMesh(0.76, 0.08, 0xfacc15, 1);
+    this.blockClaimBarFill.position.z = 0.001;
+    this.blockClaimBar.add(claimBarMesh(0.84, 0.14, 0x0f172a, 0.85), this.blockClaimBarFill);
+    this.blockClaimBar.visible = false;
+    this.scene.add(this.blockClaimBar);
+
     const fogInner = Game.readFogNumber(LS_FOG_INNER, FOG_INNER_RADIUS);
     const fogOuter = Game.readFogNumber(LS_FOG_OUTER, FOG_OUTER_RADIUS);
     const fogR = Game.normalizeFogRadii(fogInner, fogOuter);
@@ -3222,6 +3248,67 @@ export class Game {
   /** Iterable billboard specs for campaign proximity analytics. */
   iterBillboardSpecs(): Iterable<BillboardState> {
     return this.billboardSpecs.values();
+  }
+
+  /** Consume primary taps before walk navigation (null to clear). */
+  /** Right-click / touch long-press hook; return true to consume (skips the built-in menus). */
+  setWorldContextInterceptor(fn: ((clientX: number, clientY: number) => boolean) | null): void {
+    this.worldContextInterceptor = fn;
+  }
+
+  /** Hide the local player's name tag (it can cover ground markers under the avatar). */
+  setHideSelfNameTag(on: boolean): void {
+    this.hideSelfNameTag = on;
+    this.refreshAllNameLabelScales();
+    this.requestRender(80);
+  }
+
+  setWorldTapInterceptor(
+    fn: ((clientX: number, clientY: number) => boolean) | null
+  ): void {
+    this.worldTapInterceptor = fn;
+  }
+
+  /** Register a per-frame visual update; returns an unsubscribe function. */
+  addFrameHook(fn: (dtSec: number, nowMs: number) => boolean): () => void {
+    this.frameHooks.add(fn);
+    this.requestRender(250);
+    return () => {
+      this.frameHooks.delete(fn);
+    };
+  }
+
+  /** Camera pick ray for a screen point (shared raycaster; use the result immediately). */
+  pickRayAt(clientX: number, clientY: number): THREE.Raycaster | null {
+    if (!this.updateNdc(clientX, clientY)) return null;
+    this.camera.updateMatrixWorld();
+    this.camera.updateProjectionMatrix();
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    return this.raycaster;
+  }
+
+  /** Floor tile under a screen point (`x` = world X, `z` = world Z). */
+  pickFloorTileAt(clientX: number, clientY: number): { x: number; z: number } | null {
+    const ft = this.pickFloor(clientX, clientY);
+    return ft ? { x: ft.x, z: ft.y } : null;
+  }
+
+  /** Placed block key (`x,z,y` or legacy `x,z`) under a screen point, if any. */
+  pickPlacedBlockKeyAt(clientX: number, clientY: number): string | null {
+    return this.pickBlockKey(clientX, clientY);
+  }
+
+  /** Rendered avatar position for self or a remote player. */
+  getAvatarWorldPosition(address: string): { x: number; y: number; z: number } | null {
+    const g =
+      address && address === this.selfAddress ? this.selfMesh : this.others.get(address);
+    if (!g) return null;
+    return { x: g.position.x, y: g.position.y, z: g.position.z };
+  }
+
+  /** Keep rendering for `ms` (room feature animations, effects). */
+  requestRenderFor(ms: number): void {
+    this.requestRender(ms);
   }
 
   getSelfPosition(): { x: number; y: number; z: number } | null {
@@ -4849,7 +4936,7 @@ export class Game {
     const tw = nameSprite.userData.nameLabelTexW as number | undefined;
     const th = nameSprite.userData.nameLabelTexH as number | undefined;
     if (!tw || !th) return;
-    if (this.streamPresentationActive) {
+    if (this.streamPresentationActive || (this.hideSelfNameTag && g === this.selfMesh)) {
       nameSprite.visible = false;
       return;
     }
@@ -5457,6 +5544,8 @@ export class Game {
    * `suppressAvatarContextMenuFromRightOrbit` skips opening here; `contextmenu` still clears it).
    */
   private openInGameContextMenuAt(clientX: number, clientY: number): void {
+    // wilds: right-click / long-press on a Wilds object opens its own action menu.
+    if (!this.buildMode && this.worldContextInterceptor?.(clientX, clientY)) return;
     if (!this.buildMode && this.gateContextOpener) {
       const bk = this.pickBlockKey(clientX, clientY);
       if (bk) {
@@ -6070,6 +6159,38 @@ export class Game {
   }
 
   /** Lesson-mode highlight on the wallet's assigned Tutorial Mine Slot. */
+  /**
+   * Progress bar over a gold block while it is being mined (same look as the Wilds gather bar).
+   * `frac` < 0 shows an indeterminate sliding chunk; `null` hides it.
+   */
+  setBlockClaimProgressBar(
+    state: { x: number; z: number; y: number; frac: number } | null
+  ): void {
+    this.blockClaimBarState = state;
+    this.blockClaimBar.visible = !!state;
+    this.requestRender();
+  }
+
+  private syncBlockClaimProgressBar(phaseSec: number): boolean {
+    const st = this.blockClaimBarState;
+    if (!st) return false;
+    const meta = this.getPlacedAt(st.x, st.z, st.y);
+    const vis = this.blockVisualScale;
+    const top =
+      st.y * BLOCK_SIZE + (meta ? plainCubeObstacleHeight(meta) : BLOCK_SIZE) * vis;
+    const bar = this.blockClaimBar;
+    bar.position.set(st.x, top + 0.25 + this.pixelToWorldY(10), st.z);
+    bar.quaternion.copy(this.camera.quaternion);
+    bar.scale.setScalar(this.pixelToWorldY(64) / 0.84);
+    const f = st.frac < 0 ? 0.3 : Math.max(0.001, Math.min(1, st.frac));
+    this.blockClaimBarFill.scale.x = f;
+    this.blockClaimBarFill.position.x =
+      st.frac < 0
+        ? -0.266 + 0.532 * (0.5 + 0.5 * Math.sin(phaseSec * 4))
+        : -0.38 * (1 - f);
+    return true;
+  }
+
   setTutorialMineHighlight(tile: { x: number; z: number } | null): void {
     this.tutorialMineHighlightTile = tile
       ? { x: Math.floor(tile.x), z: Math.floor(tile.z) }
@@ -10898,6 +11019,11 @@ export class Game {
     return null;
   }
 
+  /** Walkable floor tile (exists and not painted no-walk). Placed blocks are not considered. */
+  isFloorTileWalkable(x: number, z: number): boolean {
+    return this.tileWalkable({ x, y: z });
+  }
+
   getNextOpenStackLevelAt(x: number, z: number): number | null {
     return this.nextOpenLevelAt(x, z);
   }
@@ -12060,6 +12186,11 @@ export class Game {
     if (this.streamObserverMode) return;
     if (!this.selfMesh || !this.tileClickHandler) return;
     this.pathPreviewGoal = null;
+    if (!this.buildMode && this.worldTapInterceptor?.(clientX, clientY)) {
+      this.refreshPathLine();
+      this.requestRender(250);
+      return;
+    }
     // worldcup: free (any-direction) movement on the pitch - straight line to a float point.
     if (this.tryFieldFreeWalkAt(clientX, clientY)) return;
     const goal = this.resolveWalkNavigationGoalAt(clientX, clientY);
@@ -13608,6 +13739,24 @@ export class Game {
         /* ignore */
       }
       this.previewWalkNavigationAt(e.clientX, e.clientY);
+      return;
+    }
+
+    // wilds: world objects (trees, rocks, fishing spots, barriers, waystones) stand on blocked
+    // tiles, so the walkable-tile gate below would drop a tap on their base before the
+    // interceptor sees it. Defer every tap to pointerup; the interceptor decides, and a miss
+    // falls back to the normal walk resolution.
+    if (this.worldTapInterceptor && this.tileClickHandler) {
+      this.pendingPrimaryWalk = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+      };
+      try {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
       return;
     }
 
@@ -17745,6 +17894,9 @@ export class Game {
     }
     if (this.updateCosmeticGallery(dt)) visualActive = true;
     if (this.updateSaleDisplays(dt)) visualActive = true;
+    for (const hook of this.frameHooks) {
+      if (hook(dt, renderNow)) visualActive = true;
+    }
     if (this.updateAvatarCosmeticTrails(renderNow)) visualActive = true;
 
     const orbitWasActive = this.cameraOrbitEase !== null;
@@ -17783,6 +17935,7 @@ export class Game {
     this.updateFloatingTexts();
     this.syncRoomEntrySpawnMarker(renderNow * 0.001);
     this.syncTutorialMineHighlight(renderNow * 0.001);
+    const hasBlockClaimBar = this.syncBlockClaimProgressBar(renderNow * 0.001);
 
     const hasMineableSparkles = this.updateMineableBlockSparkles();
     const hasSignpostHintMotion = this.updateSignpostHintSprites();
@@ -17802,6 +17955,7 @@ export class Game {
       hasSignpostHintMotion ||
       hasDirectoryPortalHover ||
       hasTutorialMineHighlight ||
+      hasBlockClaimBar ||
       hasTutorialAttentionCue ||
       hasMosquitoTagCues ||
       meshBuildPending

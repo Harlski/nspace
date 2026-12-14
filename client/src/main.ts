@@ -63,6 +63,9 @@ import { participantEdgeTargets } from "./mosquitoTag/edgeTargets.js";
 import { TagParticipantEdgeMarkers } from "./mosquitoTag/edgeMarkers.js";
 import { tagScreenFlash } from "./mosquitoTag/tagFlash.js";
 import { MosquitoTagHud } from "./mosquitoTag/tagHud.js";
+// wilds: dev gathering / building / PvE room (feature-flagged, deletable - grep "wilds")
+import { WildsController } from "./wilds/controller.js";
+import { isWildsRoomId, isWildsServerMsg } from "./wilds/types.js";
 import { WorldcupScoreboard } from "./worldcup/scoreboard.js";
 import { WorldcupMatchHud } from "./worldcup/matchHud.js";
 import { WorldcupMatchCountdown } from "./worldcup/matchCountdown.js";
@@ -1239,6 +1242,12 @@ function enterGame(
     if (tagBlocksRoomChange(roomId)) return;
     sendJoinRoom(socket, roomId);
   }
+  // wilds: controller (alpha; reached only through an admin-placed teleporter)
+  const wilds = new WildsController({
+    game,
+    getSocket: () => ws,
+    selfAddress: () => selfAddress || address,
+  });
   let canReturnToLastRoom = false;
   const syncReturnHomeButton = (): void => {
     const inHub = normalizeRoomId(game.getRoomId()) === CHAMBER_ROOM_ID;
@@ -2607,6 +2616,8 @@ function enterGame(
 
     const filtered = knownRooms.filter((r) => {
       if (normalizeRoomId(r.id) === TUTORIAL_ROOM_ID) return false;
+      // wilds: teleporter-only, never in the rooms menu
+      if (isWildsRoomId(r.id)) return false;
       if (normalizeRoomId(r.id) === currentId) return false;
       if (roomsCatalogTab === "deleted") {
         return isAdmin(address) && r.isDeleted;
@@ -3386,6 +3397,20 @@ function enterGame(
     return { progress, adjacent };
   }
 
+  /**
+   * Claim progress lives on a world-space bar over the gold block (`game.setBlockClaimProgressBar`);
+   * the HUD panel only appears for denial hints (guest wallet, restriction, Turnstile check).
+   */
+  function setNimClaimProgress(
+    state: Parameters<typeof hud.setNimClaimProgress>[0],
+    opts?: Parameters<typeof hud.setNimClaimProgress>[1]
+  ): void {
+    hud.setNimClaimProgress(state, opts);
+    if (!state || state.denied || state.hint?.trim()) {
+      game.setBlockClaimProgressBar(null);
+    }
+  }
+
   let disposed = false;
   let rafId = 0;
   let idleCleanup: (() => void) | null = null;
@@ -3511,7 +3536,7 @@ function enterGame(
     cancelActiveNimClaim?.();
     cancelActiveNimClaim = null;
     nimClaimUiRef = null;
-    hud.setNimClaimProgress(null);
+    setNimClaimProgress(null);
     flushCampaignImpressions(Date.now());
     for (const ev of campaignViewerActivityEvents) {
       document.removeEventListener(
@@ -3963,7 +3988,9 @@ function enterGame(
     if (!canBuild && !canFloor) {
       const readOnlyHint = isCanvas
         ? "Find the exit the quickest to win NIM"
-        : rankingPhrase ?? "this room is view-only for building";
+        : isWildsRoomId(game.getRoomId())
+          ? "Tap trees, rocks, fishing spots or monsters"
+          : rankingPhrase ?? "this room is view-only for building";
       hud.setBuildBlockBarState({
         visible: false,
         ...barStyle,
@@ -4481,7 +4508,7 @@ function enterGame(
     cancelActiveNimClaim?.();
     cancelActiveNimClaim = null;
     nimClaimUiRef = null;
-    hud.setNimClaimProgress(null);
+    setNimClaimProgress(null);
 
     // worldcup: shared Action Wheel handlers (emotes + Games sub-wheel incl. 1v1 toggle).
     const buildActionWheelHandlers = () => ({
@@ -4913,7 +4940,7 @@ function enterGame(
         cancelled = true;
         if (raf) cancelAnimationFrame(raf);
         raf = 0;
-        hud.setNimClaimProgress(null, fadeOut ? { fadeOutMs: 400 } : undefined);
+        setNimClaimProgress(null, fadeOut ? { fadeOutMs: 400 } : undefined);
         nimClaimUiRef = null;
         game.clearBlockClaimBeginIntent();
         if (cancelActiveNimClaim === cancelThisClaim) {
@@ -4926,7 +4953,7 @@ function enterGame(
       };
       cancelActiveNimClaim = cancelThisClaim;
 
-      hud.setNimClaimProgress(nimClaimProgressFromAdjacent(false));
+      setNimClaimProgress(nimClaimProgressFromAdjacent(false));
 
       const tick = (): void => {
         if (cancelled) return;
@@ -4983,7 +5010,15 @@ function enterGame(
           progress = Math.min(1, (now - ref.rewardHoldSince) / holdMs);
         }
 
-        hud.setNimClaimProgress(nimClaimProgressFromAdjacent(adjacent, progress));
+        setNimClaimProgress(nimClaimProgressFromAdjacent(adjacent, progress));
+        if (!selfBlockClaimDeniedReason) {
+          game.setBlockClaimProgressBar({
+            x,
+            z,
+            y,
+            frac: ref.claimId && ref.rewardHoldSince !== null ? progress : -1,
+          });
+        }
 
         if (!adjacent) {
           if (notAdjacentSince === null) {
@@ -5820,6 +5855,10 @@ function enterGame(
   }
 
   const handleServerMessage = async (msg: ServerMessage): Promise<void> => {
+    if (isWildsServerMsg(msg)) {
+      wilds.handleMessage(msg);
+      return;
+    }
     if (msg.type === "achievementUnlocked") {
       invalidateAchievementsCache();
       if (msg.rewardSku) invalidateWardrobeCache();
@@ -5966,6 +6005,7 @@ function enterGame(
     }
     if (msg.type === "welcome") {
       clearWelcomeDeadlineTimer();
+      wilds.onRoomWelcome(msg.roomId);
       canReturnToLastRoom = msg.canReturnToLastRoom === true;
       rememberLastSessionRoomId(msg.roomId);
       tutorialFeatureEnabled = msg.tutorialEnabled === true;
@@ -6893,7 +6933,7 @@ function enterGame(
     if (msg.type === "miningChallengeResult") {
       if (msg.ok) {
         selfBlockClaimDeniedReason = null;
-        hud.setNimClaimProgress(null);
+        setNimClaimProgress(null);
       } else {
         hud.resetMiningChallengeWidget();
       }
@@ -6910,7 +6950,7 @@ function enterGame(
       };
       if (msg.ok && msg.action === "open") {
         selfBlockClaimDeniedReason = NIM_CLAIM_MSG_MINING_DISABLED;
-        hud.setNimClaimProgress({
+        setNimClaimProgress({
           progress: 0,
           adjacent: true,
           hint: NIM_CLAIM_MSG_MINING_DISABLED,
@@ -6921,7 +6961,7 @@ function enterGame(
         );
       } else if (msg.ok && msg.action === "clear") {
         selfBlockClaimDeniedReason = null;
-        hud.setNimClaimProgress(null);
+        setNimClaimProgress(null);
         adminOverlay.setMiningChallengeNotice("Self-check cleared.");
       } else {
         adminOverlay.setMiningChallengeNotice(
@@ -6934,14 +6974,14 @@ function enterGame(
       if (!msg.ok && msg.dailyEarnAllowanceExhausted === true) {
         cancelActiveNimClaim?.();
         nimClaimUiRef = null;
-        hud.setNimClaimProgress(null);
+        setNimClaimProgress(null);
         hud.showDailyEarnLimitCinematic();
         return;
       }
       if (!msg.ok && msg.reason === TUTORIAL_WRONG_SLOT_REASON) {
         cancelActiveNimClaim?.();
         nimClaimUiRef = null;
-        hud.setNimClaimProgress(null);
+        setNimClaimProgress(null);
         hud.showBriefToast(TUTORIAL_WRONG_SLOT_REASON);
         hud.pulseTutorialStepCoach("mine");
         return;
@@ -6949,7 +6989,7 @@ function enterGame(
       if (!msg.ok && msg.reason === TUTORIAL_ALREADY_CLAIMED_REASON) {
         cancelActiveNimClaim?.();
         nimClaimUiRef = null;
-        hud.setNimClaimProgress(null);
+        setNimClaimProgress(null);
         game.showSelfPlayerActionMessage(TUTORIAL_ALREADY_CLAIMED_REASON);
         hud.pulseTutorialStepCoach("pay");
         return;
@@ -6972,7 +7012,7 @@ function enterGame(
           nimClaimUiRef.rewardHoldSince = null;
           nimClaimUiRef.completeSent = false;
         }
-        hud.setNimClaimProgress({
+        setNimClaimProgress({
           progress: 0,
           adjacent,
           hint: msg.reason,
@@ -7048,7 +7088,7 @@ function enterGame(
       }
       cancelActiveNimClaim?.();
       nimClaimUiRef = null;
-      hud.setNimClaimProgress(null);
+      setNimClaimProgress(null);
       if (msg.reason && msg.reason !== "Nothing here :(") {
         hud.appendChat("System", msg.reason);
       }

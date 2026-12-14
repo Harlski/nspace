@@ -1,0 +1,173 @@
+/** Wire types for the Wilds dev room - mirrors `server/src/wilds/engine.ts`. */
+
+/** Zone 1. Later zones are `dev-wilds-2`, `dev-wilds-3`, ... reached through waystones. */
+export const WILDS_ROOM_ID = "dev-wilds";
+
+export function isWildsRoomId(roomId: string | null | undefined): boolean {
+  return !!roomId && (roomId === WILDS_ROOM_ID || /^dev-wilds-\d+$/.test(roomId));
+}
+
+export type Inventory = Partial<Record<string, number>>;
+
+export type ItemDefWire = { name: string; icon: string };
+export type RecipeWire = { name: string; cost: Inventory; colorRgb: number };
+
+export type WildsDefs = {
+  items: Record<string, ItemDefWire>;
+  recipes: Record<string, RecipeWire>;
+  nodes: Record<string, { name: string; verb: string }>;
+  enemies: Record<string, { name: string; maxHp: number }>;
+  abilities: Record<string, AbilityDefWire>;
+  foods: Record<string, { heal: number }>;
+};
+
+export type AbilityDefWire = { name: string; icon: string; desc: string; maxStacks: number };
+
+export type NodeKind =
+  | "tree"
+  | "rock"
+  | "copperRock"
+  | "fishingSpot"
+  | "campfire"
+  | "reedBed"
+  | "peatBank"
+  | "ironVein"
+  | "crystalCluster"
+  | "obsidianRock";
+export type EnemyKind =
+  | "slime"
+  | "mushroom"
+  | "beetle"
+  | "toad"
+  | "wisp"
+  | "bat"
+  | "golem"
+  | "imp"
+  | "brute";
+export type WallStyle = "water" | "hedge" | "rock" | "crystal" | "lava";
+
+export type NodeWire = { id: string; kind: NodeKind; x: number; z: number; available: boolean };
+export type EnemyWire = {
+  id: string;
+  kind: EnemyKind;
+  alive: boolean;
+  x: number;
+  z: number;
+  fromX: number;
+  fromZ: number;
+  stepMs: number;
+  hp: number;
+  maxHp: number;
+  mode: "idle" | "chase" | "return" | "windup";
+  target: string | null;
+};
+export type BagWire = {
+  id: string;
+  kind: "drop" | "grave";
+  x: number;
+  z: number;
+  mine: boolean;
+  count: number;
+  expiresInMs: number;
+};
+export type GateWire = {
+  id: string;
+  kind: "barrier" | "return";
+  name: string;
+  x: number;
+  z: number;
+  toX: number;
+  toZ: number;
+  cost: Inventory;
+  unlocked: boolean;
+};
+export type WaystoneWire = { id: string; name: string; x: number; z: number; toName: string | null };
+export type ZoneWire = {
+  index: number;
+  total: number;
+  name: string;
+  blurb: string;
+  walls: Array<{ x: number; z: number; style: WallStyle }>;
+  waystone: WaystoneWire;
+};
+export type Engage =
+  | { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string }
+  | { kind: "place"; recipe: string; x: number; z: number }
+  | { kind: "remove"; x: number; z: number };
+export type SelfWire = {
+  hp: number;
+  maxHp: number;
+  inv: Inventory;
+  engage: Engage | null;
+  action: { verb: string; durationMs: number; elapsedMs: number } | null;
+  run: { zone: number; abilities: Record<string, number>; offer: string[] | null };
+  eatInMs: number;
+};
+
+export type WildsServerMsg =
+  | {
+      type: "wildsWelcome";
+      roomId: string;
+      defs: WildsDefs;
+      combat: { meleeRange: number; attackCooldownMs: number; buildRange: number };
+      /** Block building allowed in this zone (off for now). */
+      building: boolean;
+      zone: ZoneWire;
+      nodes: NodeWire[];
+      enemies: EnemyWire[];
+      gates: GateWire[];
+      bags: BagWire[];
+      ownedBlocks: string[];
+      self: SelfWire;
+    }
+  | { type: "wildsSelf"; self: SelfWire }
+  | { type: "wildsNodes"; nodes: NodeWire[] }
+  | { type: "wildsEnemies"; enemies: EnemyWire[] }
+  | { type: "wildsBags"; bags: BagWire[] }
+  | { type: "wildsBlocks"; ownedBlocks: string[] }
+  | { type: "wildsGates"; gates: GateWire[] }
+  | { type: "wildsHeal"; address: string; amount: number; hp: number; maxHp: number; x: number; z: number }
+  | { type: "wildsCleared"; abilities: number }
+  | {
+      type: "wildsTelegraph";
+      id: string;
+      enemyId: string;
+      tiles: Array<[number, number]>;
+      windupMs: number;
+    }
+  | { type: "wildsTelegraphEnd"; id: string; cancelled: boolean }
+  | {
+      type: "wildsHit";
+      target: "enemy";
+      enemyId: string;
+      by: string;
+      dmg: number;
+      hp: number;
+      maxHp: number;
+    }
+  | {
+      type: "wildsHit";
+      target: "player";
+      address: string;
+      by: string;
+      dmg: number;
+      hp: number;
+      maxHp: number;
+      x: number;
+      z: number;
+    }
+  | { type: "wildsSwing"; address: string; enemyId: string; cdMs: number }
+  | { type: "wildsGateShort"; gateId: string }
+  | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string }
+  | { type: "wildsNotice"; text: string; tone: "info" | "warn" }
+  | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
+  | { type: "wildsPing"; t: number; rttMs: number };
+
+export function isWildsServerMsg(msg: { type?: unknown }): msg is WildsServerMsg {
+  return typeof msg.type === "string" && msg.type.startsWith("wilds");
+}
+
+export function sendWilds(ws: WebSocket | null, payload: Record<string, unknown>): void {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(payload));
+}

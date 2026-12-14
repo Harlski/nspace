@@ -1,0 +1,1876 @@
+/**
+ * Wilds engine: server-authoritative gathering, building and PvE combat for one zone (room).
+ * Player bags, HP and run state live in the shared {@link WildsWorldLink}; a zone owns only what
+ * lies on its ground (nodes, enemies, bags, telegraphs, placed blocks).
+ *
+ * Latency model (why combat is tick-based, not twitch):
+ * - Clients only send *intents* ("engage this tree / slime", "place here"). The server walks the
+ *   player into range, times every swing, and rolls every hit. Nobody's ping changes their
+ *   damage output or attack rate.
+ * - Enemy attacks are telegraphed tiles. Each player's hit check is delayed by their own
+ *   measured round trip (capped at {@link DODGE_RTT_CAP_MS}), so every client sees the full
+ *   wind-up on its own screen before the server decides whether they stepped out.
+ * - Melee reach has slack for the remote view of an enemy mid-step.
+ */
+import {
+  ABILITIES,
+  BAG_PICKUP_RANGE,
+  BUILD_RANGE,
+  WILDS_BUILDING_ENABLED,
+  DROP_PICKUP_RANGE,
+  DODGE_RTT_CAP_MS,
+  DROP_TTL_MS,
+  EAT_COOLDOWN_MS,
+  ENEMIES,
+  FOODS,
+  FROST_RADIUS,
+  GRAVE_TTL_MS,
+  INTERACT_RANGE,
+  ITEMS,
+  NODES,
+  PLAYER_COMBAT,
+  RECIPES,
+  abilityStats,
+  addItems,
+  canAfford,
+  isAbilityId,
+  inventoryCount,
+  isRecipeId,
+  refundFor,
+  rollYields,
+  sanitizeInventory,
+  spend,
+  type AbilityId,
+  type AttackPattern,
+  type EnemyKind,
+  type Inventory,
+  type ItemId,
+  type NodeKind,
+  type RecipeId,
+} from "./defs.js";
+import {
+  WILDS_BOUNDS,
+  WILDS_HUB_DOOR,
+  WILDS_SPAWN,
+  WILDS_ZONE_COUNT,
+  ZONE_NIM_MULTIPLIER,
+  regionAt,
+  zoneByIndex,
+  type EnemySeed,
+  type GateSeed,
+  type NodeSeed,
+  type WallStyle,
+  type ZoneDef,
+} from "./layout.js";
+import { maxHpOf, rollOffer, type WildsProfile } from "./run.js";
+
+/** What a zone needs from the rest of the Wilds (other zones, shared player profiles). */
+export interface WildsWorldLink {
+  profile(address: string): WildsProfile;
+  /** Knockout, leaving the Wilds or clearing the last zone: abilities and unlocks reset. */
+  endRun(address: string): void;
+  /** True when the player has a grave in a zone after `zoneIndex`. */
+  hasGraveInLaterZone(address: string, zoneIndex: number): boolean;
+}
+
+export type WildsPlayerView = {
+  address: string;
+  x: number;
+  z: number;
+  /** True while a server path walk is still in flight. */
+  moving: boolean;
+};
+
+export interface WildsHost {
+  now(): number;
+  rng(): number;
+  /** Players currently in the Wilds room, with their analytic server pose at `nowMs`. */
+  players(nowMs: number): WildsPlayerView[];
+  /** Base floor present and not No-Walk (water, nodes and gates are No-Walk). */
+  isFloorWalkable(x: number, z: number): boolean;
+  /** Any placed block on this tile. */
+  hasBlock(x: number, z: number): boolean;
+  /** Topmost placed block on this tile, if any. */
+  topBlockKey(x: number, z: number): string | null;
+  send(address: string, msg: WildsOutMsg): void;
+  broadcast(msg: WildsOutMsg): void;
+  /** Start a server-side grid walk. False when no path exists. */
+  walkTo(address: string, x: number, z: number): boolean;
+  /** Reposition inside the Wilds room (gate travel). */
+  teleportInRoom(address: string, x: number, z: number): void;
+  /** Death / cleared run: send the player to the Hub's default spawn. */
+  sendToHub(address: string): void;
+  /** Waystone: move the player to another Wilds zone room at (x,z). */
+  travelToZone(address: string, roomId: string, x: number, z: number): void;
+  /** Place a coloured block on the next open stack level; returns its key or null. */
+  placeBlock(x: number, z: number, colorRgb: number): string | null;
+  removeBlock(key: string): boolean;
+  /** NIM reward seam; only called when the scaled amount is at least 1 luna. */
+  creditNim?(address: string, luna: number, reason: string): void;
+  /** Debounced persistence of {@link WildsEngine.snapshot}. */
+  persist(): void;
+}
+
+export type BagKind = "drop" | "grave";
+
+export type Bag = {
+  id: string;
+  kind: BagKind;
+  owner: string;
+  x: number;
+  z: number;
+  items: Inventory;
+  expiresAt: number;
+};
+
+export type Engage =
+  | { kind: "node"; id: string }
+  | { kind: "enemy"; id: string }
+  | { kind: "gate"; id: string }
+  | { kind: "waystone"; id: string }
+  | { kind: "bag"; id: string }
+  | { kind: "place"; recipe: RecipeId; x: number; z: number }
+  | { kind: "remove"; x: number; z: number };
+
+type PlayerRec = {
+  /** Shared across zones: bag, HP, run. */
+  prof: WildsProfile;
+  present: boolean;
+  nextEatAt: number;
+  lastDamagedAt: number;
+  regenCarry: number;
+  lastSelfSentAt: number;
+  engage: Engage | null;
+  channel: { nodeId: string; startedAt: number; durationMs: number } | null;
+  nextAttackAt: number;
+  inRange: boolean;
+  nextPathAt: number;
+  walkGoal: { x: number; z: number } | null;
+  rttMs: number;
+};
+
+type NodeState = { seed: NodeSeed; charges: number; respawnAt: number | null };
+
+type EnemyState = {
+  seed: EnemySeed;
+  kind: EnemyKind;
+  alive: boolean;
+  respawnAt: number;
+  hp: number;
+  x: number;
+  z: number;
+  fromX: number;
+  fromZ: number;
+  stepEndsAt: number;
+  nextStepAt: number;
+  nextAttackAt: number;
+  nextWanderAt: number;
+  mode: "idle" | "chase" | "return" | "windup";
+  target: string | null;
+  windupId: string | null;
+  damageBy: Map<string, number>;
+};
+
+type Telegraph = {
+  id: string;
+  enemyId: string;
+  tiles: Set<string>;
+  startedAt: number;
+  windupMs: number;
+  damage: number;
+  /** Second stage of a two-part attack (no further follow-up). */
+  followUp: boolean;
+  /** Per-player lag-compensated resolve time. */
+  pending: Map<string, number>;
+};
+
+export type NodeWire = { id: string; kind: NodeKind; x: number; z: number; available: boolean };
+export type EnemyWire = {
+  id: string;
+  kind: EnemyKind;
+  alive: boolean;
+  x: number;
+  z: number;
+  fromX: number;
+  fromZ: number;
+  /** Remaining step animation at send time. */
+  stepMs: number;
+  hp: number;
+  maxHp: number;
+  mode: EnemyState["mode"];
+  target: string | null;
+};
+export type BagWire = {
+  id: string;
+  kind: BagKind;
+  x: number;
+  z: number;
+  mine: boolean;
+  count: number;
+  expiresInMs: number;
+};
+export type GateWire = {
+  id: string;
+  kind: GateSeed["kind"];
+  name: string;
+  x: number;
+  z: number;
+  toX: number;
+  toZ: number;
+  cost: Inventory;
+  /** Paid this run (per player). */
+  unlocked: boolean;
+};
+export type WaystoneWire = { id: string; name: string; x: number; z: number; toName: string | null };
+export type ZoneWire = {
+  index: number;
+  total: number;
+  name: string;
+  blurb: string;
+  walls: Array<{ x: number; z: number; style: WallStyle }>;
+  waystone: WaystoneWire;
+};
+export type SelfWire = {
+  hp: number;
+  maxHp: number;
+  inv: Inventory;
+  engage: Engage | null;
+  action: { verb: string; durationMs: number; elapsedMs: number } | null;
+  run: {
+    zone: number;
+    abilities: Partial<Record<AbilityId, number>>;
+    offer: AbilityId[] | null;
+  };
+  /** Until the next bite is allowed (0 = now). */
+  eatInMs: number;
+};
+
+export type WildsOutMsg =
+  | {
+      type: "wildsWelcome";
+      roomId: string;
+      defs: {
+        items: typeof ITEMS;
+        recipes: Record<string, { name: string; cost: Inventory; colorRgb: number }>;
+        nodes: Record<string, { name: string; verb: string }>;
+        enemies: Record<string, { name: string; maxHp: number }>;
+        abilities: typeof ABILITIES;
+        foods: typeof FOODS;
+      };
+      combat: { meleeRange: number; attackCooldownMs: number; buildRange: number };
+      building: boolean;
+      zone: ZoneWire;
+      nodes: NodeWire[];
+      enemies: EnemyWire[];
+      gates: GateWire[];
+      bags: BagWire[];
+      ownedBlocks: string[];
+      self: SelfWire;
+    }
+  | { type: "wildsSelf"; self: SelfWire }
+  | { type: "wildsNodes"; nodes: NodeWire[] }
+  | { type: "wildsEnemies"; enemies: EnemyWire[] }
+  | { type: "wildsBags"; bags: BagWire[] }
+  | { type: "wildsBlocks"; ownedBlocks: string[] }
+  | { type: "wildsGates"; gates: GateWire[] }
+  | { type: "wildsHeal"; address: string; amount: number; hp: number; maxHp: number; x: number; z: number }
+  | { type: "wildsCleared"; abilities: number }
+  | {
+      type: "wildsTelegraph";
+      id: string;
+      enemyId: string;
+      tiles: Array<[number, number]>;
+      windupMs: number;
+    }
+  | { type: "wildsTelegraphEnd"; id: string; cancelled: boolean }
+  | {
+      type: "wildsHit";
+      target: "enemy";
+      enemyId: string;
+      by: string;
+      dmg: number;
+      hp: number;
+      maxHp: number;
+    }
+  | {
+      type: "wildsHit";
+      target: "player";
+      address: string;
+      by: string;
+      dmg: number;
+      hp: number;
+      maxHp: number;
+      x: number;
+      z: number;
+    }
+  | { type: "wildsSwing"; address: string; enemyId: string; cdMs: number }
+  | { type: "wildsGateShort"; gateId: string }
+  | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string }
+  | { type: "wildsNotice"; text: string; tone: "info" | "warn" }
+  | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
+  | { type: "wildsPing"; t: number; rttMs: number };
+
+const PING_INTERVAL_MS = 2000;
+/** How long after the last hit taken the player counts as "in combat". */
+export const COMBAT_LOCK_MS = 6000;
+const SELF_REGEN_SEND_MS = 500;
+const PATH_RETRY_MS = 450;
+
+const k2 = (x: number, z: number): string => `${x},${z}`;
+const cheb = (ax: number, az: number, bx: number, bz: number): number =>
+  Math.max(Math.abs(ax - bx), Math.abs(az - bz));
+const dist = (ax: number, az: number, bx: number, bz: number): number =>
+  Math.hypot(ax - bx, az - bz);
+const tileOf = (v: number): number => Math.round(v);
+
+function formatCost(cost: Inventory): string {
+  return Object.entries(cost)
+    .map(([id, n]) => `${n} ${ITEMS[id as keyof typeof ITEMS]?.name.toLowerCase() ?? id}`)
+    .join(", ");
+}
+
+/** What a zone persists: graves and block ownership. Player state lives in the world store. */
+export type WildsZoneSnapshot = {
+  graves: Bag[];
+  blocks: Record<string, { owner: string; recipe: RecipeId }>;
+};
+
+export class WildsEngine {
+  private readonly players = new Map<string, PlayerRec>();
+  private readonly nodes = new Map<string, NodeState>();
+  private readonly enemies = new Map<string, EnemyState>();
+  private readonly gates = new Map<string, GateSeed>();
+  private readonly bags = new Map<string, Bag>();
+  private readonly blocks = new Map<string, { owner: string; recipe: RecipeId }>();
+  private readonly telegraphs = new Map<string, Telegraph>();
+  private readonly dirtyEnemies = new Set<string>();
+  private seq = 0;
+  private lastPingAt = 0;
+  private views = new Map<string, WildsPlayerView>();
+
+  readonly roomId: string;
+
+  /** Block placing / removing (see WILDS_BUILDING_ENABLED). Tests switch it on. */
+  buildingEnabled = WILDS_BUILDING_ENABLED;
+
+  constructor(
+    private readonly host: WildsHost,
+    readonly zone: ZoneDef,
+    private readonly world: WildsWorldLink,
+    snapshot?: WildsZoneSnapshot | null,
+    /** WILDS_NIM_REWARD_SCALE; 0 means no NIM is ever credited. */
+    private readonly nimScale = 0
+  ) {
+    this.roomId = zone.roomId;
+    const now = host.now();
+    for (const s of zone.nodes) {
+      this.nodes.set(s.id, { seed: s, charges: this.rollCharges(s.kind), respawnAt: null });
+    }
+    for (const s of zone.enemies) this.enemies.set(s.id, this.freshEnemy(s, now));
+    for (const g of zone.gates) this.gates.set(g.id, g);
+    if (snapshot) this.hydrate(snapshot, now);
+  }
+
+  // ---------------------------------------------------------------- persistence
+
+  snapshot(): WildsZoneSnapshot {
+    return {
+      graves: [...this.bags.values()].filter((b) => b.kind === "grave"),
+      blocks: Object.fromEntries(this.blocks),
+    };
+  }
+
+  private hydrate(s: WildsZoneSnapshot, now: number): void {
+    for (const b of s.graves ?? []) {
+      if (!b || typeof b.id !== "string" || !(b.expiresAt > now)) continue;
+      const items = sanitizeInventory(b.items);
+      if (inventoryCount(items) === 0) continue;
+      this.bags.set(b.id, { ...b, kind: "grave", items });
+      const n = Number(String(b.id).split(":")[1]);
+      if (Number.isFinite(n)) this.seq = Math.max(this.seq, n);
+    }
+    for (const [key, row] of Object.entries(s.blocks ?? {})) {
+      if (row && typeof row.owner === "string" && isRecipeId(row.recipe)) {
+        this.blocks.set(key, { owner: row.owner, recipe: row.recipe });
+      }
+    }
+  }
+
+  /** The player has a grave in this zone at or past `minRegion`. */
+  hasGrave(address: string, minRegion = 0): boolean {
+    for (const b of this.bags.values()) {
+      if (b.kind === "grave" && b.owner === address && regionAt(b.x) >= minRegion) return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- lifecycle hooks
+
+  onEnter(address: string): void {
+    const p = this.ensurePlayer(address);
+    p.present = true;
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    const run = p.prof.run;
+    if (run.reached === 0) run.reached = this.zone.index;
+    run.reached = Math.max(run.reached, this.zone.index);
+    // Every zone offers one ability per run, the first time you set foot in it.
+    if (!run.picked.includes(this.zone.index) && run.offer?.zone !== this.zone.index) {
+      const options = rollOffer(run, () => this.host.rng());
+      run.offer = options.length > 0 ? { zone: this.zone.index, options } : null;
+      if (!run.offer) run.picked.push(this.zone.index);
+    }
+    p.prof.hp = Math.min(p.prof.hp, maxHpOf(p.prof));
+    this.host.persist();
+    this.host.send(address, this.welcome(address));
+    this.ping(address, this.host.now());
+  }
+
+  onLeave(address: string): void {
+    const p = this.players.get(address);
+    if (!p) return;
+    p.present = false;
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    for (const t of this.telegraphs.values()) t.pending.delete(address);
+    for (const e of this.enemies.values()) {
+      if (e.target === address) this.dropTarget(e);
+    }
+    this.host.persist();
+  }
+
+  /** A manual walk (floor tap) cancels whatever the player was doing. */
+  onManualMove(address: string): void {
+    const p = this.players.get(address);
+    if (!p || !p.present) return;
+    if (!p.engage && !p.channel) return;
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    this.sendSelf(address, p);
+  }
+
+  /** Recently hit: room menu / Leave are refused so a fight can't be escaped by warping out. */
+  inCombat(address: string): boolean {
+    const p = this.players.get(address);
+    return !!p && p.present && this.host.now() - p.lastDamagedAt < COMBAT_LOCK_MS;
+  }
+
+  isPresent(address: string): boolean {
+    return this.players.get(address)?.present === true;
+  }
+
+  // ---------------------------------------------------------------- client intents
+
+  handleMessage(address: string, msg: Record<string, unknown>): void {
+    const p = this.players.get(address);
+    if (!p || !p.present) return;
+    const now = this.host.now();
+    switch (msg.type) {
+      case "wildsPong": {
+        const t = Number(msg.t);
+        const rtt = now - t;
+        if (Number.isFinite(rtt) && rtt >= 0 && rtt < 5000) {
+          p.rttMs = p.rttMs * 0.7 + rtt * 0.3;
+        }
+        return;
+      }
+      case "wildsEngage": {
+        const target = msg.target as Record<string, unknown> | null | undefined;
+        if (!target || typeof target !== "object") {
+          this.onManualMove(address);
+          return;
+        }
+        this.engage(address, p, target, now);
+        return;
+      }
+      case "wildsPlace": {
+        if (!this.buildingEnabled) return;
+        const recipe = msg.recipe;
+        const x = Math.round(Number(msg.x));
+        const z = Math.round(Number(msg.z));
+        if (!isRecipeId(recipe) || !Number.isFinite(x) || !Number.isFinite(z)) return;
+        const why = this.placeBlockedReason(address, p, recipe, x, z, now);
+        if (why) {
+          this.notice(address, why, "warn");
+          return;
+        }
+        this.setEngage(address, p, { kind: "place", recipe, x, z }, now);
+        return;
+      }
+      case "wildsPickAbility": {
+        const id = msg.id;
+        const run = p.prof.run;
+        if (!isAbilityId(id) || !run.offer || !run.offer.options.includes(id)) return;
+        const hpBefore = maxHpOf(p.prof);
+        run.abilities[id] = (run.abilities[id] ?? 0) + 1;
+        if (!run.picked.includes(run.offer.zone)) run.picked.push(run.offer.zone);
+        run.offer = null;
+        // Hearty: the extra max HP arrives filled.
+        p.prof.hp += Math.max(0, maxHpOf(p.prof) - hpBefore);
+        this.notice(address, `${ABILITIES[id].icon} ${ABILITIES[id].name}`, "info");
+        this.sendSelf(address, p);
+        this.host.persist();
+        return;
+      }
+      case "wildsEat": {
+        this.eat(address, p, now);
+        return;
+      }
+      case "wildsRemove": {
+        if (!this.buildingEnabled) return;
+        const x = Math.round(Number(msg.x));
+        const z = Math.round(Number(msg.z));
+        if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+        const key = this.host.topBlockKey(x, z);
+        const owned = key ? this.blocks.get(key) : undefined;
+        if (!key || !owned || owned.owner !== address) {
+          this.notice(address, "You can only remove blocks you placed.", "warn");
+          return;
+        }
+        this.setEngage(address, p, { kind: "remove", x, z }, now);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private engage(
+    address: string,
+    p: PlayerRec,
+    target: Record<string, unknown>,
+    now: number
+  ): void {
+    const id = String(target.id ?? "");
+    switch (target.kind) {
+      case "node": {
+        const n = this.nodes.get(id);
+        if (!n) return;
+        if (n.respawnAt !== null) {
+          this.notice(address, `This ${NODES[n.seed.kind].name.toLowerCase()} is depleted.`, "warn");
+          return;
+        }
+        this.setEngage(address, p, { kind: "node", id }, now);
+        return;
+      }
+      case "enemy": {
+        const e = this.enemies.get(id);
+        if (!e || !e.alive) return;
+        this.setEngage(address, p, { kind: "enemy", id }, now);
+        return;
+      }
+      case "gate": {
+        if (!this.gates.has(id)) return;
+        this.setEngage(address, p, { kind: "gate", id }, now);
+        return;
+      }
+      case "waystone": {
+        if (id !== this.zone.waystone.id) return;
+        this.setEngage(address, p, { kind: "waystone", id }, now);
+        return;
+      }
+      case "bag": {
+        const b = this.bags.get(id);
+        if (!b) return;
+        if (b.owner !== address) {
+          this.notice(address, "That bag belongs to someone else.", "warn");
+          return;
+        }
+        this.setEngage(address, p, { kind: "bag", id }, now);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private setEngage(address: string, p: PlayerRec, e: Engage, now: number): void {
+    const same =
+      p.engage &&
+      p.engage.kind === e.kind &&
+      JSON.stringify(p.engage) === JSON.stringify(e);
+    if (!same) {
+      p.channel = null;
+      p.inRange = false;
+      p.walkGoal = null;
+      p.nextPathAt = 0;
+    }
+    p.engage = e;
+    // Instant feedback for in-range one-shots (build taps on mobile feel laggy otherwise).
+    this.processEngage(address, p, this.views.get(address) ?? null, now);
+    if (p.engage) this.sendSelf(address, p);
+  }
+
+  // ---------------------------------------------------------------- tick
+
+  tick(): void {
+    const now = this.host.now();
+    this.views = new Map(this.host.players(now).map((v) => [v.address, v]));
+    for (const [addr, p] of this.players) {
+      if (p.present && !this.views.has(addr)) this.onLeave(addr);
+    }
+    this.tickNodes(now);
+    this.tickEnemies(now);
+    this.tickTelegraphs(now);
+    for (const [addr, p] of this.players) {
+      if (!p.present) continue;
+      const view = this.views.get(addr) ?? null;
+      this.processEngage(addr, p, view, now);
+      this.autoPickup(addr, p, view);
+      this.regen(addr, p, now);
+    }
+    this.tickBags(now);
+    if (this.dirtyEnemies.size > 0) {
+      const enemies = [...this.dirtyEnemies]
+        .map((id) => this.enemies.get(id))
+        .filter((e): e is EnemyState => !!e)
+        .map((e) => this.enemyWire(e, now));
+      this.dirtyEnemies.clear();
+      this.host.broadcast({ type: "wildsEnemies", enemies });
+    }
+    if (now - this.lastPingAt >= PING_INTERVAL_MS) {
+      this.lastPingAt = now;
+      for (const [addr, p] of this.players) if (p.present) this.ping(addr, now);
+    }
+  }
+
+  private ping(address: string, now: number): void {
+    const p = this.players.get(address);
+    this.host.send(address, { type: "wildsPing", t: now, rttMs: Math.round(p?.rttMs ?? 0) });
+  }
+
+  // ---------------------------------------------------------------- engagement
+
+  private processEngage(
+    address: string,
+    p: PlayerRec,
+    view: WildsPlayerView | null,
+    now: number
+  ): void {
+    const e = p.engage;
+    if (!e || !view) return;
+    switch (e.kind) {
+      case "node":
+        return this.processGather(address, p, view, e.id, now);
+      case "enemy":
+        return this.processFight(address, p, view, e.id, now);
+      case "gate": {
+        const g = this.gates.get(e.id);
+        if (!g) return this.clearEngage(address, p);
+        if (cheb(view.x, view.z, g.x, g.z) > INTERACT_RANGE || view.moving) {
+          if (!view.moving) this.approach(address, p, view, g.x, g.z, false, now);
+          return;
+        }
+        this.useGate(address, p, g);
+        return;
+      }
+      case "waystone": {
+        const w = this.zone.waystone;
+        if (cheb(view.x, view.z, w.x, w.z) > INTERACT_RANGE || view.moving) {
+          if (!view.moving) this.approach(address, p, view, w.x, w.z, false, now);
+          return;
+        }
+        this.useWaystone(address, p);
+        return;
+      }
+      case "bag": {
+        const b = this.bags.get(e.id);
+        if (!b) return this.clearEngage(address, p);
+        const reach = b.kind === "drop" ? DROP_PICKUP_RANGE : BAG_PICKUP_RANGE;
+        if (dist(view.x, view.z, b.x, b.z) > reach) {
+          if (!view.moving) this.walkOnce(address, p, view, b.x, b.z, now);
+          return;
+        }
+        this.collectBag(address, p, b);
+        this.clearEngage(address, p);
+        return;
+      }
+      case "place": {
+        if (dist(view.x, view.z, e.x, e.z) > BUILD_RANGE) {
+          if (!view.moving) this.approach(address, p, view, e.x, e.z, false, now);
+          return;
+        }
+        const why = this.placeBlockedReason(address, p, e.recipe, e.x, e.z, now);
+        if (why) {
+          this.notice(address, why, "warn");
+          return this.clearEngage(address, p);
+        }
+        this.doPlace(address, p, e.recipe, e.x, e.z);
+        this.clearEngage(address, p);
+        return;
+      }
+      case "remove": {
+        if (dist(view.x, view.z, e.x, e.z) > BUILD_RANGE) {
+          if (!view.moving) this.approach(address, p, view, e.x, e.z, false, now);
+          return;
+        }
+        this.doRemove(address, p, e.x, e.z);
+        this.clearEngage(address, p);
+        return;
+      }
+    }
+  }
+
+  private clearEngage(address: string, p: PlayerRec): void {
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    p.inRange = false;
+    this.sendSelf(address, p);
+  }
+
+  /** Walk to the best free tile next to (tx,tz). Throttled; gives up when unreachable. */
+  /**
+   * `radius` > 1 (Long Reach) fights from further out: any free tile within that Chebyshev
+   * ring and within `maxDist` of the target, nearest to the player first.
+   */
+  private approach(
+    address: string,
+    p: PlayerRec,
+    view: WildsPlayerView,
+    tx: number,
+    tz: number,
+    chasing: boolean,
+    now: number,
+    radius = 1,
+    maxDist = Infinity
+  ): void {
+    if (now < p.nextPathAt) return;
+    p.nextPathAt = now + PATH_RETRY_MS;
+    const here = { x: tileOf(view.x), z: tileOf(view.z) };
+    const candidates: Array<{ x: number; z: number; d: number }> = [];
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (dx === 0 && dz === 0) continue;
+        const x = tx + dx;
+        const z = tz + dz;
+        if (dist(x, z, tx, tz) > maxDist) continue;
+        if (!this.playerStandable(x, z, address)) continue;
+        // Orthogonal neighbours first: diagonal reach is fine, but it reads oddly on screen.
+        const diag = dx !== 0 && dz !== 0 ? 0.35 : 0;
+        candidates.push({ x, z, d: dist(here.x, here.z, x, z) + diag });
+      }
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    if (p.walkGoal && candidates.some((c) => c.x === p.walkGoal!.x && c.z === p.walkGoal!.z)) {
+      if (view.moving) return;
+    }
+    for (const c of candidates.slice(0, 4)) {
+      if (c.x === here.x && c.z === here.z) return;
+      if (this.host.walkTo(address, c.x, c.z)) {
+        p.walkGoal = { x: c.x, z: c.z };
+        return;
+      }
+    }
+    if (!chasing) {
+      this.notice(address, "Can't reach that from here.", "warn");
+      this.clearEngage(address, p);
+    }
+  }
+
+  private walkOnce(
+    address: string,
+    p: PlayerRec,
+    view: WildsPlayerView,
+    x: number,
+    z: number,
+    now: number
+  ): void {
+    if (now < p.nextPathAt) return;
+    p.nextPathAt = now + PATH_RETRY_MS;
+    if (tileOf(view.x) === x && tileOf(view.z) === z) return;
+    if (!this.host.walkTo(address, x, z)) {
+      this.notice(address, "Can't reach that from here.", "warn");
+      this.clearEngage(address, p);
+    }
+  }
+
+  private processGather(
+    address: string,
+    p: PlayerRec,
+    view: WildsPlayerView,
+    nodeId: string,
+    now: number
+  ): void {
+    const n = this.nodes.get(nodeId);
+    if (!n) return this.clearEngage(address, p);
+    if (n.respawnAt !== null) {
+      this.notice(address, `The ${NODES[n.seed.kind].name.toLowerCase()} is depleted.`, "info");
+      return this.clearEngage(address, p);
+    }
+    const inRange = cheb(view.x, view.z, n.seed.x, n.seed.z) <= INTERACT_RANGE;
+    if (!inRange || view.moving) {
+      if (p.channel) {
+        p.channel = null;
+        this.sendSelf(address, p);
+      }
+      if (!view.moving && !inRange) this.approach(address, p, view, n.seed.x, n.seed.z, false, now);
+      return;
+    }
+    const def = NODES[n.seed.kind];
+    const stats = abilityStats(p.prof.run.abilities);
+    const cycleMs = Math.round(def.cycleMs * stats.gatherMult);
+    if (def.cook && (p.prof.inv[def.cook.input] ?? 0) <= 0) {
+      const what = ITEMS[def.cook.input].name.toLowerCase();
+      this.notice(address, p.channel ? `Out of ${what}.` : `You have no ${what} to cook.`, "info");
+      return this.clearEngage(address, p);
+    }
+    if (!p.channel || p.channel.nodeId !== nodeId) {
+      p.channel = { nodeId, startedAt: now, durationMs: cycleMs };
+      this.sendSelf(address, p);
+      return;
+    }
+    if (now < p.channel.startedAt + p.channel.durationMs) return;
+    if (def.cook) {
+      spend(p.prof.inv, { [def.cook.input]: 1 });
+      const cooked = addItems(p.prof.inv, { [def.cook.output]: 1 });
+      this.host.send(address, { type: "wildsGain", items: cooked, x: n.seed.x, z: n.seed.z });
+      this.host.persist();
+      p.channel = { nodeId, startedAt: now, durationMs: cycleMs };
+      this.sendSelf(address, p);
+      return;
+    }
+    const gain = rollYields(def.yields, () => this.host.rng());
+    if (inventoryCount(gain) > 0 && this.host.rng() < stats.luckyChance) {
+      for (const id of Object.keys(gain) as ItemId[]) gain[id] = (gain[id] ?? 0) * 2;
+    }
+    const added = addItems(p.prof.inv, gain);
+    if (inventoryCount(gain) > 0) {
+      n.charges -= 1;
+      this.host.send(address, { type: "wildsGain", items: added, x: n.seed.x, z: n.seed.z });
+      this.reward(address, def.nimLuna, `gather:${n.seed.kind}`);
+      if (inventoryCount(added) < inventoryCount(gain)) {
+        this.notice(address, "Your bag is full for that item.", "warn");
+      }
+      this.host.persist();
+    } else {
+      this.host.send(address, {
+        type: "wildsGain",
+        items: {},
+        x: n.seed.x,
+        z: n.seed.z,
+        note: def.mayMiss ? "Nothing bit" : "Nothing",
+      });
+    }
+    if (n.charges <= 0) {
+      n.respawnAt = now + def.respawnMs;
+      this.host.broadcast({ type: "wildsNodes", nodes: [this.nodeWire(n)] });
+      for (const [addr, other] of this.players) {
+        if (other.engage?.kind === "node" && other.engage.id === nodeId) {
+          this.clearEngage(addr, other);
+        }
+      }
+      return;
+    }
+    p.channel = { nodeId, startedAt: now, durationMs: cycleMs };
+    this.sendSelf(address, p);
+  }
+
+  private processFight(
+    address: string,
+    p: PlayerRec,
+    view: WildsPlayerView,
+    enemyId: string,
+    now: number
+  ): void {
+    const e = this.enemies.get(enemyId);
+    if (!e || !e.alive) return this.clearEngage(address, p);
+    const stats = abilityStats(p.prof.run.abilities);
+    const inRange = dist(view.x, view.z, e.x, e.z) <= stats.meleeRange;
+    if (!inRange) {
+      p.inRange = false;
+      // Chase: re-path when idle, or when the enemy has drifted away from our walk goal.
+      const goalStale =
+        !p.walkGoal || cheb(p.walkGoal.x, p.walkGoal.z, e.x, e.z) > stats.fightRadius;
+      if (!view.moving || goalStale) {
+        this.approach(address, p, view, e.x, e.z, true, now, stats.fightRadius, stats.meleeRange - 0.2);
+      }
+      return;
+    }
+    if (!p.inRange) {
+      p.inRange = true;
+      p.nextAttackAt = Math.max(p.nextAttackAt, now + PLAYER_COMBAT.firstSwingDelayMs);
+    }
+    if (now < p.nextAttackAt) return;
+    const cdMs = Math.round(PLAYER_COMBAT.attackCooldownMs * stats.cooldownMult);
+    p.nextAttackAt = now + cdMs;
+    const [lo, hi] = PLAYER_COMBAT.damage;
+    const dmg = Math.round((lo + Math.floor(this.host.rng() * (hi - lo + 1))) * stats.damageMult);
+    this.host.broadcast({ type: "wildsSwing", address, enemyId, cdMs });
+    const dealt = this.damageEnemy(e, address, dmg, now);
+    if (stats.leech > 0 && dealt > 0) this.heal(address, p, Math.max(1, Math.round(dealt * stats.leech)), view);
+  }
+
+  private damageEnemy(e: EnemyState, by: string, dmg: number, now: number): number {
+    const def = ENEMIES[e.kind];
+    const dealt = Math.min(dmg, e.hp);
+    e.hp -= dealt;
+    e.damageBy.set(by, (e.damageBy.get(by) ?? 0) + dealt);
+    if (!e.target && e.hp > 0) {
+      e.target = by;
+      if (e.mode !== "windup") e.mode = "chase";
+    }
+    this.host.broadcast({
+      type: "wildsHit",
+      target: "enemy",
+      enemyId: e.seed.id,
+      by,
+      dmg: dealt,
+      hp: e.hp,
+      maxHp: def.maxHp,
+    });
+    if (e.hp <= 0) this.killEnemy(e, now);
+    else this.dirtyEnemies.add(e.seed.id);
+    return dealt;
+  }
+
+  private killEnemy(e: EnemyState, now: number): void {
+    const def = ENEMIES[e.kind];
+    e.alive = false;
+    e.respawnAt = now + def.respawnMs;
+    e.mode = "idle";
+    e.target = null;
+    if (e.windupId) {
+      const t = this.telegraphs.get(e.windupId);
+      // Killing an enemy before its wind-up finishes cancels the attack: a reward for fast kills.
+      if (t && now < t.startedAt + t.windupMs) {
+        this.telegraphs.delete(t.id);
+        this.host.broadcast({ type: "wildsTelegraphEnd", id: t.id, cancelled: true });
+      }
+      e.windupId = null;
+    }
+    let top: string | null = null;
+    let best = -1;
+    for (const [addr, d] of e.damageBy) {
+      if (d > best && this.players.get(addr)?.present) {
+        best = d;
+        top = addr;
+      }
+    }
+    e.damageBy.clear();
+    this.dirtyEnemies.add(e.seed.id);
+    for (const [addr, p] of this.players) {
+      if (p.engage?.kind === "enemy" && p.engage.id === e.seed.id) this.clearEngage(addr, p);
+    }
+    if (!top) return;
+    const items = rollYields(def.drops, () => this.host.rng());
+    if (inventoryCount(items) > 0) {
+      this.addBag({
+        id: `drop:${++this.seq}`,
+        kind: "drop",
+        owner: top,
+        x: e.x,
+        z: e.z,
+        items,
+        expiresAt: now + DROP_TTL_MS,
+      });
+    }
+    this.reward(top, def.nimLuna, `kill:${e.kind}`);
+  }
+
+  private reward(address: string, baseLuna: number, reason: string): void {
+    if (baseLuna <= 0 || !this.host.creditNim) return;
+    const mult = ZONE_NIM_MULTIPLIER[this.zone.index] ?? 1;
+    const luna = Math.floor(baseLuna * mult * this.nimScale);
+    if (luna >= 1) this.host.creditNim(address, luna, `z${this.zone.index}:${reason}`);
+  }
+
+  /**
+   * A knockout empties your bag, so you could never pay your way back to the grave. While you
+   * own a grave past this crossing (further into this zone, or in a later zone) it lets you
+   * through for free - without unlocking it for the run.
+   */
+  private hasGraveBeyond(address: string, g: GateSeed): boolean {
+    return (
+      this.hasGrave(address, g.toRegion) ||
+      this.world.hasGraveInLaterZone(address, this.zone.index)
+    );
+  }
+
+  private crossTo(address: string, p: PlayerRec, x: number, z: number): void {
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    for (const e of this.enemies.values()) if (e.target === address) this.dropTarget(e);
+    this.host.teleportInRoom(address, x, z);
+  }
+
+  private useGate(address: string, p: PlayerRec, g: GateSeed): void {
+    const run = p.prof.run;
+    const open = g.kind === "return" || run.unlocked.includes(g.unlockId);
+    if (open) {
+      this.crossTo(address, p, g.toX, g.toZ);
+      this.sendSelf(address, p);
+      return;
+    }
+    if (this.hasGraveBeyond(address, g)) {
+      this.crossTo(address, p, g.toX, g.toZ);
+      this.notice(address, `${g.name}: free - your bag is ahead`, "info");
+      this.sendSelf(address, p);
+      return;
+    }
+    if (!canAfford(p.prof.inv, g.cost)) {
+      // The cost label above the gate already shows what's missing (in red).
+      this.host.send(address, { type: "wildsGateShort", gateId: g.id });
+      return this.clearEngage(address, p);
+    }
+    spend(p.prof.inv, g.cost);
+    run.unlocked.push(g.unlockId);
+    this.crossTo(address, p, g.toX, g.toZ);
+    this.notice(address, `${g.name} opened`, "info");
+    this.host.send(address, { type: "wildsGates", gates: this.gatesFor(address) });
+    this.sendSelf(address, p);
+    this.host.persist();
+  }
+
+  private useWaystone(address: string, p: PlayerRec): void {
+    const next = zoneByIndex(this.zone.index + 1);
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    for (const e of this.enemies.values()) if (e.target === address) this.dropTarget(e);
+    for (const t of this.telegraphs.values()) t.pending.delete(address);
+    const run = p.prof.run;
+    if (!next) {
+      // Summit: the run is complete. Keep the bag, reset the run, back to the Hub.
+      const abilities = Object.values(run.abilities).reduce((a, b) => a + (b ?? 0), 0);
+      this.host.send(address, { type: "wildsCleared", abilities });
+      this.world.endRun(address);
+      this.host.persist();
+      p.present = false;
+      this.host.sendToHub(address);
+      return;
+    }
+    run.reached = Math.max(run.reached, next.index);
+    this.host.persist();
+    p.present = false;
+    this.host.travelToZone(address, next.roomId, WILDS_SPAWN.x, WILDS_SPAWN.z);
+  }
+
+  // ---------------------------------------------------------------- building
+
+  private placeBlockedReason(
+    address: string,
+    p: PlayerRec,
+    recipe: RecipeId,
+    x: number,
+    z: number,
+    now: number
+  ): string | null {
+    const r = RECIPES[recipe];
+    if (!canAfford(p.prof.inv, r.cost)) return `${r.name} needs ${formatCost(r.cost)}.`;
+    if (!this.inBounds(x, z) || !this.host.isFloorWalkable(x, z)) return "You can't build there.";
+    if (x === WILDS_HUB_DOOR.x && z === WILDS_HUB_DOOR.z) return "Keep the exit clear.";
+    if (cheb(x, z, WILDS_SPAWN.x, WILDS_SPAWN.z) <= 1) return "Keep the arrival point clear.";
+    if (this.enemyOn(x, z)) return "Something is standing there.";
+    for (const b of this.bags.values()) if (b.x === x && b.z === z) return "There's a bag there.";
+    for (const [addr, v] of this.views) {
+      if (tileOf(v.x) === x && tileOf(v.z) === z) {
+        return addr === address ? "Step off that tile first." : "Someone is standing there.";
+      }
+    }
+    void now;
+    return null;
+  }
+
+  private doPlace(address: string, p: PlayerRec, recipe: RecipeId, x: number, z: number): void {
+    const r = RECIPES[recipe];
+    const key = this.host.placeBlock(x, z, r.colorRgb);
+    if (!key) {
+      this.notice(address, "That stack is full.", "warn");
+      return;
+    }
+    spend(p.prof.inv, r.cost);
+    this.blocks.set(key, { owner: address, recipe });
+    this.host.send(address, { type: "wildsBlocks", ownedBlocks: this.ownedBlocks(address) });
+    this.host.persist();
+  }
+
+  private doRemove(address: string, p: PlayerRec, x: number, z: number): void {
+    const key = this.host.topBlockKey(x, z);
+    const owned = key ? this.blocks.get(key) : undefined;
+    if (!key || !owned || owned.owner !== address) {
+      this.notice(address, "You can only remove blocks you placed.", "warn");
+      return;
+    }
+    if (!this.host.removeBlock(key)) return;
+    this.blocks.delete(key);
+    const refund = addItems(p.prof.inv, refundFor(RECIPES[owned.recipe].cost));
+    this.host.send(address, { type: "wildsGain", items: refund, x, z });
+    this.host.send(address, { type: "wildsBlocks", ownedBlocks: this.ownedBlocks(address) });
+    this.host.persist();
+  }
+
+  private ownedBlocks(address: string): string[] {
+    const out: string[] = [];
+    for (const [k, b] of this.blocks) if (b.owner === address) out.push(k);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- bags
+
+  private addBag(b: Bag): void {
+    this.bags.set(b.id, b);
+    this.broadcastBags();
+  }
+
+  private autoPickup(address: string, p: PlayerRec, view: WildsPlayerView | null): void {
+    if (!view) return;
+    for (const b of this.bags.values()) {
+      if (b.owner !== address) continue;
+      const reach = b.kind === "drop" ? DROP_PICKUP_RANGE : BAG_PICKUP_RANGE;
+      if (dist(view.x, view.z, b.x, b.z) > reach) continue;
+      this.collectBag(address, p, b);
+    }
+  }
+
+  private collectBag(address: string, p: PlayerRec, b: Bag): void {
+    const added = addItems(p.prof.inv, b.items);
+    for (const [id, n] of Object.entries(added)) {
+      const left = (b.items[id as keyof Inventory] ?? 0) - (n ?? 0);
+      if (left > 0) b.items[id as keyof Inventory] = left;
+      else delete b.items[id as keyof Inventory];
+    }
+    if (inventoryCount(added) > 0) {
+      this.host.send(address, {
+        type: "wildsGain",
+        items: added,
+        x: b.x,
+        z: b.z,
+        note: b.kind === "grave" ? "Recovered" : undefined,
+      });
+      this.sendSelf(address, p);
+      this.host.persist();
+    }
+    if (inventoryCount(b.items) === 0) {
+      this.bags.delete(b.id);
+      this.broadcastBags();
+    }
+  }
+
+  private tickBags(now: number): void {
+    let changed = false;
+    for (const [id, b] of this.bags) {
+      if (b.expiresAt <= now) {
+        this.bags.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.broadcastBags();
+      this.host.persist();
+    }
+  }
+
+  private broadcastBags(): void {
+    for (const [addr, p] of this.players) {
+      if (p.present) this.host.send(addr, { type: "wildsBags", bags: this.bagsFor(addr) });
+    }
+  }
+
+  private bagsFor(address: string): BagWire[] {
+    const now = this.host.now();
+    return [...this.bags.values()].map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      x: b.x,
+      z: b.z,
+      mine: b.owner === address,
+      count: inventoryCount(b.items),
+      expiresInMs: Math.max(0, b.expiresAt - now),
+    }));
+  }
+
+  // ---------------------------------------------------------------- player HP
+
+  private regen(address: string, p: PlayerRec, now: number): void {
+    const maxHp = maxHpOf(p.prof);
+    if (p.prof.hp >= maxHp) return;
+    if (now - p.lastDamagedAt < PLAYER_COMBAT.regenDelayMs) return;
+    p.regenCarry += (PLAYER_COMBAT.regenPerSec * 100) / 1000;
+    if (p.regenCarry < 1) return;
+    const whole = Math.floor(p.regenCarry);
+    p.regenCarry -= whole;
+    p.prof.hp = Math.min(maxHp, p.prof.hp + whole);
+    if (now - p.lastSelfSentAt >= SELF_REGEN_SEND_MS || p.prof.hp >= maxHp) {
+      this.sendSelf(address, p);
+    }
+  }
+
+  private heal(address: string, p: PlayerRec, amount: number, view: WildsPlayerView | null): number {
+    const maxHp = maxHpOf(p.prof);
+    const healed = Math.max(0, Math.min(amount, maxHp - p.prof.hp));
+    if (healed <= 0) return 0;
+    p.prof.hp += healed;
+    const v = view ?? this.views.get(address);
+    this.host.broadcast({
+      type: "wildsHeal",
+      address,
+      amount: healed,
+      hp: p.prof.hp,
+      maxHp,
+      x: v?.x ?? 0,
+      z: v?.z ?? 0,
+    });
+    this.sendSelf(address, p);
+    return healed;
+  }
+
+  /** Eat the best food you carry. Allowed mid-fight; a short cooldown keeps it a decision. */
+  private eat(address: string, p: PlayerRec, now: number): void {
+    const food = (Object.keys(FOODS) as ItemId[])
+      .filter((id) => (p.prof.inv[id] ?? 0) > 0)
+      .sort((a, b) => (FOODS[b]?.heal ?? 0) - (FOODS[a]?.heal ?? 0))[0];
+    if (!food) {
+      const raw = (p.prof.inv.fish ?? 0) > 0;
+      this.notice(address, raw ? "Cook your fish at a campfire first." : "You have nothing to eat.", "warn");
+      return;
+    }
+    if (p.prof.hp >= maxHpOf(p.prof)) {
+      this.notice(address, "You're already at full health.", "info");
+      return;
+    }
+    if (now < p.nextEatAt) return;
+    p.nextEatAt = now + EAT_COOLDOWN_MS;
+    spend(p.prof.inv, { [food]: 1 });
+    this.heal(address, p, FOODS[food]!.heal, null);
+    this.host.persist();
+  }
+
+  private damagePlayer(address: string, by: EnemyState, rawDmg: number, now: number): void {
+    const p = this.players.get(address);
+    const view = this.views.get(address);
+    if (!p || !p.present || !view) return;
+    const stats = abilityStats(p.prof.run.abilities);
+    const dmg = Math.max(1, Math.round(rawDmg * stats.damageTakenMult));
+    p.prof.hp = Math.max(0, p.prof.hp - dmg);
+    p.lastDamagedAt = now;
+    p.regenCarry = 0;
+    let secondWind = false;
+    if (p.prof.hp <= 0 && stats.secondWind && !p.prof.run.secondWindUsed) {
+      p.prof.run.secondWindUsed = true;
+      p.prof.hp = Math.round(stats.maxHp * 0.3);
+      secondWind = true;
+    }
+    this.host.broadcast({
+      type: "wildsHit",
+      target: "player",
+      address,
+      by: by.seed.id,
+      dmg,
+      hp: p.prof.hp,
+      maxHp: stats.maxHp,
+      x: view.x,
+      z: view.z,
+    });
+    if (secondWind) this.notice(address, "🌬️ Second Wind! You shrug off the blow.", "info");
+    if (p.prof.hp <= 0) {
+      this.killPlayer(address, p, view, now);
+      return;
+    }
+    // Auto-retaliate: a hit pulls you into the fight when idle or gathering - never while
+    // you are walking away, building, or already fighting something else.
+    const busy = p.engage && p.engage.kind !== "node";
+    if (!busy && !view.moving) {
+      p.engage = { kind: "enemy", id: by.seed.id };
+      p.channel = null;
+      p.inRange = false;
+      p.walkGoal = null;
+    }
+    this.sendSelf(address, p);
+  }
+
+  private killPlayer(address: string, p: PlayerRec, view: WildsPlayerView, now: number): void {
+    const lost = { ...p.prof.inv };
+    const x = tileOf(view.x);
+    const z = tileOf(view.z);
+    if (inventoryCount(lost) > 0) {
+      this.addBag({
+        id: `grave:${++this.seq}`,
+        kind: "grave",
+        owner: address,
+        x,
+        z,
+        items: lost,
+        expiresAt: now + GRAVE_TTL_MS,
+      });
+    }
+    p.prof.inv = {};
+    // Knockout ends the run: abilities and barrier unlocks are gone, HP back to base.
+    this.world.endRun(address);
+    p.prof.hp = PLAYER_COMBAT.maxHp;
+    p.lastDamagedAt = 0; // the fight is over: no room-menu lock when they come back
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    for (const e of this.enemies.values()) if (e.target === address) this.dropTarget(e);
+    for (const t of this.telegraphs.values()) t.pending.delete(address);
+    this.host.send(address, { type: "wildsDeath", lost, x, z });
+    this.host.persist();
+    p.present = false;
+    this.host.sendToHub(address);
+  }
+
+  // ---------------------------------------------------------------- nodes
+
+  private rollCharges(kind: NodeKind): number {
+    const [lo, hi] = NODES[kind].charges;
+    return lo + Math.floor(this.host.rng() * (hi - lo + 1));
+  }
+
+  private tickNodes(now: number): void {
+    const back: NodeWire[] = [];
+    for (const n of this.nodes.values()) {
+      if (n.respawnAt !== null && now >= n.respawnAt) {
+        n.respawnAt = null;
+        n.charges = this.rollCharges(n.seed.kind);
+        back.push(this.nodeWire(n));
+      }
+    }
+    if (back.length > 0) this.host.broadcast({ type: "wildsNodes", nodes: back });
+  }
+
+  // ---------------------------------------------------------------- enemies
+
+  private freshEnemy(seed: EnemySeed, now: number): EnemyState {
+    return {
+      seed,
+      kind: seed.kind,
+      alive: true,
+      respawnAt: 0,
+      hp: ENEMIES[seed.kind].maxHp,
+      x: seed.x,
+      z: seed.z,
+      fromX: seed.x,
+      fromZ: seed.z,
+      stepEndsAt: now,
+      nextStepAt: now,
+      nextAttackAt: now,
+      nextWanderAt: now + 2000 + this.host.rng() * 4000,
+      mode: "idle",
+      target: null,
+      windupId: null,
+      damageBy: new Map(),
+    };
+  }
+
+  private dropTarget(e: EnemyState): void {
+    e.target = null;
+    if (e.mode === "chase") e.mode = "return";
+    this.dirtyEnemies.add(e.seed.id);
+  }
+
+  private enemyOn(x: number, z: number, exceptId?: string): boolean {
+    for (const e of this.enemies.values()) {
+      if (e.alive && e.seed.id !== exceptId && e.x === x && e.z === z) return true;
+    }
+    return false;
+  }
+
+  private inBounds(x: number, z: number): boolean {
+    const b = WILDS_BOUNDS;
+    return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+  }
+
+  private playerStandable(x: number, z: number, _address?: string): boolean {
+    return (
+      this.inBounds(x, z) &&
+      this.host.isFloorWalkable(x, z) &&
+      !this.host.hasBlock(x, z) &&
+      !this.enemyOn(x, z)
+    );
+  }
+
+  private enemyStandable(x: number, z: number, selfId: string): boolean {
+    if (!this.inBounds(x, z)) return false;
+    if (x === WILDS_HUB_DOOR.x && z === WILDS_HUB_DOOR.z) return false;
+    if (cheb(x, z, WILDS_SPAWN.x, WILDS_SPAWN.z) <= 2) return false;
+    if (!this.host.isFloorWalkable(x, z) || this.host.hasBlock(x, z)) return false;
+    if (this.enemyOn(x, z, selfId)) return false;
+    for (const v of this.views.values()) {
+      if (tileOf(v.x) === x && tileOf(v.z) === z) return false;
+    }
+    return true;
+  }
+
+  /** BFS one step from (x,z) toward any goal tile; null when stuck. */
+  private nextStep(
+    e: EnemyState,
+    goals: Set<string>,
+    maxNodes = 900
+  ): { x: number; z: number } | null {
+    if (goals.has(k2(e.x, e.z))) return null;
+    const start = k2(e.x, e.z);
+    const prev = new Map<string, string>([[start, ""]]);
+    const queue: Array<[number, number]> = [[e.x, e.z]];
+    let found: string | null = null;
+    while (queue.length > 0 && prev.size < maxNodes) {
+      const [cx, cz] = queue.shift()!;
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        const nk = k2(nx, nz);
+        if (prev.has(nk)) continue;
+        if (!this.enemyStandable(nx, nz, e.seed.id)) continue;
+        prev.set(nk, k2(cx, cz));
+        if (goals.has(nk)) {
+          found = nk;
+          queue.length = 0;
+          break;
+        }
+        queue.push([nx, nz]);
+      }
+    }
+    if (!found) return null;
+    let cur = found;
+    while (prev.get(cur) !== start) {
+      const p = prev.get(cur);
+      if (!p) return null;
+      cur = p;
+    }
+    const [x, z] = cur.split(",").map(Number);
+    return { x: x!, z: z! };
+  }
+
+  /** Strongest Frost Aura stack among present players within {@link FROST_RADIUS} of (x,z). */
+  private frostAt(x: number, z: number): number {
+    let best = 0;
+    for (const [addr, v] of this.views) {
+      const p = this.players.get(addr);
+      if (!p?.present) continue;
+      const f = p.prof.run.abilities.frost ?? 0;
+      if (f > best && dist(v.x, v.z, x, z) <= FROST_RADIUS) best = f;
+    }
+    return best;
+  }
+
+  private stepTo(e: EnemyState, x: number, z: number, now: number): void {
+    const def = ENEMIES[e.kind];
+    const stepMs = Math.round(def.stepMs * (1 + 0.4 * this.frostAt(e.x, e.z)));
+    e.fromX = e.x;
+    e.fromZ = e.z;
+    e.x = x;
+    e.z = z;
+    e.stepEndsAt = now + stepMs;
+    e.nextStepAt = now + stepMs;
+    this.dirtyEnemies.add(e.seed.id);
+  }
+
+  private tickEnemies(now: number): void {
+    for (const e of this.enemies.values()) {
+      const def = ENEMIES[e.kind];
+      if (!e.alive) {
+        if (now >= e.respawnAt && this.enemyStandable(e.seed.x, e.seed.z, e.seed.id)) {
+          Object.assign(e, this.freshEnemy(e.seed, now));
+          this.dirtyEnemies.add(e.seed.id);
+        }
+        continue;
+      }
+      if (e.mode === "windup") continue;
+
+      // Validate / acquire a target.
+      if (e.target) {
+        const v = this.views.get(e.target);
+        const tp = this.players.get(e.target);
+        if (
+          !v ||
+          !tp?.present ||
+          dist(v.x, v.z, e.seed.x, e.seed.z) > def.leashRadius + 1.5
+        ) {
+          this.dropTarget(e);
+        }
+      }
+      if (!e.target && e.mode !== "return") {
+        let best: string | null = null;
+        let bestD = def.aggroRadius;
+        for (const [addr, v] of this.views) {
+          if (!this.players.get(addr)?.present) continue;
+          const d = dist(v.x, v.z, e.x, e.z);
+          if (d <= bestD && dist(v.x, v.z, e.seed.x, e.seed.z) <= def.leashRadius) {
+            best = addr;
+            bestD = d;
+          }
+        }
+        if (best) {
+          e.target = best;
+          e.mode = "chase";
+          e.nextAttackAt = Math.max(e.nextAttackAt, now + 500);
+          this.dirtyEnemies.add(e.seed.id);
+        }
+      }
+
+      if (e.target) {
+        const v = this.views.get(e.target)!;
+        const tx = tileOf(v.x);
+        const tz = tileOf(v.z);
+        const inReach = cheb(e.x, e.z, tx, tz) <= def.attackRange;
+        if (inReach && now >= e.nextAttackAt && now >= e.stepEndsAt) {
+          this.startWindup(e, tx, tz, now);
+          continue;
+        }
+        // Ranged enemies hold their ground once in reach; melee ones close to adjacent.
+        if (!inReach && now >= e.nextStepAt) {
+          const goals = new Set<string>();
+          for (let dx = -1; dx <= 1; dx++)
+            for (let dz = -1; dz <= 1; dz++) if (dx || dz) goals.add(k2(tx + dx, tz + dz));
+          const step = this.nextStep(e, goals);
+          if (step && dist(step.x, step.z, e.seed.x, e.seed.z) <= def.leashRadius) {
+            this.stepTo(e, step.x, step.z, now);
+          } else if (!step) {
+            e.nextStepAt = now + def.stepMs;
+          } else {
+            this.dropTarget(e);
+          }
+        }
+        continue;
+      }
+
+      if (e.mode === "return" || (e.mode === "chase" && !e.target)) {
+        e.mode = "return";
+        if (e.x === e.seed.x && e.z === e.seed.z) {
+          e.mode = "idle";
+          e.hp = def.maxHp;
+          e.damageBy.clear();
+          this.dirtyEnemies.add(e.seed.id);
+          continue;
+        }
+        if (now >= e.nextStepAt) {
+          const step = this.nextStep(e, new Set([k2(e.seed.x, e.seed.z)]));
+          if (step) this.stepTo(e, step.x, step.z, now);
+          else {
+            e.nextStepAt = now + def.stepMs;
+            if (cheb(e.x, e.z, e.seed.x, e.seed.z) <= 1) {
+              e.mode = "idle";
+              e.hp = def.maxHp;
+              this.dirtyEnemies.add(e.seed.id);
+            }
+          }
+        }
+        continue;
+      }
+
+      // Idle wander near home.
+      if (now >= e.nextWanderAt && now >= e.nextStepAt) {
+        e.nextWanderAt = now + 2500 + this.host.rng() * 4000;
+        const dirs = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const;
+        const [dx, dz] = dirs[Math.floor(this.host.rng() * dirs.length)]!;
+        const nx = e.x + dx;
+        const nz = e.z + dz;
+        if (
+          cheb(nx, nz, e.seed.x, e.seed.z) <= def.wanderRadius &&
+          this.enemyStandable(nx, nz, e.seed.id)
+        ) {
+          this.stepTo(e, nx, nz, now);
+        }
+      }
+    }
+  }
+
+  /** Tiles an attack covers, clipped to the zone. Fixed at wind-up start. */
+  private patternTiles(pattern: AttackPattern, e: EnemyState, tx: number, tz: number): Set<string> {
+    const tiles = new Set<string>();
+    const add = (x: number, z: number): void => {
+      if (this.inBounds(x, z)) tiles.add(k2(x, z));
+    };
+    switch (pattern.kind) {
+      case "target":
+        for (let dx = -pattern.radius; dx <= pattern.radius; dx++)
+          for (let dz = -pattern.radius; dz <= pattern.radius; dz++) add(tx + dx, tz + dz);
+        break;
+      case "line": {
+        let dx = Math.sign(tx - e.x);
+        let dz = Math.sign(tz - e.z);
+        if (dx === 0 && dz === 0) dx = 1;
+        const px = -dz;
+        const pz = dx;
+        for (let i = 1; i <= pattern.length; i++) {
+          const cx = e.x + dx * i;
+          const cz = e.z + dz * i;
+          add(cx, cz);
+          if (pattern.width === 3) {
+            add(cx + px, cz + pz);
+            add(cx - px, cz - pz);
+          }
+        }
+        break;
+      }
+      case "ring":
+        for (let dx = -pattern.outer; dx <= pattern.outer; dx++)
+          for (let dz = -pattern.outer; dz <= pattern.outer; dz++) {
+            const c = Math.max(Math.abs(dx), Math.abs(dz));
+            if (c >= pattern.inner && c <= pattern.outer) add(e.x + dx, e.z + dz);
+          }
+        break;
+      case "cross":
+        for (let i = 1; i <= pattern.arm; i++) {
+          add(e.x + i, e.z);
+          add(e.x - i, e.z);
+          add(e.x, e.z + i);
+          add(e.x, e.z - i);
+        }
+        break;
+    }
+    return tiles;
+  }
+
+  private startWindup(e: EnemyState, tx: number, tz: number, now: number): void {
+    const def = ENEMIES[e.kind];
+    e.nextAttackAt = now + def.attackCooldownMs;
+    this.startTelegraph(e, def.pattern, def.windupMs, tx, tz, false, now);
+  }
+
+  private startTelegraph(
+    e: EnemyState,
+    pattern: AttackPattern,
+    baseWindupMs: number,
+    tx: number,
+    tz: number,
+    followUp: boolean,
+    now: number
+  ): void {
+    const def = ENEMIES[e.kind];
+    // Frost Aura stretches the wind-up: more time to step out, for everyone nearby.
+    const windupMs = Math.round(baseWindupMs * (1 + 0.25 * this.frostAt(e.x, e.z)));
+    const tiles = this.patternTiles(pattern, e, tx, tz);
+    const [lo, hi] = def.damage;
+    const t: Telegraph = {
+      id: `tg:${++this.seq}`,
+      enemyId: e.seed.id,
+      tiles,
+      startedAt: now,
+      windupMs,
+      damage: lo + Math.floor(this.host.rng() * (hi - lo + 1)),
+      followUp,
+      pending: new Map(),
+    };
+    for (const [addr, p] of this.players) {
+      if (!p.present) continue;
+      const comp = Math.min(DODGE_RTT_CAP_MS, Math.max(0, p.rttMs));
+      t.pending.set(addr, now + windupMs + comp);
+    }
+    this.telegraphs.set(t.id, t);
+    e.mode = "windup";
+    e.windupId = t.id;
+    this.dirtyEnemies.add(e.seed.id);
+    this.host.broadcast({
+      type: "wildsTelegraph",
+      id: t.id,
+      enemyId: e.seed.id,
+      tiles: [...tiles].map((k) => k.split(",").map(Number) as [number, number]),
+      windupMs,
+    });
+  }
+
+  private tickTelegraphs(now: number): void {
+    for (const t of [...this.telegraphs.values()]) {
+      const e = this.enemies.get(t.enemyId);
+      if (e && e.windupId === t.id && now >= t.startedAt + t.windupMs) {
+        // The enemy recovers when its own wind-up ends; per-player checks may still be pending.
+        e.windupId = null;
+        const follow = ENEMIES[e.kind].followUp;
+        if (e.alive && follow && !t.followUp) {
+          // Second stage: `target` patterns re-aim at where the target stands now.
+          const v = e.target ? this.views.get(e.target) : undefined;
+          const [ax, az] = v ? [tileOf(v.x), tileOf(v.z)] : [e.x, e.z];
+          this.startTelegraph(e, follow.pattern, follow.windupMs, ax, az, true, now);
+        } else if (e.alive) {
+          e.mode = e.target ? "chase" : "return";
+          e.nextStepAt = Math.max(e.nextStepAt, now + 250);
+          this.dirtyEnemies.add(e.seed.id);
+        }
+      }
+      for (const [addr, due] of [...t.pending]) {
+        if (now < due) continue;
+        t.pending.delete(addr);
+        const v = this.views.get(addr);
+        if (!v || !this.players.get(addr)?.present || !e) continue;
+        if (t.tiles.has(k2(tileOf(v.x), tileOf(v.z)))) this.damagePlayer(addr, e, t.damage, now);
+      }
+      if (t.pending.size === 0 && now >= t.startedAt + t.windupMs) {
+        this.telegraphs.delete(t.id);
+        this.host.broadcast({ type: "wildsTelegraphEnd", id: t.id, cancelled: false });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- wire
+
+  private nodeWire(n: NodeState): NodeWire {
+    return {
+      id: n.seed.id,
+      kind: n.seed.kind,
+      x: n.seed.x,
+      z: n.seed.z,
+      available: n.respawnAt === null,
+    };
+  }
+
+  private enemyWire(e: EnemyState, now: number): EnemyWire {
+    return {
+      id: e.seed.id,
+      kind: e.kind,
+      alive: e.alive,
+      x: e.x,
+      z: e.z,
+      fromX: e.fromX,
+      fromZ: e.fromZ,
+      stepMs: Math.max(0, e.stepEndsAt - now),
+      hp: e.hp,
+      maxHp: ENEMIES[e.kind].maxHp,
+      mode: e.mode,
+      target: e.target,
+    };
+  }
+
+  private selfWire(p: PlayerRec): SelfWire {
+    const now = this.host.now();
+    let action: SelfWire["action"] = null;
+    if (p.channel) {
+      const n = this.nodes.get(p.channel.nodeId);
+      action = {
+        verb: n ? NODES[n.seed.kind].verb : "Working",
+        durationMs: p.channel.durationMs,
+        elapsedMs: Math.max(0, now - p.channel.startedAt),
+      };
+    }
+    const run = p.prof.run;
+    return {
+      hp: Math.round(p.prof.hp),
+      maxHp: maxHpOf(p.prof),
+      inv: { ...p.prof.inv },
+      engage: p.engage,
+      action,
+      run: {
+        zone: this.zone.index,
+        abilities: { ...run.abilities },
+        offer: run.offer && run.offer.zone === this.zone.index ? [...run.offer.options] : null,
+      },
+      eatInMs: Math.max(0, p.nextEatAt - now),
+    };
+  }
+
+  private sendSelf(address: string, p: PlayerRec): void {
+    p.lastSelfSentAt = this.host.now();
+    this.host.send(address, { type: "wildsSelf", self: this.selfWire(p) });
+  }
+
+  private notice(address: string, text: string, tone: "info" | "warn"): void {
+    this.host.send(address, { type: "wildsNotice", text, tone });
+  }
+
+  private welcome(address: string): WildsOutMsg {
+    const now = this.host.now();
+    const p = this.ensurePlayer(address);
+    return {
+      type: "wildsWelcome",
+      roomId: this.roomId,
+      defs: {
+        items: ITEMS,
+        recipes: Object.fromEntries(
+          Object.entries(RECIPES).map(([id, r]) => [id, { name: r.name, cost: r.cost, colorRgb: r.colorRgb }])
+        ),
+        nodes: Object.fromEntries(
+          Object.entries(NODES).map(([id, d]) => [id, { name: d.name, verb: d.verb }])
+        ),
+        enemies: Object.fromEntries(
+          Object.entries(ENEMIES).map(([id, d]) => [id, { name: d.name, maxHp: d.maxHp }])
+        ),
+        abilities: ABILITIES,
+        foods: FOODS,
+      },
+      combat: {
+        meleeRange: PLAYER_COMBAT.meleeRange,
+        attackCooldownMs: PLAYER_COMBAT.attackCooldownMs,
+        buildRange: BUILD_RANGE,
+      },
+      building: this.buildingEnabled,
+      nodes: [...this.nodes.values()].map((n) => this.nodeWire(n)),
+      enemies: [...this.enemies.values()].map((e) => this.enemyWire(e, now)),
+      zone: {
+        index: this.zone.index,
+        total: WILDS_ZONE_COUNT,
+        name: this.zone.name,
+        blurb: this.zone.blurb,
+        walls: this.zone.walls.map((w) => ({ ...w })),
+        waystone: {
+          ...this.zone.waystone,
+          toName: zoneByIndex(this.zone.index + 1)?.name ?? null,
+        },
+      },
+      gates: this.gatesFor(address),
+      bags: this.bagsFor(address),
+      ownedBlocks: this.ownedBlocks(address),
+      self: this.selfWire(p),
+    };
+  }
+
+  private gatesFor(address: string): GateWire[] {
+    const run = this.world.profile(address).run;
+    return [...this.gates.values()].map((g) => ({
+      id: g.id,
+      kind: g.kind,
+      name: g.name,
+      x: g.x,
+      z: g.z,
+      toX: g.toX,
+      toZ: g.toZ,
+      cost: g.cost,
+      unlocked: g.kind === "return" || run.unlocked.includes(g.unlockId),
+    }));
+  }
+
+  private ensurePlayer(address: string): PlayerRec {
+    let p = this.players.get(address);
+    if (!p) {
+      p = {
+        prof: this.world.profile(address),
+        present: false,
+        nextEatAt: 0,
+        lastDamagedAt: 0,
+        regenCarry: 0,
+        lastSelfSentAt: 0,
+        engage: null,
+        channel: null,
+        nextAttackAt: 0,
+        inRange: false,
+        nextPathAt: 0,
+        walkGoal: null,
+        rttMs: 100,
+      };
+      this.players.set(address, p);
+    }
+    return p;
+  }
+
+  // ---------------------------------------------------------------- test helpers
+
+  /** @internal */
+  _debug(): {
+    players: Map<string, PlayerRec>;
+    enemies: Map<string, EnemyState>;
+    nodes: Map<string, NodeState>;
+    bags: Map<string, Bag>;
+    telegraphs: Map<string, Telegraph>;
+  } {
+    return {
+      players: this.players,
+      enemies: this.enemies,
+      nodes: this.nodes,
+      bags: this.bags,
+      telegraphs: this.telegraphs,
+    };
+  }
+}

@@ -1,0 +1,1419 @@
+/**
+ * Three.js visuals for the Wilds room: resource nodes, gates, enemies, loot bags, attack
+ * telegraphs, target ring and build-range ring. Pure view layer - all state comes from the
+ * server through {@link WildsController}.
+ */
+import * as THREE from "three";
+import type { BagWire, EnemyWire, GateWire, NodeWire, WallStyle, WaystoneWire } from "./types.js";
+
+export type Pickable = { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string };
+
+type EnemyView = {
+  wire: EnemyWire;
+  group: THREE.Group;
+  body: THREE.Object3D;
+  bodyMats: THREE.MeshStandardMaterial[];
+  baseColors: THREE.Color[];
+  hpBar: THREE.Group;
+  hpFill: THREE.Mesh;
+  from: THREE.Vector2;
+  to: THREE.Vector2;
+  stepStart: number;
+  stepMs: number;
+  flashUntil: number;
+  deathAt: number;
+};
+
+type NodeView = {
+  wire: NodeWire;
+  group: THREE.Group;
+  full: THREE.Object3D;
+  depleted: THREE.Object3D;
+  phase: number;
+};
+
+type TelegraphView = { group: THREE.Group; fills: THREE.Mesh[]; start: number; windupMs: number; tiles: Set<string> };
+
+const BUILD_TILE_CAP = 64;
+/** Screen height (px) of floating labels; scaled per frame from the camera zoom. */
+const LABEL_PX = 24;
+/** Screen width (px) of the objective progress bar. */
+const BAR_PX = 64;
+
+export type LabelPart = { text: string; color?: string };
+
+/** Billboard text label drawn to a canvas: rounded dark pill, coloured runs of text. */
+function makeLabel(bg = "rgba(15,23,42,0.85)"): { sprite: THREE.Sprite; set(parts: LabelPart[]): void } {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d")!;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false })
+  );
+  sprite.renderOrder = 20;
+  let last = "";
+  return {
+    sprite,
+    set(parts) {
+      const key = JSON.stringify(parts);
+      if (key === last) return;
+      last = key;
+      const font = "700 44px system-ui, -apple-system, 'Segoe UI', sans-serif";
+      ctx.font = font;
+      const widths = parts.map((p) => ctx.measureText(p.text).width);
+      const h = 64;
+      const w = Math.ceil(widths.reduce((a, b) => a + b, 0)) + 40;
+      canvas.width = w;
+      canvas.height = h;
+      ctx.font = font;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(0, 0, w, h, h / 2);
+      ctx.fill();
+      ctx.textBaseline = "middle";
+      let x = 20;
+      parts.forEach((p, i) => {
+        ctx.fillStyle = p.color ?? "#f8fafc";
+        ctx.fillText(p.text, x, h / 2 + 2);
+        x += widths[i]!;
+      });
+      tex.dispose();
+      tex.needsUpdate = true;
+      sprite.userData.aspect = w / h;
+    },
+  };
+}
+
+function barMesh(w: number, h: number, color: number, opacity: number): THREE.Mesh {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false })
+  );
+  m.renderOrder = 21;
+  return m;
+}
+
+const HIT_PROXY_MAT = new THREE.MeshBasicMaterial({ visible: false });
+
+function std(color: number, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.05, ...opts });
+}
+
+function hitProxy(radius: number, height: number, p: Pickable): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 10), HIT_PROXY_MAT);
+  m.position.y = height / 2;
+  m.userData.wilds = p;
+  return m;
+}
+
+function makeTree(): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.6, 7), std(0x7a4a24));
+  trunk.position.y = 0.3;
+  full.add(trunk);
+  const leaf = std(0x2f8f3a, { flatShading: true });
+  const c1 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.75, 7), leaf);
+  c1.position.y = 0.85;
+  const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.6, 7), leaf);
+  c2.position.y = 1.25;
+  full.add(c1, c2);
+  const depleted = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.18, 7), std(0x6b4423));
+  depleted.position.y = 0.09;
+  return { full, depleted };
+}
+
+function makeRock(copper: boolean): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.38, 0),
+    std(copper ? 0x6f6a66 : 0x8d9096, { flatShading: true })
+  );
+  body.scale.set(1.1, 0.75, 1);
+  body.position.y = 0.26;
+  full.add(body);
+  if (copper) {
+    const ore = std(0xd7802f, { flatShading: true, emissive: 0x3a1a00 });
+    for (const [x, y, z] of [
+      [0.2, 0.42, 0.12],
+      [-0.18, 0.35, -0.16],
+      [0.05, 0.5, -0.2],
+    ] as const) {
+      const n = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), ore);
+      n.position.set(x, y, z);
+      full.add(n);
+    }
+  }
+  const depleted = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.2, 0),
+    std(0x7b7e84, { flatShading: true })
+  );
+  depleted.scale.set(1.3, 0.4, 1.1);
+  depleted.position.y = 0.06;
+  return { full, depleted };
+}
+
+function makeFishingSpot(): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.7 });
+  for (let i = 0; i < 2; i++) {
+    const r = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.24, 24), ringMat.clone());
+    r.rotation.x = -Math.PI / 2;
+    r.position.y = 0.03;
+    r.userData.ripple = i;
+    full.add(r);
+  }
+  const bob = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), std(0xe34234));
+  bob.position.y = 0.06;
+  bob.userData.bob = true;
+  full.add(bob);
+  return { full, depleted: new THREE.Group() };
+}
+
+function makeCampfire(): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const log = std(0x6b4423);
+  for (let i = 0; i < 3; i++) {
+    const l = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.55, 6), log);
+    l.rotation.z = Math.PI / 2;
+    l.rotation.y = (i * Math.PI) / 3;
+    l.position.y = 0.07;
+    full.add(l);
+  }
+  const stones = std(0x8d9096, { flatShading: true });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.07, 0), stones);
+    st.position.set(Math.cos(a) * 0.34, 0.05, Math.sin(a) * 0.34);
+    full.add(st);
+  }
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffa31a, transparent: true, opacity: 0.9 });
+  for (const [r, h, y] of [
+    [0.16, 0.42, 0.28],
+    [0.09, 0.3, 0.36],
+  ] as const) {
+    const f = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), flameMat.clone());
+    f.position.y = y;
+    f.userData.flame = true;
+    full.add(f);
+  }
+  const glow = new THREE.PointLight(0xff8a2a, 1.2, 3.5);
+  glow.position.y = 0.5;
+  full.add(glow);
+  return { full, depleted: new THREE.Group() };
+}
+
+function makeTuft(color: number, tip: number): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const m = std(color, { flatShading: true });
+  const t = std(tip, { flatShading: true });
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    const r = 0.12 + (i % 3) * 0.08;
+    const h = 0.55 + (i % 4) * 0.12;
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.035, h, 4), m);
+    blade.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r);
+    blade.rotation.z = Math.cos(a) * 0.15;
+    full.add(blade);
+    if (i % 3 === 0) {
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.14, 6), t);
+      head.position.set(Math.cos(a) * r, h + 0.04, Math.sin(a) * r);
+      full.add(head);
+    }
+  }
+  const depleted = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.06, 8), std(color));
+  depleted.position.y = 0.03;
+  return { full, depleted };
+}
+
+function makeMound(color: number, speck: number): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.SphereGeometry(0.4, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+    std(color, { flatShading: true })
+  );
+  body.scale.set(1.1, 0.55, 0.95);
+  full.add(body);
+  const sp = std(speck);
+  for (const [x, z] of [
+    [0.15, 0.1],
+    [-0.18, -0.05],
+    [0.02, -0.2],
+  ] as const) {
+    const d = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.1), sp);
+    d.position.set(x, 0.2, z);
+    full.add(d);
+  }
+  const depleted = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.35, 0.05, 8), std(color));
+  depleted.position.y = 0.025;
+  return { full, depleted };
+}
+
+function makeOreRock(rock: number, ore: number, emissive = 0x000000, oreScale = 1): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38, 0), std(rock, { flatShading: true }));
+  body.scale.set(1.1, 0.75, 1);
+  body.position.y = 0.26;
+  full.add(body);
+  const om = std(ore, { flatShading: true, emissive, metalness: 0.4, roughness: 0.4 });
+  for (const [x, y, z] of [
+    [0.2, 0.42, 0.12],
+    [-0.18, 0.35, -0.16],
+    [0.05, 0.52, -0.2],
+  ] as const) {
+    const n = new THREE.Mesh(new THREE.OctahedronGeometry(0.09 * oreScale, 0), om);
+    n.position.set(x, y, z);
+    full.add(n);
+  }
+  const depleted = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), std(rock, { flatShading: true }));
+  depleted.scale.set(1.3, 0.4, 1.1);
+  depleted.position.y = 0.06;
+  return { full, depleted };
+}
+
+function makeCrystals(color: number, emissive: number, height = 0.75): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  const full = new THREE.Group();
+  const m = std(color, { flatShading: true, emissive, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.92 });
+  for (const [x, z, h, tilt] of [
+    [0, 0, height, 0],
+    [0.18, 0.08, height * 0.65, 0.35],
+    [-0.16, 0.1, height * 0.55, -0.4],
+    [0.04, -0.18, height * 0.5, 0.25],
+  ] as const) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.11, h, 5), m);
+    c.position.set(x, h / 2, z);
+    c.rotation.z = tilt;
+    full.add(c);
+  }
+  const depleted = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.08, 5), m.clone());
+  depleted.position.y = 0.04;
+  return { full, depleted };
+}
+
+function nodeParts(kind: NodeWire["kind"]): { full: THREE.Object3D; depleted: THREE.Object3D } {
+  switch (kind) {
+    case "tree":
+      return makeTree();
+    case "fishingSpot":
+      return makeFishingSpot();
+    case "campfire":
+      return makeCampfire();
+    case "reedBed":
+      return makeTuft(0x9bb04a, 0x6b4a2a);
+    case "peatBank":
+      return makeMound(0x4a3524, 0x2b1d12);
+    case "ironVein":
+      return makeOreRock(0x5c5f66, 0xb9c2cc);
+    case "crystalCluster":
+      return makeCrystals(0x9fd8ff, 0x1d5a8a);
+    case "obsidianRock":
+      return makeOreRock(0x3b3440, 0x1a1420, 0x2a0a3a, 1.6);
+    case "copperRock":
+      return makeRock(true);
+    default:
+      return makeRock(false);
+  }
+}
+
+/** Decor on a wall tile, by style. Water walls are just floor colour. */
+function makeWallDecor(style: WallStyle, x: number, z: number): THREE.Object3D | null {
+  const h = ((x * 73856093) ^ (z * 19349663)) >>> 0;
+  const r = (n: number) => ((h >>> n) & 255) / 255;
+  const g = new THREE.Group();
+  switch (style) {
+    case "hedge": {
+      const m = std(0x2f6b2c, { flatShading: true });
+      for (let i = 0; i < 2; i++) {
+        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34 + r(i * 4) * 0.12, 0), m);
+        b.position.set((r(i * 3) - 0.5) * 0.4, 0.3 + i * 0.25, (r(i * 5) - 0.5) * 0.4);
+        g.add(b);
+      }
+      const thorn = std(0x5b3a1e);
+      const t = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.3, 4), thorn);
+      t.position.set(0.2, 0.75, 0.1);
+      t.rotation.z = -0.6;
+      g.add(t);
+      return g;
+    }
+    case "rock": {
+      const m = std(0x6f6a66, { flatShading: true });
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42 + r(2) * 0.15, 0), m);
+      b.scale.set(1, 1.1 + r(6) * 0.6, 1);
+      b.position.y = 0.4;
+      b.rotation.y = r(9) * 3;
+      g.add(b);
+      return g;
+    }
+    case "crystal": {
+      const parts = makeCrystals(0xc4b5fd, 0x4c1d95, 0.9 + r(3) * 0.5);
+      g.add(parts.full);
+      g.rotation.y = r(7) * 3;
+      return g;
+    }
+    case "lava": {
+      if (r(1) < 0.55) return null;
+      const m = new THREE.MeshBasicMaterial({ color: 0xffc04d, transparent: true, opacity: 0.85 });
+      const bub = new THREE.Mesh(new THREE.SphereGeometry(0.07 + r(4) * 0.06, 8, 6), m);
+      bub.position.set((r(2) - 0.5) * 0.6, 0.04, (r(6) - 0.5) * 0.6);
+      bub.userData.bubble = r(3) * 6;
+      g.add(bub);
+      return g;
+    }
+    default:
+      return null;
+  }
+}
+
+function makeWaystone(): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.16, 8), std(0x6b7280, { flatShading: true }));
+  base.position.y = 0.08;
+  const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.25, 0.3), std(0x9ca3af, { flatShading: true }));
+  pillar.position.y = 0.78;
+  const rune = new THREE.Mesh(
+    new THREE.BoxGeometry(0.31, 0.5, 0.31),
+    std(0x67e8f9, { emissive: 0x0e7490, emissiveIntensity: 1.2 })
+  );
+  rune.position.y = 0.85;
+  const gem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.2, 0),
+    std(0xa5f3fc, { emissive: 0x22d3ee, emissiveIntensity: 1.5, transparent: true, opacity: 0.95 })
+  );
+  gem.position.y = 1.75;
+  gem.userData.spin = true;
+  const halo = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 0.7, 32),
+    new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.45, depthWrite: false })
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 0.03;
+  halo.userData.halo = true;
+  const light = new THREE.PointLight(0x67e8f9, 1.4, 4);
+  light.position.y = 1.6;
+  g.add(base, pillar, rune, gem, halo, light);
+  return g;
+}
+
+function makeGate(toll: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const wood = std(toll ? 0x9a6b2f : 0x7d5a35);
+  for (const dx of [-0.38, 0.38]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.2, 0.14), wood);
+    post.position.set(dx, 0.6, 0);
+    g.add(post);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.18), wood);
+  lintel.position.y = 1.22;
+  g.add(lintel);
+  const sign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.5, 0.22, 0.04),
+    std(toll ? 0xf2c14e : 0xd8d2c4, { emissive: toll ? 0x3b2a00 : 0x000000 })
+  );
+  sign.position.set(0, 0.98, 0.1);
+  sign.userData.sign = true;
+  g.add(sign);
+  // Closed bar across a locked barrier; hidden once the run has paid for it.
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.12), std(0x5b3a1e));
+  bar.position.y = 0.55;
+  bar.userData.bar = true;
+  g.add(bar);
+  // Face across the river (the gates sit on X-axis banks).
+  g.rotation.y = Math.PI / 2;
+  return g;
+}
+
+/** Voxel size for enemy models (a tile is ~14 voxels). */
+const VOX = 0.07;
+
+/** Small deterministic hash of an id (enemy variants). */
+function hashId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/**
+ * Voxel enemy model. `id` seeds a variant (palette + accessory) and a slight size jitter so
+ * a zone's enemies don't all look identical. Front faces +z. Units below are voxels.
+ */
+function makeEnemyBody(
+  kind: EnemyWire["kind"],
+  id = ""
+): {
+  body: THREE.Group;
+  mats: THREE.MeshStandardMaterial[];
+} {
+  const body = new THREE.Group();
+  const mats: THREE.MeshStandardMaterial[] = [];
+  const h = hashId(id || kind);
+  const variant = h % 3;
+  const pick = <T,>(opts: readonly T[]): T => opts[variant % opts.length]!;
+  const mat = (color: number, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) => {
+    const m = std(color, { flatShading: true, roughness: 0.8, ...opts });
+    mats.push(m);
+    return m;
+  };
+  const flat = (color: number) => new THREE.MeshBasicMaterial({ color });
+  /** Box of w*h*d voxels; x/z = centre, y = bottom. */
+  const box = (
+    m: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    hh: number,
+    d: number,
+    parent: THREE.Object3D = body
+  ) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w * VOX, hh * VOX, d * VOX), m);
+    b.position.set(x * VOX, (y + hh / 2) * VOX, z * VOX);
+    parent.add(b);
+    return b;
+  };
+  const eyesAt = (y: number, z: number, spread: number, color = 0x111111, w = 1, hh = 2) => {
+    const em = flat(color);
+    for (const dx of [-spread, spread]) box(em, dx, y, z, w, hh, 0.6);
+  };
+
+  if (kind === "slime") {
+    const [c, core] = pick([
+      [0x5fd35f, 0x2f8f2f],
+      [0x4fb8e8, 0x1f6f9f],
+      [0xe879b9, 0x9d3d75],
+    ] as const);
+    const skin = mat(c, { transparent: true, opacity: 0.88, roughness: 0.3 });
+    box(mat(core), 0, 1, 0, 4, 3, 4);
+    box(skin, 0, 0, 0, 9, 5, 9);
+    box(skin, 0, 5, 0, 7, 2, 7);
+    box(skin, 0, 7, 0, 3, 1, 3);
+    eyesAt(3, 4.6, 2);
+    if (variant === 2) {
+      const gold = mat(0xfacc15, { metalness: 0.5, roughness: 0.4 });
+      box(gold, 0, 8, 0, 4, 1, 4);
+      for (const [x, z] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]] as const) box(gold, x, 9, z, 1, 1, 1);
+    } else if (variant === 1) {
+      box(mat(0x3f8f2f), 0.5, 8, 0, 1, 2, 1);
+      box(mat(0x6ad06a), 1.5, 9.5, 0, 2, 1, 1);
+    }
+  } else if (kind === "mushroom") {
+    const capC = pick([0xd2453c, 0x8b5cf6, 0xb7793a] as const);
+    const stem = mat(0xefe3c8);
+    const cap = mat(capC);
+    const spot = flat(0xffffff);
+    box(stem, -1.5, 0, 0, 2, 1, 3);
+    box(stem, 1.5, 0, 0, 2, 1, 3);
+    box(stem, 0, 1, 0, 5, 5, 5);
+    box(cap, 0, 6, 0, 11, 2, 11);
+    box(cap, 0, 8, 0, 9, 2, 9);
+    box(cap, 0, 10, 0, 5, 1, 5);
+    for (const [x, y, z] of [[3, 10, 2], [-3, 10, -1], [0, 11, -1.5], [5.6, 7, 1], [-5.6, 7, -2], [1, 7, 5.6]] as const) {
+      box(spot, x, y, z, 2, 0.6, 2);
+    }
+    eyesAt(3, 2.6, 1.2);
+    if (variant === 1) for (const dx of [-3, 3]) box(stem, dx, 3, 0, 2, 1, 1); // little arms
+  } else if (kind === "toad") {
+    const [skinC, bellyC, spotC] = pick([
+      [0x5a7d3a, 0xc9c27a, 0x3f5a26],
+      [0x7a5a3a, 0xd8c39a, 0x553c24],
+      [0x3a7d6a, 0xb7d1a0, 0x24574a],
+    ] as const);
+    const skin = mat(skinC, { roughness: 0.55 });
+    const belly = mat(bellyC);
+    box(skin, 0, 0, -1, 11, 5, 9);
+    box(skin, 0, 5, -1, 9, 2, 7);
+    box(belly, 0, 0, 3.6, 8, 3, 1.5);
+    for (const dx of [-4.5, 4.5]) {
+      box(skin, dx, 0, -4, 3, 2, 4);
+      box(skin, dx * 0.8, 0, 3.5, 2, 1, 2);
+      box(skin, dx * 0.6, 7, 1.5, 3, 3, 3);
+      box(flat(0xfff3a0), dx * 0.6, 8, 3.1, 2, 2, 0.4);
+      box(flat(0x111111), dx * 0.6, 8.4, 3.4, 1, 1.2, 0.4);
+    }
+    box(flat(0x3b1d1d), 0, 3, 3.7, 6, 0.6, 0.6);
+    if (variant !== 0) {
+      const sp = mat(spotC);
+      for (const [x, z] of [[-2, -3], [3, -1], [0, -5], [-3, 1]] as const) box(sp, x, 7, z, 2, 0.5, 2);
+    }
+  } else if (kind === "wisp") {
+    const [coreC, emis, auraC] = pick([
+      [0xd9f99d, 0x84cc16, 0xbef264],
+      [0xa5f3fc, 0x0891b2, 0x67e8f9],
+      [0xe9d5ff, 0x9333ea, 0xd8b4fe],
+    ] as const);
+    const core = mat(coreC, { emissive: emis, emissiveIntensity: 1.1, transparent: true, opacity: 0.92 });
+    const aura = new THREE.MeshBasicMaterial({ color: auraC, transparent: true, opacity: 0.22, depthWrite: false });
+    box(core, 0, 7, 0, 5, 5, 5);
+    box(aura, 0, 5.5, 0, 8, 8, 8);
+    box(core, 0, 5, 0, 3, 2, 3);
+    box(core, 0.5, 3, -0.5, 2, 2, 2);
+    box(core, 1, 1.5, -1, 1, 1.5, 1);
+    eyesAt(9, 2.6, 1, 0x1a1a2e, 1, 1);
+    if (variant === 2) for (const [x, y] of [[-4, 11], [4, 10], [0, 13]] as const) box(core, x, y, 0, 1, 1, 1);
+  } else if (kind === "bat") {
+    const [furC, wingC] = pick([
+      [0x4b3b5c, 0x2e2338],
+      [0x5c4033, 0x3a281f],
+      [0x2a2a33, 0x16161c],
+    ] as const);
+    const fur = mat(furC);
+    const wing = mat(wingC, { side: THREE.DoubleSide });
+    box(fur, 0, 8, 0, 5, 5, 4);
+    box(fur, 0, 7, -0.5, 3, 1, 3);
+    for (const dx of [-1.5, 1.5]) box(fur, dx, 13, 0, 1, 2, 1);
+    eyesAt(10.5, 2.1, 1, 0xff4d4d, 1, 1);
+    box(flat(0xffffff), 0.7, 8.6, 2.1, 0.5, 0.8, 0.3);
+    for (const dx of [-1, 1]) {
+      const w = new THREE.Group();
+      w.position.set(dx * 2.5 * VOX, 10 * VOX, 0);
+      w.userData.wing = dx;
+      box(wing, dx * 2.5, -1, 0, 5, 3, 0.6, w);
+      box(wing, dx * 5.5, -2, 0, 2, 3, 0.6, w);
+      box(wing, dx * 2, -3, 0, 2, 2, 0.6, w);
+      body.add(w);
+    }
+    if (variant === 1) box(fur, 0, 4, -1, 1, 4, 1); // tail
+  } else if (kind === "golem") {
+    const [stoneC, gemC, gemE] = pick([
+      [0x6b6780, 0x93c5fd, 0x1e40af],
+      [0xa08a6a, 0xfca5a5, 0xb91c1c],
+      [0x5f6b5a, 0x86efac, 0x15803d],
+    ] as const);
+    const stone = mat(stoneC);
+    const dark = mat(new THREE.Color(stoneC).multiplyScalar(0.75).getHex());
+    const gem = mat(gemC, { emissive: gemE, emissiveIntensity: 0.9 });
+    for (const dx of [-2.5, 2.5]) box(dark, dx, 0, 0, 3, 5, 4);
+    box(stone, 0, 5, 0, 10, 8, 7);
+    box(dark, 0, 5, 0, 8, 1, 7.2);
+    box(stone, 0, 13, 0.5, 5, 4, 5);
+    box(gem, 0, 8, 3.6, 3, 3, 1);
+    for (const dx of [-6.5, 6.5]) {
+      box(stone, dx, 4, 0, 3, 9, 4);
+      box(dark, dx, 3, 0, 4, 3, 5);
+    }
+    eyesAt(14.5, 3.1, 1.2, gemC, 1.4, 1);
+    for (const [x, y, z, hgt] of [[-4, 13, -1, 3], [4.5, 13, 0, 2], [3, 17, -1, 2]] as const) box(gem, x, y, z, 1, hgt, 1);
+    if (variant === 2) {
+      const moss = mat(0x4d7c2f);
+      box(moss, -2, 13, -2, 4, 0.6, 3);
+      box(moss, 3, 12.6, 1, 3, 0.6, 3);
+    }
+  } else if (kind === "imp") {
+    const [skinC, emis] = pick([
+      [0xc2410c, 0x7c2d12],
+      [0xb91c1c, 0x7f1d1d],
+      [0x7e22ce, 0x4c1d95],
+    ] as const);
+    const skin = mat(skinC, { emissive: emis, emissiveIntensity: 0.5 });
+    const horn = mat(0x292524);
+    for (const dx of [-1.2, 1.2]) box(skin, dx, 0, 0, 2, 3, 2);
+    box(skin, 0, 3, 0, 5, 4, 4);
+    box(skin, 0, 7, 0.5, 6, 5, 5);
+    for (const dx of [-2.2, 2.2]) {
+      box(horn, dx, 12, 0.5, 1, 2, 1);
+      box(horn, dx * 1.3, 13.5, 0.5, 1, 1, 1);
+    }
+    eyesAt(9, 3.1, 1.4, 0xffe066, 1.2, 1);
+    box(skin, 0, 3, -3, 1, 1, 3);
+    box(skin, 0, 4, -4.5, 1, 2, 1);
+    const fire = box(new THREE.MeshBasicMaterial({ color: 0xffd166 }), 4, 5, 2, 2.5, 2.5, 2.5);
+    fire.userData.flame = true;
+    box(skin, 3, 4, 1, 1, 3, 1);
+    if (variant === 1) for (const dx of [-1, 1]) box(mat(0x450a0a, { side: THREE.DoubleSide }), dx * 3.5, 6, -2, 3, 3, 0.5); // wings
+  } else if (kind === "brute") {
+    const [rockC, magC] = pick([
+      [0x3f3430, 0xff6a1a],
+      [0x2b2b30, 0xf43f5e],
+      [0x4a3b2a, 0xfacc15],
+    ] as const);
+    const rock = mat(rockC);
+    const dark = mat(new THREE.Color(rockC).multiplyScalar(0.7).getHex());
+    const magma = mat(magC, { emissive: magC, emissiveIntensity: 1.1 });
+    for (const dx of [-3, 3]) box(dark, dx, 0, 0, 4, 4, 5);
+    box(rock, 0, 4, 0, 13, 9, 9);
+    box(rock, 0, 13, 0, 11, 2, 7);
+    box(rock, 0, 11, 4, 6, 4, 4);
+    eyesAt(13, 6.1, 1.5, magC, 1.2, 1);
+    for (const dx of [-8.5, 8.5]) {
+      box(rock, dx, 3, 1, 4, 7, 4);
+      box(dark, dx, 0, 2, 5, 4, 5);
+    }
+    for (const [x, y, z, w] of [[3, 9, 4.6, 3], [-4, 7, 4.6, 2], [1, 5, 4.6, 4], [-2, 11, 3.6, 2]] as const) box(magma, x, y, z, w, 0.8, 0.4);
+    for (const dx of [-2.5, 2.5]) {
+      box(magma, dx, 15, 1, 1, 2, 1);
+      box(magma, dx * 1.2, 16.5, 1, 1, 1, 1);
+    }
+    if (variant === 1) box(mat(0x71717a, { metalness: 0.6, roughness: 0.4 }), 0, 13, -1, 12, 3, 8); // armour plate
+  } else {
+    // beetle
+    const [shellC, bellyC] = pick([
+      [0x4b5563, 0x374151],
+      [0x0f766e, 0x134e4a],
+      [0x92400e, 0x451a03],
+    ] as const);
+    const shell = mat(shellC, { roughness: 0.45 });
+    const belly = mat(bellyC);
+    box(belly, 0, 1, 0, 8, 2, 10);
+    box(shell, 0, 3, -0.5, 9, 3, 10);
+    box(shell, 0, 6, -0.5, 7, 1, 8);
+    box(belly, 0, 3, -0.5, 0.6, 4.2, 10.2);
+    box(belly, 0, 2, 5.5, 5, 3, 3);
+    for (const dx of [-1.5, 1.5]) box(belly, dx, 2, 7.5, 1, 1, 2);
+    eyesAt(4, 7.1, 1.5, 0xfde68a, 1, 1);
+    for (const z of [-3, 0, 3]) for (const dx of [-5, 5]) box(belly, dx, 0, z, 2, 1, 1);
+    if (variant !== 0) box(shell, 0, 4, 8, 1, 3, 1); // horn
+  }
+  // Slight size jitter per individual.
+  body.scale.setScalar(0.92 + ((h >>> 8) % 17) / 100);
+  return { body, mats };
+}
+
+function makeHpBar(): { bar: THREE.Group; fill: THREE.Mesh } {
+  const bar = new THREE.Group();
+  const bg = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.7, 0.09),
+    new THREE.MeshBasicMaterial({ color: 0x1b1b1b, transparent: true, opacity: 0.75, depthTest: false })
+  );
+  const fill = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.66, 0.06),
+    new THREE.MeshBasicMaterial({ color: 0x4ade80, depthTest: false })
+  );
+  fill.position.z = 0.001;
+  bg.renderOrder = 998;
+  fill.renderOrder = 999;
+  bar.add(bg, fill);
+  return { bar, fill };
+}
+
+function makeBag(kind: "drop" | "grave"): THREE.Group {
+  const g = new THREE.Group();
+  if (kind === "grave") {
+    const stone = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.1), std(0x9ca3af));
+    stone.position.set(0, 0.21, -0.12);
+    g.add(stone);
+  }
+  const sack = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), std(0xb08850));
+  sack.scale.set(1, 0.9, 1);
+  sack.position.set(0, 0.16, kind === "grave" ? 0.08 : 0);
+  const tie = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 8), std(0x8a6538));
+  tie.position.set(0, 0.34, sack.position.z);
+  g.add(sack, tie);
+  return g;
+}
+
+export class WildsScene {
+  readonly root = new THREE.Group();
+  private readonly nodes = new Map<string, NodeView>();
+  private readonly enemies = new Map<string, EnemyView>();
+  private readonly gates = new Map<string, THREE.Group>();
+  private readonly bags = new Map<string, THREE.Group>();
+  private readonly telegraphs = new Map<string, TelegraphView>();
+  private readonly walls = new THREE.Group();
+  private waystone: { wire: WaystoneWire; group: THREE.Group } | null = null;
+  private readonly pickables: THREE.Object3D[] = [];
+  private readonly targetRing: THREE.Mesh;
+  private readonly buildFill: THREE.InstancedMesh;
+  private readonly buildEdges: THREE.LineSegments;
+  private buildTilesKey = "";
+  /** World-space progress bar over the current objective (gather cycle / next swing). */
+  private readonly progress = new THREE.Group();
+  private readonly progressFill: THREE.Mesh;
+  private readonly enemyLabel = makeLabel();
+  private enemyLabelId: string | null = null;
+  private readonly gateLabels = new Map<string, ReturnType<typeof makeLabel>>();
+  private readonly gateShake = new Map<string, number>();
+  private readonly danger = makeLabel("rgba(220,38,38,0.95)");
+  private readonly hitRings: Array<{ mesh: THREE.Mesh; start: number }> = [];
+  private readonly playerHp = new Map<string, ReturnType<typeof makeLabel>>();
+  /** World units per screen pixel (set by the controller each frame). */
+  private worldPerPx = 0.015;
+  private targetId: { kind: Pickable["kind"]; id: string } | null = null;
+  private time = 0;
+
+  constructor() {
+    this.root.name = "wilds";
+    this.targetRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.5, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    this.targetRing.rotation.x = -Math.PI / 2;
+    this.targetRing.position.y = 0.035;
+    this.targetRing.visible = false;
+    // Build mode: the placeable area as one region - soft fill plus an outline on its border.
+    const fillGeo = new THREE.PlaneGeometry(1, 1);
+    fillGeo.rotateX(-Math.PI / 2);
+    this.buildFill = new THREE.InstancedMesh(
+      fillGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false }),
+      BUILD_TILE_CAP
+    );
+    this.buildFill.count = 0;
+    this.buildFill.frustumCulled = false;
+    this.buildFill.renderOrder = 2;
+    this.buildEdges = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    this.buildEdges.frustumCulled = false;
+    this.buildEdges.renderOrder = 3;
+    const bg = barMesh(0.84, 0.14, 0x0f172a, 0.85);
+    this.progressFill = barMesh(0.76, 0.08, 0xfacc15, 1);
+    this.progressFill.position.z = 0.001;
+    this.progress.add(bg, this.progressFill);
+    this.progress.visible = false;
+    this.enemyLabel.sprite.visible = false;
+    this.danger.set([{ text: "!" }]);
+    this.danger.sprite.visible = false;
+    this.root.add(this.targetRing, this.buildFill, this.buildEdges, this.walls, this.progress, this.danger.sprite);
+  }
+
+  clear(): void {
+    for (const id of [...this.nodes.keys()]) this.removeObj(this.nodes.get(id)!.group);
+    for (const id of [...this.enemies.keys()]) this.removeObj(this.enemies.get(id)!.group);
+    for (const g of this.gates.values()) this.removeObj(g);
+    for (const g of this.bags.values()) this.removeObj(g);
+    for (const t of this.telegraphs.values()) this.removeObj(t.group);
+    for (const c of [...this.walls.children]) this.removeObj(c);
+    if (this.waystone) this.removeObj(this.waystone.group);
+    this.waystone = null;
+    this.nodes.clear();
+    this.enemies.clear();
+    this.gates.clear();
+    this.bags.clear();
+    this.telegraphs.clear();
+    this.pickables.length = 0;
+    this.targetId = null;
+    this.targetRing.visible = false;
+    this.setBuildTiles(null);
+    this.progress.visible = false;
+    this.enemyLabel.sprite.removeFromParent();
+    this.enemyLabelId = null;
+    this.gateLabels.clear();
+    this.danger.sprite.visible = false;
+    for (const l of this.playerHp.values()) l.sprite.removeFromParent();
+    this.playerHp.clear();
+    for (const r of this.hitRings) this.removeObj(r.mesh);
+    this.hitRings.length = 0;
+  }
+
+  private removeObj(o: THREE.Object3D): void {
+    o.parent?.remove(o);
+    o.traverse((c: THREE.Object3D) => {
+      const i = this.pickables.indexOf(c);
+      if (i >= 0) this.pickables.splice(i, 1);
+      if (c instanceof THREE.Mesh) {
+        c.geometry.dispose();
+        const mats = Array.isArray(c.material) ? c.material : [c.material];
+        for (const m of mats) if (m !== HIT_PROXY_MAT) m.dispose();
+      }
+    });
+  }
+
+  private addPickable(group: THREE.Group, proxy: THREE.Mesh): void {
+    group.add(proxy);
+    this.pickables.push(proxy);
+  }
+
+  // ------------------------------------------------------------------ nodes
+
+  upsertNode(w: NodeWire): void {
+    let v = this.nodes.get(w.id);
+    if (!v) {
+      const group = new THREE.Group();
+      group.position.set(w.x, 0, w.z);
+      const parts = nodeParts(w.kind);
+      group.add(parts.full, parts.depleted);
+      group.rotation.y = ((w.x * 31 + w.z * 17) % 7) * 0.5;
+      this.addPickable(
+        group,
+        hitProxy(0.55, w.kind === "tree" || w.kind === "reedBed" ? 1.4 : 0.8, { kind: "node", id: w.id })
+      );
+      this.root.add(group);
+      v = { wire: w, group, full: parts.full, depleted: parts.depleted, phase: Math.random() * 6 };
+      this.nodes.set(w.id, v);
+    }
+    v.wire = w;
+    v.full.visible = w.available;
+    v.depleted.visible = !w.available;
+  }
+
+  // ------------------------------------------------------------------ gates
+
+  upsertGate(w: GateWire): void {
+    let g = this.gates.get(w.id);
+    if (!g) {
+      g = makeGate(w.kind === "barrier");
+      g.position.set(w.x, 0, w.z);
+      this.addPickable(g, hitProxy(0.6, 1.4, { kind: "gate", id: w.id }));
+      this.root.add(g);
+      this.gates.set(w.id, g);
+    }
+    // Locked barrier: barred, gold sign. Paid this run (or a return gate): open, green sign.
+    const open = w.unlocked;
+    g.traverse((c: THREE.Object3D) => {
+      if (c.userData.bar) c.visible = !open;
+      if (c.userData.sign && c instanceof THREE.Mesh) {
+        const m = c.material as THREE.MeshStandardMaterial;
+        m.color.setHex(open ? 0x86efac : 0xf2c14e);
+        m.emissive.setHex(open ? 0x0b3d1a : 0x3b2a00);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ zone dressing
+
+  setWalls(list: Array<{ x: number; z: number; style: WallStyle }>): void {
+    for (const c of [...this.walls.children]) this.removeObj(c);
+    for (const w of list) {
+      const d = makeWallDecor(w.style, w.x, w.z);
+      if (!d) continue;
+      d.position.set(w.x, 0, w.z);
+      this.walls.add(d);
+    }
+  }
+
+  setWaystone(w: WaystoneWire): void {
+    if (this.waystone) this.removeObj(this.waystone.group);
+    const g = makeWaystone();
+    g.position.set(w.x, 0, w.z);
+    this.addPickable(g, hitProxy(0.6, 2, { kind: "waystone", id: w.id }));
+    this.root.add(g);
+    this.waystone = { wire: w, group: g };
+  }
+
+  // ------------------------------------------------------------------ bags
+
+  setBags(list: BagWire[]): void {
+    const keep = new Set(list.map((b) => b.id));
+    for (const [id, g] of this.bags) {
+      if (!keep.has(id)) {
+        this.removeObj(g);
+        this.bags.delete(id);
+      }
+    }
+    for (const b of list) {
+      if (this.bags.has(b.id)) continue;
+      const g = makeBag(b.kind);
+      g.position.set(b.x, 0, b.z);
+      g.userData.bag = b;
+      if (!b.mine) {
+        g.traverse((c: THREE.Object3D) => {
+          if (c instanceof THREE.Mesh) {
+            const m = c.material as THREE.MeshStandardMaterial;
+            m.transparent = true;
+            m.opacity = 0.35;
+          }
+        });
+      }
+      this.addPickable(g, hitProxy(0.45, 0.7, { kind: "bag", id: b.id }));
+      this.root.add(g);
+      this.bags.set(b.id, g);
+    }
+  }
+
+  // ------------------------------------------------------------------ enemies
+
+  upsertEnemy(w: EnemyWire, nowMs: number): void {
+    let v = this.enemies.get(w.id);
+    if (!v) {
+      const group = new THREE.Group();
+      const { body, mats } = makeEnemyBody(w.kind, w.id);
+      group.add(body);
+      const { bar, fill } = makeHpBar();
+      bar.position.y =
+        w.kind === "golem" || w.kind === "brute" ? 1.45 : w.kind === "bat" || w.kind === "imp" ? 1.22 : w.kind === "wisp" ? 1.08 : w.kind === "beetle" ? 0.7 : 0.92;
+      group.add(bar);
+      this.addPickable(group, hitProxy(0.55, 1, { kind: "enemy", id: w.id }));
+      this.root.add(group);
+      v = {
+        wire: w,
+        group,
+        body,
+        bodyMats: mats,
+        baseColors: mats.map((m) => m.color.clone()),
+        hpBar: bar,
+        hpFill: fill,
+        from: new THREE.Vector2(w.fromX, w.fromZ),
+        to: new THREE.Vector2(w.x, w.z),
+        stepStart: nowMs,
+        stepMs: 0,
+        flashUntil: 0,
+        deathAt: 0,
+      };
+      group.position.set(w.x, 0, w.z);
+      this.enemies.set(w.id, v);
+    }
+    const wasAlive = v.wire.alive;
+    const moved = v.to.x !== w.x || v.to.y !== w.z;
+    if (moved && w.stepMs > 0) {
+      // Start the step from where we are drawn now, so late packets never teleport backwards.
+      v.from.set(v.group.position.x, v.group.position.z);
+      v.to.set(w.x, w.z);
+      v.stepStart = nowMs;
+      v.stepMs = w.stepMs;
+    } else if (moved || !w.alive || !wasAlive) {
+      v.from.set(w.x, w.z);
+      v.to.set(w.x, w.z);
+      v.stepMs = 0;
+    }
+    if (wasAlive && !w.alive) v.deathAt = nowMs;
+    if (!wasAlive && w.alive) {
+      v.group.visible = true;
+      v.group.scale.setScalar(1);
+      v.group.position.set(w.x, 0, w.z);
+    }
+    v.wire = w;
+    this.syncHp(v);
+  }
+
+  setEnemyHp(id: string, hp: number, maxHp: number, nowMs: number): void {
+    const v = this.enemies.get(id);
+    if (!v) return;
+    v.wire = { ...v.wire, hp, maxHp };
+    v.flashUntil = nowMs + 120;
+    this.syncHp(v);
+  }
+
+  private syncHp(v: EnemyView): void {
+    const f = Math.max(0, Math.min(1, v.wire.hp / Math.max(1, v.wire.maxHp)));
+    v.hpFill.scale.x = Math.max(0.001, f);
+    v.hpFill.position.x = -0.33 * (1 - f);
+    (v.hpFill.material as THREE.MeshBasicMaterial).color.setHex(
+      f > 0.5 ? 0x4ade80 : f > 0.25 ? 0xfacc15 : 0xef4444
+    );
+    const engaged = this.targetId?.kind === "enemy" && this.targetId.id === v.wire.id;
+    v.hpBar.visible = v.wire.alive && (f < 1 || engaged || v.wire.mode === "chase");
+    if (this.enemyLabelId === v.wire.id) {
+      this.enemyLabel.sprite.visible = v.wire.alive;
+      this.enemyLabel.set([{ text: `${Math.max(0, Math.round(v.wire.hp))}/${v.wire.maxHp}` }]);
+    }
+  }
+
+  enemyWorldPos(id: string): THREE.Vector3 | null {
+    const v = this.enemies.get(id);
+    return v ? v.group.position.clone() : null;
+  }
+
+  // ------------------------------------------------------------------ telegraphs
+
+  addTelegraph(id: string, tiles: Array<[number, number]>, windupMs: number, nowMs: number): void {
+    const group = new THREE.Group();
+    const fills: THREE.Mesh[] = [];
+    for (const [x, z] of tiles) {
+      const edge = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.94, 0.94),
+        new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.28, depthWrite: false })
+      );
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.set(x, 0.025, z);
+      const fill = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.94, 0.94),
+        new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.55, depthWrite: false })
+      );
+      fill.rotation.x = -Math.PI / 2;
+      fill.position.set(x, 0.03, z);
+      fill.scale.setScalar(0.01);
+      group.add(edge, fill);
+      fills.push(fill);
+    }
+    this.root.add(group);
+    this.telegraphs.set(id, { group, fills, start: nowMs, windupMs, tiles: new Set(tiles.map(([x, z]) => `${x},${z}`)) });
+  }
+
+  endTelegraph(id: string): void {
+    const t = this.telegraphs.get(id);
+    if (!t) return;
+    this.removeObj(t.group);
+    this.telegraphs.delete(id);
+  }
+
+  // ------------------------------------------------------------------ targeting / build ring
+
+  setTarget(t: { kind: Pickable["kind"]; id: string } | null): void {
+    this.targetId = t;
+    for (const v of this.enemies.values()) this.syncHp(v);
+  }
+
+  /**
+   * Outline the given tiles (`y` = height of the surface to draw on). `tone` "remove" tints
+   * them red. Pass null to hide. Cheap to call every frame: rebuilds only on change.
+   */
+  setBuildTiles(
+    tiles: Array<{ x: number; z: number; y: number }> | null,
+    tone: "place" | "remove" = "place"
+  ): void {
+    const list = (tiles ?? []).slice(0, BUILD_TILE_CAP);
+    const key = tone + "|" + list.map((t) => `${t.x},${t.z},${t.y}`).join(";");
+    if (key === this.buildTilesKey) return;
+    this.buildTilesKey = key;
+    const m = new THREE.Matrix4();
+    list.forEach((t, i) => {
+      m.makeTranslation(t.x, t.y + 0.03, t.z);
+      this.buildFill.setMatrixAt(i, m);
+    });
+    this.buildFill.count = list.length;
+    this.buildFill.instanceMatrix.needsUpdate = true;
+    // Outline only the region's border: an edge is drawn where the neighbour isn't in the set.
+    const inSet = new Set(list.map((t) => `${t.x},${t.z}`));
+    const pts: number[] = [];
+    const h = 0.5;
+    for (const t of list) {
+      const y = t.y + 0.04;
+      if (!inSet.has(`${t.x},${t.z - 1}`)) pts.push(t.x - h, y, t.z - h, t.x + h, y, t.z - h);
+      if (!inSet.has(`${t.x},${t.z + 1}`)) pts.push(t.x - h, y, t.z + h, t.x + h, y, t.z + h);
+      if (!inSet.has(`${t.x - 1},${t.z}`)) pts.push(t.x - h, y, t.z - h, t.x - h, y, t.z + h);
+      if (!inSet.has(`${t.x + 1},${t.z}`)) pts.push(t.x + h, y, t.z - h, t.x + h, y, t.z + h);
+    }
+    this.buildEdges.geometry.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    this.buildEdges.geometry = g;
+    const color = tone === "remove" ? 0xf87171 : 0xffffff;
+    (this.buildFill.material as THREE.MeshBasicMaterial).color.setHex(color);
+    (this.buildEdges.material as THREE.LineBasicMaterial).color.setHex(color);
+  }
+
+  /**
+   * Touch-friendly pick in screen space: the pickable whose vertical axis (base to top) passes
+   * closest to the tap, within `tolPx`. Complements the exact ray pick for fat fingers.
+   */
+  pickScreen(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    rect: DOMRect,
+    tolPx: number
+  ): Pickable | null {
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const toScreen = (v: THREE.Vector3) => {
+      v.project(camera);
+      return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+    };
+    let best: Pickable | null = null;
+    let bestD = tolPx;
+    for (const o of this.pickables) {
+      const p = o.userData.wilds as Pickable | undefined;
+      if (!p) continue;
+      if (p.kind === "enemy" && !this.enemies.get(p.id)?.wire.alive) continue;
+      o.getWorldPosition(a);
+      const half = (o as THREE.Mesh).position.y;
+      b.copy(a);
+      a.y -= half;
+      b.y += half;
+      const sa = toScreen(a);
+      const sb = toScreen(b);
+      const dx = sb.x - sa.x;
+      const dy = sb.y - sa.y;
+      const len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((clientX - sa.x) * dx + (clientY - sa.y) * dy) / len2));
+      const d = Math.hypot(clientX - (sa.x + dx * t), clientY - (sa.y + dy * t));
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** World position just above a pickable (for bars / labels). */
+  topOf(t: { kind: Pickable["kind"]; id: string }): THREE.Vector3 | null {
+    let g: THREE.Object3D | undefined;
+    if (t.kind === "node") g = this.nodes.get(t.id)?.group;
+    else if (t.kind === "enemy") g = this.enemies.get(t.id)?.group;
+    else if (t.kind === "gate") g = this.gates.get(t.id);
+    else if (t.kind === "bag") g = this.bags.get(t.id);
+    else if (t.kind === "waystone") g = this.waystone?.group;
+    if (!g) return null;
+    const proxy = g.children.find((c: THREE.Object3D) => c.userData.wilds);
+    const top = proxy ? proxy.position.y * 2 : 1;
+    return new THREE.Vector3(g.position.x, g.position.y + top + 0.25, g.position.z);
+  }
+
+  /** Progress bar over the objective. `frac` < 0 = indeterminate (walking there / waiting). */
+  setProgress(at: THREE.Vector3 | null, frac: number, color = 0xfacc15): void {
+    this.progress.visible = !!at;
+    if (!at) return;
+    this.progress.position.copy(at);
+    const f = frac < 0 ? 0.3 : Math.max(0.001, Math.min(1, frac));
+    this.progressFill.scale.x = f;
+    // Indeterminate: a short chunk sliding back and forth.
+    this.progressFill.position.x =
+      frac < 0 ? -0.266 + 0.532 * (0.5 + 0.5 * Math.sin(this.time * 4)) : -0.38 * (1 - f);
+    (this.progressFill.material as THREE.MeshBasicMaterial).color.setHex(color);
+  }
+
+  /** "hp/max" over the enemy you are fighting. */
+  setEnemyLabel(id: string | null): void {
+    if (id === this.enemyLabelId) return;
+    this.enemyLabelId = id;
+    this.enemyLabel.sprite.removeFromParent();
+    const v = id ? this.enemies.get(id) : undefined;
+    this.enemyLabel.sprite.visible = !!v;
+    if (!v) return;
+    v.group.add(this.enemyLabel.sprite);
+    this.enemyLabel.sprite.position.set(0, v.hpBar.position.y + 0.3, 0);
+    this.syncHp(v);
+  }
+
+  /** Cost label over a locked barrier (red where you are short); null removes it. */
+  setGateCost(id: string, parts: LabelPart[] | null): void {
+    const g = this.gates.get(id);
+    let l = this.gateLabels.get(id);
+    if (!parts || !g) {
+      if (l) l.sprite.removeFromParent();
+      this.gateLabels.delete(id);
+      return;
+    }
+    if (!l) {
+      l = makeLabel();
+      l.sprite.position.set(0, 1.85, 0);
+      g.add(l.sprite);
+      this.gateLabels.set(id, l);
+    }
+    l.set(parts);
+  }
+
+  /** Wiggle a gate's cost label (tried to open it without enough materials). */
+  shakeGate(id: string, nowMs: number): void {
+    this.gateShake.set(id, nowMs);
+  }
+
+  /** Red pulse at the player's feet when hit. */
+  flashHit(x: number, z: number, nowMs: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.2, 0.5, 32),
+      new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.06, z);
+    this.root.add(mesh);
+    this.hitRings.push({ mesh, start: nowMs });
+  }
+
+  setWorldPerPx(v: number): void {
+    if (Number.isFinite(v) && v > 0) this.worldPerPx = v;
+  }
+
+  private sizeLabel(sp: THREE.Sprite, px = LABEL_PX): void {
+    const h = px * this.worldPerPx;
+    sp.scale.set(h * ((sp.userData.aspect as number) || 1), h, 1);
+  }
+
+  /** "hp/max" over a player's head (combat only); null `at` removes it. */
+  setPlayerHp(address: string, at: THREE.Vector3 | null, hp = 0, maxHp = 1): void {
+    let l = this.playerHp.get(address);
+    if (!at) {
+      if (l) {
+        l.sprite.removeFromParent();
+        this.playerHp.delete(address);
+      }
+      return;
+    }
+    if (!l) {
+      l = makeLabel();
+      this.root.add(l.sprite);
+      this.playerHp.set(address, l);
+    }
+    const f = hp / Math.max(1, maxHp);
+    l.set([{ text: `${Math.max(0, Math.round(hp))}/${maxHp}`, color: f > 0.5 ? "#86efac" : f > 0.25 ? "#fde047" : "#fca5a5" }]);
+    l.sprite.position.copy(at);
+    this.sizeLabel(l.sprite, 20);
+  }
+
+  /** Dev only: a grid of every enemy kind x 3 variants, rows along +x from (x,z). */
+  debugEnemyGallery(x: number, z: number, kinds: string[]): void {
+    const g = new THREE.Group();
+    g.name = "wilds-enemy-gallery";
+    kinds.forEach((kind, row) => {
+      for (let v = 0; v < 3; v++) {
+        // Find ids that hash to each variant so the gallery shows all three.
+        let id = "";
+        for (let i = 0; i < 64; i++) if (hashId(`${kind}:g${i}`) % 3 === v) { id = `${kind}:g${i}`; break; }
+        const { body } = makeEnemyBody(kind as EnemyWire["kind"], id);
+        body.position.set(x + row * 1.3, 0, z + v * 1.3);
+        g.add(body);
+      }
+    });
+    this.root.add(g);
+  }
+
+  /** True if (x,z) is inside any live telegraph. */
+  isDangerAt(x: number, z: number): boolean {
+    const k = `${x},${z}`;
+    for (const t of this.telegraphs.values()) if (t.tiles.has(k)) return true;
+    return false;
+  }
+
+  /** "!" warning above the player while they stand in a telegraph. */
+  setDanger(at: THREE.Vector3 | null): void {
+    this.danger.sprite.visible = !!at;
+    if (at) this.danger.sprite.position.copy(at);
+  }
+
+
+
+  pick(raycaster: THREE.Raycaster): Pickable | null {
+    const hits = raycaster.intersectObjects(this.pickables, false);
+    for (const h of hits) {
+      const p = h.object.userData.wilds as Pickable | undefined;
+      if (!p) continue;
+      if (p.kind === "enemy" && !this.enemies.get(p.id)?.wire.alive) continue;
+      return p;
+    }
+    return null;
+  }
+
+  /** Dev/debug: telegraphs currently on the ground. */
+  debugTelegraphCount(): number {
+    return this.telegraphs.size;
+  }
+
+  /** Live positions of pickable objects (build-tile checks, dev debug hook). */
+  listObjects(): Array<{ kind: string; id: string; x: number; z: number; alive?: boolean }> {
+    const out: Array<{ kind: string; id: string; x: number; z: number; alive?: boolean }> = [];
+    for (const v of this.nodes.values())
+      out.push({ kind: `node:${v.wire.kind}`, id: v.wire.id, x: v.group.position.x, z: v.group.position.z, alive: v.wire.available });
+    for (const v of this.enemies.values())
+      out.push({ kind: `enemy:${v.wire.kind}`, id: v.wire.id, x: v.group.position.x, z: v.group.position.z, alive: v.wire.alive });
+    for (const [id, g] of this.gates) out.push({ kind: "gate", id, x: g.position.x, z: g.position.z });
+    for (const [id, g] of this.bags) out.push({ kind: "bag", id, x: g.position.x, z: g.position.z });
+    if (this.waystone) {
+      const p = this.waystone.group.position;
+      out.push({ kind: "waystone", id: this.waystone.wire.id, x: p.x, z: p.z });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ per-frame
+
+  /** Returns true while anything is animating (the room is always alive). */
+  update(dtSec: number, nowMs: number, camera: THREE.Camera): boolean {
+    this.time += dtSec;
+    for (const v of this.nodes.values()) {
+      if (v.wire.kind === "campfire") {
+        for (const c of v.full.children) {
+          if (!c.userData.flame) continue;
+          const f = 1 + Math.sin(this.time * 11 + c.position.y * 20) * 0.12;
+          c.scale.set(f, 1 + Math.sin(this.time * 7 + v.phase) * 0.18, f);
+        }
+        continue;
+      }
+      if (v.wire.kind !== "fishingSpot" || !v.wire.available) continue;
+      for (const c of v.full.children) {
+        if (c.userData.ripple !== undefined) {
+          const k = ((this.time * 0.6 + v.phase + c.userData.ripple * 0.5) % 1 + 1) % 1;
+          c.scale.setScalar(1 + k * 1.6);
+          ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - k);
+        } else if (c.userData.bob) {
+          c.position.y = 0.06 + Math.sin(this.time * 3 + v.phase) * 0.025;
+        }
+      }
+    }
+    for (const v of this.enemies.values()) {
+      const w = v.wire;
+      if (!w.alive) {
+        const k = v.deathAt ? Math.min(1, (nowMs - v.deathAt) / 350) : 1;
+        v.group.scale.setScalar(Math.max(0.001, 1 - k));
+        v.group.visible = k < 1;
+        continue;
+      }
+      const t = v.stepMs > 0 ? Math.min(1, (nowMs - v.stepStart) / v.stepMs) : 1;
+      v.group.position.x = v.from.x + (v.to.x - v.from.x) * t;
+      v.group.position.z = v.from.y + (v.to.y - v.from.y) * t;
+      const dx = v.to.x - v.from.x;
+      const dz = v.to.y - v.from.y;
+      if (Math.abs(dx) + Math.abs(dz) > 0.01) v.body.rotation.y = Math.atan2(dx, dz);
+      // Idle breathing / step hop / wind-up swell.
+      const hop = t < 1 ? Math.sin(t * Math.PI) * (w.kind === "slime" || w.kind === "toad" ? 0.18 : 0.06) : 0;
+      const floaty = w.kind === "bat" || w.kind === "wisp" ? Math.sin(this.time * 3 + v.from.x) * 0.08 : 0;
+      v.body.position.y = hop + floaty;
+      if (w.kind === "bat") {
+        for (const c of v.body.children) {
+          if (c.userData.wing) c.rotation.z = (c.userData.wing as number) * Math.sin(this.time * 18) * 0.5;
+        }
+      }
+      const windup = w.mode === "windup";
+      const swell = windup ? 1 + 0.12 * (0.5 + 0.5 * Math.sin(nowMs / 60)) : 1;
+      const squash = w.kind === "slime" ? 1 + Math.sin(this.time * 4 + v.from.x) * 0.04 : 1;
+      v.body.scale.set(swell * squash, swell / squash, swell * squash);
+      const flash = nowMs < v.flashUntil;
+      v.bodyMats.forEach((m, i) => {
+        if (flash) m.color.setHex(0xffffff);
+        else if (windup) m.color.copy(v.baseColors[i]!).lerp(new THREE.Color(0xff3b30), 0.45);
+        else m.color.copy(v.baseColors[i]!);
+      });
+      v.hpBar.quaternion.copy(camera.quaternion);
+    }
+    this.progress.quaternion.copy(camera.quaternion);
+    this.progress.scale.setScalar((BAR_PX * this.worldPerPx) / 0.84);
+    this.sizeLabel(this.enemyLabel.sprite, 22);
+    this.sizeLabel(this.danger.sprite, 30);
+    for (const l of this.gateLabels.values()) this.sizeLabel(l.sprite);
+    for (let i = this.hitRings.length - 1; i >= 0; i--) {
+      const r = this.hitRings[i]!;
+      const k = (nowMs - r.start) / 380;
+      if (k >= 1) {
+        this.removeObj(r.mesh);
+        this.hitRings.splice(i, 1);
+        continue;
+      }
+      r.mesh.scale.setScalar(0.8 + k * 1.2);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
+    }
+    for (const [id, at] of this.gateShake) {
+      const l = this.gateLabels.get(id);
+      const k = (nowMs - at) / 450;
+      if (!l || k >= 1) {
+        if (l) l.sprite.position.x = 0;
+        this.gateShake.delete(id);
+        continue;
+      }
+      l.sprite.position.x = Math.sin(k * Math.PI * 8) * 0.08 * (1 - k);
+    }
+    for (const t of this.telegraphs.values()) {
+      const k = Math.min(1, (nowMs - t.start) / Math.max(1, t.windupMs));
+      for (const f of t.fills) f.scale.setScalar(Math.max(0.01, k));
+    }
+    if (this.waystone) {
+      for (const c of this.waystone.group.children) {
+        if (c.userData.spin) {
+          c.rotation.y += dtSec * 1.6;
+          c.position.y = 1.75 + Math.sin(this.time * 2) * 0.08;
+        } else if (c.userData.halo) {
+          c.scale.setScalar(1 + Math.sin(this.time * 2.4) * 0.08);
+        }
+      }
+    }
+    for (const d of this.walls.children) {
+      for (const c of d.children) {
+        if (c.userData.bubble === undefined) continue;
+        const k = ((this.time * 0.5 + c.userData.bubble) % 1 + 1) % 1;
+        c.scale.setScalar(0.4 + k);
+        c.position.y = 0.03 + k * 0.05;
+      }
+    }
+    for (const g of this.bags.values()) {
+      g.rotation.y += dtSec * 0.8;
+      g.position.y = 0.04 + Math.sin(this.time * 2.5 + g.position.x) * 0.03;
+    }
+    // Target ring follows its target.
+    if (this.targetId) {
+      let pos: THREE.Vector3 | null = null;
+      if (this.targetId.kind === "enemy") pos = this.enemyWorldPos(this.targetId.id);
+      else if (this.targetId.kind === "node") pos = this.nodes.get(this.targetId.id)?.group.position ?? null;
+      else if (this.targetId.kind === "gate") pos = this.gates.get(this.targetId.id)?.position ?? null;
+      else if (this.targetId.kind === "waystone") pos = this.waystone?.group.position ?? null;
+      else pos = this.bags.get(this.targetId.id)?.position ?? null;
+      this.targetRing.visible = !!pos;
+      if (pos) {
+        this.targetRing.position.set(pos.x, 0.035, pos.z);
+        const color = this.targetId.kind === "enemy" ? 0xef4444 : 0xfacc15;
+        (this.targetRing.material as THREE.MeshBasicMaterial).color.setHex(color);
+        this.targetRing.scale.setScalar(1 + Math.sin(this.time * 5) * 0.06);
+      }
+    } else {
+      this.targetRing.visible = false;
+    }
+    return true;
+  }
+}

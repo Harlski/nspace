@@ -57,6 +57,7 @@ import {
   isHubSpawnSafeZone,
   isBuiltinRoomId,
   isPlayerCreatedRoom,
+  isWildsRoomId,
   listDeletedRoomDefinitions,
   listRoomDefinitions,
   normalizeRoomId,
@@ -307,6 +308,25 @@ import {
   type MosquitoTagWire,
   type TagEvent,
 } from "./mosquitoTag/index.js";
+// wilds: dev gathering / building / PvE room (feature-flagged, deletable - grep "wilds")
+import {
+  WILDS_ENABLED,
+  WILDS_INBOUND_TYPES,
+  WILDS_NIM_REWARD_SCALE,
+  WILDS_ROOM_ID,
+  WILDS_SPAWN,
+  WILDS_TICK_MS,
+  WILDS_ZONES,
+  WildsWorld,
+  loadWildsSnapshot,
+  scheduleWildsPersist,
+  wildsFloorColors,
+  wildsStaticBlockedTiles,
+  type WildsEngine,
+  type WildsHost,
+  type WildsOutMsg,
+  type WildsZoneDef,
+} from "./wilds/index.js";
 import {
   DIRECT_INVITE_ENABLED,
   buildInviteStateWire,
@@ -1380,6 +1400,8 @@ function canPlaceMineableBlocks(address: string): boolean {
  */
 function canEditRoomContent(roomId: string, address: string): boolean {
   const id = normalizeRoomId(roomId);
+  // wilds: code-seeded map; only resource-cost blocks (`wildsPlace`) change it.
+  if (isWildsRoomId(id)) return false;
   if (id === PUBLIC_DIRECTORY_ROOM_ID) return isAdmin(address);
   if (isInviteLobbyRoomId(id)) return true;
   if (id === CANVAS_ROOM_ID) return false;
@@ -1431,6 +1453,7 @@ function trackFloorRecolorAchievement(
 }
 
 function roomAllowsFakePlayers(roomId: string): boolean {
+  if (isWildsRoomId(roomId)) return false;
   if (isCosmeticGalleryRoom(roomId)) return false;
   if (isInviteLobbyRoomId(roomId)) return false;
   if (isPixelRoom(roomId)) return false;
@@ -1447,6 +1470,8 @@ function roomAllowsFakePlayers(roomId: string): boolean {
 }
 
 export function canPlaceBlocksInRoom(roomId: string, address: string): boolean {
+  // wilds: blocks cost resources there and go through `wildsPlace`, never free Build.
+  if (isWildsRoomId(roomId)) return false;
   // The Shaper: admins get full Build (Sale Displays + terrain/props); players stay locked out.
   if (isCosmeticGalleryRoom(roomId)) return isAdmin(address);
   if (isInviteLobbyRoomId(roomId)) return canEditRoomContent(roomId, address);
@@ -1465,6 +1490,8 @@ export function canTeleporterDestinationRoom(
   if (isTutorialRuntimeRoomId(id)) {
     return teleporterMayTargetTutorialRoom(id, isAdmin(address));
   }
+  // wilds: alpha - only admins can point a teleporter at it, and only at zone 1
+  if (isWildsRoomId(id)) return id === WILDS_ROOM_ID && isAdmin(address);
   if (
     WORLDCUP_ENABLED &&
     id === WORLDCUP_FIELD_ROOM_ID &&
@@ -1536,6 +1563,7 @@ function canPublishDesign(roomId: string, address: string): boolean {
 
 
 type OutMsg =
+  | WildsOutMsg
   | {
       type: "welcome";
       self: PlayerState;
@@ -2236,6 +2264,7 @@ function onPlayerEnteredRoom(
   }
 ): void {
   if (conn.streamObserver) return;
+  if (isWildsRoomId(roomId)) wildsEngineFor(roomId)?.onEnter(conn.player.address);
   ensureAchievementRewardEntitlements(conn.player.address);
   const onUnlock = achievementUnlockHandler(conn.ws);
   try {
@@ -4398,6 +4427,8 @@ function resolveStandardJoinSpawn(targetRoomId: string): { x: number; z: number 
   } else if (normalizeRoomId(targetRoomId) === PUBLIC_DIRECTORY_ROOM_ID) {
     spawnX = PUBLIC_DIRECTORY_SPAWN.x;
     spawnZ = PUBLIC_DIRECTORY_SPAWN.z;
+  } else if (isWildsRoomId(targetRoomId)) {
+    ({ x: spawnX, z: spawnZ } = wildsSpawnFor(targetRoomId));
   }
   return { x: spawnX, z: spawnZ };
 }
@@ -5167,6 +5198,8 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
     if (tutorialRoomHiddenFromCatalog(d.id)) {
       if (!admin || !isTutorialRuntimeRoomId(d.id)) continue;
     }
+    // wilds: teleporter-only; admins still get it for the teleporter destination picker
+    if (isWildsRoomId(d.id) && !admin) continue;
     if (d.isBuiltin) {
       if (!d.isPublic && !admin) {
         continue;
@@ -7661,6 +7694,187 @@ function syncPublicDirectoryRoom(): void {
   });
 }
 
+// ---------------------------------------------------------------------------
+// wilds: dev gathering / building / PvE room runtime glue (engine lives in ./wilds)
+// ---------------------------------------------------------------------------
+
+let wildsWorldInst: WildsWorld | null = null;
+let wildsLastTickAt = 0;
+
+/** Seed a zone's code-defined map (floor tint + water / wall / node / gate No-Walk) per boot. */
+function seedWildsRoomLayout(zone: WildsZoneDef): void {
+  const colors = baseFloorColorMap(zone.roomId);
+  colors.clear();
+  for (const t of wildsFloorColors(zone)) colors.set(tileKey(t.x, t.z), t.colorRgb);
+  replaceRoomNoWalkFloor(zone.roomId, wildsStaticBlockedTiles(zone));
+}
+
+/**
+ * Start a server-side grid walk (same pathfinding as `moveTo`, without the client-intent
+ * bookkeeping). Used by Wilds to walk players into range of what they tapped.
+ */
+function startServerWalk(
+  conn: ClientConn,
+  roomId: string,
+  address: string,
+  x: number,
+  z: number
+): boolean {
+  if (conn.frozen) return false;
+  const now = Date.now();
+  copyAnalyticPoseOntoConn(conn, now, roomId, placedMap(roomId));
+  const placed = placedMap(roomId);
+  const moverCtx: PathfindMoverContext = { address: compactAddress(address), nowMs: now };
+  const startNode = resolvePathfindStartNode(roomId, conn.player, placed, moverCtx);
+  if (!startNode) return false;
+  const dest = snapToTile(x, z);
+  const full = pathfindTerrain(
+    startNode.x,
+    startNode.z,
+    startNode.layer,
+    dest.x,
+    dest.z,
+    0,
+    placed,
+    extraFloorMap(roomId),
+    roomId,
+    baseRemovedReadonly(roomId),
+    moverCtx,
+    noWalkReadonly(roomId)
+  );
+  if (!full || full.length === 0) return false;
+  conn.pathQueue = full.slice(1);
+  if (conn.pathQueue.length === 0) return true;
+  beginConnPathMove(conn, now, connPathSpeedForRoom(roomId, address, now));
+  maybeBroadcastMoveOrder(roomId, address, conn, now);
+  return true;
+}
+
+function wildsHostFor(zone: WildsZoneDef): WildsHost {
+  const roomId = zone.roomId;
+  const connOf = (address: string): ClientConn | undefined => roomOf(roomId).get(address);
+  return {
+    now: () => Date.now(),
+    rng: Math.random,
+    players: (nowMs) => {
+      const placed = placedMap(roomId);
+      const out = [];
+      for (const c of roomOf(roomId).values()) {
+        if (c.streamObserver || c.adminInvisible) continue;
+        const pose = playerPoseNow(c, nowMs, roomId, placed);
+        out.push({
+          address: c.player.address,
+          x: pose.x,
+          z: pose.z,
+          moving: Math.hypot(pose.vx, pose.vz) > 1e-3,
+        });
+      }
+      return out;
+    },
+    isFloorWalkable: (x, z) => isWalkableForRoom(roomId, x, z),
+    hasBlock: (x, z) => tileHasPlacedBlocks(placedMap(roomId), x, z),
+    topBlockKey: (x, z) => getTopPlacedAtTile(placedMap(roomId), x, z)?.key ?? null,
+    send: (address, msg) => {
+      const c = connOf(address);
+      if (c) wsSafeSend(c.ws, msg);
+    },
+    broadcast: (msg) => broadcast(roomId, msg),
+    walkTo: (address, x, z) => {
+      const c = connOf(address);
+      return c ? startServerWalk(c, roomId, address, x, z) : false;
+    },
+    teleportInRoom: (address, x, z) => {
+      const c = connOf(address);
+      if (c) teleportPlayer(c, roomId, x, z);
+    },
+    sendToHub: (address) => {
+      const c = connOf(address);
+      if (!c) return;
+      c.lastTeleporterOrigin = undefined;
+      teleportPlayer(c, CHAMBER_ROOM_ID, CHAMBER_DEFAULT_SPAWN.x, CHAMBER_DEFAULT_SPAWN.z);
+    },
+    travelToZone: (address, targetRoomId, x, z) => {
+      const c = connOf(address);
+      if (!c) return;
+      c.lastTeleporterOrigin = undefined;
+      teleportPlayer(c, targetRoomId, x, z);
+    },
+    placeBlock: (x, z, colorRgb) => {
+      const placed = placedMap(roomId);
+      const y = nextOpenStackLevel(placed, x, z);
+      if (y === null) return null;
+      const k = blockKey(x, z, y);
+      const prism = normalizeBlockPrismParts({});
+      placed.set(k, {
+        passable: false,
+        half: false,
+        quarter: false,
+        hex: false,
+        pyramid: false,
+        pyramidBaseScale: 1,
+        hexRadiusScale: 1,
+        sphere: false,
+        sphereRadiusScale: 1,
+        ramp: false,
+        rampDir: 0,
+        ...cubeRotationForPlainCube(prism, {}),
+        colorRgb,
+        locked: false,
+      });
+      const deltaTile = obstacleTileFromPlaced(roomId, k);
+      if (deltaTile) {
+        broadcast(roomId, { type: "obstaclesDelta", roomId, add: [deltaTile], remove: [] });
+      }
+      schedulePersistWorldState();
+      return k;
+    },
+    removeBlock: (key) => {
+      const placed = placedMap(roomId);
+      if (!placed.delete(key)) return false;
+      broadcast(roomId, { type: "obstaclesDelta", roomId, add: [], remove: [key] });
+      schedulePersistWorldState();
+      return true;
+    },
+    creditNim: (address, luna, reason) => {
+      // Seam only: Wilds pays no NIM today. Wire to the payout outbox before enabling a scale.
+      console.log(`[wilds] NIM reward not paid (disabled): ${luna} luna ${reason} ${address.slice(0, 9)}…`);
+    },
+    persist: () => {
+      if (wildsWorldInst) scheduleWildsPersist(() => wildsWorldInst!.snapshot());
+    },
+  };
+}
+
+function wildsWorld(): WildsWorld | null {
+  if (!WILDS_ENABLED) return null;
+  if (wildsWorldInst) return wildsWorldInst;
+  for (const zone of WILDS_ZONES) seedWildsRoomLayout(zone);
+  wildsWorldInst = new WildsWorld(wildsHostFor, loadWildsSnapshot(), WILDS_NIM_REWARD_SCALE);
+  return wildsWorldInst;
+}
+
+function wildsEngineFor(roomId: string | null | undefined): WildsEngine | null {
+  if (!roomId || !isWildsRoomId(roomId)) return null;
+  return wildsWorld()?.engine(normalizeRoomId(roomId)) ?? null;
+}
+
+/** Zone spawn for a Wilds room (every zone shares the skeleton's spawn tile). */
+function wildsSpawnFor(_roomId: string): { x: number; z: number } {
+  return { x: WILDS_SPAWN.x, z: WILDS_SPAWN.z };
+}
+
+function tickWildsRoom(now: number): void {
+  if (!WILDS_ENABLED) return;
+  if (now - wildsLastTickAt < WILDS_TICK_MS) return;
+  wildsLastTickAt = now;
+  const world = wildsWorld();
+  if (!world) return;
+  for (const engine of world.allEngines()) {
+    // Empty zones still tick so respawns, bag expiry and leftover telegraphs resolve.
+    engine.tick();
+  }
+}
+
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
   const address = conn.player.address;
   if (normalizeRoomId(targetRoomId) === PUBLIC_DIRECTORY_ROOM_ID) {
@@ -7741,6 +7955,11 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       const wasWatching = Boolean(conn.movementWatch);
       clearConnFrozenOnLeave(currentRoomId, conn);
       mosquitoTagOnPlayerLeave(currentRoomId, address);
+      if (isWildsRoomId(currentRoomId)) {
+        wildsEngineFor(currentRoomId)?.onLeave(address);
+        // Leaving the Wilds for any other room ends the run (abilities, barrier unlocks).
+        if (!isWildsRoomId(targetRoomId)) wildsWorld()?.endRun(address);
+      }
       room.delete(address);
       if (wasWatching) broadcastMovementWatchActive(currentRoomId);
       broadcast(
@@ -7767,6 +7986,9 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   conn.player.z = z;
   conn.player.y = 0;
   haltConnPath(conn);
+  // The leave-room moveAbort above queued a duplicate carrying the *old* room's pose; it
+  // must not be re-broadcast into the new room (it snapped the avatar back to stale coords).
+  conn.moveAbortDup = null;
   initClientViewInterest(conn, x, z);
 
   let targetRoom = rooms.get(targetRoomId);
@@ -9373,6 +9595,8 @@ export function startRoomTick(): void {
   }
   loadDailyEarnAllowance();
   tickClaimableBlockReactivations(Date.now());
+  // wilds: seed the zone maps before anyone can receive a welcome
+  wildsWorld();
   setInterval(() => {
     const now = Date.now();
 
@@ -9719,6 +9943,7 @@ export function startRoomTick(): void {
       worldcupSweepStaleChallenges(now);
     }
     tickMosquitoTagRooms(now);
+    tickWildsRoom(now);
     if (DIRECT_INVITE_ENABLED) {
       directInviteSweepExpired(now);
     }
@@ -9823,7 +10048,18 @@ export function addClient(
     }
   }
 
-  const spawnHintForPlacement = canvasGateRedirect
+  // wilds: teleporter-only. A reconnect resumes a run in progress (later zones need the run
+  // that reached them, else zone 1); anyone else lands in the Hub. Admins may join directly.
+  let wildsRedirect = false;
+  if (isWildsRoomId(roomId) && !isAdmin(address) && !wildsWorld()?.hasActiveRun(address)) {
+    roomId = HUB_ROOM_ID;
+    wildsRedirect = true;
+  } else if (isWildsRoomId(roomId) && !wildsWorld()?.canEnter(address, normalizeRoomId(roomId))) {
+    roomId = WILDS_ROOM_ID;
+    wildsRedirect = true;
+  }
+
+  const spawnHintForPlacement = wildsRedirect ? undefined : canvasGateRedirect
     ? { x: HUB_MAZE_EXIT_SPAWN.x, z: HUB_MAZE_EXIT_SPAWN.z }
     : spawnHint;
   
@@ -9977,6 +10213,12 @@ export function addClient(
         resolvedSpawnTile = true;
       }
     }
+  }
+  if (!resolvedSpawnTile && isWildsRoomId(roomId)) {
+    const sp = wildsSpawnFor(roomId);
+    player.x = sp.x;
+    player.z = sp.z;
+    resolvedSpawnTile = true;
   }
   if (!resolvedSpawnTile && !isCanvasRoom) {
     const def = resolveDefaultSpawnForPlayerRoom(roomId);
@@ -10518,6 +10760,11 @@ export function addClient(
       return;
     }
 
+    if (WILDS_INBOUND_TYPES.has(String(msg.type))) {
+      if (conn.streamObserver || conn.adminInvisible) return;
+      wildsEngineFor(currentRoomId)?.handleMessage(address, msg);
+      return;
+    }
     if (msg.type === "mosquitoTag") {
       if (!MOSQUITO_TAG_ENABLED) return;
       if (connBlocksWorldEdit(conn)) return;
@@ -11433,6 +11680,37 @@ export function addClient(
         return;
       }
       const targetRoomId = resolveJoinRoomTarget(String(msg.roomId ?? ""));
+      // wilds: reached through an admin-placed teleporter (players) and later zones through
+      // their waystone; admins may still join zone 1 directly for testing.
+      if (
+        isWildsRoomId(targetRoomId) &&
+        (!isAdmin(address) || !wildsWorld()?.canEnter(address, normalizeRoomId(targetRoomId)))
+      ) {
+        wsSafeSend(ws, {
+          type: "joinRoomFailed",
+          roomId: targetRoomId,
+          reason: "forbidden",
+        } satisfies OutMsg);
+        return;
+      }
+      // wilds: no warping out of a fight (dying is the cost; walking out the door still works)
+      if (
+        isWildsRoomId(currentRoomId) &&
+        normalizeRoomId(targetRoomId) !== normalizeRoomId(currentRoomId) &&
+        wildsEngineFor(currentRoomId)?.inCombat(address)
+      ) {
+        wsSafeSend(ws, {
+          type: "wildsNotice",
+          text: "You can't leave in the middle of a fight.",
+          tone: "warn",
+        } satisfies OutMsg);
+        wsSafeSend(ws, {
+          type: "joinRoomFailed",
+          roomId: targetRoomId,
+          reason: "forbidden",
+        } satisfies OutMsg);
+        return;
+      }
       if (
         currentRoomId &&
         mosquitoTagBlocksRoomChange(currentRoomId, address) &&
@@ -11609,6 +11887,8 @@ export function addClient(
       if (conn.spectatingMatchId) return; // worldcup: Spectators are fixed in the stands
       // Admin Freeze: silent locomotion reject (no error payload / toast).
       if (movementBlockedByFreeze(Boolean(conn.frozen))) return;
+      // wilds: a manual walk cancels gathering / fighting / pending builds.
+      wildsEngineFor(currentRoomId)?.onManualMove(address);
       // worldcup: during the post-goal kickoff freeze, both players are locked in place until
       // the countdown ends (the server already snapped them to their kickoff spots).
       if (conn.matchId) {
@@ -11879,11 +12159,13 @@ export function addClient(
           conn.tutorialViaTeleporter = isTutorialRuntimeRoomId(
             normalizeRoomId(t.targetRoomId)
           );
+          // wilds: always arrive at the zone's spawn so a landing tile can't skip the barriers
+          const wildsLanding = isWildsRoomId(destinationRoomId) ? wildsSpawnFor(destinationRoomId) : null;
           teleportPlayer(
             conn,
             normalizeRoomId(t.targetRoomId),
-            landing.x,
-            landing.z
+            wildsLanding?.x ?? landing.x,
+            wildsLanding?.z ?? landing.z
           );
         }
         return;
@@ -15998,6 +16280,7 @@ export function addClient(
       conn.movementWatch = false;
       clearConnFrozenOnLeave(playerCurrentRoom, conn);
       mosquitoTagOnPlayerLeave(playerCurrentRoom, address);
+      wildsEngineFor(playerCurrentRoom)?.onLeave(address);
       room.delete(address);
       clearRoomClickInterval(playerCurrentRoom, address);
       console.log(

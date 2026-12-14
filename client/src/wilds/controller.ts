@@ -1,0 +1,615 @@
+/**
+ * Wilds controller: owns client state for the dev gathering room, routes `wilds*` server
+ * messages to the scene and HUD, and turns taps on world objects into intents.
+ *
+ * Input model (touch first): tap a tree / rock / fishing spot / enemy / gate / bag and the
+ * server walks you over and keeps working or fighting until you tap the floor. Taps are
+ * matched in screen space with a finger-sized tolerance. Long-press (touch) or right-click
+ * opens a small action menu for the object. Progress shows as a bar over the objective.
+ * In build mode a tap on the outlined area places the armed block (or removes your own).
+ */
+import * as THREE from "three";
+import type { Game } from "../game/Game.js";
+import { WildsHud } from "./hud.js";
+import { WildsScene } from "./scene.js";
+import {
+  WILDS_ROOM_ID,
+  isWildsRoomId,
+  sendWilds,
+  type BagWire,
+  type GateWire,
+  type Inventory,
+  type SelfWire,
+  type WildsDefs,
+  type WildsServerMsg,
+} from "./types.js";
+
+export type WildsControllerOpts = {
+  game: Game;
+  getSocket(): WebSocket | null;
+  selfAddress(): string;
+};
+
+/** Height of one stacked block level (matches the game's block size). */
+const BLOCK_STEP = 0.82;
+/** Mirrors the server's no-build tiles (server/src/wilds/layout.ts WILDS_SPAWN / WILDS_HUB_DOOR). */
+const SPAWN = { x: -14, z: 0 };
+const HUB_DOOR = { x: -16, z: 0 };
+/** Screen-space pick tolerance (px) around an object's vertical axis. */
+const PICK_TOL_TOUCH = 34;
+const PICK_TOL_MOUSE = 10;
+const LONG_PRESS_MS = 450;
+/** How long a player's HP stays over their head after being hit. */
+const COMBAT_SHOW_MS = 6000;
+const LONG_PRESS_SLOP = 12;
+const VERB_ACTION: Record<string, string> = {
+  Chopping: "🪓 Chop",
+  Mining: "⛏️ Mine",
+  Fishing: "🎣 Fish",
+  Cooking: "🍳 Cook",
+  Cutting: "✂️ Cut",
+  Digging: "🪏 Dig",
+};
+type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string };
+
+export class WildsController {
+  private readonly scene = new WildsScene();
+  private readonly hud: WildsHud;
+  private active = false;
+  private defs: WildsDefs | null = null;
+  private self: SelfWire | null = null;
+  private buildRange = 3;
+  private readonly nodeNames = new Map<string, string>();
+  private readonly nodeKinds = new Map<string, string>();
+  private readonly enemyKinds = new Map<string, string>();
+  private readonly gates = new Map<string, GateWire>();
+  private lastPointerType = "mouse";
+  private swallowTap = false;
+  private press: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  private menuOpenedAt = 0;
+  /** Own attack timing, from `wildsSwing` (for the swing bar over the enemy). */
+  private swing: { at: number; cdMs: number; enemyId: string } | null = null;
+  /** Client-side clock for the gather cycle, re-based on each `wildsSelf`. */
+  private action: { startedAt: number; durationMs: number } | null = null;
+  private readonly unlisten: Array<() => void> = [];
+  private buildingEnabled = false;
+  /** Last known HP of players hit recently (others) and when (for the over-head label). */
+  private readonly combatHp = new Map<string, { hp: number; maxHp: number; at: number }>();
+  private bags: BagWire[] = [];
+  private ownedBlocks = new Set<string>();
+  private unhookFrame: (() => void) | null = null;
+  private pendingKnockout: Inventory | null = null;
+  private pendingCleared: number | null = null;
+  private zoneIndex = 0;
+
+  constructor(private readonly o: WildsControllerOpts) {
+    this.hud = new WildsHud({
+      onArmRecipe: () => this.syncBuildTiles(),
+      onToggleRemove: () => this.syncBuildTiles(),
+      onBuildOpen: () => this.syncBuildTiles(),
+      onEat: () => sendWilds(o.getSocket(), { type: "wildsEat" }),
+      onPickAbility: (id) => sendWilds(o.getSocket(), { type: "wildsPickAbility", id }),
+      frameRect: () =>
+        (document.querySelector(".letterbox") ?? o.game.renderer.domElement).getBoundingClientRect(),
+    });
+  }
+
+  isActive(): boolean {
+    return this.active;
+  }
+
+  /** Call on every `welcome`; enters or leaves Wilds mode. */
+  onRoomWelcome(roomId: string): void {
+    const inWilds = isWildsRoomId(roomId);
+    if (inWilds && !this.active) this.enter();
+    else if (!inWilds && this.active) this.exit();
+    if (!inWilds && this.pendingKnockout) {
+      const lost = this.pendingKnockout;
+      this.pendingKnockout = null;
+      this.hud.showKnockedOut(lost, this.defs);
+    }
+    if (!inWilds && this.pendingCleared !== null) {
+      const n = this.pendingCleared;
+      this.pendingCleared = null;
+      this.hud.showCleared(n);
+    }
+  }
+
+  /** Dev builds only: screen positions of world objects for scripted checks / screenshots. */
+  private installDebugHook(): void {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as Record<string, unknown>;
+    w.__wildsDebug = {
+      self: () => this.self,
+      selfPos: () => this.o.game.getSelfPosition(),
+      screenOf: (x: number, y: number, z: number) => {
+        const v = new THREE.Vector3(x, y, z).project(this.o.game.camera);
+        const r = this.o.game.renderer.domElement.getBoundingClientRect();
+        return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+      },
+      objects: () => this.scene.listObjects(),
+      telegraphs: () => this.scene.debugTelegraphCount(),
+      previewKnockout: (lost: Inventory) => this.hud.showKnockedOut(lost, this.defs),
+      buildTiles: () => this.buildTiles(),
+      enemyGallery: (x: number, z: number) =>
+        this.scene.debugEnemyGallery(x, z, ["slime", "mushroom", "beetle", "toad", "wisp", "bat", "golem", "imp", "brute"]),
+    };
+  }
+
+  private enter(): void {
+    this.active = true;
+    this.installDebugHook();
+    this.o.game.scene.add(this.scene.root);
+    this.hud.mount();
+    this.o.game.setWorldTapInterceptor((x, y) => this.onTap(x, y));
+    this.o.game.setWorldContextInterceptor((x, y) => this.openMenuAt(x, y));
+    this.o.game.setHideSelfNameTag(true);
+    this.listenPointers();
+    this.unhookFrame = this.o.game.addFrameHook((dt, now) => {
+      const cam = this.o.game.camera as THREE.OrthographicCamera;
+      const h = this.o.game.renderer.domElement.clientHeight;
+      if (cam.isOrthographicCamera && h > 0) this.scene.setWorldPerPx((cam.top - cam.bottom) / cam.zoom / h);
+      this.scene.update(dt, now, this.o.game.camera);
+      this.syncBuildTiles();
+      this.syncOverlays(now);
+      return true;
+    });
+  }
+
+  /** Pointer type (tap tolerance) and touch long-press -> action menu (iOS has no contextmenu). */
+  private listenPointers(): void {
+    const canvas = this.o.game.renderer.domElement;
+    const cancel = () => {
+      if (this.press) clearTimeout(this.press.timer);
+      this.press = null;
+    };
+    const down = (e: PointerEvent) => {
+      this.lastPointerType = e.pointerType;
+      cancel();
+      if (e.pointerType !== "touch" || !e.isPrimary) return;
+      const { clientX: x, clientY: y, pointerId: id } = e;
+      this.press = {
+        id,
+        x,
+        y,
+        timer: setTimeout(() => {
+          this.press = null;
+          if (this.openMenuAt(x, y)) this.swallowTap = true;
+        }, LONG_PRESS_MS),
+      };
+    };
+    const move = (e: PointerEvent) => {
+      if (this.press && e.pointerId === this.press.id && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > LONG_PRESS_SLOP) cancel();
+    };
+    canvas.addEventListener("pointerdown", down, true);
+    canvas.addEventListener("pointermove", move, true);
+    canvas.addEventListener("pointerup", cancel, true);
+    canvas.addEventListener("pointercancel", cancel, true);
+    this.unlisten.push(() => {
+      cancel();
+      canvas.removeEventListener("pointerdown", down, true);
+      canvas.removeEventListener("pointermove", move, true);
+      canvas.removeEventListener("pointerup", cancel, true);
+      canvas.removeEventListener("pointercancel", cancel, true);
+    });
+  }
+
+  private exit(): void {
+    this.active = false;
+    this.o.game.setWorldTapInterceptor(null);
+    this.o.game.setWorldContextInterceptor(null);
+    this.o.game.setHideSelfNameTag(false);
+    for (const u of this.unlisten.splice(0)) u();
+    this.hud.closeMenu();
+    this.swing = null;
+    this.action = null;
+    this.combatHp.clear();
+    this.unhookFrame?.();
+    this.unhookFrame = null;
+    this.scene.clear();
+    this.o.game.scene.remove(this.scene.root);
+    this.hud.unmount();
+    this.self = null;
+    this.zoneIndex = 0;
+  }
+
+  // ------------------------------------------------------------------ input
+
+  private onTap(clientX: number, clientY: number): boolean {
+    if (!this.active) return false;
+    if (this.swallowTap || performance.now() - this.menuOpenedAt < 350) {
+      // The finger lifting after a long-press must not also tap.
+      this.swallowTap = false;
+      return true;
+    }
+    const ws = this.o.getSocket();
+    if (this.hud.isBuilding()) {
+      // Only outlined tiles build; any other tap falls through to engage / walk as usual.
+      const key = this.o.game.pickPlacedBlockKeyAt(clientX, clientY);
+      const tile = key ? parseTileKey(key) : this.o.game.pickFloorTileAt(clientX, clientY);
+      const valid = tile && this.buildTiles().some((t) => t.x === tile.x && t.z === tile.z);
+      if (tile && valid) {
+        const recipe = this.hud.isArmed();
+        if (this.hud.isRemoveMode()) {
+          sendWilds(ws, { type: "wildsRemove", x: tile.x, z: tile.z });
+        } else if (recipe) {
+          sendWilds(ws, { type: "wildsPlace", recipe, x: tile.x, z: tile.z });
+        } else {
+          this.hud.toast(this.hud.canAffordAny() ? "Pick a block first" : "Not enough materials", "warn");
+        }
+        return true;
+      }
+    }
+    const hit = this.pickAt(clientX, clientY, this.lastPointerType === "touch" ? PICK_TOL_TOUCH : PICK_TOL_MOUSE);
+    if (!hit) {
+      // Plain floor tap: the normal walk runs and the server cancels the current job.
+      this.scene.setTarget(null);
+      return false;
+    }
+    if (hit.kind === "bag") {
+      const bag = this.bags.find((b) => b.id === hit.id);
+      if (bag && !bag.mine) {
+        this.hud.toast("Not your bag", "warn");
+        return true;
+      }
+    }
+    this.engage(hit);
+    return true;
+  }
+
+  private engage(t: Target): void {
+    this.scene.setTarget(t);
+    sendWilds(this.o.getSocket(), { type: "wildsEngage", target: { kind: t.kind, id: t.id } });
+  }
+
+  private stop(): void {
+    sendWilds(this.o.getSocket(), { type: "wildsEngage", target: null });
+    this.scene.setTarget(null);
+  }
+
+  /** Exact ray hit first, then the nearest object within `tolPx` on screen. */
+  private pickAt(clientX: number, clientY: number, tolPx: number): Target | null {
+    const ray = this.o.game.pickRayAt(clientX, clientY);
+    const hit = ray ? this.scene.pick(ray) : null;
+    if (hit) return hit;
+    const rect = this.o.game.renderer.domElement.getBoundingClientRect();
+    return this.scene.pickScreen(clientX, clientY, this.o.game.camera, rect, tolPx);
+  }
+
+  /** Right-click / long-press: action menu for the object under the pointer. */
+  private openMenuAt(clientX: number, clientY: number): boolean {
+    if (!this.active || this.hud.isBuilding()) return false;
+    if (performance.now() - this.menuOpenedAt < 600) return true;
+    const t = this.pickAt(clientX, clientY, PICK_TOL_TOUCH);
+    if (!t) return false;
+    const defs = this.defs;
+    const items: Array<{ label: string; run(): void }> = [];
+    let title = "";
+    const go = (label: string) => items.push({ label, run: () => this.engage(t) });
+    if (t.kind === "node") {
+      const kind = this.nodeKinds.get(t.id) ?? "";
+      const def = defs?.nodes[kind];
+      title = def?.name ?? "Node";
+      go(VERB_ACTION[def?.verb ?? ""] ?? def?.verb ?? "Use");
+    } else if (t.kind === "enemy") {
+      const kind = this.enemyKinds.get(t.id) ?? "";
+      title = defs?.enemies[kind]?.name ?? "Enemy";
+      go("⚔️ Attack");
+    } else if (t.kind === "gate") {
+      const g = this.gates.get(t.id);
+      title = g?.name ?? "Gate";
+      if (!g || g.kind === "return" || g.unlocked) go("🚶 Cross");
+      else go(`🔓 Open  ${this.costText(g.cost)}`);
+    } else if (t.kind === "waystone") {
+      title = "Waystone";
+      go("✨ Travel");
+    } else {
+      title = "Bag";
+      go("🎒 Pick up");
+    }
+    if (this.self?.engage) items.push({ label: "✋ Stop", run: () => this.stop() });
+    this.menuOpenedAt = performance.now();
+    this.hud.showMenu(clientX, clientY, title, items);
+    return true;
+  }
+
+  private costText(cost: Inventory): string {
+    return Object.entries(cost)
+      .map(([id, n]) => `${n}${this.defs?.items[id]?.icon ?? id}`)
+      .join(" ");
+  }
+
+  /** Per-frame world overlays: objective bar, enemy hp label, danger marker. */
+  private syncOverlays(nowMs: number): void {
+    const s = this.self;
+    const e = s?.engage;
+    let bar: THREE.Vector3 | null = null;
+    let frac = -1;
+    let color = 0xfacc15;
+    if (e && (e.kind === "node" || e.kind === "enemy" || e.kind === "gate" || e.kind === "waystone" || e.kind === "bag")) {
+      bar = this.scene.topOf(e);
+      if (e.kind === "node" && this.action) {
+        frac = (performance.now() - this.action.startedAt) / this.action.durationMs;
+      } else if (e.kind === "enemy") {
+        color = 0x60a5fa;
+        if (this.swing && this.swing.enemyId === e.id) {
+          frac = (nowMs - this.swing.at) / this.swing.cdMs;
+        }
+        if (bar) bar.y += 0.3;
+      }
+    }
+    this.scene.setProgress(bar, frac, color);
+    this.scene.setEnemyLabel(e?.kind === "enemy" ? e.id : null);
+    const p = this.o.game.getSelfPosition();
+    const danger = p && this.scene.isDangerAt(Math.round(p.x), Math.round(p.z));
+    this.scene.setDanger(danger && p ? new THREE.Vector3(p.x, p.y + 1.75, p.z) : null);
+    this.syncPlayerHp(nowMs);
+  }
+
+  /**
+   * HP over heads in combat: yourself while fighting or recently hit, others while recently
+   * hit (their HP is only known from hit / heal events).
+   */
+  private syncPlayerHp(nowMs: number): void {
+    const me = this.o.selfAddress();
+    const s = this.self;
+    if (s) {
+      const recent = this.combatHp.get(me);
+      const fighting = s.engage?.kind === "enemy" || (!!recent && nowMs - recent.at < COMBAT_SHOW_MS);
+      this.combatHp.set(me, { hp: s.hp, maxHp: s.maxHp, at: recent?.at ?? 0 });
+      const p = fighting ? this.o.game.getAvatarWorldPosition(me) : null;
+      // Sits where the (hidden) own name tag would be; the danger "!" goes above it.
+      this.scene.setPlayerHp(me, p ? new THREE.Vector3(p.x, p.y + 1.25, p.z) : null, s.hp, s.maxHp);
+    }
+    for (const [addr, v] of this.combatHp) {
+      if (addr === me) continue;
+      const p = nowMs - v.at < COMBAT_SHOW_MS ? this.o.game.getAvatarWorldPosition(addr) : null;
+      this.scene.setPlayerHp(addr, p ? new THREE.Vector3(p.x, p.y + 1.75, p.z) : null, v.hp, v.maxHp);
+      if (!p) this.combatHp.delete(addr);
+    }
+  }
+
+  /** Cost labels over locked barriers, red where the bag is short. */
+  private syncGateLabels(): void {
+    const inv = this.self?.inv ?? {};
+    for (const g of this.gates.values()) {
+      const locked = g.kind === "barrier" && !g.unlocked;
+      this.scene.setGateCost(
+        g.id,
+        locked
+          ? Object.entries(g.cost).flatMap(([id, n], i) => [
+              ...(i > 0 ? [{ text: "  " }] : []),
+              {
+                text: `${this.defs?.items[id]?.icon ?? id}${n}`,
+                color: (inv[id] ?? 0) >= (n ?? 0) ? "#f8fafc" : "#f87171",
+              },
+            ])
+          : null
+      );
+    }
+  }
+
+  /**
+   * Tiles the player can build on right now (place mode) or remove from (remove mode):
+   * within build range of where they stand, mirroring the server's placement rules.
+   */
+  private buildTiles(): Array<{ x: number; z: number; y: number }> {
+    const game = this.o.game;
+    const p = game.getSelfPosition();
+    if (!p) return [];
+    const out: Array<{ x: number; z: number; y: number }> = [];
+    const r = this.buildRange;
+    const cx = Math.round(p.x);
+    const cz = Math.round(p.z);
+    const remove = this.hud.isRemoveMode();
+    const busy = new Set<string>();
+    if (!remove) {
+      for (const o of this.scene.listObjects()) {
+        if (o.kind.startsWith("enemy:") && o.alive) busy.add(`${Math.round(o.x)},${Math.round(o.z)}`);
+        if (o.kind === "bag") busy.add(`${Math.round(o.x)},${Math.round(o.z)}`);
+      }
+    }
+    const R = Math.ceil(r);
+    for (let x = cx - R; x <= cx + R; x++) {
+      for (let z = cz - R; z <= cz + R; z++) {
+        if (Math.hypot(p.x - x, p.z - z) > r) continue;
+        const open = game.getNextOpenStackLevelAt(x, z);
+        if (remove) {
+          const top = (open ?? 3) - 1;
+          if (top < 0 || !this.ownedBlocks.has(`${x},${z},${top}`)) continue;
+          out.push({ x, z, y: (top + 1) * BLOCK_STEP });
+          continue;
+        }
+        if (open === null) continue;
+        if (x === cx && z === cz) continue;
+        if (!game.isFloorTileWalkable(x, z)) continue;
+        if (x === HUB_DOOR.x && z === HUB_DOOR.z) continue;
+        if (Math.max(Math.abs(x - SPAWN.x), Math.abs(z - SPAWN.z)) <= 1) continue;
+        if (busy.has(`${x},${z}`)) continue;
+        out.push({ x, z, y: open * BLOCK_STEP });
+      }
+    }
+    return out;
+  }
+
+  private syncBuildTiles(): void {
+    const show = this.active && this.buildingEnabled && this.hud.isBuilding();
+    this.scene.setBuildTiles(show ? this.buildTiles() : null, this.hud.isRemoveMode() ? "remove" : "place");
+  }
+
+  // ------------------------------------------------------------------ messages
+
+  handleMessage(msg: WildsServerMsg): void {
+    const now = performance.now();
+    const game = this.o.game;
+    switch (msg.type) {
+      case "wildsWelcome": {
+        if (!this.active) this.enter();
+        this.scene.clear();
+        this.defs = msg.defs;
+        this.buildRange = msg.combat.buildRange;
+        this.buildingEnabled = msg.building;
+        this.hud.setBuildingEnabled(msg.building);
+        this.hud.setDefs(msg.defs);
+        this.nodeNames.clear();
+        this.nodeKinds.clear();
+        for (const n of msg.nodes) {
+          this.nodeNames.set(n.id, msg.defs.nodes[n.kind]?.name ?? n.kind);
+          this.nodeKinds.set(n.id, n.kind);
+          this.scene.upsertNode(n);
+        }
+        this.enemyKinds.clear();
+        for (const e of msg.enemies) {
+          this.enemyKinds.set(e.id, e.kind);
+          this.scene.upsertEnemy(e, now);
+        }
+        this.gates.clear();
+        for (const g of msg.gates) {
+          this.gates.set(g.id, g);
+          this.scene.upsertGate(g);
+        }
+        this.bags = msg.bags;
+        this.scene.setBags(msg.bags);
+        this.ownedBlocks = new Set(msg.ownedBlocks);
+        this.scene.setWalls(msg.zone.walls);
+        this.scene.setWaystone(msg.zone.waystone);
+        this.hud.setZone(msg.zone);
+        if (this.zoneIndex !== msg.zone.index) {
+          this.zoneIndex = msg.zone.index;
+          this.hud.toast(msg.zone.blurb);
+        }
+        this.applySelf(msg.self);
+        if (msg.bags.some((b) => b.mine && b.kind === "grave")) {
+          this.hud.toast("Your bag is here - walk over it");
+        }
+        return;
+      }
+      case "wildsSelf":
+        this.applySelf(msg.self);
+        return;
+      case "wildsNodes":
+        for (const n of msg.nodes) this.scene.upsertNode(n);
+        return;
+      case "wildsEnemies":
+        for (const e of msg.enemies) {
+          this.enemyKinds.set(e.id, e.kind);
+          this.scene.upsertEnemy(e, now);
+        }
+        return;
+      case "wildsBags":
+        this.bags = msg.bags;
+        this.scene.setBags(msg.bags);
+        return;
+      case "wildsBlocks":
+        this.ownedBlocks = new Set(msg.ownedBlocks);
+        return;
+      case "wildsGates":
+        for (const g of msg.gates) {
+          this.gates.set(g.id, g);
+          this.scene.upsertGate(g);
+        }
+        this.syncGateLabels();
+        return;
+      case "wildsGateShort":
+        this.scene.shakeGate(msg.gateId, now);
+        return;
+      case "wildsHeal": {
+        const isSelf = msg.address === this.o.selfAddress();
+        const known = this.combatHp.get(msg.address);
+        if (known) this.combatHp.set(msg.address, { ...known, hp: msg.hp, maxHp: msg.maxHp });
+        const pos = game.getAvatarWorldPosition(msg.address) ?? { x: msg.x, z: msg.z };
+        game.showFloatingText(pos.x, pos.z, `+${msg.amount}`, isSelf ? "#4ade80" : "#86efac");
+        game.requestRenderFor(400);
+        return;
+      }
+      case "wildsCleared":
+        // Shown after the Hub welcome, like the knockout card.
+        this.pendingCleared = msg.abilities;
+        return;
+      case "wildsTelegraph":
+        this.scene.addTelegraph(msg.id, msg.tiles, msg.windupMs, now);
+        return;
+      case "wildsTelegraphEnd":
+        this.scene.endTelegraph(msg.id);
+        return;
+      case "wildsSwing":
+        if (msg.address === this.o.selfAddress()) this.swing = { at: now, cdMs: msg.cdMs, enemyId: msg.enemyId };
+        return;
+      case "wildsHit": {
+        if (msg.target === "enemy") {
+          this.scene.setEnemyHp(msg.enemyId, msg.hp, msg.maxHp, now);
+          const p = this.scene.enemyWorldPos(msg.enemyId);
+          const mine = msg.by === this.o.selfAddress();
+          if (p) game.showFloatingText(p.x, p.z, `-${msg.dmg}`, mine ? "#fde047" : "#e5e7eb");
+        } else {
+          const isSelf = msg.address === this.o.selfAddress();
+          const pos = game.getAvatarWorldPosition(msg.address) ?? { x: msg.x, z: msg.z };
+          game.showFloatingText(pos.x, pos.z, `-${msg.dmg}`, isSelf ? "#f87171" : "#fca5a5");
+          this.combatHp.set(msg.address, { hp: msg.hp, maxHp: msg.maxHp, at: now });
+          if (isSelf) {
+            this.scene.flashHit(pos.x, pos.z, now);
+            this.hud.flashDamage();
+            if (this.self) this.applySelf({ ...this.self, hp: msg.hp });
+          }
+        }
+        game.requestRenderFor(400);
+        return;
+      }
+      case "wildsGain": {
+        // One floating line per item, staggered so they rise as a stack.
+        const parts = Object.entries(msg.items)
+          .filter(([, n]) => (n ?? 0) > 0)
+          .map(([id, n]) => `+${n} ${this.defs?.items[id]?.icon ?? id}`);
+        if (parts.length === 0) {
+          if (msg.note) game.showFloatingText(msg.x, msg.z, msg.note, "#cbd5e1");
+          return;
+        }
+        if (msg.note) parts.unshift(msg.note);
+        parts.forEach((text, i) => {
+          setTimeout(() => {
+            if (!this.active) return;
+            game.showFloatingText(msg.x, msg.z, text, "#fef08a");
+            game.requestRenderFor(400);
+          }, i * 320);
+        });
+        return;
+      }
+      case "wildsNotice":
+        this.hud.toast(msg.text, msg.tone);
+        return;
+      case "wildsDeath":
+        // Shown after the Hub welcome so it isn't wiped by the room transition.
+        this.pendingKnockout = msg.lost;
+        return;
+      case "wildsPing":
+        sendWilds(this.o.getSocket(), { type: "wildsPong", t: msg.t });
+        this.hud.setRtt(msg.rttMs);
+        return;
+    }
+  }
+
+  private applySelf(self: SelfWire): void {
+    this.self = self;
+    this.action = self.action
+      ? { startedAt: performance.now() - self.action.elapsedMs, durationMs: self.action.durationMs }
+      : null;
+    if (self.engage?.kind !== "enemy") this.swing = null;
+    this.hud.setSelf(self);
+    if (!self.engage) this.scene.setTarget(null);
+    else if (
+      self.engage.kind === "enemy" ||
+      self.engage.kind === "node" ||
+      self.engage.kind === "gate" ||
+      self.engage.kind === "bag" ||
+      self.engage.kind === "waystone"
+    ) {
+      this.scene.setTarget({ kind: self.engage.kind, id: self.engage.id });
+    }
+    this.syncGateLabels();
+  }
+}
+
+function parseTileKey(key: string): { x: number; z: number } | null {
+  const [x, z] = key.split(",").map(Number);
+  return Number.isFinite(x) && Number.isFinite(z) ? { x: x!, z: z! } : null;
+}

@@ -39,6 +39,15 @@ import {
   COSMETIC_GALLERY_BOUNDS,
   isCosmeticGalleryRoom,
 } from "./cosmeticGallery.js";
+// wilds: dev gathering / combat room (feature-flagged, deletable - grep "wilds")
+import {
+  WILDS_DISPLAY_NAME,
+  WILDS_ENABLED,
+  WILDS_ROOM_ID,
+} from "./wilds/config.js";
+import { WILDS_BOUNDS, WILDS_HUB_DOOR, ZONES as WILDS_ZONES } from "./wilds/layout.js";
+
+const WILDS_ZONE_ROOM_IDS: ReadonlySet<string> = new Set(WILDS_ZONES.map((z) => z.roomId));
 
 export type RoomBounds = {
   minX: number;
@@ -246,8 +255,15 @@ const BUILTIN_ROOM_IDS = new Set([
   PUBLIC_DIRECTORY_ROOM_ID,
   TUTORIAL_ROOM_ID,
   TUTORIAL_STAGING_ROOM_ID,
+  // wilds: reserve the zone ids even when disabled so no player room can claim them
+  ...WILDS_ZONE_ROOM_IDS,
 ]);
 loadRoomRegistry(BUILTIN_ROOM_IDS);
+
+/** wilds: true for any Wilds zone room (zone 1 is `WILDS_ROOM_ID`) while the feature is on. */
+export function isWildsRoomId(roomId: string): boolean {
+  return WILDS_ENABLED && WILDS_ZONE_ROOM_IDS.has(normalizeRoomId(roomId));
+}
 
 /** Legacy default websocket room id maps to hub. */
 export function normalizeRoomId(roomId: string): string {
@@ -272,6 +288,7 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
     case TUTORIAL_STAGING_ROOM_ID:
       return { ...TUTORIAL_DEFAULT_BOUNDS };
     default:
+      if (isWildsRoomId(id)) return { ...WILDS_BOUNDS };
       if (isCosmeticGalleryRoom(id)) {
         return { ...COSMETIC_GALLERY_BOUNDS };
       }
@@ -321,6 +338,18 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
   if (id === CHAMBER_ROOM_ID) return CHAMBER_DOORS;
   if (id === CANVAS_ROOM_ID) return CANVAS_DOORS;
   if (id === PIXEL_ROOM_ID) return PIXEL_DOORS;
+  // wilds: west-edge door back to the Hub (chamber) default spawn
+  if (isWildsRoomId(id)) {
+    return [
+      {
+        x: WILDS_HUB_DOOR.x,
+        z: WILDS_HUB_DOOR.z,
+        targetRoomId: CHAMBER_ROOM_ID,
+        spawnX: CHAMBER_DEFAULT_SPAWN.x,
+        spawnZ: CHAMBER_DEFAULT_SPAWN.z,
+      },
+    ];
+  }
   // worldcup: field room door back to the hub
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) {
     return [WORLDCUP_FIELD_HUB_DOOR];
@@ -330,6 +359,7 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
 
 export function hasRoom(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
+  if (WILDS_ZONE_ROOM_IDS.has(id)) return WILDS_ENABLED;
   if (BUILTIN_ROOM_IDS.has(id)) return true;
   if (isCosmeticGalleryRoom(id)) return true;
   // worldcup: field room is a valid destination when enabled
@@ -344,6 +374,7 @@ export function isPlayerCreatedRoom(roomId: string): boolean {
 
 export function isBuiltinRoomId(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
+  if (WILDS_ZONE_ROOM_IDS.has(id)) return WILDS_ENABLED;
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) return true;
   return BUILTIN_ROOM_IDS.has(id);
 }
@@ -437,6 +468,19 @@ export function listRoomDefinitions(): RoomDefinition[] {
               "Free Play Field"
             ),
             isPublic: getBuiltinRoomIsPublic(WORLDCUP_FIELD_ROOM_ID),
+            isBuiltin: true as const,
+          },
+        ]
+      : []),
+    // wilds: only zone 1 is listed; later zones are reached through waystones
+    ...(WILDS_ENABLED
+      ? [
+          {
+            id: WILDS_ROOM_ID,
+            bounds: WILDS_BOUNDS,
+            ownerAddress: null,
+            displayName: getBuiltinRoomDisplayName(WILDS_ROOM_ID, WILDS_DISPLAY_NAME),
+            isPublic: getBuiltinRoomIsPublic(WILDS_ROOM_ID),
             isBuiltin: true as const,
           },
         ]

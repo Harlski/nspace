@@ -1900,10 +1900,12 @@ html.nspace-mobile-play-host .telescope-control {
 }
 
 html.nspace-mobile-play-host .player-menu {
-  position: fixed;
+  /* Pinned to the game frame's bottom-right corner (absolute, so landscape letterboxing
+     can't leave it floating mid-screen); just clears the home indicator. */
+  position: absolute;
   z-index: 12;
-  /* One extra trigger height above the shared bottom inset (clears home indicator + sits above chat). */
-  bottom: calc(var(--hud-nimiq-pay-bottom-inset) + 64px);
+  right: max(8px, env(safe-area-inset-right, 0px));
+  bottom: var(--hud-nimiq-pay-bottom-inset);
 }
 
 html.nspace-mobile-play-host .player-menu__trigger,
@@ -1919,9 +1921,12 @@ html.nspace-mobile-play-host .brand-links-overlay__address-copy {
 }
 
 html.nspace-mobile-landscape .player-menu {
-  right: calc(
-    var(--hud-nimiq-pay-rail-width) + max(8px, env(safe-area-inset-right, 0px))
-  );
+  right: max(8px, env(safe-area-inset-right, 0px));
+}
+
+/* Identicon only: the name pill duplicates the top bar. The identicon opens the same menu. */
+.player-menu__name {
+  display: none !important;
 }
 
 .hud {
@@ -14246,15 +14251,6 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
 
 .nim-claim-bar.nim-claim-bar--fading {
   opacity: 0;
-}
-
-.nim-claim-bar__label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgba(226, 232, 240, 0.75);
-  margin-bottom: 6px;
 }
 
 .nim-claim-bar__track {

@@ -1,3 +1,4 @@
+import type { WildsServerMsg } from "../wilds/types.js";
 import type { PlayerState } from "../types.js";
 import type { CosmeticGalleryWire } from "../cosmetics/galleryTypes.js";
 import type { SaleDisplayWire } from "../cosmetics/saleDisplayTypes.js";
@@ -274,6 +275,8 @@ export type MosquitoTagWire = {
 };
 
 export type ServerMessage =
+  // wilds: dev gathering / combat room messages (see client/src/wilds)
+  | WildsServerMsg
   | {
       type: "welcome";
       self: PlayerState;
