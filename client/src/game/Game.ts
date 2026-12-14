@@ -297,6 +297,7 @@ import {
   type ViewInterestRect,
 } from "./interestChunks.js";
 import { nextResidentChunks } from "./meshResidency.js";
+import { PlacedObjectMap } from "./placedObjectMap.js";
 import {
   type BlockStyleProps,
   blockColorRgbToHueDeg,
@@ -352,6 +353,9 @@ const DEFAULT_FLOOR_TILE_QUAD = 1.01;
 const DEFAULT_BLOCK_VISUAL_SCALE = 1;
 /** Walkable floor tile thickness in world Y; top stays near y≈0, volume extends downward. */
 const WALKABLE_FLOOR_TILE_THICKNESS = 0.16;
+/** Highest block stack level; every obstacle write clamps `y` into 0..this. */
+const MAX_BLOCK_STACK_LEVEL = 2;
+
 /** Instanced floor batches are split by chunk so frustum culling skips off-screen regions. */
 const WALKABLE_FLOOR_VISUAL_CHUNK_TILES = 32;
 /** World Y of the visible floor surface (slightly above y=0 to sit above void tint). */
@@ -1767,7 +1771,6 @@ export class Game {
   private static readonly MESH_BUILD_KEYS_PER_TICK = 48;
   /** Extra-floor tile keys grouped by chunk for incremental residency (avoids O(all) scans). */
   private readonly extraFloorKeysByChunk = new Map<string, string[]>();
-  private readonly placedObjectKeysByChunk = new Map<string, string[]>();
   private readonly ndc = new THREE.Vector2();
   private readonly hit = new THREE.Vector3();
   private selfAddress = "";
@@ -2120,7 +2123,7 @@ export class Game {
   /** Uniform scale on block/ramp/hex geometry only; bottoms stay on layer planes. */
   private blockVisualScale = DEFAULT_BLOCK_VISUAL_SCALE;
   /** All placed objects (solid and walk-through), keyed by blockKey(x,z,y). */
-  private readonly placedObjects = new Map<string, BlockStyleProps>();
+  private readonly placedObjects = new PlacedObjectMap<BlockStyleProps>();
   /** Styles applied when placing new blocks in build mode. */
   private placementHalf = false;
   private placementQuarter = false;
@@ -3553,7 +3556,6 @@ export class Game {
     this.meshBuildQueue.length = 0;
     this.meshBuildQueueSet.clear();
     this.extraFloorKeysByChunk.clear();
-    this.placedObjectKeysByChunk.clear();
     this.disposePlainCubeInstancedMeshes();
     // Floor/door visuals are residency-incremental; clearing chunk residency alone
     // does not mark prior-room tiles as "left", so dispose them explicitly.
@@ -10326,7 +10328,6 @@ export class Game {
         this.blockingTileKeys.add(tileKey(t.x, t.z));
       }
     }
-    this.rebuildPlacedObjectChunkIndex();
     this.syncBlockMeshes();
     this.refreshPathLine();
     this.refreshSelectionOutline();
@@ -10494,7 +10495,6 @@ export class Game {
       changedKeys.add(blockKey(t.x, t.z, y));
     }
     this.syncBlockMeshesForKeys(changedKeys);
-    this.rebuildPlacedObjectChunkIndex();
     if (!this.streamPresentationActive) {
       this.refreshPathLine();
       this.syncPlacementRangeHints();
@@ -10857,10 +10857,14 @@ export class Game {
     );
   }
 
+  /**
+   * Blocks stack at levels 0..{@link MAX_BLOCK_STACK_LEVEL} only (every write
+   * clamps `y`), so per-tile questions are a few direct lookups instead of a
+   * scan of every placed block in the room.
+   */
   private hasAnyBlockAtTile(x: number, z: number): boolean {
-    const prefix = `${x},${z},`;
-    for (const k of this.placedObjects.keys()) {
-      if (k.startsWith(prefix)) return true;
+    for (let y = 0; y <= MAX_BLOCK_STACK_LEVEL; y++) {
+      if (this.placedObjects.has(`${x},${z},${y}`)) return true;
     }
     return false;
   }
@@ -10880,11 +10884,7 @@ export class Game {
     if (this.hubNoBuildTile(x, z)) return false;
     if (!this.tileWalkable({ x, y: z })) return false;
     if (yLevel === 0) {
-      const prefix = `${x},${z},`;
-      for (const k of this.placedObjects.keys()) {
-        if (k.startsWith(prefix)) return false;
-      }
-      return true;
+      return !this.hasAnyBlockAtTile(x, z);
     }
     const below = this.placedObjects.get(`${x},${z},0`);
     if (!below || below.teleporter) return false;
@@ -10892,16 +10892,8 @@ export class Game {
   }
 
   private nextOpenLevelAt(x: number, z: number): number | null {
-    const used = new Set<number>();
-    const prefix = `${x},${z},`;
-    for (const k of this.placedObjects.keys()) {
-      if (!k.startsWith(prefix)) continue;
-      const parts = k.split(",").map(Number);
-      const y = Number.isFinite(parts[2]) ? Math.floor(parts[2]!) : 0;
-      used.add(y);
-    }
-    for (let y = 0; y <= 2; y++) {
-      if (!used.has(y)) return y;
+    for (let y = 0; y <= MAX_BLOCK_STACK_LEVEL; y++) {
+      if (!this.placedObjects.has(`${x},${z},${y}`)) return y;
     }
     return null;
   }
@@ -11558,20 +11550,11 @@ export class Game {
   }
 
   private topBlockAtTile(x: number, z: number): { y: number; meta: BlockStyleProps } | null {
-    const prefix = `${x},${z},`;
-    let bestY = -1;
-    let bestMeta: BlockStyleProps | null = null;
-    for (const [k, meta] of this.placedObjects) {
-      if (!k.startsWith(prefix)) continue;
-      const parts = k.split(",").map(Number);
-      const y = Number.isFinite(parts[2]) ? Math.floor(parts[2]!) : 0;
-      if (y > bestY) {
-        bestY = y;
-        bestMeta = meta;
-      }
+    for (let y = MAX_BLOCK_STACK_LEVEL; y >= 0; y--) {
+      const meta = this.placedObjects.get(`${x},${z},${y}`);
+      if (meta) return { y, meta };
     }
-    if (bestY < 0 || !bestMeta) return null;
-    return { y: bestY, meta: bestMeta };
+    return null;
   }
 
   private pickWalkableTile(
@@ -13907,7 +13890,6 @@ export class Game {
     this.meshBuildQueue.length = 0;
     this.meshBuildQueueSet.clear();
     this.extraFloorKeysByChunk.clear();
-    this.placedObjectKeysByChunk.clear();
     this.disposePlainCubeInstancedMeshes();
     for (const [, mesh] of this.walkableFloorMeshes) {
       this.scene.remove(mesh);
@@ -14603,7 +14585,9 @@ export class Game {
 
   private syncTeleporterMarkers(): void {
     const want = new Map<string, { dim: boolean; colorRgb: number }>();
-    for (const [k, meta] of this.placedObjects) {
+    for (const k of this.placedObjects.teleporterKeys()) {
+      const meta = this.placedObjects.get(k);
+      if (!meta) continue;
       const tp = meta.teleporter;
       const occupied =
         normalizeRoomId(this.roomId) === PUBLIC_DIRECTORY_ROOM_ID &&
@@ -14706,13 +14690,10 @@ export class Game {
     const isDoor = this.doorTileKeys.has(k);
     let isPortalGlow = isDoor;
     if (!isPortalGlow) {
-      for (const [key, meta] of this.placedObjects) {
-        if (this.isActiveTeleporterPortal(meta.teleporter)) {
-          const parts = key.split(",").map(Number);
-          if (tileKey(parts[0]!, parts[1]!) === k) {
-            isPortalGlow = true;
-            break;
-          }
+      for (const key of this.placedObjects.teleporterKeysAtTile(wx, wz)) {
+        if (this.isActiveTeleporterPortal(this.placedObjects.get(key)?.teleporter)) {
+          isPortalGlow = true;
+          break;
         }
       }
     }
@@ -14824,12 +14805,13 @@ export class Game {
         this.upsertWalkableFloorMeshAtKey(tileKey(x, z));
       }
     }
+    // New tile meshes are created at the current quad size, so no whole-floor
+    // rescale (which also rebuilt every floor batch a second time) is needed.
     if (this.floorVisualUseSingleBatch()) {
       this.rebuildWalkableFloorVisualMeshes();
     } else {
       this.rebuildWalkableFloorVisualMeshes(chunkKeys);
     }
-    this.applyFloorTileQuadScale();
     this.bringPlacedBlockGroupsToSceneTail();
     this.markSceneMutation("syncWalkableFloorChunkKeys");
     this.requestRender();
@@ -14907,7 +14889,14 @@ export class Game {
     if (clearSig) this.plainCubeInstanceRenderSig = "";
   }
 
-  private collectPlainCubeInstancedEntries(vis: number): {
+  /**
+   * Plain-cube instancing entries for resident chunks. With `onlyChunks`, only
+   * blocks in those chunks are read (via the chunk index), never the whole room.
+   */
+  private collectPlainCubeInstancedEntries(
+    vis: number,
+    onlyChunks?: ReadonlySet<string>
+  ): {
     tileKey: string;
     wx: number;
     wz: number;
@@ -14922,7 +14911,10 @@ export class Game {
       meta: BlockStyleProps;
     };
     const entries: PlainCubeEntry[] = [];
-    for (const [k, metaRaw] of this.placedObjects) {
+    const source: Iterable<[string, BlockStyleProps]> = onlyChunks
+      ? this.placedEntriesInChunks(onlyChunks)
+      : this.placedObjects;
+    for (const [k, metaRaw] of source) {
       const parts = k.split(",").map(Number);
       const wx = parts[0]!;
       const wz = parts[1]!;
@@ -14949,16 +14941,17 @@ export class Game {
     return entries;
   }
 
-  private recomputePlainCubeInstanceRenderSig(vis: number): void {
-    const sigParts: string[] = [];
-    for (const entry of this.collectPlainCubeInstancedEntries(vis)) {
-      sigParts.push(
-        `${entry.tileKey}|${plainCubeInstanceEntrySig(entry.meta, vis)}`
-      );
+  private *placedEntriesInChunks(
+    chunks: ReadonlySet<string>
+  ): IterableIterator<[string, BlockStyleProps]> {
+    for (const ck of chunks) {
+      for (const k of this.placedObjects.keysInChunk(ck)) {
+        const meta = this.placedObjects.get(k);
+        if (meta) yield [k, meta];
+      }
     }
-    sigParts.sort();
-    this.plainCubeInstanceRenderSig = sigParts.join(";");
   }
+
 
   private appendPlainCubeInstancedBatches(
     entries: {
@@ -15049,16 +15042,18 @@ export class Game {
     this.plainCubeInstancedMeshes.length = 0;
     this.plainCubeInstancedMeshes.push(...kept);
 
-    const entries = this.collectPlainCubeInstancedEntries(vis).filter((e) =>
-      chunks.has(tileChunkKey(e.wx, e.wz))
-    );
+    const entries = this.collectPlainCubeInstancedEntries(vis, chunks);
     this.appendPlainCubeInstancedBatches(entries, vis);
     return true;
   }
 
   private syncPlainCubeInstancedMeshes(changedKeys?: ReadonlySet<string>): void {
     const vis = this.blockVisualScale;
-    if (changedKeys && changedKeys.size > 0 && changedKeys.size <= 512) {
+    if (changedKeys && changedKeys.size > 0) {
+      // Rebuild only the chunks that changed, however many keys arrived (a
+      // chunk load can carry thousands). The whole-room signature is only
+      // needed by the full path below, so mark it stale instead of
+      // recomputing it from every block in the room.
       const chunks = new Set<string>();
       for (const k of changedKeys) {
         const parts = k.split(",").map(Number);
@@ -15068,10 +15063,9 @@ export class Game {
       }
       if (
         chunks.size > 0 &&
-        chunks.size <= 16 &&
         this.rebuildPlainCubeInstancedForChunks(chunks, vis)
       ) {
-        this.recomputePlainCubeInstanceRenderSig(vis);
+        this.plainCubeInstanceRenderSig = "";
         return;
       }
     }
@@ -15715,7 +15709,9 @@ export class Game {
    */
   private syncSaleDisplayFootVisibility(): void {
     const show = this.buildMode;
-    for (const g of this.blockMeshes.values()) {
+    for (const k of this.placedObjects.saleDisplayKeys()) {
+      const g = this.blockMeshes.get(k);
+      if (!g) continue;
       const meta = g.userData["blockMeta"] as BlockStyleProps | undefined;
       if (!meta?.saleDisplayId) continue;
       if (g.visible !== show) g.visible = show;
@@ -15752,21 +15748,6 @@ export class Game {
       if (!arr) {
         arr = [];
         this.extraFloorKeysByChunk.set(ck, arr);
-      }
-      arr.push(k);
-    }
-  }
-
-  private rebuildPlacedObjectChunkIndex(): void {
-    this.placedObjectKeysByChunk.clear();
-    for (const k of this.placedObjects.keys()) {
-      const parts = k.split(",").map(Number);
-      if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) continue;
-      const ck = tileChunkKey(parts[0]!, parts[1]!);
-      let arr = this.placedObjectKeysByChunk.get(ck);
-      if (!arr) {
-        arr = [];
-        this.placedObjectKeysByChunk.set(ck, arr);
       }
       arr.push(k);
     }
@@ -15872,9 +15853,7 @@ export class Game {
     chunks: ReadonlySet<string>
   ): void {
     for (const ck of chunks) {
-      const keys = this.placedObjectKeysByChunk.get(ck);
-      if (!keys) continue;
-      for (const k of keys) {
+      for (const k of this.placedObjects.keysInChunk(ck)) {
         if (this.hasRenderedBlockAtKey(k)) continue;
         if (this.meshBuildQueueSet.has(k)) continue;
         this.meshBuildQueueSet.add(k);
@@ -15883,11 +15862,8 @@ export class Game {
     }
   }
 
-  /** Full enqueue used on cold start when chunk index may be empty. */
+  /** Enqueue every resident block that has no mesh yet (index is always current). */
   private enqueueMissingResidentBlockMeshes(): void {
-    if (this.placedObjectKeysByChunk.size === 0) {
-      this.rebuildPlacedObjectChunkIndex();
-    }
     this.enqueueMissingResidentBlockMeshesForChunks(this.meshResidentChunks);
   }
 
@@ -15984,23 +15960,22 @@ export class Game {
       }
     }
 
-    this.applyFloorTileQuadScale();
     if (this.floorVisualUseSingleBatch()) {
       this.rebuildWalkableFloorVisualMeshes();
-    } else if (entered.size > 0 || left.size > 0) {
-      if (left.size > 0) {
-        this.walkableFloorVisualMeshes = this.walkableFloorVisualMeshes.filter(
-          (mesh) => {
-            const ck = mesh.userData["walkableFloorChunkKey"] as
-              | string
-              | undefined;
-            if (!ck || !left.has(ck)) return true;
-            this.scene.remove(mesh);
-            if (mesh.material instanceof THREE.Material) mesh.material.dispose();
-            return false;
-          }
-        );
-      }
+    } else {
+      // Drop visuals for chunks that left, and for any chunk that is no longer
+      // resident (a room change resets residency with `left` empty).
+      this.walkableFloorVisualMeshes = this.walkableFloorVisualMeshes.filter(
+        (mesh) => {
+          const ck = mesh.userData["walkableFloorChunkKey"] as
+            | string
+            | undefined;
+          if (!ck || (!left.has(ck) && resident.has(ck))) return true;
+          this.scene.remove(mesh);
+          if (mesh.material instanceof THREE.Material) mesh.material.dispose();
+          return false;
+        }
+      );
       if (entered.size > 0) {
         this.rebuildWalkableFloorVisualMeshes(new Set(entered));
       }

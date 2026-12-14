@@ -17,6 +17,7 @@ import {
   CHAMBER_ROOM_ID,
   HUB_MAX_ZOOM_FRUSTUM,
   HUB_ROOM_ID,
+  PIXEL_ROOM_ID,
   getRoomBaseBounds,
 } from "./roomLayouts.js";
 import { INTEREST_CHUNK_TILES } from "./interestChunks.js";
@@ -103,5 +104,69 @@ describe("mesh residency in commons", () => {
     const hubFloors = game.getDebugStats().walkableFloorMeshCount;
     expect(hubFloors).toBe(13 * 13);
     expect(hubFloors).toBeLessThan(commonsFloors);
+  });
+
+  it("meshes a large chunk-load delta per chunk, leaving far chunks as data", () => {
+    const mounted = mountGame();
+    host = mounted.host;
+    Object.defineProperty(host, "clientWidth", { configurable: true, get: () => 1280 });
+    Object.defineProperty(host, "clientHeight", { configurable: true, get: () => 720 });
+    const { game } = mounted;
+
+    game.applyRoomFromWelcome({
+      roomId: PIXEL_ROOM_ID,
+      roomBounds: getRoomBaseBounds(PIXEL_ROOM_ID),
+      doors: [],
+    });
+    game.setZoomFrustumSize(HUB_MAX_ZOOM_FRUSTUM);
+    game.setObstacles([]);
+
+    // One delta far above the old 512-key / 16-chunk fast-path limits:
+    // a dense 8×8 patch on screen plus a 64×64 field of chunks far away.
+    const near: { x: number; z: number; passable: boolean; colorRgb: number }[] = [];
+    for (let x = -4; x < 4; x++) {
+      for (let z = -4; z < 4; z++) near.push({ x, z, passable: false, colorRgb: 0x223344 });
+    }
+    const far: typeof near = [];
+    for (let x = 0; x < 64; x++) {
+      for (let z = 0; z < 64; z++) {
+        far.push({ x: 120 + x * 2, z: 120 + z * 2, passable: false, colorRgb: 0x556677 });
+      }
+    }
+    game.applyObstaclesDelta([...near, ...far], []);
+    for (let i = 0; i < 40; i++) game.tick(1 / 60);
+
+    const stats = game.getDebugStats();
+    expect(stats.obstacleCount).toBe(near.length + far.length);
+    expect(stats.meshBuildPendingCount).toBe(0);
+    expect(stats.liveBlockMeshCount).toBe(near.length);
+
+    // Removing on-screen blocks rebuilds only their chunk.
+    game.applyObstaclesDelta([], ["0,0,0", "1,1,0"]);
+    for (let i = 0; i < 5; i++) game.tick(1 / 60);
+    expect(game.getDebugStats().liveBlockMeshCount).toBe(near.length - 2);
+  });
+
+  it("answers stack-level questions per tile", () => {
+    const mounted = mountGame();
+    host = mounted.host;
+    const { game } = mounted;
+    game.applyRoomFromWelcome({
+      roomId: HUB_ROOM_ID,
+      roomBounds: getRoomBaseBounds(HUB_ROOM_ID),
+      doors: [],
+    });
+    game.setObstacles([
+      { x: 3, z: 3, y: 0, passable: false, colorRgb: 0x112233 },
+      { x: 3, z: 3, y: 1, passable: false, colorRgb: 0x112233 },
+      { x: 4, z: 3, y: 0, passable: false, colorRgb: 0x112233 },
+      { x: 4, z: 3, y: 1, passable: false, colorRgb: 0x112233 },
+      { x: 4, z: 3, y: 2, passable: false, colorRgb: 0x112233 },
+    ]);
+    expect(game.getNextOpenStackLevelAt(2, 3)).toBe(0);
+    expect(game.getNextOpenStackLevelAt(3, 3)).toBe(2);
+    expect(game.getNextOpenStackLevelAt(4, 3)).toBeNull();
+    // A tile key that only shares a prefix ("3,3" vs "3,30") is not a match.
+    expect(game.getNextOpenStackLevelAt(3, 30)).toBe(0);
   });
 });

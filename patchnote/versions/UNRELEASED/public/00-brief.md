@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- Large rooms load and scroll much faster, about as fast as small ones.
