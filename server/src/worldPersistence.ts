@@ -6,6 +6,7 @@ import {
   type TerrainProps,
 } from "./grid.js";
 import { isInviteLobbyRoomId } from "./directInvite/config.js";
+import { ChunkIndexedMap } from "./chunkIndexedMap.js";
 import {
   clampColorRgb,
   DEFAULT_EXTRA_FLOOR_COLOR_RGB,
@@ -47,7 +48,7 @@ function extraFloorColorFromEntry(
 }
 
 function loadExtraFloorEntries(entries: unknown): ExtraFloorColorMap {
-  const map: ExtraFloorColorMap = new Map();
+  const map: ExtraFloorColorMap = new ChunkIndexedMap();
   if (entries == null) return map;
 
   if (!Array.isArray(entries)) {
@@ -252,7 +253,7 @@ function loadLegacyWorldState(
     }
     for (const [ridRaw, room] of Object.entries(raw.rooms)) {
       const roomId = normalizeRoomId(ridRaw);
-      const placed = new Map<string, TerrainProps>();
+      const placed = new ChunkIndexedMap<TerrainProps>();
       for (const o of room.obstacles ?? []) {
         if (typeof o?.tile === "string" && o.props && typeof o.props === "object") {
           const props = o.props as TerrainProps;
@@ -325,7 +326,7 @@ function loadSplitWorldState(
       try {
         const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as PersistedRoomGeometry;
         if (raw.version !== 1) continue;
-        const placed = new Map<string, TerrainProps>();
+        const placed = new ChunkIndexedMap<TerrainProps>();
         for (const o of raw.obstacles ?? []) {
           if (typeof o?.tile !== "string" || !o.props || typeof o.props !== "object") {
             continue;

@@ -4,8 +4,6 @@ import type { RoomBounds } from "./roomLayouts.js";
 export const INTEREST_CHUNK_TILES = 32;
 /** Rooms at or above this tile count use spatial interest filtering. */
 export const INTEREST_ROOM_TILE_THRESHOLD = 10_000;
-/** Default half-extent (tiles) before the client reports camera interest. */
-export const DEFAULT_INTEREST_HALF_TILES = 64;
 /** Matches client `VIEW_INTEREST_PADDING_TILES`. */
 const VIEW_INTEREST_PADDING_TILES = 16;
 /** Max orthographic frustum for non-admin zoom-out in spatial rooms (client debug HUD `zoom`). */
@@ -13,6 +11,13 @@ export const NON_ADMIN_MAX_ZOOM_FRUSTUM = 22.92;
 /** Max view-interest half-extent (tiles); aligned with {@link NON_ADMIN_MAX_ZOOM_FRUSTUM}. */
 export const NON_ADMIN_MAX_INTEREST_HALF_TILES =
   NON_ADMIN_MAX_ZOOM_FRUSTUM / 2 + VIEW_INTEREST_PADDING_TILES;
+/**
+ * Half-extent (tiles) used before the client reports camera interest (the
+ * welcome payload). The largest view a non-admin can have, so a join sends
+ * only what can be on screen; admins and stream observers widen it with
+ * `setViewInterest` on their first frame.
+ */
+export const DEFAULT_INTEREST_HALF_TILES = NON_ADMIN_MAX_INTEREST_HALF_TILES;
 /** Extra chunk ring around the reported view rect. */
 export const INTEREST_CHUNK_PADDING = 1;
 

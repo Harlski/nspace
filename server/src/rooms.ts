@@ -46,6 +46,7 @@ import {
   tileInInterestChunks,
   type ViewInterestRect,
 } from "./interestChunks.js";
+import { ChunkIndexedMap, keysInChunks } from "./chunkIndexedMap.js";
 import {
   createOfficialRoomWithSize,
   createRoomWithSize,
@@ -2608,7 +2609,7 @@ function generateCanvasMaze(): void {
   // Get or create placed map for canvas room
   let placed = roomPlaced.get(canvasId);
   if (!placed) {
-    placed = new Map();
+    placed = new ChunkIndexedMap();
     roomPlaced.set(canvasId, placed);
   }
 
@@ -2677,7 +2678,7 @@ generateCanvasMaze();
 function placedMap(roomId: string): Map<string, PlacedProps> {
   let m = roomPlaced.get(roomId);
   if (!m) {
-    m = new Map();
+    m = new ChunkIndexedMap();
     roomPlaced.set(roomId, m);
   }
   return m;
@@ -3657,17 +3658,29 @@ function obstacleTileFromPlaced(roomId: string, tileKeyStr: string): ObstacleTil
   };
 }
 
+function signboardIdsByTile(roomId: string): Map<string, string> {
+  return new Map(
+    getSignboardsForRoom(roomId).map((s) => [tileKey(s.x, s.z), s.id])
+  );
+}
+
 function obstaclesToList(roomId: string): ObstacleTile[] {
   const m = roomPlaced.get(roomId);
   if (!m) return [];
+  const signboardMap = signboardIdsByTile(roomId);
   const out: ObstacleTile[] = [];
-  const signboards = getSignboardsForRoom(roomId);
-  const signboardMap = new Map(signboards.map((s) => [tileKey(s.x, s.z), s.id]));
-  
-  for (const [k, v] of m) {
+  for (const [k, v] of m) out.push(obstacleTileFromEntry(k, v, signboardMap));
+  return out;
+}
+
+function obstacleTileFromEntry(
+  k: string,
+  v: PlacedProps,
+  signboardMap: ReadonlyMap<string, string>
+): ObstacleTile {
     const [x, z, yRaw] = k.split(",").map(Number);
     const y = Number.isFinite(yRaw) ? Math.max(0, Math.min(2, Math.floor(yRaw))) : 0;
-    out.push({
+    return {
       x: x!,
       z: z!,
       y,
@@ -3720,9 +3733,7 @@ function obstaclesToList(roomId: string): ObstacleTile[] {
           }
         : undefined,
       saleDisplayId: v.saleDisplayId ? String(v.saleDisplayId) : undefined,
-    });
-  }
-  return out;
+    };
 }
 
 export { MIN_BUILDS_FOR_PUBLIC } from "./roomBuildScore.js";
@@ -3799,7 +3810,7 @@ function roomCatalogSocialFields(
 function extraFloorMap(roomId: string): Map<string, number> {
   let s = roomExtraFloor.get(roomId);
   if (!s) {
-    s = new Map();
+    s = new ChunkIndexedMap();
     roomExtraFloor.set(roomId, s);
   }
   return s;
@@ -3819,7 +3830,7 @@ function extraFloorToList(roomId: string): ExtraFloorTile[] {
 function baseFloorColorMap(roomId: string): Map<string, number> {
   let s = roomBaseFloorColors.get(roomId);
   if (!s) {
-    s = new Map();
+    s = new ChunkIndexedMap();
     roomBaseFloorColors.set(roomId, s);
   }
   return s;
@@ -4589,23 +4600,35 @@ function obstaclesInChunks(
   roomId: string,
   chunks: ReadonlySet<string>
 ): ObstacleTile[] {
-  return obstaclesToList(roomId).filter((t) =>
-    tileInInterestChunks(t.x, t.z, chunks)
-  );
+  const m = roomPlaced.get(roomId);
+  if (!m || m.size === 0) return [];
+  const signboardMap = signboardIdsByTile(roomId);
+  const out: ObstacleTile[] = [];
+  for (const k of keysInChunks(m, chunks)) {
+    const v = m.get(k);
+    if (v) out.push(obstacleTileFromEntry(k, v, signboardMap));
+  }
+  return out;
 }
 
 function baseFloorColorInChunks(
   roomId: string,
   chunks: ReadonlySet<string>
 ): ExtraFloorTile[] {
-  const s = roomBaseFloorColors.get(roomId);
+  return colorTilesInChunks(roomBaseFloorColors.get(roomId), chunks);
+}
+
+function colorTilesInChunks(
+  s: ReadonlyMap<string, number> | undefined,
+  chunks: ReadonlySet<string>
+): ExtraFloorTile[] {
   if (!s || s.size === 0) return [];
   const out: ExtraFloorTile[] = [];
-  for (const [k, colorRgb] of s) {
-    const [x, z] = k.split(",").map(Number);
-    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
-    if (!tileInInterestChunks(x!, z!, chunks)) continue;
-    out.push({ x: x!, z: z!, colorRgb });
+  for (const k of keysInChunks(s, chunks)) {
+    const p = parseTileKeyXZ(k);
+    const colorRgb = s.get(k);
+    if (!p || colorRgb === undefined) continue;
+    out.push({ x: p.x, z: p.z, colorRgb });
   }
   return out;
 }
@@ -4614,18 +4637,21 @@ function extraFloorInChunks(
   roomId: string,
   chunks: ReadonlySet<string>
 ): ExtraFloorTile[] {
-  return extraFloorToList(roomId).filter((t) =>
-    tileInInterestChunks(t.x, t.z, chunks)
-  );
+  return colorTilesInChunks(roomExtraFloor.get(roomId), chunks);
 }
 
 function removedBaseFloorInChunks(
   roomId: string,
   chunks: ReadonlySet<string>
 ): ExtraFloorTile[] {
-  return removedBaseFloorToList(roomId).filter((t) =>
-    tileInInterestChunks(t.x, t.z, chunks)
-  );
+  const s = roomBaseFloorRemoved.get(roomId);
+  if (!s || s.size === 0) return [];
+  const out: ExtraFloorTile[] = [];
+  for (const k of keysInChunks(s, chunks)) {
+    const p = parseTileKeyXZ(k);
+    if (p) out.push({ x: p.x, z: p.z });
+  }
+  return out;
 }
 
 function obstacleKeysInChunks(
@@ -4634,22 +4660,26 @@ function obstacleKeysInChunks(
 ): string[] {
   const m = roomPlaced.get(roomId);
   if (!m) return [];
-  const out: string[] = [];
-  for (const k of m.keys()) {
-    const p = parseTileKeyXZ(k);
-    if (p && tileInInterestChunks(p.x, p.z, chunks)) out.push(k);
-  }
-  return out;
+  return [...keysInChunks(m, chunks)];
 }
 
 function tileKeysInChunks(
-  keys: Iterable<string>,
+  source: ReadonlyMap<string, unknown> | ReadonlySet<string>,
   chunks: ReadonlySet<string>
 ): string[] {
-  const out: string[] = [];
-  for (const k of keys) {
+  return [...keysInChunks(source, chunks)];
+}
+
+function noWalkTilesInChunks(
+  roomId: string,
+  chunks: ReadonlySet<string>
+): { x: number; z: number }[] {
+  const s = noWalkFloorReadonly(roomId);
+  if (!s) return [];
+  const out: { x: number; z: number }[] = [];
+  for (const k of keysInChunks(s, chunks)) {
     const p = parseTileKeyXZ(k);
-    if (p && tileInInterestChunks(p.x, p.z, chunks)) out.push(k);
+    if (p) out.push({ x: p.x, z: p.z });
   }
   return out;
 }
@@ -4704,9 +4734,7 @@ function sendInterestChunkLoad(
       remove: [],
     });
   }
-  const addNoWalk = listRoomNoWalkFloor(roomId).filter((t) =>
-    tileInInterestChunks(t.x, t.z, chunks)
-  );
+  const addNoWalk = noWalkTilesInChunks(roomId, chunks);
   if (addNoWalk.length > 0) {
     wsSafeSend(conn.ws, {
       type: "noWalkFloorDelta",
@@ -4733,7 +4761,7 @@ function sendInterestChunkUnload(
   }
   const baseMap = roomBaseFloorColors.get(roomId);
   const remBase = baseMap
-    ? tileKeysInChunks(baseMap.keys(), chunks)
+    ? tileKeysInChunks(baseMap, chunks)
     : [];
   if (remBase.length > 0) {
     wsSafeSend(conn.ws, {
@@ -4745,7 +4773,7 @@ function sendInterestChunkUnload(
   }
   const extraMap = roomExtraFloor.get(roomId);
   const remExtra = extraMap
-    ? tileKeysInChunks(extraMap.keys(), chunks)
+    ? tileKeysInChunks(extraMap, chunks)
     : [];
   if (remExtra.length > 0) {
     wsSafeSend(conn.ws, {
@@ -4828,9 +4856,7 @@ function welcomeSpatialLists(
     extraFloorTiles: extraFloorInChunks(roomId, chunks),
     baseFloorColorTiles: baseFloorColorInChunks(roomId, chunks),
     removedBaseFloorTiles: removedBaseFloorInChunks(roomId, chunks),
-    noWalkFloorTiles: listRoomNoWalkFloor(roomId).filter((t) =>
-      tileInInterestChunks(t.x, t.z, chunks)
-    ),
+    noWalkFloorTiles: noWalkTilesInChunks(roomId, chunks),
   };
 }
 
