@@ -138,7 +138,8 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `VITE_MOSQUITO_TAG_ENABLED` | client | Build-time Games Wheel Tag + in-world cues. **On unless `0`**. Rebuild the SPA after toggling. |
 | `WILDS_ENABLED` | server | Wilds dev zones (`dev-wilds`, `dev-wilds-2`..`-6`; 5 and 6 are open-world: gathering, cooking, resource-cost building, PvE combat, roguelike runs with hidden levels, a safe camp per zone). **On by default unless `NODE_ENV=production`**; `0`/`false`/`off`/`no` removes it, `1` forces it on in production. |
 | `WILDS_NIM_REWARD_SCALE` | server | Multiplier on Wilds action rewards. **Default `0` (no NIM paid)**; keep heavily reduced if ever raised. |
-| `WILDS_STORE_FILE` | server | Wilds JSON (v2: per-player bag / HP / run, per-zone graves and block ownership; v1 migrates). Default `server/data/wilds-state.json`. |
+| `WILDS_STORE_FILE` | server | Wilds JSON (v2: per-player bag / HP / run / cleared / ranked run, per-zone graves and block ownership, and the ranked board; v1 migrates). Default `server/data/wilds-state.json`. |
+| `WILDS_GRAVE_FAST_TRAVEL` | server | Camp-stone fast travel while the player still owns an unrecovered grave. **Default off** (walk back to the bag); `1` turns it on. |
 
 **Game admin** (`ADMIN_ADDRESSES` JWT, `Authorization: Bearer`): `POST /api/admin/announce-restart` in [server/src/index.ts](../server/src/index.ts) — JSON `{ "etaSeconds": number, "message"?: string }` with **`etaSeconds` in 5…7200**; broadcasts **`serverNotice`** / **`restart_pending`** to every connected game WebSocket ([server/src/rooms.ts](../server/src/rooms.ts) `broadcastRestartPendingNotice`), then calls the normal **`shutdown`** flush path when the countdown ends. Posting again replaces the previous scheduled exit.
 

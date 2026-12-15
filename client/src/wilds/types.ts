@@ -106,11 +106,13 @@ export type ZoneWire = {
   safe: TileRect;
   walls: Array<{ x: number; z: number; style: WallStyle }>;
   waystone: WaystoneWire;
+  /** Camp stone: fast travel, ranked run, leaderboard. */
+  campStone: { id: string; x: number; z: number };
 };
 export type HitProc = "crit" | "cleave" | "storm" | "burn" | "echo" | "thorns";
 
 export type Engage =
-  | { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string }
+  | { kind: "node" | "enemy" | "gate" | "bag" | "waystone" | "campstone"; id: string }
   | { kind: "place"; recipe: string; x: number; z: number }
   | { kind: "remove"; x: number; z: number };
 export type SelfWire = {
@@ -127,6 +129,49 @@ export type SelfWire = {
     offerKind: "zone" | "level";
   };
   eatInMs: number;
+  /** Cleared the summit once: every zone stays open for camp-stone travel. */
+  cleared: boolean;
+  ranked: { active: boolean; elapsedMs: number; availableToday: boolean };
+  travel: { zones: Array<{ index: number; name: string }>; locked: "ranked" | "grave" | null };
+};
+
+export type RankedOutcomeWire = {
+  depth: number;
+  zoneName: string;
+  cleared: boolean;
+  timeMs: number;
+  end: "cleared" | "knockout" | "left" | "abandoned";
+  rankToday: number;
+  personalBest: boolean;
+};
+
+export type CampZoneWire = { index: number; name: string; state: "here" | "open" | "locked" };
+
+export type RankedScoreWire = {
+  depth: number;
+  zoneName: string;
+  cleared: boolean;
+  timeMs: number;
+  rank: number;
+};
+
+export type BoardRowWire = {
+  rank: number;
+  name: string;
+  depth: number;
+  zoneName: string;
+  cleared: boolean;
+  timeMs: number;
+  me: boolean;
+  day: string;
+};
+
+export type BoardWire = {
+  day: string;
+  today: BoardRowWire[];
+  allTime: BoardRowWire[];
+  myToday: BoardRowWire | null;
+  myBest: BoardRowWire | null;
 };
 
 export type WildsServerMsg =
@@ -152,7 +197,15 @@ export type WildsServerMsg =
   | { type: "wildsBlocks"; ownedBlocks: string[] }
   | { type: "wildsGates"; gates: GateWire[] }
   | { type: "wildsHeal"; address: string; amount: number; hp: number; maxHp: number; x: number; z: number }
-  | { type: "wildsCleared"; abilities: number }
+  | { type: "wildsCleared"; abilities: number; first: boolean }
+  | { type: "wildsRanked"; result: RankedOutcomeWire }
+  | {
+      type: "wildsCampStone";
+      zones: CampZoneWire[];
+      today: RankedScoreWire | null;
+      yesterday: RankedScoreWire | null;
+    }
+  | { type: "wildsBoard"; board: BoardWire }
   | {
       type: "wildsTelegraph";
       id: string;

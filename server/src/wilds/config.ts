@@ -40,3 +40,10 @@ export const WILDS_NIM_REWARD_SCALE = Math.max(
 
 /** Engine tick (ms). The room loop runs at 50 ms; Wilds steps every other tick. */
 export const WILDS_TICK_MS = 100;
+
+/**
+ * Camp-stone fast travel while you still own an unrecovered grave. Off by default: after a
+ * knockout you walk back to your bag. Turn on (`WILDS_GRAVE_FAST_TRAVEL=1`) if players find
+ * the walk back too harsh.
+ */
+export const WILDS_GRAVE_FAST_TRAVEL = envFlag("WILDS_GRAVE_FAST_TRAVEL", false);

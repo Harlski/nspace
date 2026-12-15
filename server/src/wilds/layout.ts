@@ -26,6 +26,11 @@ export const WILDS_SPAWN = { x: -14, z: 0 } as const;
 /** West-edge door back to the Hub (chamber), in every zone. */
 export const WILDS_HUB_DOOR = { x: -16, z: 0 } as const;
 export const WILDS_CAMPFIRE = { x: -12, z: -2 } as const;
+/**
+ * Camp stone, in every zone's safe camp: fast travel to zones you have reached, today's
+ * ranked run (zone 1) and the leaderboard.
+ */
+export const WILDS_CAMP_STONE = { id: "campstone", x: -12, z: 2 } as const;
 
 export type NodeSeed = { id: string; kind: NodeKind; x: number; z: number };
 export type EnemySeed = { id: string; kind: EnemyKind; x: number; z: number };
@@ -741,6 +746,7 @@ export function wildsStaticBlockedTiles(zone: ZoneDef): Array<{ x: number; z: nu
   for (const n of zone.nodes) keys.add(`${n.x},${n.z}`);
   for (const g of zone.gates) keys.add(`${g.x},${g.z}`);
   keys.add(`${zone.waystone.x},${zone.waystone.z}`);
+  keys.add(`${WILDS_CAMP_STONE.x},${WILDS_CAMP_STONE.z}`);
   return [...keys].map((k) => {
     const [x, z] = k.split(",").map(Number);
     return { x: x!, z: z! };

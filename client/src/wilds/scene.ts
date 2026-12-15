@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import type { BagWire, EnemyWire, GateWire, NodeWire, TileRect, WallStyle, WaystoneWire } from "./types.js";
 
-export type Pickable = { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string };
+export type Pickable = { kind: "node" | "enemy" | "gate" | "bag" | "waystone" | "campstone"; id: string };
 
 type EnemyView = {
   wire: EnemyWire;
@@ -426,6 +426,37 @@ function makeWaystone(): THREE.Group {
   return g;
 }
 
+/** Camp stone: a squat mossy marker with a warm rune - travel, ranked run, leaderboard. */
+function makeCampStone(): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.14, 7), std(0x57534e, { flatShading: true }));
+  base.position.y = 0.07;
+  const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38, 0), std(0x78716c, { flatShading: true }));
+  stone.scale.set(1, 1.35, 0.8);
+  stone.position.y = 0.55;
+  const moss = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), std(0x4d7c0f, { flatShading: true }));
+  moss.scale.set(1.6, 0.45, 1.2);
+  moss.position.set(0.05, 0.9, 0);
+  const rune = new THREE.Mesh(
+    new THREE.BoxGeometry(0.2, 0.26, 0.04),
+    std(0xfbbf24, { emissive: 0xd97706, emissiveIntensity: 1.4 })
+  );
+  rune.position.set(0, 0.55, 0.31);
+  rune.userData.pulse = true;
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.7, 0.03), std(0x7d5a35));
+  flag.position.set(0.32, 0.95, -0.1);
+  const cloth = new THREE.Mesh(
+    new THREE.BoxGeometry(0.26, 0.16, 0.02),
+    std(0xf59e0b, { emissive: 0x92400e, emissiveIntensity: 0.4 })
+  );
+  cloth.position.set(0.46, 1.2, -0.1);
+  cloth.userData.wave = true;
+  const light = new THREE.PointLight(0xfbbf24, 0.9, 3);
+  light.position.set(0, 0.7, 0.5);
+  g.add(base, stone, moss, rune, flag, cloth, light);
+  return g;
+}
+
 function makeGate(toll: boolean): THREE.Group {
   const g = new THREE.Group();
   const wood = std(toll ? 0x9a6b2f : 0x7d5a35);
@@ -828,6 +859,7 @@ export class WildsScene {
   private readonly camp = new THREE.Group();
   private readonly fx: FxView[] = [];
   private waystone: { wire: WaystoneWire; group: THREE.Group } | null = null;
+  private campStone: { id: string; group: THREE.Group } | null = null;
   private readonly pickables: THREE.Object3D[] = [];
   private readonly targetRing: THREE.Mesh;
   private readonly buildFill: THREE.InstancedMesh;
@@ -905,6 +937,8 @@ export class WildsScene {
     this.fx.length = 0;
     if (this.waystone) this.removeObj(this.waystone.group);
     this.waystone = null;
+    if (this.campStone) this.removeObj(this.campStone.group);
+    this.campStone = null;
     this.nodes.clear();
     this.enemies.clear();
     this.gates.clear();
@@ -1012,6 +1046,16 @@ export class WildsScene {
     this.addPickable(g, hitProxy(0.6, 2, { kind: "waystone", id: w.id }));
     this.root.add(g);
     this.waystone = { wire: w, group: g };
+  }
+
+  setCampStone(c: { id: string; x: number; z: number }): void {
+    if (this.campStone) this.removeObj(this.campStone.group);
+    const g = makeCampStone();
+    g.position.set(c.x, 0, c.z);
+    g.rotation.y = -Math.PI / 4;
+    this.addPickable(g, hitProxy(0.6, 1.5, { kind: "campstone", id: c.id }));
+    this.root.add(g);
+    this.campStone = { id: c.id, group: g };
   }
 
   /**
@@ -1367,6 +1411,7 @@ export class WildsScene {
     else if (t.kind === "gate") g = this.gates.get(t.id);
     else if (t.kind === "bag") g = this.bags.get(t.id);
     else if (t.kind === "waystone") g = this.waystone?.group;
+    else if (t.kind === "campstone") g = this.campStone?.group;
     if (!g) return null;
     const proxy = g.children.find((c: THREE.Object3D) => c.userData.wilds);
     const top = proxy ? proxy.position.y * 2 : 1;
@@ -1526,6 +1571,10 @@ export class WildsScene {
       const p = this.waystone.group.position;
       out.push({ kind: "waystone", id: this.waystone.wire.id, x: p.x, z: p.z });
     }
+    if (this.campStone) {
+      const p = this.campStone.group.position;
+      out.push({ kind: "campstone", id: this.campStone.id, x: p.x, z: p.z });
+    }
     return out;
   }
 
@@ -1631,6 +1680,16 @@ export class WildsScene {
         }
       }
     }
+    if (this.campStone) {
+      for (const c of this.campStone.group.children) {
+        if (c.userData.pulse) {
+          const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          m.emissiveIntensity = 1.1 + Math.sin(this.time * 2.2) * 0.5;
+        } else if (c.userData.wave) {
+          c.rotation.y = Math.sin(this.time * 3) * 0.35;
+        }
+      }
+    }
     for (const d of this.walls.children) {
       for (const c of d.children) {
         if (c.userData.bubble === undefined) continue;
@@ -1679,6 +1738,7 @@ export class WildsScene {
       else if (this.targetId.kind === "node") pos = this.nodes.get(this.targetId.id)?.group.position ?? null;
       else if (this.targetId.kind === "gate") pos = this.gates.get(this.targetId.id)?.position ?? null;
       else if (this.targetId.kind === "waystone") pos = this.waystone?.group.position ?? null;
+      else if (this.targetId.kind === "campstone") pos = this.campStone?.group.position ?? null;
       else pos = this.bags.get(this.targetId.id)?.position ?? null;
       this.targetRing.visible = !!pos;
       if (pos) {

@@ -15,6 +15,7 @@ import {
 } from "../src/wilds/defs.js";
 import type { WildsHost, WildsOutMsg } from "../src/wilds/engine.js";
 import {
+  WILDS_CAMP_STONE,
   WILDS_CAMPFIRE,
   WILDS_HUB_DOOR,
   WILDS_SPAWN,
@@ -56,6 +57,7 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
   const blocks = new Map<string, Map<string, number>>();
   const hubbed: string[] = [];
   const travels: string[] = [];
+  const notified: Array<{ to: string; msg: WildsOutMsg }> = [];
   let world!: WildsWorld;
 
   const hostFor = (zone: ZoneDef): WildsHost => {
@@ -107,7 +109,10 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
       persist: () => {},
     };
   };
-  world = new WildsWorld(hostFor, snapshot);
+  world = new WildsWorld(hostFor, snapshot, 0, {
+    notify: (to, msg) => notified.push({ to, msg }),
+    graveFastTravel: false,
+  });
 
   return {
     world,
@@ -117,6 +122,7 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
     blocks,
     hubbed,
     travels,
+    notified,
     eng: (zone: ZoneDef = Z1) => world.engine(zone.roomId)!,
     enter(address: string, x: number, z: number, zone: ZoneDef = Z1) {
       where.set(address, zone.roomId);
@@ -577,7 +583,7 @@ test("the waystone takes you to the next zone, which then accepts you; the room 
   assert.equal(lastSelf(w, "A")!.run.offer!.length, 3, "new zone, new pick");
 });
 
-test("the summit waystone (attuned) clears the run and sends you home with your bag", () => {
+test("the summit waystone clears the Wilds for good; the run carries on and you stay", () => {
   const ws = ZL.waystone;
   const w = makeWorld(
     snap({
@@ -592,10 +598,19 @@ test("the summit waystone (attuned) clears the run and sends you home with your 
   w.advance(100);
   w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ws.id } });
   w.advance(100);
-  assert.deepEqual(w.hubbed, ["A"]);
-  assert.ok(w.sent.some((s) => s.msg.type === "wildsCleared"));
-  assert.deepEqual(w.world.profile("A").run, freshRun());
-  assert.deepEqual(w.world.profile("A").inv, { horn: 2 });
+  assert.deepEqual(w.hubbed, [], "no trip home");
+  const cleared = w.sent.find((s) => s.msg.type === "wildsCleared")?.msg;
+  assert.deepEqual(cleared, { type: "wildsCleared", abilities: 2, first: true });
+  const prof = w.world.profile("A");
+  assert.equal(prof.cleared, true);
+  assert.deepEqual(prof.run.abilities, { sharp: 2 }, "abilities kept");
+  assert.deepEqual(prof.inv, { horn: 2 }, "attunement paid, rest kept");
+  assert.equal(lastSelf(w, "A")!.cleared, true);
+
+  // Again: just a reminder, no second celebration.
+  w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ws.id } });
+  w.advance(100);
+  assert.equal(w.sent.filter((s) => s.msg.type === "wildsCleared").length, 1);
 });
 
 test("a knockout drops the bag as a grave, ends the run, and the grave is recoverable", () => {
@@ -872,4 +887,299 @@ test("open-zone waystones are attuned once per run with the zone's drops", () =>
   assert.deepEqual(w.travels, [ZONES[5]!.roomId]);
   assert.deepEqual(w.world.profile("A").inv, {});
   assert.ok(w.world.profile("A").run.unlocked.includes("z5:waystone"));
+});
+
+// ---------------------------------------------------------------------------- camp stone
+
+const STONE = WILDS_CAMP_STONE;
+const STAND = { x: STONE.x - 1, z: STONE.z };
+
+function boardOf(w: W, addr: string) {
+  for (let i = w.sent.length - 1; i >= 0; i--) {
+    const m = w.sent[i]!.msg;
+    if (w.sent[i]!.to === addr && m.type === "wildsBoard") return m.board;
+  }
+  return null;
+}
+
+function rankedResults(w: W) {
+  return w.notified.filter((n) => n.msg.type === "wildsRanked").map((n) => (n.msg as Extract<WildsOutMsg, { type: "wildsRanked" }>).result);
+}
+
+test("every zone has a camp stone inside its safe camp, clear of seeds, with a tile beside it", () => {
+  for (const zone of ZONES) {
+    assert.ok(inRect(zone.safe, STONE.x, STONE.z), `${zone.name}: stone outside camp`);
+    const taken = new Set([
+      ...zone.nodes.map((n) => k(n.x, n.z)),
+      ...zone.gates.map((g) => k(g.x, g.z)),
+      ...zone.water.map(([x, z]) => k(x, z)),
+      ...zone.walls.map((wl) => k(wl.x, wl.z)),
+      k(zone.waystone.x, zone.waystone.z),
+      k(WILDS_SPAWN.x, WILDS_SPAWN.z),
+      k(WILDS_HUB_DOOR.x, WILDS_HUB_DOOR.z),
+    ]);
+    assert.ok(!taken.has(k(STONE.x, STONE.z)), `${zone.name}: stone on a seed`);
+    assert.ok(!taken.has(k(STAND.x, STAND.z)) && inRect(zone.safe, STAND.x, STAND.z), `${zone.name}: no tile beside it`);
+    assert.ok(wildsStaticBlockedTiles(zone).some((t) => t.x === STONE.x && t.z === STONE.z));
+  }
+});
+
+test("tapping the camp stone walks you over and opens its panel", () => {
+  const w = makeWorld();
+  w.enter("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.send("A", { type: "wildsEngage", target: { kind: "campstone", id: STONE.id } });
+  w.advance(200);
+  const m = w.sent.find((s) => s.to === "A" && s.msg.type === "wildsCampStone")?.msg;
+  assert.ok(m && m.type === "wildsCampStone");
+  assert.equal(m.zones.length, ZONES.length);
+  assert.equal(m.zones[0]!.state, "here");
+  assert.ok(m.zones.slice(1).every((z) => z.state === "locked"));
+  assert.equal(m.today, null);
+  assert.equal(m.yesterday, null);
+});
+
+test("the camp stone shows your ranked score today and yesterday", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 2, picked: [1, 2] }) }));
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  w.world.board.record({ address: "A", day: day(w.now - 86_400_000), depth: 3, cleared: false, timeMs: 90_000, endedAt: w.now, end: "knockout" });
+  w.world.board.record({ address: "B", day: day(w.now), depth: 5, cleared: false, timeMs: 1, endedAt: w.now, end: "left" });
+  w.world.board.record({ address: "A", day: day(w.now), depth: 4, cleared: false, timeMs: 120_000, endedAt: w.now, end: "knockout" });
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "campstone", id: STONE.id } });
+  w.advance(100);
+  const m = w.sent.find((s) => s.to === "A" && s.msg.type === "wildsCampStone")?.msg;
+  assert.ok(m && m.type === "wildsCampStone");
+  assert.deepEqual(m.zones.slice(0, 3).map((z) => z.state), ["here", "open", "locked"]);
+  assert.deepEqual(m.today, { depth: 4, zoneName: Z4.name, cleared: false, timeMs: 120_000, rank: 2 });
+  assert.equal(m.yesterday!.depth, 3);
+  assert.equal(m.yesterday!.rank, 1);
+});
+
+test("camp-stone travel goes to zones reached this run, only from inside the camp", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 3, picked: [1, 2, 3] }) }));
+  w.enter("A", STAND.x, STAND.z, Z3);
+  w.advance(100);
+  assert.deepEqual(lastSelf(w, "A")!.travel.zones.map((z) => z.index), [1, 2]);
+  w.send("A", { type: "wildsTravel", zone: 4 });
+  assert.equal(w.where.get("A"), Z3.roomId, "zone 4 not reached");
+  w.move("A", 0, 0);
+  w.advance(100);
+  w.send("A", { type: "wildsTravel", zone: 1 });
+  assert.equal(w.where.get("A"), Z3.roomId, "outside the camp");
+  w.move("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsTravel", zone: 1 });
+  assert.equal(w.where.get("A"), Z1.roomId);
+  assert.equal(w.world.profile("A").run.reached, 3, "the run keeps its depth");
+  assert.deepEqual(lastSelf(w, "A")!.travel.zones.map((z) => z.index), [2, 3]);
+  w.move("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsTravel", zone: 3 });
+  assert.equal(w.where.get("A"), Z3.roomId, "and back again");
+});
+
+test("after clearing, every zone is open from the camp stone and barriers are free", () => {
+  const w = makeWorld(snap({ A: { ...profile(), cleared: true } as never }));
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  assert.equal(lastSelf(w, "A")!.travel.zones.length, ZONES.length - 1);
+  assert.equal(w.world.canEnter("A", ZL.roomId), true);
+  w.send("A", { type: "wildsTravel", zone: 4 });
+  assert.equal(w.where.get("A"), Z4.roomId);
+  const b1 = Z4.gates.find((g) => g.kind === "barrier")!;
+  w.move("A", b1.x - 1, b1.z);
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "gate", id: b1.id } });
+  w.advance(100);
+  assert.equal(w.poses.get("A")!.x, b1.toX, "crossed without paying");
+});
+
+test("a knockout keeps the Wilds cleared, but travel is locked until the bag is recovered", () => {
+  const w = makeWorld(
+    snap({ A: { ...profile(), cleared: true } as never }, {
+      [Z3.roomId]: {
+        graves: [{ id: "grave:1", kind: "grave", owner: "A", x: 0, z: 0, items: { wood: 3 }, expiresAt: 9e15 }],
+        blocks: {},
+      },
+    })
+  );
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  assert.equal(w.world.profile("A").cleared, true);
+  const s = lastSelf(w, "A")!;
+  assert.equal(s.travel.locked, "grave");
+  assert.deepEqual(s.travel.zones, []);
+  w.send("A", { type: "wildsTravel", zone: 3 });
+  assert.equal(w.where.get("A"), Z1.roomId, "walk back to the bag");
+
+  // The toggle lets you teleport back instead.
+  w.world.graveFastTravel = true;
+  w.send("A", { type: "wildsTravel", zone: 3 });
+  assert.equal(w.where.get("A"), Z3.roomId);
+});
+
+// ---------------------------------------------------------------------------- ranked runs
+
+test("a ranked run starts at the Meadow camp stone with an empty bag and a fresh run", () => {
+  const w = makeWorld(snap({ A: profile({ wood: 9 }, 100, { reached: 2, picked: [1, 2], abilities: { sharp: 1 } }) }));
+  w.enter("A", STAND.x, STAND.z, Z2);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  assert.equal(w.world.profile("A").ranked, null, "only in zone 1");
+  w.move("A", STAND.x, STAND.z);
+  w.send("A", { type: "wildsTravel", zone: 1 });
+  w.move("A", 0, 0);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  assert.equal(w.world.profile("A").ranked, null, "only inside the camp");
+  w.move("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  const p = w.world.profile("A");
+  assert.ok(p.ranked);
+  assert.deepEqual(p.inv, {});
+  assert.deepEqual(p.ranked!.stash, { wood: 9 });
+  assert.deepEqual(p.run.abilities, {});
+  assert.equal(p.run.reached, 1);
+  const s = lastSelf(w, "A")!;
+  assert.equal(s.ranked.active, true);
+  assert.equal(s.ranked.availableToday, false);
+  assert.equal(s.run.offer!.length, 3, "the Meadow pick is offered again");
+  assert.equal(s.travel.locked, "ranked");
+});
+
+test("a ranked knockout records depth and time, keeps the run's bag in the grave and returns the main bag", () => {
+  const w = makeWorld(snap({ A: profile({ wood: 9 }) }));
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  w.advance(5000);
+  // Walk through zone 1's waystone (cheat the barriers: stand next to it).
+  w.world.profile("A").run.unlocked.push(`z1:b1`, `z1:b2`);
+  w.move("A", Z1.waystone.x - 1, Z1.waystone.z);
+  w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: Z1.waystone.id } });
+  w.advance(100);
+  assert.equal(w.where.get("A"), Z2.roomId);
+  assert.equal(w.world.profile("A").ranked!.reachedAt["2"], 5100);
+  w.world.profile("A").inv = { reed: 2 };
+
+  // Knocked out in zone 2.
+  const toad = Z2.enemies[0]!;
+  w.world.profile("A").hp = 1;
+  w.move("A", toad.x + 1, toad.z);
+  for (let i = 0; i < 80 && w.hubbed.length === 0; i++) w.advance(100);
+  assert.deepEqual(w.hubbed, ["A"]);
+  const [r] = rankedResults(w);
+  assert.equal(r!.depth, 2);
+  assert.equal(r!.zoneName, Z2.name);
+  assert.equal(r!.timeMs, 5100);
+  assert.equal(r!.end, "knockout");
+  assert.equal(r!.rankToday, 1);
+  const p = w.world.profile("A");
+  assert.equal(p.ranked, null);
+  assert.deepEqual(p.inv, { wood: 9 }, "main bag back");
+  const graves = [...w.eng(Z2)._debug().bags.values()].filter((b) => b.kind === "grave");
+  assert.deepEqual(graves[0]!.items, { reed: 2 });
+});
+
+test("one ranked run per UTC day", () => {
+  const w = makeWorld();
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  w.world.endRun("A", "left", w.now);
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  assert.equal(w.world.profile("A").ranked, null);
+  assert.ok(w.sent.some((s) => s.msg.type === "wildsNotice" && /today's ranked run/.test(s.msg.text)));
+  w.advance(24 * 60 * 60 * 1000, 60 * 60 * 1000);
+  w.move("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  assert.ok(w.world.profile("A").ranked, "tomorrow it opens again");
+});
+
+test("a cleared player's ranked run walks: no travel, barriers cost again", () => {
+  const w = makeWorld(snap({ A: { ...profile(), cleared: true } as never }));
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  assert.equal(w.world.freePassage("A"), false);
+  assert.equal(w.world.canEnter("A", Z3.roomId), false);
+  w.send("A", { type: "wildsTravel", zone: 3 });
+  assert.equal(w.where.get("A"), Z1.roomId);
+});
+
+test("clearing the summit on a ranked run records the full time as cleared", () => {
+  const w = makeWorld(snap({ A: profile({ wood: 1 }) }));
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  const p = w.world.profile("A");
+  p.ranked!.reachedAt[String(ZL.index)] = 1000;
+  p.run.reached = ZL.index;
+  p.run.picked = ZONES.map((z) => z.index);
+  p.run.unlocked.push(`z${ZL.index}:waystone`);
+  p.inv = { horn: 1 };
+  w.advance(60_000);
+  w.enter("A", ZL.waystone.x - 1, ZL.waystone.z, ZL);
+  w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ZL.waystone.id } });
+  w.advance(100);
+  const [r] = rankedResults(w);
+  assert.equal(r!.cleared, true);
+  assert.equal(r!.end, "cleared");
+  assert.ok(r!.timeMs >= 60_000);
+  assert.equal(p.cleared, true);
+  assert.deepEqual(p.inv, { wood: 1, horn: 1 }, "run's finds join the main bag");
+  assert.equal(p.ranked, null);
+});
+
+test("the board ranks cleared first, then deeper, then faster", () => {
+  const w = makeWorld();
+  const day = new Date(w.now).toISOString().slice(0, 10);
+  const add = (address: string, depth: number, timeMs: number, cleared = false) =>
+    w.world.board.record({ address, day, depth, cleared, timeMs, endedAt: w.now, end: cleared ? "cleared" : "knockout" });
+  add("B", 3, 50_000);
+  add("C", 4, 90_000);
+  add("D", 4, 80_000);
+  add("E", 6, 400_000, true);
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsBoard" });
+  const b = boardOf(w, "A")!;
+  assert.deepEqual(b.today.map((r) => r.name.slice(0, 1)), ["E", "D", "C", "B"]);
+  assert.deepEqual(b.today.map((r) => r.rank), [1, 2, 3, 4]);
+  assert.equal(b.myToday, null);
+});
+
+test("a ranked run left open by a player who never returns is recorded as abandoned", () => {
+  const w = makeWorld();
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  w.eng().onLeave("A");
+  w.where.delete("A");
+  w.poses.delete("A");
+  w.world.sweepRanked(w.now + 60 * 60 * 1000);
+  assert.ok(w.world.profile("A").ranked, "an hour away is fine");
+  w.world.sweepRanked(w.now + 3 * 60 * 60 * 1000);
+  assert.equal(w.world.profile("A").ranked, null);
+  assert.equal(rankedResults(w)[0]!.end, "abandoned");
+});
+
+test("cleared, ranked runs and the board survive a save", () => {
+  const w = makeWorld(snap({ A: { ...profile(), cleared: true } as never }));
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  w.world.board.record({ address: "B", day: "2026-12-01", depth: 2, cleared: false, timeMs: 1, endedAt: w.now, end: "left" });
+  const saved = JSON.parse(JSON.stringify(w.world.snapshot()));
+  const w2 = makeWorld(saved);
+  const p = w2.world.profile("A");
+  assert.equal(p.cleared, true);
+  assert.ok(p.ranked);
+  assert.equal(p.rankedDay, w.world.profile("A").rankedDay);
+  assert.equal(w2.world.board.bestOf("B")!.depth, 2);
 });

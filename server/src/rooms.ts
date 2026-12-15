@@ -322,6 +322,8 @@ import {
   scheduleWildsPersist,
   wildsFloorColors,
   wildsStaticBlockedTiles,
+  wildsUtcDay,
+  type WildsBoardWire,
   type WildsEngine,
   type WildsHost,
   type WildsOutMsg,
@@ -7835,6 +7837,7 @@ function wildsHostFor(zone: WildsZoneDef): WildsHost {
       schedulePersistWorldState();
       return true;
     },
+    displayName: (address) => getEffectivePlayerDisplayName(compactAddress(address)),
     creditNim: (address, luna, reason) => {
       // Seam only: Wilds pays no NIM today. Wire to the payout outbox before enabling a scale.
       console.log(`[wilds] NIM reward not paid (disabled): ${luna} luna ${reason} ${address.slice(0, 9)}…`);
@@ -7849,7 +7852,13 @@ function wildsWorld(): WildsWorld | null {
   if (!WILDS_ENABLED) return null;
   if (wildsWorldInst) return wildsWorldInst;
   for (const zone of WILDS_ZONES) seedWildsRoomLayout(zone);
-  wildsWorldInst = new WildsWorld(wildsHostFor, loadWildsSnapshot(), WILDS_NIM_REWARD_SCALE);
+  wildsWorldInst = new WildsWorld(wildsHostFor, loadWildsSnapshot(), WILDS_NIM_REWARD_SCALE, {
+    // A ranked result can land after the player left the Wilds (leaving ends the run).
+    notify: (address, msg) => {
+      const c = findConnByWallet(address);
+      if (c) wsSafeSend(c.ws, msg);
+    },
+  });
   return wildsWorldInst;
 }
 
@@ -7873,6 +7882,32 @@ function tickWildsRoom(now: number): void {
     // Empty zones still tick so respawns, bag expiry and leftover telegraphs resolve.
     engine.tick();
   }
+  if (world.sweepRanked(now)) scheduleWildsPersist(() => world.snapshot());
+}
+
+/** Public ranked board (today + all time) for `/api/wilds/leaderboard`; null when disabled. */
+export function getWildsLeaderboardJson(): WildsBoardWire | null {
+  const world = wildsWorld();
+  if (!world) return null;
+  const now = Date.now();
+  const day = wildsUtcDay(now);
+  const row = (r: { address: string; depth: number; cleared: boolean; timeMs: number; day: string }, i: number) => ({
+    rank: i + 1,
+    name: getEffectivePlayerDisplayName(compactAddress(r.address)),
+    depth: r.depth,
+    zoneName: WILDS_ZONES.find((z) => z.index === r.depth)?.name ?? `Zone ${r.depth}`,
+    cleared: r.cleared,
+    timeMs: r.timeMs,
+    me: false,
+    day: r.day,
+  });
+  return {
+    day,
+    today: world.board.day(day, 10).map(row),
+    allTime: world.board.allTime(10).map(row),
+    myToday: null,
+    myBest: null,
+  };
 }
 
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
@@ -7958,7 +7993,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       if (isWildsRoomId(currentRoomId)) {
         wildsEngineFor(currentRoomId)?.onLeave(address);
         // Leaving the Wilds for any other room ends the run (abilities, barrier unlocks).
-        if (!isWildsRoomId(targetRoomId)) wildsWorld()?.endRun(address);
+        if (!isWildsRoomId(targetRoomId)) wildsWorld()?.endRun(address, "left", Date.now());
       }
       room.delete(address);
       if (wasWatching) broadcastMovementWatchActive(currentRoomId);

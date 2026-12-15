@@ -59,6 +59,7 @@ import {
   type RecipeId,
 } from "./defs.js";
 import {
+  WILDS_CAMP_STONE,
   WILDS_HUB_DOOR,
   WILDS_SPAWN,
   WILDS_ZONE_COUNT,
@@ -66,6 +67,7 @@ import {
   inRect,
   regionAt,
   waystoneUnlockId,
+  ZONES,
   zoneByIndex,
   type EnemySeed,
   type GateSeed,
@@ -75,16 +77,75 @@ import {
   type WildsBounds,
   type ZoneDef,
 } from "./layout.js";
+import { utcDay, type RankedBoard, type RankedEnd, type RankedResult } from "./ranked.js";
 import { LEVEL_OFFER, addXp, maxHpOf, nextOffer, type WildsProfile } from "./run.js";
 
 /** What a zone needs from the rest of the Wilds (other zones, shared player profiles). */
 export interface WildsWorldLink {
   profile(address: string): WildsProfile;
-  /** Knockout, leaving the Wilds or clearing the last zone: abilities and unlocks reset. */
-  endRun(address: string): void;
+  /** Knockout or leaving the Wilds: abilities and unlocks reset; a ranked run is recorded. */
+  endRun(address: string, why: "knockout" | "left", now: number): RankedOutcomeWire | null;
   /** True when the player has a grave in a zone after `zoneIndex`. */
   hasGraveInLaterZone(address: string, zoneIndex: number): boolean;
+  /** Summit reached: cleared for good, the run carries on; a ranked run is recorded. */
+  clearSummit(address: string, now: number): RankedOutcomeWire | null;
+  /** Cleared and not on a ranked run: barriers and attunements are free. */
+  freePassage(address: string): boolean;
+  travelZones(address: string, fromZone: number): number[];
+  travelLock(address: string): "ranked" | "grave" | null;
+  rankedAvailable(address: string, now: number): boolean;
+  startRanked(address: string, now: number): string | null;
+  noteZoneReached(address: string, zoneIndex: number, now: number): void;
+  readonly board: RankedBoard;
 }
+
+/** How a ranked run ended, sent to its player. */
+export type RankedOutcomeWire = {
+  depth: number;
+  zoneName: string;
+  cleared: boolean;
+  timeMs: number;
+  end: RankedEnd;
+  /** 1-based rank on that day's board. */
+  rankToday: number;
+  personalBest: boolean;
+};
+
+export type BoardRowWire = {
+  rank: number;
+  name: string;
+  depth: number;
+  zoneName: string;
+  cleared: boolean;
+  timeMs: number;
+  /** This row is the viewer's. */
+  me: boolean;
+  day: string;
+};
+
+export type CampZoneWire = {
+  index: number;
+  name: string;
+  /** here: this zone; open: camp-stone travel goes there; locked: not yet (or travel locked). */
+  state: "here" | "open" | "locked";
+};
+
+export type RankedScoreWire = {
+  depth: number;
+  zoneName: string;
+  cleared: boolean;
+  timeMs: number;
+  rank: number;
+};
+
+export type BoardWire = {
+  day: string;
+  today: BoardRowWire[];
+  allTime: BoardRowWire[];
+  /** The viewer's own rows when they fall outside the top lists. */
+  myToday: BoardRowWire | null;
+  myBest: BoardRowWire | null;
+};
 
 export type WildsPlayerView = {
   address: string;
@@ -118,6 +179,8 @@ export interface WildsHost {
   /** Place a coloured block on the next open stack level; returns its key or null. */
   placeBlock(x: number, z: number, colorRgb: number): string | null;
   removeBlock(key: string): boolean;
+  /** Display name for leaderboards (username when set). */
+  displayName?(address: string): string;
   /** NIM reward seam; only called when the scaled amount is at least 1 luna. */
   creditNim?(address: string, luna: number, reason: string): void;
   /** Debounced persistence of {@link WildsEngine.snapshot}. */
@@ -141,6 +204,7 @@ export type Engage =
   | { kind: "enemy"; id: string }
   | { kind: "gate"; id: string }
   | { kind: "waystone"; id: string }
+  | { kind: "campstone"; id: string }
   | { kind: "bag"; id: string }
   | { kind: "place"; recipe: RecipeId; x: number; z: number }
   | { kind: "remove"; x: number; z: number };
@@ -263,6 +327,8 @@ export type ZoneWire = {
   safe: TileRect;
   walls: Array<{ x: number; z: number; style: WallStyle }>;
   waystone: WaystoneWire;
+  /** Camp stone: fast travel, ranked run, leaderboard. */
+  campStone: { id: string; x: number; z: number };
 };
 export type SelfWire = {
   hp: number;
@@ -279,6 +345,22 @@ export type SelfWire = {
   };
   /** Until the next bite is allowed (0 = now). */
   eatInMs: number;
+  /** Cleared the summit once: every zone stays open for camp-stone travel. */
+  cleared: boolean;
+  ranked: {
+    /** A ranked run is in progress. */
+    active: boolean;
+    /** Time on the ranked clock (0 when not active). */
+    elapsedMs: number;
+    /** Today's ranked run has not been used yet. */
+    availableToday: boolean;
+  };
+  travel: {
+    /** Where the camp stone can take you from here. */
+    zones: Array<{ index: number; name: string }>;
+    /** Why travel is closed right now. */
+    locked: "ranked" | "grave" | null;
+  };
 };
 
 export type WildsOutMsg =
@@ -310,7 +392,18 @@ export type WildsOutMsg =
   | { type: "wildsBlocks"; ownedBlocks: string[] }
   | { type: "wildsGates"; gates: GateWire[] }
   | { type: "wildsHeal"; address: string; amount: number; hp: number; maxHp: number; x: number; z: number }
-  | { type: "wildsCleared"; abilities: number }
+  /** Summit reached. `first`: the Wilds were cleared for the first time. */
+  | { type: "wildsCleared"; abilities: number; first: boolean }
+  | { type: "wildsRanked"; result: RankedOutcomeWire }
+  /** Reached the camp stone: open its panel. */
+  | {
+      type: "wildsCampStone";
+      zones: CampZoneWire[];
+      /** The viewer's ranked score today and yesterday (UTC days). */
+      today: RankedScoreWire | null;
+      yesterday: RankedScoreWire | null;
+    }
+  | { type: "wildsBoard"; board: BoardWire }
   | {
       type: "wildsTelegraph";
       id: string;
@@ -462,6 +555,7 @@ export class WildsEngine {
     const run = p.prof.run;
     if (run.reached === 0) run.reached = this.zone.index;
     run.reached = Math.max(run.reached, this.zone.index);
+    this.world.noteZoneReached(address, this.zone.index, this.host.now());
     // Every zone offers one ability per run, the first time you set foot in it; queued
     // level-up picks follow.
     nextOffer(run, this.zone.index, () => this.host.rng());
@@ -578,6 +672,18 @@ export class WildsEngine {
         this.eat(address, p, now);
         return;
       }
+      case "wildsTravel": {
+        this.travel(address, p, Math.floor(Number(msg.zone)));
+        return;
+      }
+      case "wildsRankedStart": {
+        this.startRanked(address, p, now);
+        return;
+      }
+      case "wildsBoard": {
+        this.host.send(address, { type: "wildsBoard", board: this.boardFor(address, now) });
+        return;
+      }
       case "wildsRemove": {
         if (!this.buildingEnabled) return;
         const x = Math.round(Number(msg.x));
@@ -629,6 +735,11 @@ export class WildsEngine {
       case "waystone": {
         if (id !== this.zone.waystone.id) return;
         this.setEngage(address, p, { kind: "waystone", id }, now);
+        return;
+      }
+      case "campstone": {
+        if (id !== WILDS_CAMP_STONE.id) return;
+        this.setEngage(address, p, { kind: "campstone", id }, now);
         return;
       }
       case "bag": {
@@ -733,6 +844,16 @@ export class WildsEngine {
           return;
         }
         this.useWaystone(address, p);
+        return;
+      }
+      case "campstone": {
+        const c = WILDS_CAMP_STONE;
+        if (cheb(view.x, view.z, c.x, c.z) > INTERACT_RANGE || view.moving) {
+          if (!view.moving) this.approach(address, p, view, c.x, c.z, false, now);
+          return;
+        }
+        this.clearEngage(address, p);
+        this.host.send(address, this.campStoneFor(address, now));
         return;
       }
       case "bag": {
@@ -1164,7 +1285,8 @@ export class WildsEngine {
 
   private useGate(address: string, p: PlayerRec, g: GateSeed): void {
     const run = p.prof.run;
-    const open = g.kind === "return" || run.unlocked.includes(g.unlockId);
+    const open =
+      g.kind === "return" || run.unlocked.includes(g.unlockId) || this.world.freePassage(address);
     if (open) {
       this.crossTo(address, p, g.toX, g.toZ);
       this.sendSelf(address, p);
@@ -1196,6 +1318,7 @@ export class WildsEngine {
     const run = p.prof.run;
     const id = waystoneUnlockId(this.zone.index);
     if (!w.cost || inventoryCount(w.cost) === 0 || run.unlocked.includes(id)) return true;
+    if (this.world.freePassage(address)) return true;
     if (this.world.hasGraveInLaterZone(address, this.zone.index)) return true;
     if (!canAfford(p.prof.inv, w.cost)) {
       this.host.send(address, { type: "wildsGateShort", gateId: w.id });
@@ -1218,19 +1341,147 @@ export class WildsEngine {
     for (const t of this.telegraphs.values()) t.pending.delete(address);
     const run = p.prof.run;
     if (!next) {
-      // Summit: the run is complete. Keep the bag, reset the run, back to the Hub.
-      const abilities = Object.values(run.abilities).reduce((a, b) => a + (b ?? 0), 0);
-      this.host.send(address, { type: "wildsCleared", abilities });
-      this.world.endRun(address);
+      // Summit: the Wilds stay cleared for good and the run carries on (free play). Every
+      // zone is open from the camp stones from now on.
+      const first = !p.prof.cleared;
+      const ranked = !!p.prof.ranked;
+      this.world.clearSummit(address, this.host.now());
+      if (first || ranked) {
+        const abilities = Object.values(run.abilities).reduce((a, b) => a + (b ?? 0), 0);
+        this.host.send(address, { type: "wildsCleared", abilities, first });
+      } else {
+        this.notice(address, "Summit conquered - the camp stone takes you to any zone.", "info");
+      }
+      this.sendSelf(address, p);
       this.host.persist();
-      p.present = false;
-      this.host.sendToHub(address);
       return;
     }
     run.reached = Math.max(run.reached, next.index);
     this.host.persist();
     p.present = false;
     this.host.travelToZone(address, next.roomId, WILDS_SPAWN.x, WILDS_SPAWN.z);
+  }
+
+  // ---------------------------------------------------------------- camp stone
+
+  /** Standing in the safe camp (where the fight is over): the camp stone's actions work. */
+  private atCamp(address: string): boolean {
+    if (this.playerInCamp(address)) return true;
+    this.notice(address, "Use the camp stone from inside the safe camp.", "warn");
+    return false;
+  }
+
+  /** Camp-stone fast travel to another zone you have reached (any zone once cleared). */
+  private travel(address: string, p: PlayerRec, zoneIndex: number): void {
+    if (!this.atCamp(address)) return;
+    const lock = this.world.travelLock(address);
+    if (lock === "ranked") {
+      this.notice(address, "No fast travel during a ranked run - walk it.", "warn");
+      return;
+    }
+    if (lock === "grave") {
+      this.notice(address, "Recover your bag first - walk back to it.", "warn");
+      return;
+    }
+    const target = zoneByIndex(zoneIndex);
+    if (!target || !this.world.travelZones(address, this.zone.index).includes(zoneIndex)) {
+      this.notice(address, "You haven't reached that zone on this run.", "warn");
+      return;
+    }
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    for (const e of this.enemies.values()) if (e.target === address) this.dropTarget(e);
+    for (const t of this.telegraphs.values()) t.pending.delete(address);
+    const run = p.prof.run;
+    run.reached = Math.max(run.reached, target.index);
+    this.host.persist();
+    p.present = false;
+    this.host.travelToZone(address, target.roomId, WILDS_SPAWN.x, WILDS_SPAWN.z);
+  }
+
+  /** Today's ranked run: zone 1's camp stone, once per UTC day. */
+  private startRanked(address: string, p: PlayerRec, now: number): void {
+    if (this.zone.index !== 1) {
+      this.notice(address, "Ranked runs start at the Meadow camp stone.", "warn");
+      return;
+    }
+    if (!this.atCamp(address)) return;
+    const why = this.world.startRanked(address, now);
+    if (why) {
+      this.notice(address, why, "warn");
+      return;
+    }
+    p.engage = null;
+    p.channel = null;
+    p.walkGoal = null;
+    nextOffer(p.prof.run, this.zone.index, () => this.host.rng());
+    this.notice(address, "🏁 Ranked run started - the clock is running. Good luck!", "info");
+    this.host.send(address, { type: "wildsGates", gates: this.gatesFor(address) });
+    this.sendSelf(address, p);
+    this.host.persist();
+  }
+
+  private campStoneFor(address: string, now: number): WildsOutMsg {
+    const open = new Set(this.world.travelZones(address, this.zone.index));
+    const board = this.world.board;
+    const score = (day: string): RankedScoreWire | null => {
+      const r = board.resultOn(day, address);
+      if (!r) return null;
+      return {
+        depth: r.depth,
+        zoneName: zoneByIndex(r.depth)?.name ?? `Zone ${r.depth}`,
+        cleared: r.cleared,
+        timeMs: r.timeMs,
+        rank: board.rankOn(day, address) ?? 0,
+      };
+    };
+    return {
+      type: "wildsCampStone",
+      zones: ZONES.map((z) => ({
+        index: z.index,
+        name: z.name,
+        state: z.index === this.zone.index ? "here" : open.has(z.index) ? "open" : "locked",
+      })),
+      today: score(utcDay(now)),
+      yesterday: score(utcDay(now - 24 * 60 * 60 * 1000)),
+    };
+  }
+
+  private boardRow(r: RankedResult, rank: number, viewer: string): BoardRowWire {
+    const name = this.host.displayName?.(r.address) ?? `${r.address.slice(0, 9)}…`;
+    return {
+      rank,
+      name,
+      depth: r.depth,
+      zoneName: zoneByIndex(r.depth)?.name ?? `Zone ${r.depth}`,
+      cleared: r.cleared,
+      timeMs: r.timeMs,
+      me: r.address === viewer,
+      day: r.day,
+    };
+  }
+
+  private boardFor(address: string, now: number): BoardWire {
+    const board = this.world.board;
+    const day = utcDay(now);
+    const today = board.day(day, 10).map((r, i) => this.boardRow(r, i + 1, address));
+    const allTime = board.allTime(10).map((r, i) => this.boardRow(r, i + 1, address));
+    const mine = board.resultOn(day, address);
+    const best = board.bestOf(address);
+    return {
+      day,
+      today,
+      allTime,
+      myToday:
+        mine && !today.some((r) => r.me)
+          ? this.boardRow(mine, board.rankOn(day, address) ?? 0, address)
+          : null,
+      myBest:
+        best && !allTime.some((r) => r.me)
+          ? this.boardRow(best, board.rankAllTime(address) ?? 0, address)
+          : null,
+    };
   }
 
   // ---------------------------------------------------------------- building
@@ -1490,7 +1741,7 @@ export class WildsEngine {
     }
     p.prof.inv = {};
     // Knockout ends the run: abilities and barrier unlocks are gone, HP back to base.
-    this.world.endRun(address);
+    this.world.endRun(address, "knockout", now);
     p.prof.hp = PLAYER_COMBAT.maxHp;
     p.lastDamagedAt = 0; // the fight is over: no room-menu lock when they come back
     p.engage = null;
@@ -1940,7 +2191,7 @@ export class WildsEngine {
     };
   }
 
-  private selfWire(p: PlayerRec): SelfWire {
+  private selfWire(address: string, p: PlayerRec): SelfWire {
     const now = this.host.now();
     let action: SelfWire["action"] = null;
     if (p.channel) {
@@ -1968,12 +2219,25 @@ export class WildsEngine {
         offerKind: run.offer?.zone === LEVEL_OFFER ? "level" : "zone",
       },
       eatInMs: Math.max(0, p.nextEatAt - now),
+      cleared: p.prof.cleared,
+      ranked: {
+        active: !!p.prof.ranked,
+        elapsedMs: p.prof.ranked ? Math.max(0, now - p.prof.ranked.startedAt) : 0,
+        availableToday: this.world.rankedAvailable(address, now),
+      },
+      travel: {
+        zones: this.world.travelZones(address, this.zone.index).map((i) => ({
+          index: i,
+          name: zoneByIndex(i)?.name ?? `Zone ${i}`,
+        })),
+        locked: this.world.travelLock(address),
+      },
     };
   }
 
   private sendSelf(address: string, p: PlayerRec): void {
     p.lastSelfSentAt = this.host.now();
-    this.host.send(address, { type: "wildsSelf", self: this.selfWire(p) });
+    this.host.send(address, { type: "wildsSelf", self: this.selfWire(address, p) });
   }
 
   private notice(address: string, text: string, tone: "info" | "warn"): void {
@@ -2025,13 +2289,15 @@ export class WildsEngine {
           cost: { ...(this.zone.waystone.cost ?? {}) },
           unlocked:
             inventoryCount(this.zone.waystone.cost ?? {}) === 0 ||
-            p.prof.run.unlocked.includes(waystoneUnlockId(this.zone.index)),
+            p.prof.run.unlocked.includes(waystoneUnlockId(this.zone.index)) ||
+            this.world.freePassage(address),
         },
+        campStone: { ...WILDS_CAMP_STONE },
       },
       gates: this.gatesFor(address),
       bags: this.bagsFor(address),
       ownedBlocks: this.ownedBlocks(address),
-      self: this.selfWire(p),
+      self: this.selfWire(address, p),
     };
   }
 
@@ -2046,7 +2312,8 @@ export class WildsEngine {
       toX: g.toX,
       toZ: g.toZ,
       cost: g.cost,
-      unlocked: g.kind === "return" || run.unlocked.includes(g.unlockId),
+      unlocked:
+        g.kind === "return" || run.unlocked.includes(g.unlockId) || this.world.freePassage(address),
     }));
   }
 

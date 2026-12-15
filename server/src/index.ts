@@ -60,6 +60,7 @@ import {
   getLiveRealPlayerCountInRoom,
   getRoomFloorColorMapForThumbnail,
   getRoomLayoutSnapshot,
+  getWildsLeaderboardJson,
   getWalletCurrentRoomId,
   canPreviewRoomLayout,
   resolveResumeLogin,
@@ -932,6 +933,22 @@ app.get("/api/canvas/leaderboard", (_req, res) => {
     res.json({ leaderboard: top });
   } catch (err) {
     console.error("[canvas/leaderboard]", err);
+    res.status(500).json({ error: "internal" });
+  }
+});
+
+// wilds: public ranked board (today + all time) for the site and stream overlay (404 when off)
+app.get("/api/wilds/leaderboard", (_req, res) => {
+  try {
+    const board = getWildsLeaderboardJson();
+    if (!board) {
+      res.status(404).json({ error: "wilds_disabled" });
+      return;
+    }
+    res.set("Cache-Control", "public, max-age=10");
+    res.json(board);
+  } catch (err) {
+    console.error("[wilds/leaderboard]", err);
     res.status(500).json({ error: "internal" });
   }
 });

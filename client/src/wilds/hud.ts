@@ -3,7 +3,17 @@
  * bag sheet, build column, toasts and the knocked-out card. Laid out inside the game
  * canvas so landscape letterboxing never pushes it off screen. Touch first, minimal text.
  */
-import type { Inventory, SelfWire, WildsDefs, ZoneWire } from "./types.js";
+import type {
+  BoardRowWire,
+  BoardWire,
+  CampZoneWire,
+  RankedScoreWire,
+  Inventory,
+  RankedOutcomeWire,
+  SelfWire,
+  WildsDefs,
+  ZoneWire,
+} from "./types.js";
 
 const STYLE_ID = "wilds-hud-style";
 
@@ -99,6 +109,51 @@ const CSS = `
 .wilds-kicker{font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
 .wilds-lost{display:flex;flex-wrap:wrap;gap:4px 10px;margin:0 0 14px;font-size:15px;font-variant-numeric:tabular-nums}
 .wilds-card .sub{font-size:13px;opacity:.7;margin:0 0 12px}
+.wilds-ranked{display:none;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(180,83,9,.88);color:#fff7ed;font:700 12px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wilds-ranked.on{display:flex}
+.wilds-cs{width:min(340px,100%);border-radius:10px;overflow:hidden;background:#1F2348;color:#fff;box-shadow:0 20px 50px rgba(0,0,0,.55);font-family:"Mulish","Muli",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
+.wilds-cs-h{padding:16px 16px 14px;background:radial-gradient(120% 140% at 100% 0%,#260133 0%,#1F2348 60%)}
+.wilds-cs-h small{display:block;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.5)}
+.wilds-cs-h b{display:block;font-size:20px;font-weight:800;margin-top:2px}
+.wilds-cs-h b span{color:#E9B213}
+.wilds-cs-b{padding:4px 16px 16px}
+.wilds-cs-l{font-size:12px;font-weight:800;color:rgba(255,255,255,.55);margin:12px 0 8px}
+.wilds-hexes{display:flex;gap:4px}
+.wilds-hex{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:default;touch-action:manipulation}
+.wilds-hex i{width:38px;height:34px;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);background:rgba(255,255,255,.12);display:grid;place-items:center;font-size:13px;font-weight:800;font-style:normal;color:rgba(255,255,255,.4)}
+.wilds-hex span{max-width:100%;font-size:10.5px;font-weight:700;color:rgba(255,255,255,.35);text-align:center;line-height:1.15;overflow-wrap:anywhere}
+.wilds-hex.open{cursor:pointer}
+.wilds-hex.open i{background:linear-gradient(135deg,#0582CA,#265DD7);color:#fff}
+.wilds-hex.open span{color:rgba(255,255,255,.8)}
+.wilds-hex.open:active i{transform:scale(.92)}
+.wilds-hex.here i{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348}
+.wilds-hex.here span{color:#fff}
+.wilds-cs-lock{margin:8px 0 0;font-size:12px;font-weight:700;color:#EC991C;text-align:center}
+.wilds-cs-card{margin-top:14px;padding:12px;border-radius:8px;background:rgba(255,255,255,.07)}
+.wilds-score{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:14px;line-height:1.9}
+.wilds-score span{font-weight:700;color:rgba(255,255,255,.55)}
+.wilds-score b{font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
+.wilds-score b.none{color:rgba(255,255,255,.35)}
+.wilds-score b em{font-style:normal;color:#E9B213;margin-left:6px}
+.wilds-cs-go{display:block;width:100%;height:42px;margin-top:10px;border:0;border-radius:21px;background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348;font:800 14px "Mulish","Muli",system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+.wilds-cs-go:active{transform:scale(.98)}
+.wilds-cs-row{display:flex;gap:8px;margin-top:10px}
+.wilds-cs-ghost{flex:1;height:42px;border-radius:21px;border:2px solid rgba(255,255,255,.2);background:none;color:#fff;font:800 13px "Mulish","Muli",system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+.wilds-tabs{display:flex;gap:6px;margin:4px 0 10px}
+.wilds-tabs button{flex:1;min-height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:transparent;color:inherit;font:inherit;cursor:pointer}
+.wilds-tabs button.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35)}
+.wilds-board{width:min(400px,100%);max-height:calc(100vh - 32px);overflow:auto}
+.wilds-rows{display:flex;flex-direction:column;gap:3px}
+.wilds-rowx{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:8px;padding:7px 8px;border-radius:10px;background:rgba(255,255,255,.05);font-size:13px}
+.wilds-rowx.me{background:rgba(37,99,235,.35);outline:1px solid rgba(147,197,253,.6)}
+.wilds-rowx b{font-variant-numeric:tabular-nums;text-align:center;opacity:.85}
+.wilds-rowx span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wilds-rowx span i{display:block;font-style:normal;font-size:11px;opacity:.65}
+.wilds-rowx em{font-style:normal;font-variant-numeric:tabular-nums;font-weight:600}
+.wilds-gap{text-align:center;opacity:.4;font-size:12px;line-height:1}
+.wilds-result{display:flex;align-items:baseline;gap:10px;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35)}
+.wilds-result b{font-size:22px;font-variant-numeric:tabular-nums}
+.wilds-result span{font-size:13px;opacity:.85}
 @media (max-height:500px){.wilds-offer-list{flex-direction:row}.wilds-offer-pick{flex-direction:column;text-align:center;gap:4px;flex:1}.wilds-offer-pick .lvl{margin:0}.wilds-offer{width:min(560px,100%)}}
 `;
 
@@ -161,6 +216,11 @@ export class WildsHud {
   private readonly eatCd: HTMLElement;
   private readonly zoneChip: HTMLElement;
   private readonly campChip: HTMLElement;
+  private readonly rankedChip: HTMLElement;
+  /** Ranked clock, re-based on each `wildsSelf`. */
+  private rankedSince: number | null = null;
+  private stoneModal: HTMLElement | null = null;
+  private boardModal: HTMLElement | null = null;
   private readonly abilityRow: HTMLElement;
   private offerModal: HTMLElement | null = null;
   private offerKey = "";
@@ -210,7 +270,8 @@ export class WildsHud {
     this.zoneChip = shield(el("div", "wilds-zone"));
     this.abilityRow = shield(el("div", "wilds-abilities"));
     this.campChip = el("div", "wilds-camp", "🏕️ Safe camp - enemies can't reach you here");
-    top.append(this.zoneChip, this.campChip, this.hp, this.abilityRow, this.toasts);
+    this.rankedChip = el("div", "wilds-ranked");
+    top.append(this.zoneChip, this.rankedChip, this.campChip, this.hp, this.abilityRow, this.toasts);
 
     const rail = el("div", "wilds-rail");
     this.bagBtn = this.railButton("🎒", "Bag", () => this.togglePanel("bag"));
@@ -284,6 +345,11 @@ export class WildsHud {
     this.offerModal?.remove();
     this.offerModal = null;
     this.offerKey = "";
+    this.closeStone();
+    this.boardModal?.remove();
+    this.boardModal = null;
+    this.rankedSince = null;
+    this.rankedChip.classList.remove("on");
   }
 
   setZone(zone: ZoneWire): void {
@@ -326,6 +392,8 @@ export class WildsHud {
     this.eatBtn.style.display = food > 0 || (self.inv.fish ?? 0) > 0 ? "" : "none";
     this.eatBtn.disabled = food <= 0;
     this.eatReadyAt = performance.now() + self.eatInMs;
+    this.rankedSince = self.ranked.active ? performance.now() - self.ranked.elapsedMs : null;
+    this.rankedChip.classList.toggle("on", self.ranked.active);
     this.renderOffer(self);
     this.renderAbilities(self);
     this.render();
@@ -535,6 +603,10 @@ export class WildsHud {
     }
     const left = Math.max(0, this.eatReadyAt - performance.now());
     this.eatCd.style.transform = `scaleY(${Math.min(1, left / this.eatCdMs)})`;
+    if (this.rankedSince !== null) {
+      const text = `🏁 Ranked ${formatClock(performance.now() - this.rankedSince)}`;
+      if (this.rankedChip.textContent !== text) this.rankedChip.textContent = text;
+    }
   }
 
   /** Red edge flash when you take damage. */
@@ -630,26 +702,27 @@ export class WildsHud {
     this.blockList.scrollTop = scroll[1]!;
   }
 
-  showCleared(abilities: number): void {
-    const wrap = shield(el("div", "wilds-modal"));
+  /** Summit reached: the first clear, or the end of a ranked run (which comes with its result). */
+  showCleared(abilities: number, first: boolean, ranked: RankedOutcomeWire | null): void {
     const card = el("div", "wilds-card");
     card.append(
       el("h3", undefined, "🏔️ Summit reached"),
-      el("p", "sub", `${abilities} abilit${abilities === 1 ? "y" : "ies"} · bag kept`)
+      el(
+        "p",
+        "sub",
+        first
+          ? "The Wilds are cleared. Every zone is open from the camp stones now - keep exploring and getting stronger."
+          : `${abilities} abilit${abilities === 1 ? "y" : "ies"} · bag kept`
+      )
     );
-    const row = el("div", "wilds-row");
-    const ok = el("button", "wilds-pill primary", "OK");
-    ok.addEventListener("click", () => wrap.remove());
-    row.append(ok);
-    card.append(row);
-    wrap.append(card);
-    document.body.append(wrap);
+    if (ranked) card.append(rankedResultBlock(ranked));
+    this.showCard(card);
   }
 
-  showKnockedOut(lost: Inventory, defs: WildsDefs | null): void {
-    const wrap = shield(el("div", "wilds-modal"));
+  showKnockedOut(lost: Inventory, defs: WildsDefs | null, ranked: RankedOutcomeWire | null = null): void {
     const card = el("div", "wilds-card");
     card.append(el("h3", undefined, "Knocked out"));
+    if (ranked) card.append(rankedResultBlock(ranked));
     const items = Object.entries(lost).filter(([, n]) => (n ?? 0) > 0);
     if (items.length > 0) {
       card.append(el("p", "sub", "Bag left where you fell · 20 min"));
@@ -657,12 +730,195 @@ export class WildsHud {
       for (const [id, n] of items) row.append(el("span", undefined, `${defs?.items[id]?.icon ?? "?"}${n}`));
       card.append(row);
     }
+    this.showCard(card);
+  }
+
+  /** A ranked run ended some other way (left the Wilds, or recorded while you were away). */
+  showRankedResult(r: RankedOutcomeWire): void {
+    const card = el("div", "wilds-card");
+    card.append(
+      el("div", "wilds-kicker", "Today's ranked run"),
+      el("h3", undefined, r.end === "left" ? "You left the Wilds" : "Ranked run over"),
+      rankedResultBlock(r)
+    );
+    this.showCard(card);
+  }
+
+  private showCard(card: HTMLElement, onClose?: () => void): HTMLElement {
+    const wrap = shield(el("div", "wilds-modal"));
     const row = el("div", "wilds-row");
     const ok = el("button", "wilds-pill primary", "OK");
-    ok.addEventListener("click", () => wrap.remove());
+    ok.addEventListener("click", () => {
+      wrap.remove();
+      onClose?.();
+    });
     row.append(ok);
     card.append(row);
     wrap.append(card);
+    wrap.addEventListener("click", (e) => {
+      if (e.target === wrap) {
+        wrap.remove();
+        onClose?.();
+      }
+    });
     document.body.append(wrap);
+    return wrap;
   }
+
+  // ------------------------------------------------------------------ camp stone
+
+  closeStone(): void {
+    this.stoneModal?.remove();
+    this.stoneModal = null;
+  }
+
+  /** Camp stone panel: travel hexes, your ranked score today / yesterday, leaderboard. */
+  showCampStone(o: {
+    zoneName: string;
+    zoneIndex: number;
+    self: SelfWire;
+    zones: CampZoneWire[];
+    today: RankedScoreWire | null;
+    yesterday: RankedScoreWire | null;
+    onTravel(zone: number): void;
+    onRankedStart(): void;
+    onBoard(): void;
+  }): void {
+    this.closeStone();
+    const s = o.self;
+    const card = el("div", "wilds-cs");
+    const head = el("div", "wilds-cs-h");
+    const title = el("b", undefined, `${o.zoneName} `);
+    title.append(el("span", undefined, "camp"));
+    head.append(el("small", undefined, "Camp stone"), title);
+    const body = el("div", "wilds-cs-b");
+
+    body.append(el("div", "wilds-cs-l", "Travel to"));
+    const hexes = el("div", "wilds-hexes");
+    for (const z of o.zones) {
+      const b = el("button", `wilds-hex ${z.state}`);
+      b.setAttribute("aria-label", z.name);
+      b.disabled = z.state !== "open";
+      b.append(el("i", undefined, String(z.index)), el("span", undefined, z.name));
+      if (z.state === "open") {
+        b.addEventListener("click", () => {
+          this.closeStone();
+          o.onTravel(z.index);
+        });
+      }
+      hexes.append(b);
+    }
+    body.append(hexes);
+    if (s.travel.locked === "grave") body.append(el("p", "wilds-cs-lock", "🎒 Get your bag back to travel"));
+
+    const rc = el("div", "wilds-cs-card");
+    const line = (label: string, value: string | null, rank?: number) => {
+      const r = el("div", "wilds-score");
+      const v = el("b", value ? undefined : "none", value ?? "-");
+      if (rank) v.append(el("em", undefined, `#${rank}`));
+      r.append(el("span", undefined, label), v);
+      return r;
+    };
+    const fmt = (sc: RankedScoreWire | null) =>
+      sc ? `${sc.cleared ? "🏔️ Cleared" : sc.zoneName} · ${formatClock(sc.timeMs)}` : null;
+    rc.append(
+      s.ranked.active
+        ? line("Today", `🏁 ${formatClock(s.ranked.elapsedMs)}`)
+        : line("Today", fmt(o.today), o.today?.rank),
+      line("Yesterday", fmt(o.yesterday), o.yesterday?.rank)
+    );
+    if (!s.ranked.active && s.ranked.availableToday && o.zoneIndex === 1) {
+      const go = el("button", "wilds-cs-go", "Start ranked run");
+      go.addEventListener("click", () => {
+        this.closeStone();
+        o.onRankedStart();
+      });
+      rc.append(go);
+    }
+    body.append(rc);
+
+    const row = el("div", "wilds-cs-row");
+    const board = el("button", "wilds-cs-ghost", "Leaderboard");
+    board.addEventListener("click", () => {
+      this.closeStone();
+      o.onBoard();
+    });
+    const close = el("button", "wilds-cs-ghost", "Close");
+    close.addEventListener("click", () => this.closeStone());
+    row.append(board, close);
+    body.append(row);
+    card.append(head, body);
+
+    const wrap = shield(el("div", "wilds-modal"));
+    wrap.addEventListener("click", (e) => {
+      if (e.target === wrap) this.closeStone();
+    });
+    wrap.append(card);
+    document.body.append(wrap);
+    this.stoneModal = wrap;
+  }
+
+  showBoard(b: BoardWire): void {
+    this.boardModal?.remove();
+    const card = el("div", "wilds-card wilds-board");
+    card.append(el("h3", undefined, "🏆 Wilds ranked"));
+    const tabs = el("div", "wilds-tabs");
+    const tToday = el("button", "on", `Today · ${b.day}`);
+    const tAll = el("button", undefined, "All time");
+    tabs.append(tToday, tAll);
+    const body = el("div");
+    const render = (which: "today" | "all") => {
+      tToday.classList.toggle("on", which === "today");
+      tAll.classList.toggle("on", which === "all");
+      const list = which === "today" ? b.today : b.allTime;
+      const mine = which === "today" ? b.myToday : b.myBest;
+      body.replaceChildren();
+      if (list.length === 0) {
+        body.append(
+          el("p", "wilds-note", which === "today" ? "No ranked runs yet today - be the first." : "No ranked runs yet.")
+        );
+        return;
+      }
+      const rows = el("div", "wilds-rows");
+      for (const r of list) rows.append(boardRow(r, which === "all"));
+      if (mine) rows.append(el("div", "wilds-gap", "···"), boardRow(mine, which === "all"));
+      body.append(rows);
+    };
+    tToday.addEventListener("click", () => render("today"));
+    tAll.addEventListener("click", () => render("all"));
+    render("today");
+    card.append(tabs, body);
+    this.boardModal = this.showCard(card, () => (this.boardModal = null));
+  }
+
+}
+
+export function formatClock(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = t % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  return `${h > 0 ? `${h}:` : ""}${mm}:${String(sec).padStart(2, "0")}`;
+}
+
+function depthLabel(r: { cleared: boolean; depth: number; zoneName: string }): string {
+  return r.cleared ? "🏔️ Cleared" : `Zone ${r.depth} · ${r.zoneName}`;
+}
+
+function rankedResultBlock(r: RankedOutcomeWire): HTMLElement {
+  const box = el("div", "wilds-result");
+  box.append(el("b", undefined, `#${r.rankToday}`));
+  const parts = [depthLabel(r), formatClock(r.timeMs)];
+  if (r.personalBest) parts.push("✨ personal best");
+  box.append(el("span", undefined, `today · ${parts.join(" · ")}`));
+  return box;
+}
+
+function boardRow(r: BoardRowWire, showDay: boolean): HTMLElement {
+  const row = el("div", `wilds-rowx${r.me ? " me" : ""}`);
+  const name = el("span", undefined, r.name);
+  name.append(el("i", undefined, showDay ? `${depthLabel(r)} · ${r.day}` : depthLabel(r)));
+  row.append(el("b", undefined, String(r.rank)), name, el("em", undefined, formatClock(r.timeMs)));
+  return row;
 }

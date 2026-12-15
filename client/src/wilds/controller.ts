@@ -20,6 +20,7 @@ import {
   type GateWire,
   type Inventory,
   type HitProc,
+  type RankedOutcomeWire,
   type SelfWire,
   type TileRect,
   type WaystoneWire,
@@ -53,7 +54,7 @@ const VERB_ACTION: Record<string, string> = {
   Cutting: "✂️ Cut",
   Digging: "🪏 Dig",
 };
-type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string };
+type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone" | "campstone"; id: string };
 
 /** Floating damage number per proc: prefix and colour (own hits; others' are dimmer). */
 const PROC_TEXT: Record<HitProc, { prefix: string; suffix: string; color: string }> = {
@@ -92,7 +93,9 @@ export class WildsController {
   private ownedBlocks = new Set<string>();
   private unhookFrame: (() => void) | null = null;
   private pendingKnockout: Inventory | null = null;
-  private pendingCleared: number | null = null;
+  /** Ranked result to show once the room changes (knockout / leaving) or with the summit card. */
+  private pendingRanked: RankedOutcomeWire | null = null;
+  private zoneName = "";
   private zoneIndex = 0;
   private safe: TileRect | null = null;
   private waystone: WaystoneWire | null = null;
@@ -121,12 +124,12 @@ export class WildsController {
     if (!inWilds && this.pendingKnockout) {
       const lost = this.pendingKnockout;
       this.pendingKnockout = null;
-      this.hud.showKnockedOut(lost, this.defs);
+      this.hud.showKnockedOut(lost, this.defs, this.pendingRanked);
+      this.pendingRanked = null;
     }
-    if (!inWilds && this.pendingCleared !== null) {
-      const n = this.pendingCleared;
-      this.pendingCleared = null;
-      this.hud.showCleared(n);
+    if (!inWilds && this.pendingRanked) {
+      this.hud.showRankedResult(this.pendingRanked);
+      this.pendingRanked = null;
     }
   }
 
@@ -337,6 +340,9 @@ export class WildsController {
       title = w?.name ?? "Waystone";
       if (w && !w.unlocked && Object.keys(w.cost).length > 0) go(`✨ Attune  ${this.costText(w.cost)}`);
       else go("✨ Travel");
+    } else if (t.kind === "campstone") {
+      title = "Camp stone";
+      go("🗿 Open");
     } else {
       title = "Bag";
       go("🎒 Pick up");
@@ -360,7 +366,7 @@ export class WildsController {
     let bar: THREE.Vector3 | null = null;
     let frac = -1;
     let color = 0xfacc15;
-    if (e && (e.kind === "node" || e.kind === "enemy" || e.kind === "gate" || e.kind === "waystone" || e.kind === "bag")) {
+    if (e && (e.kind === "node" || e.kind === "enemy" || e.kind === "gate" || e.kind === "waystone" || e.kind === "bag" || e.kind === "campstone")) {
       bar = this.scene.topOf(e);
       if (e.kind === "node" && this.action) {
         frac = (performance.now() - this.action.startedAt) / this.action.durationMs;
@@ -527,7 +533,10 @@ export class WildsController {
         this.ownedBlocks = new Set(msg.ownedBlocks);
         this.scene.setWalls(msg.zone.walls);
         this.scene.setWaystone(msg.zone.waystone);
+        this.scene.setCampStone(msg.zone.campStone);
         this.waystone = msg.zone.waystone;
+        this.zoneName = msg.zone.name;
+        this.hud.closeStone();
         this.safe = msg.zone.safe;
         this.scene.setSafeCamp(msg.zone.safe);
         this.hud.setZone(msg.zone);
@@ -579,9 +588,36 @@ export class WildsController {
         game.requestRenderFor(400);
         return;
       }
-      case "wildsCleared":
-        // Shown after the Hub welcome, like the knockout card.
-        this.pendingCleared = msg.abilities;
+      case "wildsCleared": {
+        // You stay at the summit now: show it right away (with the ranked result, if any).
+        const ranked = this.pendingRanked?.end === "cleared" ? this.pendingRanked : null;
+        if (ranked) this.pendingRanked = null;
+        this.hud.showCleared(msg.abilities, msg.first, ranked);
+        return;
+      }
+      case "wildsRanked":
+        // Arrives just before the knockout / room change / summit card that it belongs with.
+        if (this.active || msg.result.end === "cleared") this.pendingRanked = msg.result;
+        else this.hud.showRankedResult(msg.result);
+        return;
+      case "wildsCampStone": {
+        const self = this.self;
+        if (!self) return;
+        this.hud.showCampStone({
+          zoneIndex: this.zoneIndex,
+          zoneName: this.zoneName,
+          self,
+          zones: msg.zones,
+          today: msg.today,
+          yesterday: msg.yesterday,
+          onTravel: (zone) => sendWilds(this.o.getSocket(), { type: "wildsTravel", zone }),
+          onRankedStart: () => sendWilds(this.o.getSocket(), { type: "wildsRankedStart" }),
+          onBoard: () => sendWilds(this.o.getSocket(), { type: "wildsBoard" }),
+        });
+        return;
+      }
+      case "wildsBoard":
+        this.hud.showBoard(msg.board);
         return;
       case "wildsTelegraph":
         this.scene.addTelegraph(msg.id, msg.tiles, msg.windupMs, now);
@@ -670,7 +706,8 @@ export class WildsController {
       self.engage.kind === "node" ||
       self.engage.kind === "gate" ||
       self.engage.kind === "bag" ||
-      self.engage.kind === "waystone"
+      self.engage.kind === "waystone" ||
+      self.engage.kind === "campstone"
     ) {
       this.scene.setTarget({ kind: self.engage.kind, id: self.engage.id });
     }

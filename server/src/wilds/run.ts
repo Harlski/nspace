@@ -42,10 +42,26 @@ export type RunState = {
 /** `offer.zone` value of a level-up pick (zones are 1-based). */
 export const LEVEL_OFFER = 0;
 
+/** Today's ranked run while it is in progress. */
+export type RankedRun = {
+  /** UTC day (YYYY-MM-DD) the run counts for. */
+  day: string;
+  startedAt: number;
+  /** Milliseconds after the start at which each zone (by index) was first reached. */
+  reachedAt: Record<string, number>;
+  /** The main bag, set aside for the run (a ranked run starts with an empty bag). */
+  stash: Inventory;
+};
+
 export type WildsProfile = {
   inv: Inventory;
   hp: number;
   run: RunState;
+  /** Reached the summit once: every zone stays open for camp-stone travel. Never reset. */
+  cleared: boolean;
+  /** UTC day of the last ranked run started (one per day). */
+  rankedDay: string | null;
+  ranked: RankedRun | null;
 };
 
 export function freshRun(): RunState {
@@ -63,7 +79,14 @@ export function freshRun(): RunState {
 }
 
 export function freshProfile(): WildsProfile {
-  return { inv: {}, hp: PLAYER_COMBAT.maxHp, run: freshRun() };
+  return {
+    inv: {},
+    hp: PLAYER_COMBAT.maxHp,
+    run: freshRun(),
+    cleared: false,
+    rankedDay: null,
+    ranked: null,
+  };
 }
 
 export function maxHpOf(p: WildsProfile): number {
@@ -163,7 +186,31 @@ export function sanitizeProfile(raw: unknown): WildsProfile {
   const o = raw as Record<string, unknown>;
   p.inv = sanitizeInventory(o.inv);
   p.run = sanitizeRun(o.run);
+  p.cleared = o.cleared === true;
+  p.rankedDay = typeof o.rankedDay === "string" && DAY_RE.test(o.rankedDay) ? o.rankedDay : null;
+  p.ranked = sanitizeRanked(o.ranked);
   const hp = Number(o.hp);
   if (Number.isFinite(hp)) p.hp = Math.max(1, Math.min(maxHpOf(p), Math.round(hp)));
   return p;
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function sanitizeRanked(raw: unknown): RankedRun | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const startedAt = Number(o.startedAt);
+  if (typeof o.day !== "string" || !DAY_RE.test(o.day) || !Number.isFinite(startedAt)) return null;
+  const reachedAt: Record<string, number> = {};
+  if (o.reachedAt && typeof o.reachedAt === "object") {
+    for (const [k, v] of Object.entries(o.reachedAt as Record<string, unknown>)) {
+      const zone = Number(k);
+      const ms = Number(v);
+      if (Number.isInteger(zone) && zone > 0 && zone < 100 && Number.isFinite(ms) && ms >= 0) {
+        reachedAt[String(zone)] = ms;
+      }
+    }
+  }
+  if (!reachedAt["1"] && reachedAt["1"] !== 0) reachedAt["1"] = 0;
+  return { day: o.day, startedAt, reachedAt, stash: sanitizeInventory(o.stash) };
 }
