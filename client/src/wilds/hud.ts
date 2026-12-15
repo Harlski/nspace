@@ -83,6 +83,10 @@ const CSS = `
 .wilds-abilities{pointer-events:auto;display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
 .wilds-ab{border:0;min-width:34px;height:30px;padding:0 7px;border-radius:999px;background:rgba(88,28,135,.82);color:#fff;font:600 13px/1 system-ui,sans-serif;display:flex;align-items:center;gap:3px;cursor:pointer;touch-action:manipulation}
 .wilds-ab sup{font-size:10px;opacity:.9}
+.wilds-ab.new{background:linear-gradient(135deg,#f59e0b,#facc15);color:#1c1917;animation:wilds-glow 1.1s ease-in-out infinite}
+@keyframes wilds-glow{0%,100%{box-shadow:0 0 0 0 rgba(250,204,21,.7)}50%{box-shadow:0 0 0 6px rgba(250,204,21,0)}}
+.wilds-camp{display:none;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(120,83,20,.82);color:#fef3c7;font:600 12px/1.2 system-ui,sans-serif;white-space:nowrap}
+.wilds-camp.on{display:flex}
 .wilds-btn .cd{position:absolute;inset:0;border-radius:18px;background:rgba(0,0,0,.55);transform-origin:bottom;pointer-events:none}
 .wilds-offer{width:min(420px,100%)}
 .wilds-offer-list{display:flex;flex-direction:column;gap:10px;margin-top:4px}
@@ -137,6 +141,9 @@ export type WildsHudActions = {
   frameRect(): DOMRect | null;
 };
 
+/** Quiet time after your last hit before a level-up card opens on its own. */
+const LEVEL_CARD_CALM_MS = 6000;
+
 export class WildsHud {
   private readonly root: HTMLElement;
   private readonly hp: HTMLElement;
@@ -153,9 +160,14 @@ export class WildsHud {
   private readonly eatBadge: HTMLElement;
   private readonly eatCd: HTMLElement;
   private readonly zoneChip: HTMLElement;
+  private readonly campChip: HTMLElement;
   private readonly abilityRow: HTMLElement;
   private offerModal: HTMLElement | null = null;
   private offerKey = "";
+  /** Offer just picked: ignore it if a stale update shows it again before the server's reply. */
+  private pickedKey = "";
+  /** Last time you were hit (level-up cards wait until the fight has calmed down). */
+  private lastHurtAt = -Infinity;
   private eatReadyAt = 0;
   private eatCdMs = 4000;
   private readonly sheet: HTMLElement;
@@ -197,7 +209,8 @@ export class WildsHud {
     this.toasts = el("div", "wilds-toasts");
     this.zoneChip = shield(el("div", "wilds-zone"));
     this.abilityRow = shield(el("div", "wilds-abilities"));
-    top.append(this.zoneChip, this.hp, this.abilityRow, this.toasts);
+    this.campChip = el("div", "wilds-camp", "🏕️ Safe camp - enemies can't reach you here");
+    top.append(this.zoneChip, this.campChip, this.hp, this.abilityRow, this.toasts);
 
     const rail = el("div", "wilds-rail");
     this.bagBtn = this.railButton("🎒", "Bag", () => this.togglePanel("bag"));
@@ -313,15 +326,27 @@ export class WildsHud {
     this.eatBtn.style.display = food > 0 || (self.inv.fish ?? 0) > 0 ? "" : "none";
     this.eatBtn.disabled = food <= 0;
     this.eatReadyAt = performance.now() + self.eatInMs;
-    this.renderAbilities(self);
     this.renderOffer(self);
+    this.renderAbilities(self);
     this.render();
+  }
+
+  /** Standing in the zone's safe camp (shown as a chip under the zone name). */
+  setInCamp(on: boolean): void {
+    this.campChip.classList.toggle("on", on);
   }
 
   private renderAbilities(self: SelfWire): void {
     const defs = this.defs;
     this.abilityRow.replaceChildren();
     if (!defs) return;
+    // A level-up pick waiting for the fight to end: a glowing button opens it right away.
+    if (self.run.offer && self.run.offerKind === "level" && !this.offerModal) {
+      const b = el("button", "wilds-ab new", "✨");
+      b.setAttribute("aria-label", "New ability");
+      b.addEventListener("click", () => this.self && this.renderOffer(this.self, true));
+      this.abilityRow.append(b);
+    }
     for (const [id, n] of Object.entries(self.run.abilities)) {
       if (!n) continue;
       const d = defs.abilities[id];
@@ -334,19 +359,29 @@ export class WildsHud {
     }
   }
 
-  /** Pick-one-of-three card shown on entering a zone. A pick is required; it's one tap. */
-  private renderOffer(self: SelfWire): void {
+  /**
+   * Pick-one-of-three card: on entering a zone, and after a hidden level-up. A level-up card
+   * waits while you are fighting (the ✨ button opens it early). A pick is one tap.
+   */
+  private renderOffer(self: SelfWire, force = false): void {
     const offer = self.run.offer;
-    const key = offer ? `${self.run.zone}:${offer.join(",")}` : "";
-    if (key === this.offerKey) return;
-    this.offerKey = key;
+    const key = offer ? `${self.run.offerKind}:${self.run.zone}:${offer.join(",")}` : "";
+    if (this.offerModal && key === this.offerKey) return;
+    if (key && key === this.pickedKey) return;
     this.offerModal?.remove();
     this.offerModal = null;
+    this.offerKey = "";
     const defs = this.defs;
     if (!offer || !defs || !this.mounted) return;
+    const level = self.run.offerKind === "level";
+    if (level && !force && this.fightingNow(self)) return;
+    this.offerKey = key;
     const wrap = shield(el("div", "wilds-modal"));
     const card = el("div", "wilds-card wilds-offer");
-    card.append(el("div", "wilds-kicker", `Zone ${self.run.zone}`), el("h3", undefined, "Pick an ability"));
+    card.append(
+      el("div", "wilds-kicker", level ? "✨ You feel stronger" : `Zone ${self.run.zone}`),
+      el("h3", undefined, "Pick an ability")
+    );
     const list = el("div", "wilds-offer-list");
     for (const id of offer) {
       const d = defs.abilities[id];
@@ -360,7 +395,9 @@ export class WildsHud {
       b.addEventListener("click", () => {
         wrap.remove();
         this.offerModal = null;
+        this.pickedKey = key;
         this.actions.onPickAbility(id);
+        if (this.self) this.renderAbilities(this.self);
       });
       list.append(b);
     }
@@ -368,6 +405,11 @@ export class WildsHud {
     wrap.append(card);
     document.body.append(wrap);
     this.offerModal = wrap;
+  }
+
+  /** Fighting or hit in the last few seconds (mirrors the server's combat lock). */
+  private fightingNow(self: SelfWire): boolean {
+    return self.engage?.kind === "enemy" || performance.now() - this.lastHurtAt < LEVEL_CARD_CALM_MS;
   }
 
   setRtt(ms: number): void {
@@ -485,12 +527,19 @@ export class WildsHud {
 
   private tickActivity(): void {
     this.syncFrame();
+    // A level-up card held back during a fight opens by itself once things calm down.
+    const s = this.self;
+    if (s?.run.offer && s.run.offerKind === "level" && !this.offerModal && !this.fightingNow(s)) {
+      this.renderOffer(s);
+      if (this.offerModal) this.renderAbilities(s);
+    }
     const left = Math.max(0, this.eatReadyAt - performance.now());
     this.eatCd.style.transform = `scaleY(${Math.min(1, left / this.eatCdMs)})`;
   }
 
   /** Red edge flash when you take damage. */
   flashDamage(): void {
+    this.lastHurtAt = performance.now();
     this.hurt.classList.remove("on");
     void this.hurt.offsetWidth;
     this.hurt.classList.add("on");

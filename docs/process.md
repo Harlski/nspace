@@ -136,7 +136,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `SHAPER_ENABLED` | server | The Shaper room. **Off unless `1`** (also requires Shop publicly open). |
 | `MOSQUITO_TAG_ENABLED` | server | Mosquito Tag in-room mini-game. **On unless `0`/`false`/`off`/`no`**. Distinct from `WORLDCUP_ENABLED`. |
 | `VITE_MOSQUITO_TAG_ENABLED` | client | Build-time Games Wheel Tag + in-world cues. **On unless `0`**. Rebuild the SPA after toggling. |
-| `WILDS_ENABLED` | server | Wilds dev zones (`dev-wilds`, `dev-wilds-2`..`-4`: gathering, cooking, resource-cost building, PvE combat, roguelike runs). **On by default unless `NODE_ENV=production`**; `0`/`false`/`off`/`no` removes it, `1` forces it on in production. |
+| `WILDS_ENABLED` | server | Wilds dev zones (`dev-wilds`, `dev-wilds-2`..`-6`; 5 and 6 are open-world: gathering, cooking, resource-cost building, PvE combat, roguelike runs with hidden levels, a safe camp per zone). **On by default unless `NODE_ENV=production`**; `0`/`false`/`off`/`no` removes it, `1` forces it on in production. |
 | `WILDS_NIM_REWARD_SCALE` | server | Multiplier on Wilds action rewards. **Default `0` (no NIM paid)**; keep heavily reduced if ever raised. |
 | `WILDS_STORE_FILE` | server | Wilds JSON (v2: per-player bag / HP / run, per-zone graves and block ownership; v1 migrates). Default `server/data/wilds-state.json`. |
 

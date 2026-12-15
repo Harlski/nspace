@@ -19,7 +19,10 @@ import {
   type BagWire,
   type GateWire,
   type Inventory,
+  type HitProc,
   type SelfWire,
+  type TileRect,
+  type WaystoneWire,
   type WildsDefs,
   type WildsServerMsg,
 } from "./types.js";
@@ -52,6 +55,16 @@ const VERB_ACTION: Record<string, string> = {
 };
 type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string };
 
+/** Floating damage number per proc: prefix and colour (own hits; others' are dimmer). */
+const PROC_TEXT: Record<HitProc, { prefix: string; suffix: string; color: string }> = {
+  crit: { prefix: "", suffix: "!", color: "#fb923c" },
+  storm: { prefix: "⚡", suffix: "", color: "#93c5fd" },
+  burn: { prefix: "🔥", suffix: "", color: "#fdba74" },
+  cleave: { prefix: "🌀", suffix: "", color: "#e9d5ff" },
+  echo: { prefix: "", suffix: "", color: "#fde047" },
+  thorns: { prefix: "🌵", suffix: "", color: "#86efac" },
+};
+
 export class WildsController {
   private readonly scene = new WildsScene();
   private readonly hud: WildsHud;
@@ -81,6 +94,8 @@ export class WildsController {
   private pendingKnockout: Inventory | null = null;
   private pendingCleared: number | null = null;
   private zoneIndex = 0;
+  private safe: TileRect | null = null;
+  private waystone: WaystoneWire | null = null;
 
   constructor(private readonly o: WildsControllerOpts) {
     this.hud = new WildsHud({
@@ -132,7 +147,21 @@ export class WildsController {
       previewKnockout: (lost: Inventory) => this.hud.showKnockedOut(lost, this.defs),
       buildTiles: () => this.buildTiles(),
       enemyGallery: (x: number, z: number) =>
-        this.scene.debugEnemyGallery(x, z, ["slime", "mushroom", "beetle", "toad", "wisp", "bat", "golem", "imp", "brute"]),
+        this.scene.debugEnemyGallery(x, z, [
+          "slime",
+          "mushroom",
+          "beetle",
+          "toad",
+          "wisp",
+          "bat",
+          "golem",
+          "imp",
+          "brute",
+          "wolf",
+          "yeti",
+          "hawk",
+          "titan",
+        ]),
     };
   }
 
@@ -211,6 +240,9 @@ export class WildsController {
     this.hud.unmount();
     this.self = null;
     this.zoneIndex = 0;
+    this.safe = null;
+    this.waystone = null;
+    this.hud.setInCamp(false);
   }
 
   // ------------------------------------------------------------------ input
@@ -301,8 +333,10 @@ export class WildsController {
       if (!g || g.kind === "return" || g.unlocked) go("🚶 Cross");
       else go(`🔓 Open  ${this.costText(g.cost)}`);
     } else if (t.kind === "waystone") {
-      title = "Waystone";
-      go("✨ Travel");
+      const w = this.waystone;
+      title = w?.name ?? "Waystone";
+      if (w && !w.unlocked && Object.keys(w.cost).length > 0) go(`✨ Attune  ${this.costText(w.cost)}`);
+      else go("✨ Travel");
     } else {
       title = "Bag";
       go("🎒 Pick up");
@@ -343,6 +377,10 @@ export class WildsController {
     const p = this.o.game.getSelfPosition();
     const danger = p && this.scene.isDangerAt(Math.round(p.x), Math.round(p.z));
     this.scene.setDanger(danger && p ? new THREE.Vector3(p.x, p.y + 1.75, p.z) : null);
+    const s0 = this.safe;
+    const rx = p ? Math.round(p.x) : 0;
+    const rz = p ? Math.round(p.z) : 0;
+    this.hud.setInCamp(!!p && !!s0 && rx >= s0.minX && rx <= s0.maxX && rz >= s0.minZ && rz <= s0.maxZ);
     this.syncPlayerHp(nowMs);
   }
 
@@ -369,9 +407,25 @@ export class WildsController {
     }
   }
 
-  /** Cost labels over locked barriers, red where the bag is short. */
+  /** Cost labels over locked barriers and an un-attuned waystone, red where the bag is short. */
   private syncGateLabels(): void {
     const inv = this.self?.inv ?? {};
+    const w = this.waystone;
+    if (w) {
+      const locked = !w.unlocked && Object.keys(w.cost).length > 0;
+      this.scene.setGateCost(
+        w.id,
+        locked
+          ? Object.entries(w.cost).flatMap(([id, n], i) => [
+              ...(i > 0 ? [{ text: "  " }] : []),
+              {
+                text: `${this.defs?.items[id]?.icon ?? id}${n}`,
+                color: (inv[id] ?? 0) >= (n ?? 0) ? "#f8fafc" : "#f87171",
+              },
+            ])
+          : null
+      );
+    }
     for (const g of this.gates.values()) {
       const locked = g.kind === "barrier" && !g.unlocked;
       this.scene.setGateCost(
@@ -473,6 +527,9 @@ export class WildsController {
         this.ownedBlocks = new Set(msg.ownedBlocks);
         this.scene.setWalls(msg.zone.walls);
         this.scene.setWaystone(msg.zone.waystone);
+        this.waystone = msg.zone.waystone;
+        this.safe = msg.zone.safe;
+        this.scene.setSafeCamp(msg.zone.safe);
         this.hud.setZone(msg.zone);
         if (this.zoneIndex !== msg.zone.index) {
           this.zoneIndex = msg.zone.index;
@@ -532,6 +589,16 @@ export class WildsController {
       case "wildsTelegraphEnd":
         this.scene.endTelegraph(msg.id);
         return;
+      case "wildsFx": {
+        if (msg.fx === "bolt") this.scene.bolt(msg.x, msg.z, now);
+        else if (msg.fx === "arc") this.scene.arc(msg.x, msg.z, msg.x2 ?? msg.x, msg.z2 ?? msg.z, now);
+        else {
+          const pos = (msg.address && game.getAvatarWorldPosition(msg.address)) || { x: msg.x, z: msg.z };
+          this.scene.levelUp(pos.x, pos.z, now);
+        }
+        game.requestRenderFor(1200);
+        return;
+      }
       case "wildsSwing":
         if (msg.address === this.o.selfAddress()) this.swing = { at: now, cdMs: msg.cdMs, enemyId: msg.enemyId };
         return;
@@ -540,7 +607,9 @@ export class WildsController {
           this.scene.setEnemyHp(msg.enemyId, msg.hp, msg.maxHp, now);
           const p = this.scene.enemyWorldPos(msg.enemyId);
           const mine = msg.by === this.o.selfAddress();
-          if (p) game.showFloatingText(p.x, p.z, `-${msg.dmg}`, mine ? "#fde047" : "#e5e7eb");
+          const pt = msg.proc ? PROC_TEXT[msg.proc] : null;
+          const text = pt ? `${pt.prefix}-${msg.dmg}${pt.suffix}` : `-${msg.dmg}`;
+          if (p) game.showFloatingText(p.x, p.z, text, mine ? (pt?.color ?? "#fde047") : "#e5e7eb");
         } else {
           const isSelf = msg.address === this.o.selfAddress();
           const pos = game.getAvatarWorldPosition(msg.address) ?? { x: msg.x, z: msg.z };

@@ -43,8 +43,12 @@ export type EnemyKind =
   | "bat"
   | "golem"
   | "imp"
-  | "brute";
-export type WallStyle = "water" | "hedge" | "rock" | "crystal" | "lava";
+  | "brute"
+  | "wolf"
+  | "yeti"
+  | "hawk"
+  | "titan";
+export type WallStyle = "water" | "hedge" | "rock" | "crystal" | "lava" | "ice";
 
 export type NodeWire = { id: string; kind: NodeKind; x: number; z: number; available: boolean };
 export type EnemyWire = {
@@ -81,15 +85,30 @@ export type GateWire = {
   cost: Inventory;
   unlocked: boolean;
 };
-export type WaystoneWire = { id: string; name: string; x: number; z: number; toName: string | null };
+export type WaystoneWire = {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  toName: string | null;
+  /** Attunement cost (open zones); empty when free. */
+  cost: Inventory;
+  unlocked: boolean;
+};
+export type TileRect = { minX: number; maxX: number; minZ: number; maxZ: number };
 export type ZoneWire = {
   index: number;
   total: number;
   name: string;
   blurb: string;
+  bounds: TileRect;
+  /** Safe camp around the entrance (inclusive tiles). */
+  safe: TileRect;
   walls: Array<{ x: number; z: number; style: WallStyle }>;
   waystone: WaystoneWire;
 };
+export type HitProc = "crit" | "cleave" | "storm" | "burn" | "echo" | "thorns";
+
 export type Engage =
   | { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string }
   | { kind: "place"; recipe: string; x: number; z: number }
@@ -100,7 +119,13 @@ export type SelfWire = {
   inv: Inventory;
   engage: Engage | null;
   action: { verb: string; durationMs: number; elapsedMs: number } | null;
-  run: { zone: number; abilities: Record<string, number>; offer: string[] | null };
+  run: {
+    zone: number;
+    abilities: Record<string, number>;
+    offer: string[] | null;
+    /** "zone": first visit to this zone; "level": a hidden level-up. */
+    offerKind: "zone" | "level";
+  };
   eatInMs: number;
 };
 
@@ -144,6 +169,7 @@ export type WildsServerMsg =
       dmg: number;
       hp: number;
       maxHp: number;
+      proc?: HitProc;
     }
   | {
       type: "wildsHit";
@@ -157,6 +183,15 @@ export type WildsServerMsg =
       z: number;
     }
   | { type: "wildsSwing"; address: string; enemyId: string; cdMs: number }
+  | {
+      type: "wildsFx";
+      fx: "bolt" | "arc" | "levelUp";
+      x: number;
+      z: number;
+      x2?: number;
+      z2?: number;
+      address?: string;
+    }
   | { type: "wildsGateShort"; gateId: string }
   | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string }
   | { type: "wildsNotice"; text: string; tone: "info" | "warn" }

@@ -6,10 +6,12 @@ import {
   ABILITIES,
   ABILITY_CHOICES,
   ABILITY_IDS,
+  MAX_LEVEL,
   PLAYER_COMBAT,
   abilityStats,
   isAbilityId,
   sanitizeInventory,
+  xpToNext,
   type AbilityId,
   type AbilityStacks,
   type Inventory,
@@ -23,10 +25,22 @@ export type RunState = {
   abilities: AbilityStacks;
   /** Barrier `unlockId`s paid this run. */
   unlocked: string[];
-  /** Pending pick, kept across reconnects so it cannot be rerolled. */
+  /**
+   * Pending pick, kept across reconnects so it cannot be rerolled. `zone` is the zone whose
+   * entry pick this is, or {@link LEVEL_OFFER} for a hidden level-up.
+   */
   offer: { zone: number; options: AbilityId[] } | null;
   secondWindUsed: boolean;
+  /** Hidden experience toward the next level (never sent to the client). */
+  xp: number;
+  /** Hidden level, starting at 1. */
+  level: number;
+  /** Level-up picks earned but not offered yet (one offer is shown at a time). */
+  pendingPicks: number;
 };
+
+/** `offer.zone` value of a level-up pick (zones are 1-based). */
+export const LEVEL_OFFER = 0;
 
 export type WildsProfile = {
   inv: Inventory;
@@ -35,7 +49,17 @@ export type WildsProfile = {
 };
 
 export function freshRun(): RunState {
-  return { reached: 0, picked: [], abilities: {}, unlocked: [], offer: null, secondWindUsed: false };
+  return {
+    reached: 0,
+    picked: [],
+    abilities: {},
+    unlocked: [],
+    offer: null,
+    secondWindUsed: false,
+    xp: 0,
+    level: 1,
+    pendingPicks: 0,
+  };
 }
 
 export function freshProfile(): WildsProfile {
@@ -55,6 +79,48 @@ export function rollOffer(run: RunState, rng: () => number): AbilityId[] {
     out.push(pool.splice(Math.min(i, pool.length - 1), 1)[0]!);
   }
   return out;
+}
+
+/**
+ * Adds hidden experience; returns how many levels were gained. Each level queues one pick.
+ */
+export function addXp(run: RunState, amount: number): number {
+  if (!(amount > 0) || run.level >= MAX_LEVEL) return 0;
+  run.xp += amount;
+  let gained = 0;
+  while (run.level < MAX_LEVEL && run.xp >= xpToNext(run.level)) {
+    run.xp -= xpToNext(run.level);
+    run.level += 1;
+    run.pendingPicks += 1;
+    gained += 1;
+  }
+  if (run.level >= MAX_LEVEL) run.xp = 0;
+  return gained;
+}
+
+/**
+ * Show the next pick if none is showing: this zone's entry pick first, then queued level-ups.
+ * A stale entry pick from another zone is dropped (it is re-offered if you go back there).
+ */
+export function nextOffer(run: RunState, zone: number, rng: () => number): void {
+  if (run.offer && run.offer.zone !== LEVEL_OFFER && run.offer.zone !== zone) run.offer = null;
+  if (run.offer) return;
+  if (zone > 0 && !run.picked.includes(zone)) {
+    const options = rollOffer(run, rng);
+    if (options.length > 0) {
+      run.offer = { zone, options };
+      return;
+    }
+    run.picked.push(zone);
+  }
+  while (run.pendingPicks > 0) {
+    run.pendingPicks -= 1;
+    const options = rollOffer(run, rng);
+    if (options.length > 0) {
+      run.offer = { zone: LEVEL_OFFER, options };
+      return;
+    }
+  }
 }
 
 export function sanitizeRun(raw: unknown): RunState {
@@ -79,9 +145,15 @@ export function sanitizeRun(raw: unknown): RunState {
   if (offer && typeof offer === "object" && Array.isArray(offer.options)) {
     const zone = Math.floor(Number(offer.zone));
     const options = offer.options.filter(isAbilityId).slice(0, ABILITY_CHOICES);
-    if (Number.isFinite(zone) && options.length > 0) r.offer = { zone, options };
+    if (Number.isFinite(zone) && zone >= 0 && options.length > 0) r.offer = { zone, options };
   }
   r.secondWindUsed = o.secondWindUsed === true;
+  const level = Math.floor(Number(o.level));
+  r.level = Number.isFinite(level) ? Math.max(1, Math.min(MAX_LEVEL, level)) : 1;
+  const xp = Math.floor(Number(o.xp));
+  r.xp = Number.isFinite(xp) && xp > 0 ? Math.min(xp, xpToNext(r.level) - 1) : 0;
+  const pending = Math.floor(Number(o.pendingPicks));
+  r.pendingPicks = Number.isFinite(pending) && pending > 0 ? Math.min(MAX_LEVEL, pending) : 0;
   return r;
 }
 

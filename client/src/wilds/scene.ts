@@ -4,7 +4,7 @@
  * server through {@link WildsController}.
  */
 import * as THREE from "three";
-import type { BagWire, EnemyWire, GateWire, NodeWire, WallStyle, WaystoneWire } from "./types.js";
+import type { BagWire, EnemyWire, GateWire, NodeWire, TileRect, WallStyle, WaystoneWire } from "./types.js";
 
 export type Pickable = { kind: "node" | "enemy" | "gate" | "bag" | "waystone"; id: string };
 
@@ -33,6 +33,32 @@ type NodeView = {
 };
 
 type TelegraphView = { group: THREE.Group; fills: THREE.Mesh[]; start: number; windupMs: number; tiles: Set<string> };
+
+/** Short-lived effect (lightning, level-up glow); faded and removed in update(). */
+type FxView = { obj: THREE.Object3D; start: number; durMs: number; kind: "bolt" | "arc" | "levelUp" };
+
+/** Thin glowing cylinder from a to b (lightning segments). */
+function segment(a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material): THREE.Mesh {
+  const len = a.distanceTo(b);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, Math.max(0.001, len), 5), mat);
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  return m;
+}
+
+/** Jagged polyline between two points, `n` kinks, jitter `j`. */
+function jagged(a: THREE.Vector3, b: THREE.Vector3, n: number, j: number): THREE.Vector3[] {
+  const pts = [a.clone()];
+  for (let i = 1; i < n; i++) {
+    const p = a.clone().lerp(b, i / n);
+    p.x += (Math.random() - 0.5) * j;
+    p.y += (Math.random() - 0.5) * j * 0.5;
+    p.z += (Math.random() - 0.5) * j;
+    pts.push(p);
+  }
+  pts.push(b.clone());
+  return pts;
+}
 
 const BUILD_TILE_CAP = 64;
 /** Screen height (px) of floating labels; scaled per frame from the camera zoom. */
@@ -350,6 +376,12 @@ function makeWallDecor(style: WallStyle, x: number, z: number): THREE.Object3D |
       g.rotation.y = r(7) * 3;
       return g;
     }
+    case "ice": {
+      const parts = makeCrystals(0xe0f2fe, 0x0c4a6e, 0.55 + r(3) * 0.45);
+      g.add(parts.full);
+      g.rotation.y = r(7) * 3;
+      return g;
+    }
     case "lava": {
       if (r(1) < 0.55) return null;
       const m = new THREE.MeshBasicMaterial({ color: 0xffc04d, transparent: true, opacity: 0.85 });
@@ -643,6 +675,91 @@ function makeEnemyBody(
       box(magma, dx * 1.2, 16.5, 1, 1, 1, 1);
     }
     if (variant === 1) box(mat(0x71717a, { metalness: 0.6, roughness: 0.4 }), 0, 13, -1, 12, 3, 8); // armour plate
+  } else if (kind === "wolf") {
+    const [furC, darkC] = pick([
+      [0xdbe4ea, 0x9fb1bf],
+      [0xb8c4cf, 0x6f8090],
+      [0xeef3f6, 0xb9cbd8],
+    ] as const);
+    const fur = mat(furC);
+    const dark = mat(darkC);
+    for (const [dx, dz] of [[-2, -3.5], [2, -3.5], [-2, 3], [2, 3]] as const) box(dark, dx, 0, dz, 2, 4, 2);
+    box(fur, 0, 4, 0, 6, 5, 11);
+    box(dark, 0, 8.6, -0.5, 4, 0.8, 9);
+    box(fur, 0, 6, 6, 5, 5, 5);
+    box(fur, 0, 6, 9.2, 3, 2.5, 3);
+    box(flat(0x1f2937), 0, 7.6, 10.8, 1.4, 1, 0.4);
+    for (const dx of [-1.6, 1.6]) box(dark, dx, 11, 5.5, 1.2, 2, 1);
+    eyesAt(8.6, 8.6, 1.3, 0x7dd3fc, 1, 1);
+    const tail = box(fur, 0, 7, -6.5, 2, 2, 4);
+    tail.rotation.x = 0.5;
+    if (variant === 1) box(mat(0x60a5fa, { emissive: 0x1e3a8a, emissiveIntensity: 0.6 }), 0, 9.2, 1, 5, 0.6, 3); // frost mane
+  } else if (kind === "yeti") {
+    const [furC, faceC] = pick([
+      [0xf1f5f9, 0x64748b],
+      [0xe2e8f0, 0x475569],
+      [0xdbeafe, 0x3b5b7a],
+    ] as const);
+    const fur = mat(furC);
+    const shade = mat(new THREE.Color(furC).multiplyScalar(0.82).getHex());
+    const face = mat(faceC);
+    for (const dx of [-3, 3]) box(shade, dx, 0, 0, 4, 5, 5);
+    box(fur, 0, 5, 0, 14, 10, 9);
+    box(shade, 0, 5, 4.6, 8, 6, 0.4);
+    box(fur, 0, 15, 0.5, 8, 6, 7);
+    box(face, 0, 15.5, 4.1, 5, 4, 0.6);
+    eyesAt(17, 4.5, 1.2, 0x7dd3fc, 1, 1);
+    box(flat(0xf8fafc), 0, 15.6, 4.5, 3, 0.8, 0.3);
+    for (const dx of [-8.5, 8.5]) {
+      box(fur, dx, 2, 0.5, 4, 12, 5);
+      box(shade, dx, 0, 1.5, 4.5, 3, 4.5);
+    }
+    if (variant === 2) for (const dx of [-3, 3]) box(mat(0xcbd5e1), dx, 21, 0, 1, 2, 1); // horns
+  } else if (kind === "hawk") {
+    const [featherC, wingC] = pick([
+      [0x475569, 0x1e293b],
+      [0x6b4f2a, 0x3b2a14],
+      [0x334155, 0x0f172a],
+    ] as const);
+    const feather = mat(featherC);
+    const wing = mat(wingC, { side: THREE.DoubleSide });
+    const bolt = mat(0xfde047, { emissive: 0xfacc15, emissiveIntensity: 0.9 });
+    box(feather, 0, 7, 0, 4, 4, 6);
+    box(feather, 0, 10, 3, 3, 3, 3);
+    box(mat(0xf59e0b), 0, 10.5, 5, 1.2, 1.2, 1.6);
+    box(feather, 0, 7.5, -4.5, 3, 1, 3);
+    eyesAt(11.5, 4.6, 1, 0xfde047, 1, 1);
+    for (const dx of [-1, 1]) {
+      const w = new THREE.Group();
+      w.position.set(dx * 2 * VOX, 9 * VOX, 0);
+      w.userData.wing = dx;
+      box(wing, dx * 3, -0.5, 0, 6, 1, 4, w);
+      box(wing, dx * 7, -0.5, -0.5, 3, 1, 3, w);
+      box(bolt, dx * 4, 0.6, 0, 3, 0.4, 0.8, w);
+      body.add(w);
+    }
+    if (variant === 1) box(bolt, 0, 13, 2.5, 1, 2, 1); // crest
+  } else if (kind === "titan") {
+    const [stoneC, stormC] = pick([
+      [0x3f4656, 0x60a5fa],
+      [0x4b4458, 0xc084fc],
+      [0x3a4a4f, 0x67e8f9],
+    ] as const);
+    const stone = mat(stoneC);
+    const dark = mat(new THREE.Color(stoneC).multiplyScalar(0.7).getHex());
+    const storm = mat(stormC, { emissive: stormC, emissiveIntensity: 1.2 });
+    for (const dx of [-3.5, 3.5]) box(dark, dx, 0, 0, 5, 6, 6);
+    box(stone, 0, 6, 0, 15, 11, 9);
+    box(storm, 0, 10, 4.6, 4, 4, 0.6);
+    box(stone, 0, 17, 0.5, 7, 5, 6);
+    eyesAt(18.5, 3.6, 1.6, stormC, 1.4, 1);
+    for (const dx of [-10, 10]) {
+      box(stone, dx, 4, 0, 5, 12, 5);
+      box(dark, dx, 15, 0, 7, 3, 7);
+      box(storm, dx, 18, 0, 1, 3, 1);
+    }
+    for (const [x, hgt] of [[-2.5, 3], [0, 4], [2.5, 3]] as const) box(storm, x, 22, 0.5, 1, hgt, 1);
+    if (variant === 1) box(mat(0x94a3b8, { metalness: 0.6, roughness: 0.4 }), 0, 13, -1, 14, 3, 8);
   } else {
     // beetle
     const [shellC, bellyC] = pick([
@@ -708,6 +825,8 @@ export class WildsScene {
   private readonly bags = new Map<string, THREE.Group>();
   private readonly telegraphs = new Map<string, TelegraphView>();
   private readonly walls = new THREE.Group();
+  private readonly camp = new THREE.Group();
+  private readonly fx: FxView[] = [];
   private waystone: { wire: WaystoneWire; group: THREE.Group } | null = null;
   private readonly pickables: THREE.Object3D[] = [];
   private readonly targetRing: THREE.Mesh;
@@ -763,7 +882,15 @@ export class WildsScene {
     this.enemyLabel.sprite.visible = false;
     this.danger.set([{ text: "!" }]);
     this.danger.sprite.visible = false;
-    this.root.add(this.targetRing, this.buildFill, this.buildEdges, this.walls, this.progress, this.danger.sprite);
+    this.root.add(
+      this.targetRing,
+      this.buildFill,
+      this.buildEdges,
+      this.walls,
+      this.camp,
+      this.progress,
+      this.danger.sprite
+    );
   }
 
   clear(): void {
@@ -773,6 +900,9 @@ export class WildsScene {
     for (const g of this.bags.values()) this.removeObj(g);
     for (const t of this.telegraphs.values()) this.removeObj(t.group);
     for (const c of [...this.walls.children]) this.removeObj(c);
+    for (const c of [...this.camp.children]) this.removeObj(c);
+    for (const f of this.fx) this.removeObj(f.obj);
+    this.fx.length = 0;
     if (this.waystone) this.removeObj(this.waystone.group);
     this.waystone = null;
     this.nodes.clear();
@@ -872,12 +1002,114 @@ export class WildsScene {
   }
 
   setWaystone(w: WaystoneWire): void {
-    if (this.waystone) this.removeObj(this.waystone.group);
+    if (this.waystone) {
+      this.gateLabels.get(this.waystone.wire.id)?.sprite.removeFromParent();
+      this.gateLabels.delete(this.waystone.wire.id);
+      this.removeObj(this.waystone.group);
+    }
     const g = makeWaystone();
     g.position.set(w.x, 0, w.z);
     this.addPickable(g, hitProxy(0.6, 2, { kind: "waystone", id: w.id }));
     this.root.add(g);
     this.waystone = { wire: w, group: g };
+  }
+
+  /**
+   * Safe camp border: a warm outline on the ground and lantern posts at the corners, so it
+   * reads as "the place to rest" at a glance.
+   */
+  setSafeCamp(r: TileRect | null): void {
+    for (const c of [...this.camp.children]) this.removeObj(c);
+    if (!r) return;
+    const x0 = r.minX - 0.5;
+    const x1 = r.maxX + 0.5;
+    const z0 = r.minZ - 0.5;
+    const z1 = r.maxZ + 0.5;
+    const y = 0.045;
+    const pts = [
+      [x0, z0, x1, z0],
+      [x1, z0, x1, z1],
+      [x1, z1, x0, z1],
+      [x0, z1, x0, z0],
+    ].flatMap(([ax, az, bx, bz]) => [ax!, y, az!, bx!, y, bz!]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const line = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.85, depthWrite: false })
+    );
+    line.renderOrder = 2;
+    this.camp.add(line);
+    // Lanterns on the corners away from the map edge (the west edge is the hub door wall).
+    for (const [x, z] of [
+      [r.maxX + 0.35, r.minZ - 0.35],
+      [r.maxX + 0.35, r.maxZ + 0.35],
+    ] as const) {
+      const post = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.08), std(0x6b4a2a));
+      pole.position.y = 0.45;
+      const lamp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.2, 0.2),
+        std(0xfde68a, { emissive: 0xf59e0b, emissiveIntensity: 1.4 })
+      );
+      lamp.position.y = 0.98;
+      lamp.userData.lamp = true;
+      post.add(pole, lamp);
+      post.position.set(x, 0, z);
+      this.camp.add(post);
+    }
+  }
+
+  /** Lightning bolt striking (x,z). */
+  bolt(x: number, z: number, nowMs: number): void {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 1, depthWrite: false });
+    const glow = new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.45, depthWrite: false });
+    const pts = jagged(new THREE.Vector3(x + 0.3, 5, z - 0.2), new THREE.Vector3(x, 0.3, z), 7, 0.7);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      g.add(segment(pts[i]!, pts[i + 1]!, 0.035, mat), segment(pts[i]!, pts[i + 1]!, 0.09, glow));
+    }
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.15, 0.6, 24),
+      new THREE.MeshBasicMaterial({ color: 0xbfdbfe, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.06, z);
+    ring.userData.ring = true;
+    g.add(ring);
+    g.renderOrder = 15;
+    this.root.add(g);
+    this.fx.push({ obj: g, start: nowMs, durMs: 320, kind: "bolt" });
+  }
+
+  /** Lightning arcing from one enemy to another. */
+  arc(x: number, z: number, x2: number, z2: number, nowMs: number): void {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 0xbfdbfe, transparent: true, opacity: 1, depthWrite: false });
+    const pts = jagged(new THREE.Vector3(x, 0.6, z), new THREE.Vector3(x2, 0.6, z2), 5, 0.4);
+    for (let i = 0; i + 1 < pts.length; i++) g.add(segment(pts[i]!, pts[i + 1]!, 0.03, mat));
+    this.root.add(g);
+    this.fx.push({ obj: g, start: nowMs, durMs: 260, kind: "arc" });
+  }
+
+  /** Gold column + rising ring around a player who just levelled up (no number shown). */
+  levelUp(x: number, z: number, nowMs: number): void {
+    const g = new THREE.Group();
+    const col = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 1.8, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })
+    );
+    col.position.y = 0.9;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, 0.5, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.userData.rise = true;
+    g.add(col, ring);
+    g.position.set(x, 0, z);
+    this.root.add(g);
+    this.fx.push({ obj: g, start: nowMs, durMs: 1100, kind: "levelUp" });
   }
 
   // ------------------------------------------------------------------ bags
@@ -920,7 +1152,19 @@ export class WildsScene {
       group.add(body);
       const { bar, fill } = makeHpBar();
       bar.position.y =
-        w.kind === "golem" || w.kind === "brute" ? 1.45 : w.kind === "bat" || w.kind === "imp" ? 1.22 : w.kind === "wisp" ? 1.08 : w.kind === "beetle" ? 0.7 : 0.92;
+        w.kind === "titan"
+          ? 1.85
+          : w.kind === "yeti"
+            ? 1.7
+            : w.kind === "golem" || w.kind === "brute"
+              ? 1.45
+              : w.kind === "bat" || w.kind === "imp" || w.kind === "hawk"
+                ? 1.22
+                : w.kind === "wisp"
+                  ? 1.08
+                  : w.kind === "beetle"
+                    ? 0.7
+                    : 0.92;
       group.add(bar);
       this.addPickable(group, hitProxy(0.55, 1, { kind: "enemy", id: w.id }));
       this.root.add(group);
@@ -1157,7 +1401,8 @@ export class WildsScene {
 
   /** Cost label over a locked barrier (red where you are short); null removes it. */
   setGateCost(id: string, parts: LabelPart[] | null): void {
-    const g = this.gates.get(id);
+    const isWaystone = this.waystone?.wire.id === id;
+    const g = this.gates.get(id) ?? (isWaystone ? this.waystone!.group : undefined);
     let l = this.gateLabels.get(id);
     if (!parts || !g) {
       if (l) l.sprite.removeFromParent();
@@ -1166,7 +1411,7 @@ export class WildsScene {
     }
     if (!l) {
       l = makeLabel();
-      l.sprite.position.set(0, 1.85, 0);
+      l.sprite.position.set(0, isWaystone ? 2.35 : 1.85, 0);
       g.add(l.sprite);
       this.gateLabels.set(id, l);
     }
@@ -1325,11 +1570,13 @@ export class WildsScene {
       if (Math.abs(dx) + Math.abs(dz) > 0.01) v.body.rotation.y = Math.atan2(dx, dz);
       // Idle breathing / step hop / wind-up swell.
       const hop = t < 1 ? Math.sin(t * Math.PI) * (w.kind === "slime" || w.kind === "toad" ? 0.18 : 0.06) : 0;
-      const floaty = w.kind === "bat" || w.kind === "wisp" ? Math.sin(this.time * 3 + v.from.x) * 0.08 : 0;
+      const floaty =
+        w.kind === "bat" || w.kind === "wisp" || w.kind === "hawk" ? Math.sin(this.time * 3 + v.from.x) * 0.08 : 0;
       v.body.position.y = hop + floaty;
-      if (w.kind === "bat") {
+      if (w.kind === "bat" || w.kind === "hawk") {
+        const speed = w.kind === "hawk" ? 9 : 18;
         for (const c of v.body.children) {
-          if (c.userData.wing) c.rotation.z = (c.userData.wing as number) * Math.sin(this.time * 18) * 0.5;
+          if (c.userData.wing) c.rotation.z = (c.userData.wing as number) * Math.sin(this.time * speed) * 0.5;
         }
       }
       const windup = w.mode === "windup";
@@ -1390,6 +1637,35 @@ export class WildsScene {
         const k = ((this.time * 0.5 + c.userData.bubble) % 1 + 1) % 1;
         c.scale.setScalar(0.4 + k);
         c.position.y = 0.03 + k * 0.05;
+      }
+    }
+    for (let i = this.fx.length - 1; i >= 0; i--) {
+      const f = this.fx[i]!;
+      const k = (nowMs - f.start) / f.durMs;
+      if (k >= 1) {
+        this.removeObj(f.obj);
+        this.fx.splice(i, 1);
+        continue;
+      }
+      f.obj.traverse((c: THREE.Object3D) => {
+        if (!(c instanceof THREE.Mesh)) return;
+        const m = c.material as THREE.MeshBasicMaterial;
+        if (m.userData.base === undefined) m.userData.base = m.opacity;
+        // Lightning flickers then fades; the level-up glow eases out.
+        const flicker = f.kind === "levelUp" ? 1 : k < 0.5 && Math.random() < 0.3 ? 0.4 : 1;
+        m.opacity = (m.userData.base as number) * (1 - k) * flicker;
+        if (c.userData.ring) c.scale.setScalar(1 + k * 1.5);
+        if (c.userData.rise) {
+          c.position.y = 0.05 + k * 1.7;
+          c.scale.setScalar(1 + k * 0.3);
+        }
+      });
+    }
+    for (const c of this.camp.children) {
+      for (const l of c.children) {
+        if (!l.userData.lamp) continue;
+        const m = (l as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        m.emissiveIntensity = 1.2 + Math.sin(this.time * 3 + c.position.z) * 0.25;
       }
     }
     for (const g of this.bags.values()) {

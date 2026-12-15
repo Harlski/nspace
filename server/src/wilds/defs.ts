@@ -19,7 +19,11 @@ export type ItemId =
   | "coreShard"
   | "obsidian"
   | "ember"
-  | "horn";
+  | "horn"
+  | "wolfPelt"
+  | "frostHeart"
+  | "stormFeather"
+  | "thunderCore";
 
 export type Inventory = Partial<Record<ItemId, number>>;
 
@@ -45,6 +49,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   obsidian: { name: "Obsidian", icon: "⬛" },
   ember: { name: "Ember", icon: "🔥" },
   horn: { name: "Magma horn", icon: "🦏" },
+  wolfPelt: { name: "Wolf pelt", icon: "🐺" },
+  frostHeart: { name: "Frost heart", icon: "🧊" },
+  stormFeather: { name: "Storm feather", icon: "🪶" },
+  thunderCore: { name: "Thunder core", icon: "⚡" },
 };
 
 /** Food: cook raw fish at a campfire, then eat it to heal. Passive regen is slow on purpose. */
@@ -164,7 +172,11 @@ export type EnemyKind =
   | "bat"
   | "golem"
   | "imp"
-  | "brute";
+  | "brute"
+  | "wolf"
+  | "yeti"
+  | "hawk"
+  | "titan";
 
 /**
  * Tiles an attack covers, fixed when the wind-up starts so the telegraph is exactly what lands.
@@ -204,6 +216,8 @@ export type EnemyDef = {
   respawnMs: number;
   drops: YieldRoll[];
   nimLuna: number;
+  /** Hidden experience for everyone who hurt it (see {@link xpToNext}). */
+  xp: number;
 };
 
 const drop = (item: ItemId, min = 1, max = 1, chance = 1): YieldRoll => ({ item, min, max, chance });
@@ -225,6 +239,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 15_000,
     drops: [drop("gel", 1, 2)],
     nimLuna: 0,
+    xp: 6,
   },
   mushroom: {
     name: "Mushroom",
@@ -241,6 +256,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 25_000,
     drops: [drop("cap", 1, 2)],
     nimLuna: 0,
+    xp: 9,
   },
   beetle: {
     name: "Stone Beetle",
@@ -257,6 +273,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 40_000,
     drops: [drop("shell"), drop("copper", 1, 2, 0.4)],
     nimLuna: 0,
+    xp: 18,
   },
   // Zone 2 - Mire: lines and rings
   toad: {
@@ -274,6 +291,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 25_000,
     drops: [drop("toadSkin")],
     nimLuna: 0,
+    xp: 15,
   },
   wisp: {
     name: "Marsh Wisp",
@@ -290,6 +308,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 25_000,
     drops: [drop("wispDust", 1, 2)],
     nimLuna: 0,
+    xp: 13,
   },
   // Zone 3 - Crystal Hollow: fast bites and two-stage slams
   bat: {
@@ -307,6 +326,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 20_000,
     drops: [drop("batWing")],
     nimLuna: 0,
+    xp: 10,
   },
   golem: {
     name: "Crystal Golem",
@@ -324,6 +344,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 45_000,
     drops: [drop("coreShard"), drop("crystal", 1, 2, 0.5)],
     nimLuna: 0,
+    xp: 45,
   },
   // Zone 4 - Ember Ridge: ranged fire and a charging brute
   imp: {
@@ -341,6 +362,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 25_000,
     drops: [drop("ember", 1, 2)],
     nimLuna: 0,
+    xp: 15,
   },
   brute: {
     name: "Magma Brute",
@@ -358,6 +380,81 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     respawnMs: 60_000,
     drops: [drop("horn"), drop("obsidian", 1, 2, 0.5)],
     nimLuna: 0,
+    xp: 60,
+  },
+  // Zone 5 - Frostfell (open): fast double bites and a two-stage elite
+  wolf: {
+    name: "Frost Wolf",
+    maxHp: 180,
+    damage: [16, 22],
+    windupMs: 600,
+    attackCooldownMs: 1800,
+    pattern: { kind: "target", radius: 0 },
+    attackRange: 1,
+    followUp: { pattern: { kind: "target", radius: 0 }, windupMs: 550 },
+    stepMs: 400,
+    aggroRadius: 5.5,
+    leashRadius: 9,
+    wanderRadius: 3,
+    respawnMs: 25_000,
+    drops: [drop("wolfPelt")],
+    nimLuna: 0,
+    xp: 40,
+  },
+  yeti: {
+    name: "Yeti",
+    maxHp: 520,
+    damage: [28, 38],
+    windupMs: 1200,
+    attackCooldownMs: 4200,
+    pattern: { kind: "line", length: 4, width: 3 },
+    attackRange: 2,
+    followUp: { pattern: { kind: "ring", inner: 2, outer: 3 }, windupMs: 900 },
+    stepMs: 900,
+    aggroRadius: 4,
+    leashRadius: 7,
+    wanderRadius: 1,
+    respawnMs: 60_000,
+    drops: [drop("frostHeart"), drop("crystal", 1, 2, 0.5)],
+    nimLuna: 0,
+    xp: 120,
+  },
+  // Zone 6 - Stormcrown (open): long-range dives and a thunder titan
+  hawk: {
+    name: "Storm Hawk",
+    maxHp: 170,
+    damage: [20, 28],
+    windupMs: 900,
+    attackCooldownMs: 2300,
+    pattern: { kind: "line", length: 6, width: 1 },
+    attackRange: 5,
+    followUp: { pattern: { kind: "target", radius: 1 }, windupMs: 700 },
+    stepMs: 380,
+    aggroRadius: 7,
+    leashRadius: 10,
+    wanderRadius: 3,
+    respawnMs: 25_000,
+    drops: [drop("stormFeather")],
+    nimLuna: 0,
+    xp: 45,
+  },
+  titan: {
+    name: "Storm Titan",
+    maxHp: 900,
+    damage: [36, 48],
+    windupMs: 1300,
+    attackCooldownMs: 4600,
+    pattern: { kind: "cross", arm: 4 },
+    attackRange: 2,
+    followUp: { pattern: { kind: "target", radius: 2 }, windupMs: 950 },
+    stepMs: 1100,
+    aggroRadius: 4,
+    leashRadius: 6,
+    wanderRadius: 1,
+    respawnMs: 90_000,
+    drops: [drop("thunderCore"), drop("iron", 1, 2, 0.5)],
+    nimLuna: 0,
+    xp: 220,
   },
 };
 
@@ -513,7 +610,9 @@ export function refundFor(cost: Inventory): Inventory {
 /**
  * Roguelike boons. A run starts when you enter the Wilds and ends on a knockout or when you
  * leave for a non-Wilds room. Entering each zone for the first time in a run offers three of
- * these; you keep one. There are no levels: these are the only way a character gets stronger.
+ * these; you keep one. A hidden experience track (kills, a little from gathering) offers one
+ * more at every unseen level-up, so grinding a zone makes you stronger before the next one.
+ * No level or XP number is ever shown: abilities are the only visible sign of growth.
  */
 export type AbilityId =
   | "reach"
@@ -525,7 +624,15 @@ export type AbilityId =
   | "lucky"
   | "thick"
   | "vampire"
-  | "secondWind";
+  | "secondWind"
+  | "storm"
+  | "cleave"
+  | "crit"
+  | "burn"
+  | "execute"
+  | "thorns"
+  | "echo"
+  | "fury";
 
 export type AbilityDef = { name: string; icon: string; desc: string; maxStacks: number };
 
@@ -549,6 +656,45 @@ export const ABILITIES: Record<AbilityId, AbilityDef> = {
     icon: "🌬️",
     desc: "Once per run, a knockout blow leaves you at 30% HP instead.",
     maxStacks: 1,
+  },
+  // Auto-attack procs: everything below rides on your normal swings.
+  storm: {
+    name: "Storm Call",
+    icon: "⚡",
+    desc: "20% of swings call lightning: 150% damage that arcs to another enemy nearby.",
+    maxStacks: 3,
+  },
+  cleave: {
+    name: "Cleave",
+    icon: "🌀",
+    desc: "Swings also hit enemies next to your target for 40% damage.",
+    maxStacks: 2,
+  },
+  crit: { name: "Keen Eye", icon: "🎯", desc: "15% chance to hit for double damage.", maxStacks: 3 },
+  burn: {
+    name: "Ember Edge",
+    icon: "🔥",
+    desc: "Hits set the enemy burning for 3 damage a second over 4 s.",
+    maxStacks: 2,
+  },
+  execute: {
+    name: "Executioner",
+    icon: "💀",
+    desc: "+50% damage to enemies under 30% HP.",
+    maxStacks: 2,
+  },
+  thorns: {
+    name: "Bramble Hide",
+    icon: "🌵",
+    desc: "Reflect 30% of the damage you take back at the attacker.",
+    maxStacks: 2,
+  },
+  echo: { name: "Double Strike", icon: "🔁", desc: "15% chance to swing twice.", maxStacks: 2 },
+  fury: {
+    name: "Momentum",
+    icon: "💢",
+    desc: "Each hit in a row on the same enemy deals 6% more (up to 5 hits).",
+    maxStacks: 2,
   },
 };
 
@@ -578,5 +724,38 @@ export function abilityStats(a: AbilityStacks) {
     leech: 0.15 * n("vampire"),
     frost: n("frost"),
     secondWind: n("secondWind") > 0,
+    stormChance: Math.min(0.9, 0.2 * n("storm")),
+    cleave: 0.4 * n("cleave"),
+    critChance: Math.min(0.9, 0.15 * n("crit")),
+    /** Burn damage per second while burning (0 = no burn). */
+    burnDps: 3 * n("burn"),
+    executeMult: 1 + 0.5 * n("execute"),
+    thorns: 0.3 * n("thorns"),
+    echoChance: Math.min(0.9, 0.15 * n("echo")),
+    /** Extra damage per consecutive hit on the same enemy. */
+    furyPerHit: 0.06 * n("fury"),
   };
 }
+
+export const STORM_ARC_RANGE = 3;
+export const BURN_MS = 4000;
+export const EXECUTE_BELOW = 0.3;
+export const FURY_MAX_HITS = 5;
+
+// ---------------------------------------------------------------- hidden experience
+
+/** Level cap of the hidden track (each level-up is one ability pick). */
+export const MAX_LEVEL = 20;
+/** Gathering gives a trickle so a gatherer still grows a little. */
+export const GATHER_XP = 1;
+
+/** Experience needed to go from `level` to `level + 1`. */
+export function xpToNext(level: number): number {
+  return Math.round(40 * Math.pow(1.35, Math.max(0, level - 1)));
+}
+
+// ---------------------------------------------------------------- safe camp
+
+/** In the entrance camp you regenerate faster, and no attack lands in or out of it. */
+export const CAMP_REGEN_PER_SEC = 4;
+export const CAMP_REGEN_DELAY_MS = 2000;

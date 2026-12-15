@@ -11,11 +11,21 @@
  *   measured round trip (capped at {@link DODGE_RTT_CAP_MS}), so every client sees the full
  *   wind-up on its own screen before the server decides whether they stepped out.
  * - Melee reach has slack for the remote view of an enemy mid-step.
+ *
+ * Safe camp: the zone's entrance rectangle. Enemies never step into it or keep a target
+ * standing in it, telegraph tiles inside it are dropped, and players do not swing from it.
  */
 import {
   ABILITIES,
   BAG_PICKUP_RANGE,
   BUILD_RANGE,
+  BURN_MS,
+  CAMP_REGEN_DELAY_MS,
+  CAMP_REGEN_PER_SEC,
+  EXECUTE_BELOW,
+  FURY_MAX_HITS,
+  GATHER_XP,
+  STORM_ARC_RANGE,
   WILDS_BUILDING_ENABLED,
   DROP_PICKUP_RANGE,
   DODGE_RTT_CAP_MS,
@@ -49,20 +59,23 @@ import {
   type RecipeId,
 } from "./defs.js";
 import {
-  WILDS_BOUNDS,
   WILDS_HUB_DOOR,
   WILDS_SPAWN,
   WILDS_ZONE_COUNT,
   ZONE_NIM_MULTIPLIER,
+  inRect,
   regionAt,
+  waystoneUnlockId,
   zoneByIndex,
   type EnemySeed,
   type GateSeed,
   type NodeSeed,
+  type TileRect,
   type WallStyle,
+  type WildsBounds,
   type ZoneDef,
 } from "./layout.js";
-import { maxHpOf, rollOffer, type WildsProfile } from "./run.js";
+import { LEVEL_OFFER, addXp, maxHpOf, nextOffer, type WildsProfile } from "./run.js";
 
 /** What a zone needs from the rest of the Wilds (other zones, shared player profiles). */
 export interface WildsWorldLink {
@@ -147,6 +160,9 @@ type PlayerRec = {
   nextPathAt: number;
   walkGoal: { x: number; z: number } | null;
   rttMs: number;
+  /** Momentum: consecutive hits on the same enemy. */
+  furyTarget: string | null;
+  furyHits: number;
 };
 
 type NodeState = { seed: NodeSeed; charges: number; respawnAt: number | null };
@@ -169,7 +185,12 @@ type EnemyState = {
   target: string | null;
   windupId: string | null;
   damageBy: Map<string, number>;
+  /** Ember Edge damage over time. */
+  burn: { by: string; dps: number; until: number; nextAt: number } | null;
 };
+
+/** Why an enemy took damage beyond a plain swing (client colours the number / draws the fx). */
+export type HitProc = "crit" | "cleave" | "storm" | "burn" | "echo" | "thorns";
 
 type Telegraph = {
   id: string;
@@ -221,12 +242,25 @@ export type GateWire = {
   /** Paid this run (per player). */
   unlocked: boolean;
 };
-export type WaystoneWire = { id: string; name: string; x: number; z: number; toName: string | null };
+export type WaystoneWire = {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  toName: string | null;
+  /** Attunement cost (open zones); empty when free. */
+  cost: Inventory;
+  /** Attuned this run (or free). */
+  unlocked: boolean;
+};
 export type ZoneWire = {
   index: number;
   total: number;
   name: string;
   blurb: string;
+  bounds: WildsBounds;
+  /** Safe camp rectangle (inclusive tiles). */
+  safe: TileRect;
   walls: Array<{ x: number; z: number; style: WallStyle }>;
   waystone: WaystoneWire;
 };
@@ -240,6 +274,8 @@ export type SelfWire = {
     zone: number;
     abilities: Partial<Record<AbilityId, number>>;
     offer: AbilityId[] | null;
+    /** "zone": first visit to this zone; "level": a hidden level-up. */
+    offerKind: "zone" | "level";
   };
   /** Until the next bite is allowed (0 = now). */
   eatInMs: number;
@@ -291,6 +327,7 @@ export type WildsOutMsg =
       dmg: number;
       hp: number;
       maxHp: number;
+      proc?: HitProc;
     }
   | {
       type: "wildsHit";
@@ -304,6 +341,16 @@ export type WildsOutMsg =
       z: number;
     }
   | { type: "wildsSwing"; address: string; enemyId: string; cdMs: number }
+  /** Visual only: a lightning bolt on a tile, an arc between two tiles, or a level-up glow. */
+  | {
+      type: "wildsFx";
+      fx: "bolt" | "arc" | "levelUp";
+      x: number;
+      z: number;
+      x2?: number;
+      z2?: number;
+      address?: string;
+    }
   | { type: "wildsGateShort"; gateId: string }
   | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string }
   | { type: "wildsNotice"; text: string; tone: "info" | "warn" }
@@ -415,12 +462,9 @@ export class WildsEngine {
     const run = p.prof.run;
     if (run.reached === 0) run.reached = this.zone.index;
     run.reached = Math.max(run.reached, this.zone.index);
-    // Every zone offers one ability per run, the first time you set foot in it.
-    if (!run.picked.includes(this.zone.index) && run.offer?.zone !== this.zone.index) {
-      const options = rollOffer(run, () => this.host.rng());
-      run.offer = options.length > 0 ? { zone: this.zone.index, options } : null;
-      if (!run.offer) run.picked.push(this.zone.index);
-    }
+    // Every zone offers one ability per run, the first time you set foot in it; queued
+    // level-up picks follow.
+    nextOffer(run, this.zone.index, () => this.host.rng());
     p.prof.hp = Math.min(p.prof.hp, maxHpOf(p.prof));
     this.host.persist();
     this.host.send(address, this.welcome(address));
@@ -455,7 +499,19 @@ export class WildsEngine {
   /** Recently hit: room menu / Leave are refused so a fight can't be escaped by warping out. */
   inCombat(address: string): boolean {
     const p = this.players.get(address);
-    return !!p && p.present && this.host.now() - p.lastDamagedAt < COMBAT_LOCK_MS;
+    if (!p || !p.present || this.host.now() - p.lastDamagedAt >= COMBAT_LOCK_MS) return false;
+    // Back in the safe camp the fight is over: leaving is allowed again.
+    return !this.playerInCamp(address);
+  }
+
+  /** Tile (x,z) is inside this zone's safe camp. */
+  inSafe(x: number, z: number): boolean {
+    return inRect(this.zone.safe, x, z);
+  }
+
+  private playerInCamp(address: string): boolean {
+    const v = this.views.get(address);
+    return !!v && this.inSafe(tileOf(v.x), tileOf(v.z));
   }
 
   isPresent(address: string): boolean {
@@ -506,8 +562,11 @@ export class WildsEngine {
         if (!isAbilityId(id) || !run.offer || !run.offer.options.includes(id)) return;
         const hpBefore = maxHpOf(p.prof);
         run.abilities[id] = (run.abilities[id] ?? 0) + 1;
-        if (!run.picked.includes(run.offer.zone)) run.picked.push(run.offer.zone);
+        if (run.offer.zone !== LEVEL_OFFER && !run.picked.includes(run.offer.zone)) {
+          run.picked.push(run.offer.zone);
+        }
         run.offer = null;
+        nextOffer(run, this.zone.index, () => this.host.rng());
         // Hearty: the extra max HP arrives filled.
         p.prof.hp += Math.max(0, maxHpOf(p.prof) - hpBefore);
         this.notice(address, `${ABILITIES[id].icon} ${ABILITIES[id].name}`, "info");
@@ -736,7 +795,8 @@ export class WildsEngine {
     chasing: boolean,
     now: number,
     radius = 1,
-    maxDist = Infinity
+    maxDist = Infinity,
+    avoidSafe = false
   ): void {
     if (now < p.nextPathAt) return;
     p.nextPathAt = now + PATH_RETRY_MS;
@@ -748,6 +808,7 @@ export class WildsEngine {
         const x = tx + dx;
         const z = tz + dz;
         if (dist(x, z, tx, tz) > maxDist) continue;
+        if (avoidSafe && this.inSafe(x, z)) continue;
         if (!this.playerStandable(x, z, address)) continue;
         // Orthogonal neighbours first: diagonal reach is fine, but it reads oddly on screen.
         const diag = dx !== 0 && dz !== 0 ? 0.35 : 0;
@@ -842,6 +903,7 @@ export class WildsEngine {
       n.charges -= 1;
       this.host.send(address, { type: "wildsGain", items: added, x: n.seed.x, z: n.seed.z });
       this.reward(address, def.nimLuna, `gather:${n.seed.kind}`);
+      this.gainXp(address, p, GATHER_XP);
       if (inventoryCount(added) < inventoryCount(gain)) {
         this.notice(address, "Your bag is full for that item.", "warn");
       }
@@ -879,14 +941,27 @@ export class WildsEngine {
     const e = this.enemies.get(enemyId);
     if (!e || !e.alive) return this.clearEngage(address, p);
     const stats = abilityStats(p.prof.run.abilities);
-    const inRange = dist(view.x, view.z, e.x, e.z) <= stats.meleeRange;
+    // No swinging out of the safe camp: step out to fight.
+    const inCamp = this.inSafe(tileOf(view.x), tileOf(view.z));
+    const inRange = !inCamp && dist(view.x, view.z, e.x, e.z) <= stats.meleeRange;
     if (!inRange) {
       p.inRange = false;
       // Chase: re-path when idle, or when the enemy has drifted away from our walk goal.
       const goalStale =
         !p.walkGoal || cheb(p.walkGoal.x, p.walkGoal.z, e.x, e.z) > stats.fightRadius;
       if (!view.moving || goalStale) {
-        this.approach(address, p, view, e.x, e.z, true, now, stats.fightRadius, stats.meleeRange - 0.2);
+        this.approach(
+          address,
+          p,
+          view,
+          e.x,
+          e.z,
+          true,
+          now,
+          stats.fightRadius,
+          stats.meleeRange - 0.2,
+          true
+        );
       }
       return;
     }
@@ -897,14 +972,95 @@ export class WildsEngine {
     if (now < p.nextAttackAt) return;
     const cdMs = Math.round(PLAYER_COMBAT.attackCooldownMs * stats.cooldownMult);
     p.nextAttackAt = now + cdMs;
-    const [lo, hi] = PLAYER_COMBAT.damage;
-    const dmg = Math.round((lo + Math.floor(this.host.rng() * (hi - lo + 1))) * stats.damageMult);
     this.host.broadcast({ type: "wildsSwing", address, enemyId, cdMs });
-    const dealt = this.damageEnemy(e, address, dmg, now);
+    let dealt = this.swingAt(address, p, e, stats, now);
+    // Double Strike: a free second swing at the same target.
+    if (e.alive && stats.echoChance > 0 && this.host.rng() < stats.echoChance) {
+      dealt += this.swingAt(address, p, e, stats, now, "echo");
+    }
     if (stats.leech > 0 && dealt > 0) this.heal(address, p, Math.max(1, Math.round(dealt * stats.leech)), view);
   }
 
-  private damageEnemy(e: EnemyState, by: string, dmg: number, now: number): number {
+  /**
+   * One auto-attack and everything that rides on it: Momentum, Executioner, Keen Eye, Cleave,
+   * Ember Edge and Storm Call. Chance rolls only happen for abilities you have, so a plain
+   * character's damage rolls are unchanged. Returns total damage dealt.
+   */
+  private swingAt(
+    address: string,
+    p: PlayerRec,
+    e: EnemyState,
+    stats: ReturnType<typeof abilityStats>,
+    now: number,
+    proc?: HitProc
+  ): number {
+    const def = ENEMIES[e.kind];
+    const [lo, hi] = PLAYER_COMBAT.damage;
+    const base = (lo + Math.floor(this.host.rng() * (hi - lo + 1))) * stats.damageMult;
+    let mult = 1;
+    if (stats.furyPerHit > 0) {
+      if (p.furyTarget === e.seed.id) p.furyHits = Math.min(FURY_MAX_HITS, p.furyHits + 1);
+      else {
+        p.furyTarget = e.seed.id;
+        p.furyHits = 0;
+      }
+      mult *= 1 + stats.furyPerHit * p.furyHits;
+    }
+    if (stats.executeMult > 1 && e.hp / def.maxHp < EXECUTE_BELOW) mult *= stats.executeMult;
+    let kind = proc;
+    if (stats.critChance > 0 && this.host.rng() < stats.critChance) {
+      mult *= 2;
+      kind = "crit";
+    }
+    const dmg = Math.max(1, Math.round(base * mult));
+    const ex = e.x;
+    const ez = e.z;
+    let dealt = this.damageEnemy(e, address, dmg, now, kind);
+    if (stats.cleave > 0) {
+      const splash = Math.max(1, Math.round(dmg * stats.cleave));
+      for (const o of this.enemies.values()) {
+        if (o === e || !o.alive || cheb(o.x, o.z, ex, ez) > 1) continue;
+        dealt += this.damageEnemy(o, address, splash, now, "cleave");
+      }
+    }
+    if (stats.burnDps > 0 && e.alive) {
+      e.burn = { by: address, dps: stats.burnDps, until: now + BURN_MS, nextAt: now + 1000 };
+    }
+    if (stats.stormChance > 0 && this.host.rng() < stats.stormChance) {
+      const bolt = Math.max(1, Math.round(base * 1.5));
+      this.host.broadcast({ type: "wildsFx", fx: "bolt", x: ex, z: ez });
+      if (e.alive) dealt += this.damageEnemy(e, address, bolt, now, "storm");
+      let arc: EnemyState | null = null;
+      let best = Infinity;
+      for (const o of this.enemies.values()) {
+        if (o === e || !o.alive) continue;
+        const d = dist(o.x, o.z, ex, ez);
+        if (d <= STORM_ARC_RANGE && d < best) {
+          best = d;
+          arc = o;
+        }
+      }
+      if (arc) {
+        this.host.broadcast({ type: "wildsFx", fx: "arc", x: ex, z: ez, x2: arc.x, z2: arc.z });
+        dealt += this.damageEnemy(arc, address, Math.max(1, Math.round(bolt * 0.75)), now, "storm");
+      }
+    }
+    return dealt;
+  }
+
+  /** Hidden experience; a level-up queues an ability pick (shown when nothing else is). */
+  private gainXp(address: string, p: PlayerRec, amount: number): void {
+    const run = p.prof.run;
+    if (run.reached === 0 || addXp(run, amount) <= 0) return;
+    nextOffer(run, this.zone.index, () => this.host.rng());
+    const v = this.views.get(address);
+    this.host.broadcast({ type: "wildsFx", fx: "levelUp", address, x: v?.x ?? 0, z: v?.z ?? 0 });
+    this.notice(address, "✨ You feel stronger.", "info");
+    this.sendSelf(address, p);
+    this.host.persist();
+  }
+
+  private damageEnemy(e: EnemyState, by: string, dmg: number, now: number, proc?: HitProc): number {
     const def = ENEMIES[e.kind];
     const dealt = Math.min(dmg, e.hp);
     e.hp -= dealt;
@@ -921,6 +1077,7 @@ export class WildsEngine {
       dmg: dealt,
       hp: e.hp,
       maxHp: def.maxHp,
+      ...(proc ? { proc } : {}),
     });
     if (e.hp <= 0) this.killEnemy(e, now);
     else this.dirtyEnemies.add(e.seed.id);
@@ -933,6 +1090,7 @@ export class WildsEngine {
     e.respawnAt = now + def.respawnMs;
     e.mode = "idle";
     e.target = null;
+    e.burn = null;
     if (e.windupId) {
       const t = this.telegraphs.get(e.windupId);
       // Killing an enemy before its wind-up finishes cancels the attack: a reward for fast kills.
@@ -950,10 +1108,16 @@ export class WildsEngine {
         top = addr;
       }
     }
+    // Everyone who hurt it (and is still here) shares its full experience.
+    const helpers = [...e.damageBy.keys()];
     e.damageBy.clear();
     this.dirtyEnemies.add(e.seed.id);
     for (const [addr, p] of this.players) {
       if (p.engage?.kind === "enemy" && p.engage.id === e.seed.id) this.clearEngage(addr, p);
+    }
+    for (const addr of helpers) {
+      const hp = this.players.get(addr);
+      if (hp?.present) this.gainXp(addr, hp, def.xp);
     }
     if (!top) return;
     const items = rollYields(def.drops, () => this.host.rng());
@@ -1026,7 +1190,26 @@ export class WildsEngine {
     this.host.persist();
   }
 
+  /** Open zones: pay the attunement once per run (free while your grave lies further on). */
+  private attuneWaystone(address: string, p: PlayerRec): boolean {
+    const w = this.zone.waystone;
+    const run = p.prof.run;
+    const id = waystoneUnlockId(this.zone.index);
+    if (!w.cost || inventoryCount(w.cost) === 0 || run.unlocked.includes(id)) return true;
+    if (this.world.hasGraveInLaterZone(address, this.zone.index)) return true;
+    if (!canAfford(p.prof.inv, w.cost)) {
+      this.host.send(address, { type: "wildsGateShort", gateId: w.id });
+      this.clearEngage(address, p);
+      return false;
+    }
+    spend(p.prof.inv, w.cost);
+    run.unlocked.push(id);
+    this.notice(address, `${w.name} attuned`, "info");
+    return true;
+  }
+
   private useWaystone(address: string, p: PlayerRec): void {
+    if (!this.attuneWaystone(address, p)) return;
     const next = zoneByIndex(this.zone.index + 1);
     p.engage = null;
     p.channel = null;
@@ -1189,8 +1372,11 @@ export class WildsEngine {
   private regen(address: string, p: PlayerRec, now: number): void {
     const maxHp = maxHpOf(p.prof);
     if (p.prof.hp >= maxHp) return;
-    if (now - p.lastDamagedAt < PLAYER_COMBAT.regenDelayMs) return;
-    p.regenCarry += (PLAYER_COMBAT.regenPerSec * 100) / 1000;
+    // Resting in the safe camp heals much faster than out in the open.
+    const camp = this.playerInCamp(address);
+    const delay = camp ? CAMP_REGEN_DELAY_MS : PLAYER_COMBAT.regenDelayMs;
+    if (now - p.lastDamagedAt < delay) return;
+    p.regenCarry += ((camp ? CAMP_REGEN_PER_SEC : PLAYER_COMBAT.regenPerSec) * 100) / 1000;
     if (p.regenCarry < 1) return;
     const whole = Math.floor(p.regenCarry);
     p.regenCarry -= whole;
@@ -1244,6 +1430,7 @@ export class WildsEngine {
     const p = this.players.get(address);
     const view = this.views.get(address);
     if (!p || !p.present || !view) return;
+    if (this.inSafe(tileOf(view.x), tileOf(view.z))) return;
     const stats = abilityStats(p.prof.run.abilities);
     const dmg = Math.max(1, Math.round(rawDmg * stats.damageTakenMult));
     p.prof.hp = Math.max(0, p.prof.hp - dmg);
@@ -1267,6 +1454,9 @@ export class WildsEngine {
       z: view.z,
     });
     if (secondWind) this.notice(address, "🌬️ Second Wind! You shrug off the blow.", "info");
+    if (stats.thorns > 0 && by.alive) {
+      this.damageEnemy(by, address, Math.max(1, Math.round(dmg * stats.thorns)), now, "thorns");
+    }
     if (p.prof.hp <= 0) {
       this.killPlayer(address, p, view, now);
       return;
@@ -1354,6 +1544,7 @@ export class WildsEngine {
       target: null,
       windupId: null,
       damageBy: new Map(),
+      burn: null,
     };
   }
 
@@ -1371,7 +1562,7 @@ export class WildsEngine {
   }
 
   private inBounds(x: number, z: number): boolean {
-    const b = WILDS_BOUNDS;
+    const b = this.zone.bounds;
     return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
   }
 
@@ -1388,6 +1579,7 @@ export class WildsEngine {
     if (!this.inBounds(x, z)) return false;
     if (x === WILDS_HUB_DOOR.x && z === WILDS_HUB_DOOR.z) return false;
     if (cheb(x, z, WILDS_SPAWN.x, WILDS_SPAWN.z) <= 2) return false;
+    if (this.inSafe(x, z)) return false;
     if (!this.host.isFloorWalkable(x, z) || this.host.hasBlock(x, z)) return false;
     if (this.enemyOn(x, z, selfId)) return false;
     for (const v of this.views.values()) {
@@ -1474,16 +1666,24 @@ export class WildsEngine {
         }
         continue;
       }
+      if (e.burn && now >= e.burn.nextAt) {
+        const b = e.burn;
+        b.nextAt += 1000;
+        if (now >= b.until) e.burn = null;
+        this.damageEnemy(e, b.by, b.dps, now, "burn");
+        if (!e.alive) continue;
+      }
       if (e.mode === "windup") continue;
 
-      // Validate / acquire a target.
+      // Validate / acquire a target. Nobody in the safe camp can be chased or attacked.
       if (e.target) {
         const v = this.views.get(e.target);
         const tp = this.players.get(e.target);
         if (
           !v ||
           !tp?.present ||
-          dist(v.x, v.z, e.seed.x, e.seed.z) > def.leashRadius + 1.5
+          dist(v.x, v.z, e.seed.x, e.seed.z) > def.leashRadius + 1.5 ||
+          this.inSafe(tileOf(v.x), tileOf(v.z))
         ) {
           this.dropTarget(e);
         }
@@ -1493,6 +1693,7 @@ export class WildsEngine {
         let bestD = def.aggroRadius;
         for (const [addr, v] of this.views) {
           if (!this.players.get(addr)?.present) continue;
+          if (this.inSafe(tileOf(v.x), tileOf(v.z))) continue;
           const d = dist(v.x, v.z, e.x, e.z);
           if (d <= bestD && dist(v.x, v.z, e.seed.x, e.seed.z) <= def.leashRadius) {
             best = addr;
@@ -1538,6 +1739,7 @@ export class WildsEngine {
         if (e.x === e.seed.x && e.z === e.seed.z) {
           e.mode = "idle";
           e.hp = def.maxHp;
+          e.burn = null;
           e.damageBy.clear();
           this.dirtyEnemies.add(e.seed.id);
           continue;
@@ -1579,11 +1781,14 @@ export class WildsEngine {
     }
   }
 
-  /** Tiles an attack covers, clipped to the zone. Fixed at wind-up start. */
+  /**
+   * Tiles an attack covers, clipped to the zone and cut off at the safe camp (an attack that
+   * would spill into it simply doesn't reach there). Fixed at wind-up start.
+   */
   private patternTiles(pattern: AttackPattern, e: EnemyState, tx: number, tz: number): Set<string> {
     const tiles = new Set<string>();
     const add = (x: number, z: number): void => {
-      if (this.inBounds(x, z)) tiles.add(k2(x, z));
+      if (this.inBounds(x, z) && !this.inSafe(x, z)) tiles.add(k2(x, z));
     };
     switch (pattern.kind) {
       case "target":
@@ -1756,7 +1961,11 @@ export class WildsEngine {
       run: {
         zone: this.zone.index,
         abilities: { ...run.abilities },
-        offer: run.offer && run.offer.zone === this.zone.index ? [...run.offer.options] : null,
+        offer:
+          run.offer && (run.offer.zone === LEVEL_OFFER || run.offer.zone === this.zone.index)
+            ? [...run.offer.options]
+            : null,
+        offerKind: run.offer?.zone === LEVEL_OFFER ? "level" : "zone",
       },
       eatInMs: Math.max(0, p.nextEatAt - now),
     };
@@ -1804,10 +2013,19 @@ export class WildsEngine {
         total: WILDS_ZONE_COUNT,
         name: this.zone.name,
         blurb: this.zone.blurb,
+        bounds: { ...this.zone.bounds },
+        safe: { ...this.zone.safe },
         walls: this.zone.walls.map((w) => ({ ...w })),
         waystone: {
-          ...this.zone.waystone,
+          id: this.zone.waystone.id,
+          name: this.zone.waystone.name,
+          x: this.zone.waystone.x,
+          z: this.zone.waystone.z,
           toName: zoneByIndex(this.zone.index + 1)?.name ?? null,
+          cost: { ...(this.zone.waystone.cost ?? {}) },
+          unlocked:
+            inventoryCount(this.zone.waystone.cost ?? {}) === 0 ||
+            p.prof.run.unlocked.includes(waystoneUnlockId(this.zone.index)),
         },
       },
       gates: this.gatesFor(address),
@@ -1849,6 +2067,8 @@ export class WildsEngine {
         nextPathAt: 0,
         walkGoal: null,
         rttMs: 100,
+        furyTarget: null,
+        furyHits: 0,
       };
       this.players.set(address, p);
     }

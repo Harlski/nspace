@@ -288,7 +288,11 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
     case TUTORIAL_STAGING_ROOM_ID:
       return { ...TUTORIAL_DEFAULT_BOUNDS };
     default:
-      if (isWildsRoomId(id)) return { ...WILDS_BOUNDS };
+      if (isWildsRoomId(id)) {
+        // wilds: open-world zones are larger than the skeleton zones
+        const zone = WILDS_ZONES.find((z) => z.roomId === normalizeRoomId(id));
+        return { ...(zone?.bounds ?? WILDS_BOUNDS) };
+      }
       if (isCosmeticGalleryRoom(id)) {
         return { ...COSMETIC_GALLERY_BOUNDS };
       }

@@ -7,20 +7,24 @@ import {
   NODES,
   PLAYER_COMBAT,
   DODGE_RTT_CAP_MS,
+  GATHER_XP,
+  MAX_LEVEL,
+  xpToNext,
   type Inventory,
   type ItemId,
 } from "../src/wilds/defs.js";
 import type { WildsHost, WildsOutMsg } from "../src/wilds/engine.js";
 import {
-  WILDS_BOUNDS,
   WILDS_CAMPFIRE,
+  WILDS_HUB_DOOR,
   WILDS_SPAWN,
   ZONES,
+  inRect,
   regionAt,
   wildsStaticBlockedTiles,
   type ZoneDef,
 } from "../src/wilds/layout.js";
-import { freshRun, type RunState } from "../src/wilds/run.js";
+import { addXp, freshRun, sanitizeProfile, type RunState } from "../src/wilds/run.js";
 import { WildsWorld, migrateWildsSnapshot, type WildsSnapshot } from "../src/wilds/world.js";
 
 type Pose = { x: number; z: number; moving: boolean };
@@ -30,6 +34,8 @@ const Z1 = ZONES[0]!;
 const Z2 = ZONES[1]!;
 const Z3 = ZONES[2]!;
 const Z4 = ZONES[3]!;
+const Z5 = ZONES[4]!;
+const ZL = ZONES[ZONES.length - 1]!;
 const k = (x: number, z: number) => `${x},${z}`;
 
 function profile(inv: Inventory = {}, hp = 100, run: Partial<RunState> = {}) {
@@ -56,12 +62,9 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
     const blocked = new Set(wildsStaticBlockedTiles(zone).map((t) => k(t.x, t.z)));
     const roomBlocks = new Map<string, number>();
     blocks.set(zone.roomId, roomBlocks);
+    const b = zone.bounds;
     const walkable = (x: number, z: number) =>
-      x >= WILDS_BOUNDS.minX &&
-      x <= WILDS_BOUNDS.maxX &&
-      z >= WILDS_BOUNDS.minZ &&
-      z <= WILDS_BOUNDS.maxZ &&
-      !blocked.has(k(x, z));
+      x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && !blocked.has(k(x, z));
     return {
       now: () => now,
       rng: () => (rngSeq.length ? rngSeq.shift()! : 0.5),
@@ -77,7 +80,8 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
       // Real pathfinding cannot cross a wall: only walk within the same region.
       walkTo: (address, x, z) => {
         const p = poses.get(address);
-        if (!p || !walkable(x, z) || regionAt(x) !== regionAt(Math.round(p.x))) return false;
+        if (!p || !walkable(x, z)) return false;
+        if (!zone.open && regionAt(x) !== regionAt(Math.round(p.x))) return false;
         poses.set(address, { x, z, moving: false });
         return true;
       },
@@ -180,15 +184,14 @@ const TREE = seedOf(Z1, "tree:-13,-9");
 
 for (const zone of ZONES) {
   test(`zone ${zone.index} (${zone.name}): seeds are valid and every step is reachable and payable`, () => {
+    const B = zone.bounds;
+    const inB = (x: number, z: number) => x >= B.minX && x <= B.maxX && z >= B.minZ && z <= B.maxZ;
     const blocked = new Set(wildsStaticBlockedTiles(zone).map((t) => k(t.x, t.z)));
     const water = new Set(zone.water.map(([x, z]) => k(x, z)));
     const walls = new Set(zone.walls.map((t) => k(t.x, t.z)));
     const taken = new Map<string, string>();
     const claim = (id: string, x: number, z: number) => {
-      assert.ok(
-        x >= WILDS_BOUNDS.minX && x <= WILDS_BOUNDS.maxX && z >= WILDS_BOUNDS.minZ && z <= WILDS_BOUNDS.maxZ,
-        `${id} out of bounds`
-      );
+      assert.ok(inB(x, z), `${id} out of bounds`);
       assert.ok(!taken.has(k(x, z)), `${id} overlaps ${taken.get(k(x, z))}`);
       taken.set(k(x, z), id);
     };
@@ -206,9 +209,13 @@ for (const zone of ZONES) {
         Math.max(Math.abs(e.x - WILDS_SPAWN.x), Math.abs(e.z - WILDS_SPAWN.z)) > 2,
         `${e.id} too close to spawn`
       );
+      assert.ok(!inRect(zone.safe, e.x, e.z), `${e.id} inside the safe camp`);
     }
+    // The camp is the entrance: spawn, the hub door and the campfire are in it.
+    assert.ok(inRect(zone.safe, WILDS_SPAWN.x, WILDS_SPAWN.z), "spawn outside camp");
+    assert.ok(inRect(zone.safe, WILDS_HUB_DOOR.x, WILDS_HUB_DOOR.z), "hub door outside camp");
+    assert.ok(inRect(zone.safe, WILDS_CAMPFIRE.x, WILDS_CAMPFIRE.z), "campfire outside camp");
 
-    // Flood each region from where you arrive in it.
     const flood = (sx: number, sz: number) => {
       const seen = new Set([k(sx, sz)]);
       const q: Array<[number, number]> = [[sx, sz]];
@@ -222,52 +229,57 @@ for (const zone of ZONES) {
         ] as const) {
           const nx = x + dx;
           const nz = z + dz;
-          if (nx < WILDS_BOUNDS.minX || nx > WILDS_BOUNDS.maxX || nz < WILDS_BOUNDS.minZ || nz > WILDS_BOUNDS.maxZ) {
-            continue;
-          }
-          if (blocked.has(k(nx, nz)) || seen.has(k(nx, nz))) continue;
+          if (!inB(nx, nz) || blocked.has(k(nx, nz)) || seen.has(k(nx, nz))) continue;
           seen.add(k(nx, nz));
           q.push([nx, nz]);
         }
       }
       return seen;
     };
+    // Skeleton zones: one region per wall. Open zones: one region, everything from spawn.
+    const regionOf = (x: number) => (zone.open ? 0 : regionAt(x));
     const reach = [flood(WILDS_SPAWN.x, WILDS_SPAWN.z)];
-    for (const n of [1, 2]) {
-      const fwd = zone.gates.find((g) => g.kind === "barrier" && g.toRegion === n)!;
-      assert.ok(!blocked.has(k(fwd.toX, fwd.toZ)), `${fwd.id} lands on a blocked tile`);
-      reach[n] = flood(fwd.toX, fwd.toZ);
+    if (!zone.open) {
+      for (const n of [1, 2]) {
+        const fwd = zone.gates.find((g) => g.kind === "barrier" && g.toRegion === n)!;
+        assert.ok(!blocked.has(k(fwd.toX, fwd.toZ)), `${fwd.id} lands on a blocked tile`);
+        reach[n] = flood(fwd.toX, fwd.toZ);
+      }
+    } else {
+      assert.equal(zone.gates.length, 0, "open zones have no barriers");
     }
     const touchable = (x: number, z: number, region: number) => {
       for (let dx = -1; dx <= 1; dx++)
         for (let dz = -1; dz <= 1; dz++) if (reach[region]!.has(k(x + dx, z + dz))) return true;
       return false;
     };
-    for (const n of zone.nodes) assert.ok(touchable(n.x, n.z, regionAt(n.x)), `${n.id} unreachable`);
-    for (const g of zone.gates) assert.ok(touchable(g.x, g.z, regionAt(g.x)), `${g.id} unreachable`);
-    for (const e of zone.enemies) assert.ok(reach[regionAt(e.x)]!.has(k(e.x, e.z)), `${e.id} walled in`);
-    assert.ok(touchable(zone.waystone.x, zone.waystone.z, 2), "waystone unreachable");
+    for (const n of zone.nodes) assert.ok(touchable(n.x, n.z, regionOf(n.x)), `${n.id} unreachable`);
+    for (const g of zone.gates) assert.ok(touchable(g.x, g.z, regionOf(g.x)), `${g.id} unreachable`);
+    for (const e of zone.enemies) assert.ok(reach[regionOf(e.x)]!.has(k(e.x, e.z)), `${e.id} walled in`);
+    const lastRegion = zone.open ? 0 : 2;
+    assert.ok(touchable(zone.waystone.x, zone.waystone.z, lastRegion), "waystone unreachable");
     assert.ok(touchable(WILDS_CAMPFIRE.x, WILDS_CAMPFIRE.z, 0), "campfire unreachable");
 
-    // Each barrier is payable with what the region before it provides, incl. an enemy drop.
-    for (const g of zone.gates.filter((g) => g.kind === "barrier")) {
-      const from = g.toRegion - 1;
+    // Each barrier / attunement is payable with what the zone provides, incl. an enemy drop.
+    const tolls: Array<{ name: string; cost: Inventory; from: number }> = [
+      ...zone.gates
+        .filter((g) => g.kind === "barrier")
+        .map((g) => ({ name: g.name, cost: g.cost, from: zone.open ? 0 : g.toRegion - 1 })),
+      ...(zone.waystone.cost ? [{ name: zone.waystone.name, cost: zone.waystone.cost, from: lastRegion }] : []),
+    ];
+    if (zone.open) assert.ok(zone.waystone.cost, "open zones attune their waystone");
+    for (const t of tolls) {
+      const inFrom = (x: number) => (zone.open ? true : regionOf(x) === t.from);
       const have = new Set<ItemId>();
-      for (const n of zone.nodes) {
-        if (regionAt(n.x) === from) for (const y of NODES[n.kind].yields) have.add(y.item);
+      for (const n of zone.nodes) if (inFrom(n.x)) for (const y of NODES[n.kind].yields) have.add(y.item);
+      for (const e of zone.enemies) if (inFrom(e.x)) for (const d of ENEMIES[e.kind].drops) have.add(d.item);
+      for (const item of Object.keys(t.cost) as ItemId[]) {
+        assert.ok(have.has(item), `${t.name} needs ${ITEMS[item].name}, not found`);
       }
-      for (const e of zone.enemies) {
-        if (regionAt(e.x) === from) for (const d of ENEMIES[e.kind].drops) have.add(d.item);
-      }
-      for (const item of Object.keys(g.cost) as ItemId[]) {
-        assert.ok(have.has(item), `${g.name} needs ${ITEMS[item].name}, not found in region ${from}`);
-      }
-      const fromDrops = (Object.keys(g.cost) as ItemId[]).some((item) =>
-        zone.enemies.some(
-          (e) => regionAt(e.x) === from && ENEMIES[e.kind].drops.some((d) => d.item === item)
-        )
+      const fromDrops = (Object.keys(t.cost) as ItemId[]).some((item) =>
+        zone.enemies.some((e) => inFrom(e.x) && ENEMIES[e.kind].drops.some((d) => d.item === item))
       );
-      assert.ok(fromDrops, `${g.name} should need at least one enemy drop`);
+      assert.ok(fromDrops, `${t.name} should need at least one enemy drop`);
     }
   });
 }
@@ -466,11 +478,11 @@ test("Crystal golems slam a cross, then a second telegraph re-aimed at you", () 
 test("Ember imps attack from range without closing in", () => {
   const imp = seedOf(Z4, "imp:-8,-2");
   const w = makeWorld(snap({ A: profile({}, 100, { reached: 4, picked: [1, 2, 3, 4] }) }));
-  w.enter("A", imp.x - 4, imp.z + 1, Z4);
+  w.enter("A", imp.x + 4, imp.z + 1, Z4);
   const t = waitForTelegraph(w, Z4);
   const e = w.eng(Z4)._debug().enemies.get(imp.id)!;
-  assert.equal(Math.max(Math.abs(e.x - (imp.x - 4)), Math.abs(e.z - (imp.z + 1))), 4);
-  assert.ok(t.tiles.some(([x, z]) => x === imp.x - 4 && z === imp.z + 1));
+  assert.equal(Math.max(Math.abs(e.x - (imp.x + 4)), Math.abs(e.z - (imp.z + 1))), 4);
+  assert.ok(t.tiles.some(([x, z]) => x === imp.x + 4 && z === imp.z + 1));
 });
 
 // ---------------------------------------------------------------------------- abilities
@@ -565,12 +577,18 @@ test("the waystone takes you to the next zone, which then accepts you; the room 
   assert.equal(lastSelf(w, "A")!.run.offer!.length, 3, "new zone, new pick");
 });
 
-test("the summit waystone clears the run and sends you home with your bag", () => {
-  const ws = Z4.waystone;
+test("the summit waystone (attuned) clears the run and sends you home with your bag", () => {
+  const ws = ZL.waystone;
   const w = makeWorld(
-    snap({ A: profile({ horn: 2 }, 100, { reached: 4, picked: [1, 2, 3, 4], abilities: { sharp: 2 } }) })
+    snap({
+      A: profile({ horn: 2, stormFeather: 4, thunderCore: 2 }, 100, {
+        reached: ZL.index,
+        picked: ZONES.map((z) => z.index),
+        abilities: { sharp: 2 },
+      }),
+    })
   );
-  w.enter("A", ws.x - 1, ws.z, Z4);
+  w.enter("A", ws.x - 1, ws.z, ZL);
   w.advance(100);
   w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ws.id } });
   w.advance(100);
@@ -664,4 +682,194 @@ test("v1 single-room saves migrate into zone 1", () => {
   const w = makeWorld(m);
   assert.equal(w.world.profile("A").inv.wood, 4);
   assert.equal(w.eng()._debug().bags.size, 1);
+});
+
+// ---------------------------------------------------------------------------- hidden experience
+
+test("hidden levels follow a rising curve and stop at the cap", () => {
+  const run = freshRun();
+  assert.equal(addXp(run, xpToNext(1) + xpToNext(2)), 2);
+  assert.equal(run.level, 3);
+  assert.equal(run.pendingPicks, 2);
+  assert.ok(xpToNext(5) > xpToNext(4));
+  addXp(run, 1e9);
+  assert.equal(run.level, MAX_LEVEL);
+  assert.equal(run.xp, 0);
+  assert.equal(addXp(run, 100), 0);
+});
+
+test("hidden experience survives a save", () => {
+  const p = sanitizeProfile({ inv: {}, hp: 100, run: { reached: 2, xp: 10, level: 4, pendingPicks: 1 } });
+  assert.equal(p.run.level, 4);
+  assert.equal(p.run.xp, 10);
+  assert.equal(p.run.pendingPicks, 1);
+});
+
+test("a kill gives hidden experience; a level-up offers an ability without showing a number", () => {
+  const w = duel(0, { xp: xpToNext(1) - 1 });
+  const d = w.eng()._debug();
+  d.players.get("A")!.prof.hp = 10_000;
+  d.enemies.get(SLIME.id)!.hp = 1;
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(1000);
+  assert.equal(d.enemies.get(SLIME.id)!.alive, false);
+  assert.equal(w.world.profile("A").run.level, 2);
+  const self = lastSelf(w, "A")!;
+  assert.equal(self.run.offerKind, "level");
+  assert.equal(self.run.offer?.length, 3);
+  assert.ok(!("xp" in self.run) && !("level" in self.run), "levels stay hidden");
+  assert.ok(w.sent.some((s) => s.msg.type === "wildsFx" && s.msg.fx === "levelUp"));
+});
+
+test("gathering trickles hidden experience", () => {
+  const w = makeWorld();
+  w.enter("A", TREE.x + 1, TREE.z);
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "node", id: TREE.id } });
+  w.advance(NODES.tree.cycleMs * 2 + 300);
+  assert.equal(w.world.profile("A").run.xp, 2 * GATHER_XP);
+});
+
+test("level-up picks queue one at a time, after the zone's own pick", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 1, picked: [], pendingPicks: 2 }) }));
+  w.enter("A", -6, 6);
+  const kinds: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const self = lastSelf(w, "A")!;
+    assert.ok(self.run.offer, `offer ${i}`);
+    kinds.push(self.run.offerKind);
+    w.send("A", { type: "wildsPickAbility", id: self.run.offer![0] });
+  }
+  assert.deepEqual(kinds, ["zone", "level", "level"]);
+  assert.equal(lastSelf(w, "A")!.run.offer, null);
+  const total = Object.values(w.world.profile("A").run.abilities).reduce((a, b) => a + (b ?? 0), 0);
+  assert.equal(total, 3);
+});
+
+// ---------------------------------------------------------------------------- safe camp
+
+test("safe camp: enemies won't target you there, and telegraphs stop at its edge", () => {
+  const imp = seedOf(Z4, "imp:-8,-2");
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 4, picked: [1, 2, 3, 4] }) }));
+  w.enter("A", Z4.safe.maxX, imp.z, Z4);
+  w.advance(5000);
+  assert.equal(telegraphs(w, Z4).length, 0, "attacked into the camp");
+  assert.equal(w.eng(Z4)._debug().enemies.get(imp.id)!.target, null);
+  // One step out: the imp attacks, but its splash never reaches into the camp.
+  w.move("A", Z4.safe.maxX + 1, imp.z);
+  const t = waitForTelegraph(w, Z4);
+  assert.ok(t.tiles.length > 0);
+  assert.ok(t.tiles.every(([x, z]) => !inRect(Z4.safe, x, z)), "telegraph spilled into the camp");
+  // Back in before it lands: no damage.
+  w.move("A", Z4.safe.maxX, imp.z);
+  w.advance(2000);
+  assert.equal(playerHits(w).length, 0);
+  assert.equal(w.eng(Z4).inCombat("A"), false);
+});
+
+test("you can't attack out of the safe camp: engaging walks you out first", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 1, picked: [1], abilities: { reach: 2 } }) }));
+  w.enter("A", Z1.safe.maxX, SLIME.z);
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(600);
+  const p = w.poses.get("A")!;
+  assert.ok(!inRect(Z1.safe, Math.round(p.x), Math.round(p.z)), "still in camp");
+  assert.ok(w.sent.some((s) => s.msg.type === "wildsSwing"), "swung once out");
+});
+
+test("resting in the safe camp heals much faster than out in the open", () => {
+  const run = { reached: 1, picked: [1] };
+  const w = makeWorld(snap({ A: profile({}, 40, run), B: profile({}, 40, run) }));
+  w.enter("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.enter("B", -6, 8);
+  w.advance(5000);
+  const camp = w.world.profile("A").hp - 40;
+  const open = w.world.profile("B").hp - 40;
+  assert.ok(open > 0 && camp >= 3 * open, `camp +${camp} vs open +${open}`);
+});
+
+// ---------------------------------------------------------------------------- auto-attack procs
+
+function enemyHits(w: W, proc: string) {
+  return w.sent
+    .map((s) => s.msg)
+    .filter(
+      (m): m is Extract<WildsOutMsg, { type: "wildsHit"; target: "enemy" }> =>
+        m.type === "wildsHit" && m.target === "enemy" && m.proc === proc
+    );
+}
+
+/** Duel the slime with `abilities`, a second slime parked at (dx,dz) from it. */
+function procDuel(abilities: RunState["abilities"], dx: number, dz: number) {
+  const w = duel(0, { abilities });
+  const d = w.eng()._debug();
+  d.players.get("A")!.prof.hp = 10_000;
+  const other = d.enemies.get("slime:-6,2")!;
+  other.x = SLIME.x + dx;
+  other.z = SLIME.z + dz;
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  return { w, d, other };
+}
+
+test("Storm Call: a swing calls lightning that arcs to a second enemy", () => {
+  const { w, other } = procDuel({ storm: 3 }, 0, -1);
+  w.advance(500);
+  assert.ok(w.sent.some((s) => s.msg.type === "wildsFx" && s.msg.fx === "bolt"));
+  assert.ok(enemyHits(w, "storm").some((m) => m.enemyId === SLIME.id), "bolt hit the target");
+  assert.ok(enemyHits(w, "storm").some((m) => m.enemyId === other.seed.id), "arc hit the second enemy");
+});
+
+test("Cleave splashes enemies next to your target", () => {
+  const { w, other } = procDuel({ cleave: 1 }, -1, 0);
+  w.advance(500);
+  assert.ok(enemyHits(w, "cleave").some((m) => m.enemyId === other.seed.id));
+});
+
+test("Ember Edge keeps burning after you stop swinging", () => {
+  const { w, d } = procDuel({ burn: 2 }, 6, 6);
+  d.enemies.get(SLIME.id)!.hp = 25;
+  w.advance(500);
+  w.send("A", { type: "wildsEngage", target: null });
+  w.advance(4000);
+  const burns = enemyHits(w, "burn").filter((m) => m.enemyId === SLIME.id);
+  assert.ok(burns.length >= 2, `burn ticks ${burns.length}`);
+  assert.ok(burns.every((m) => m.dmg <= 6));
+});
+
+test("Bramble Hide reflects damage at the attacker", () => {
+  const w = duel(0, { abilities: { thorns: 2 } });
+  waitForTelegraph(w);
+  w.advance(ENEMIES.slime.windupMs + 200);
+  assert.equal(playerHits(w).length, 1);
+  assert.ok(enemyHits(w, "thorns").some((m) => m.enemyId === SLIME.id));
+});
+
+// ---------------------------------------------------------------------------- open world
+
+test("enemies in the open-world zones are much harder", () => {
+  const peak = (zone: ZoneDef) => Math.max(...zone.enemies.map((e) => ENEMIES[e.kind].maxHp));
+  assert.ok(peak(Z5) >= 1.5 * peak(Z4));
+  assert.ok(Z5.bounds.maxX - Z5.bounds.minX > Z4.bounds.maxX - Z4.bounds.minX);
+});
+
+test("open-zone waystones are attuned once per run with the zone's drops", () => {
+  const ws = Z5.waystone;
+  const w = makeWorld(
+    snap({ A: profile({ wolfPelt: 3, frostHeart: 2 }, 100, { reached: 5, picked: [1, 2, 3, 4, 5] }) })
+  );
+  w.enter("A", ws.x - 1, ws.z, Z5);
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ws.id } });
+  w.advance(100);
+  assert.deepEqual(w.travels, []);
+  assert.ok(w.sent.some((s) => s.msg.type === "wildsGateShort" && s.msg.gateId === ws.id));
+  w.world.profile("A").inv.wolfPelt = 4;
+  w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ws.id } });
+  w.advance(100);
+  assert.deepEqual(w.travels, [ZONES[5]!.roomId]);
+  assert.deepEqual(w.world.profile("A").inv, {});
+  assert.ok(w.world.profile("A").run.unlocked.includes("z5:waystone"));
 });
