@@ -74,14 +74,14 @@ export class DamageNumbers {
   }
 
   /** Gathered item: a big icon popping up with a gold "+n" badge. */
-  pop(x: number, y: number, z: number, icon: string, count: number, delayMs = 0, dx = 0): void {
+  /** `icon`: emoji text, or a node such as a drawn item icon (see itemIcons). */
+  pop(x: number, y: number, z: number, icon: string | Node, count: number, delayMs = 0, dx = 0): void {
     const el = document.createElement("div");
     el.className = "wilds-pop";
     const inner = document.createElement("div");
-    inner.append(
-      Object.assign(document.createElement("span"), { textContent: icon }),
-      Object.assign(document.createElement("em"), { textContent: `+${count}` })
-    );
+    const ic = document.createElement("span");
+    ic.append(icon);
+    inner.append(ic, Object.assign(document.createElement("em"), { textContent: `+${count}` }));
     el.append(inner);
     this.add(el, x, y, z, delayMs, POP_MS, dx);
   }

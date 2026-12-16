@@ -13,7 +13,7 @@ import {
   type Inventory,
   type ItemId,
 } from "../src/wilds/defs.js";
-import type { WildsHost, WildsOutMsg } from "../src/wilds/engine.js";
+import { ENEMY_HEAL_GRACE_MS, type WildsHost, type WildsOutMsg } from "../src/wilds/engine.js";
 import {
   WILDS_CAMP_STONE,
   WILDS_CAMPFIRE,
@@ -441,6 +441,59 @@ test("killing an enemy drops loot for the top damage dealer, picked up automatic
   w.advance(15_000);
   assert.equal(w.eng()._debug().enemies.get(SLIME.id)!.alive, false);
   assert.ok((w.world.profile("A").inv.gel ?? 0) >= 1);
+});
+
+function swings(w: W) {
+  return w.sent.filter((s) => s.msg.type === "wildsSwing").length;
+}
+
+test("a sidestep mid-fight keeps the target: no swings while walking, the fight resumes where you stop", () => {
+  const w = duel(0);
+  w.eng()._debug().players.get("A")!.prof.hp = 10_000;
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(1500);
+  const before = swings(w);
+  assert.ok(before >= 1);
+  // Dodge to the other side of the slime by hand.
+  w.eng().onManualMove("A");
+  const e = w.eng()._debug().enemies.get(SLIME.id)!;
+  w.poses.set("A", { x: e.x - 1, z: e.z, moving: true });
+  w.advance(2000);
+  assert.equal(swings(w), before, "no swings while walking");
+  assert.equal(lastSelf(w, "A")?.engage?.kind, "enemy");
+  w.move("A", e.x - 1, e.z);
+  w.advance(2000);
+  assert.ok(swings(w) > before, "fighting again after stopping");
+});
+
+test("a sidestep that ends far away drops the fight", () => {
+  const w = duel(0);
+  w.eng()._debug().players.get("A")!.prof.hp = 10_000;
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(1500);
+  w.eng().onManualMove("A");
+  w.move("A", SLIME.x + 6, SLIME.z);
+  w.advance(300);
+  assert.equal(lastSelf(w, "A")?.engage ?? null, null);
+});
+
+test("a hurt enemy keeps its damage for a grace period after you run, then heals", () => {
+  const w = duel(0);
+  w.eng()._debug().players.get("A")!.prof.hp = 10_000;
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(1500);
+  const e = w.eng()._debug().enemies.get(SLIME.id)!;
+  assert.ok(e.alive && e.hp < ENEMIES.slime.maxHp);
+  const hurt = e.hp;
+  w.eng().onManualMove("A");
+  w.move("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.advance(ENEMY_HEAL_GRACE_MS - 1500);
+  assert.equal(e.hp, hurt, "still hurt a few seconds later");
+  w.advance(2500);
+  assert.equal(e.hp, ENEMIES.slime.maxHp);
 });
 
 test("Mire toads telegraph a straight line toward you", () => {

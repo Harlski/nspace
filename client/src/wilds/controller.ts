@@ -13,6 +13,7 @@ import type { Game } from "../game/Game.js";
 import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
 import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
+import { itemIconNode } from "./itemIcons.js";
 import { WildsHud } from "./hud.js";
 import { gateName, localizeDefs, noticeText, onWildsLocaleChange, waystoneName, wt } from "./i18n.js";
 import { WildsScene } from "./scene.js";
@@ -46,6 +47,12 @@ const HUB_DOOR = { x: -16, z: 0 };
 /** Screen-space pick tolerance (px) around an object's vertical axis. */
 const PICK_TOL_TOUCH = 34;
 const PICK_TOL_MOUSE = 10;
+/**
+ * Extra pick tolerance for enemies you are not already fighting (they move, and the camera
+ * follows you). None for your current target: taps beside it are sidesteps, and the fight
+ * stays locked on through them, so it never needs re-tapping.
+ */
+const ENEMY_PICK_BONUS = 0.5;
 const LONG_PRESS_MS = 450;
 /** How long a player's HP stays over their head after being hit. */
 const COMBAT_SHOW_MS = 6000;
@@ -323,10 +330,21 @@ export class WildsController {
         return true;
       }
     }
-    const hit = this.pickAt(clientX, clientY, this.lastPointerType === "touch" ? PICK_TOL_TOUCH : PICK_TOL_MOUSE);
+    let hit = this.pickAt(clientX, clientY, this.lastPointerType === "touch" ? PICK_TOL_TOUCH : PICK_TOL_MOUSE);
+    // The enemy you are fighting: its body and bars cover the tiles behind it, and re-tapping
+    // it does nothing (the fight stays locked on through sidesteps). So a tap on it walks to the
+    // floor tile under the finger, unless that is the enemy's own tile.
+    const fighting = this.self?.engage?.kind === "enemy" ? this.self.engage.id : null;
+    if (hit?.kind === "enemy" && hit.id === fighting) {
+      const tile = this.o.game.pickFloorTileAt(clientX, clientY);
+      const own = this.scene.enemyTiles(hit.id) ?? [];
+      if (!tile || own.some((t) => t.x === tile.x && t.z === tile.z)) return true;
+      hit = null;
+    }
     if (!hit) {
-      // Plain floor tap: the normal walk runs and the server cancels the current job.
-      this.scene.setTarget(null);
+      // Plain floor tap: the normal walk runs and the server cancels the current job, except
+      // mid-fight, where it is a sidestep: the fight stays locked on and resumes where you stop.
+      if (this.self?.engage?.kind !== "enemy") this.scene.setTarget(null);
       return false;
     }
     if (hit.kind === "bag") {
@@ -351,7 +369,11 @@ export class WildsController {
     const hit = ray ? this.scene.pick(ray) : null;
     if (hit) return hit;
     const rect = this.o.game.renderer.domElement.getBoundingClientRect();
-    return this.scene.pickScreen(clientX, clientY, this.o.game.camera, rect, tolPx);
+    const e = this.self?.engage;
+    const fighting = e?.kind === "enemy" ? e.id : null;
+    return this.scene.pickScreen(clientX, clientY, this.o.game.camera, rect, tolPx, (p) =>
+      p.kind === "enemy" && p.id !== fighting ? tolPx * ENEMY_PICK_BONUS : 0
+    );
   }
 
   /** Right-click / long-press: action menu for the object under the pointer. */
@@ -744,7 +766,7 @@ export class WildsController {
           ? { x: me.x, y: me.y + game.avatarIdenticonDiameter() + 0.25, z: me.z }
           : { x: msg.x, y, z: msg.z };
         items.forEach(([id, n], i) => {
-          const icon = this.defs?.items[id]?.icon ?? id;
+          const icon = itemIconNode(id, this.defs);
           const dx = (i - (items.length - 1) / 2) * 46;
           this.numbers.pop(at.x, at.y, at.z, icon, n, delay + i * 120, dx);
         });

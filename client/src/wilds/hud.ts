@@ -15,6 +15,7 @@ import type {
   ZoneWire,
 } from "./types.js";
 import { wt, zoneName } from "./i18n.js";
+import { itemIconHtml, itemIconNode } from "./itemIcons.js";
 
 const STYLE_ID = "wilds-hud-style";
 
@@ -243,8 +244,7 @@ export function formatCostHtml(cost: Inventory, defs: WildsDefs, have?: Inventor
   return Object.entries(cost)
     .map(([id, n]) => {
       const short = have && (have[id] ?? 0) < (n ?? 0);
-      const icon = defs.items[id]?.icon ?? id;
-      return `<span class="${short ? "short" : ""}">${n}${icon}</span>`;
+      return `<span class="${short ? "short" : ""}">${n}${itemIconHtml(id, defs)}</span>`;
     })
     .join(" ");
 }
@@ -680,9 +680,10 @@ export class WildsHud {
     this.ping.textContent = ms > 0 ? `${Math.round(ms)}ms` : "";
   }
 
-  /** One-line notice; `long` lets a description wrap (ability details). */
-  toast(text: string, tone: "info" | "warn" = "info", long = false): void {
+  /** One-line notice; `long` lets a description wrap (ability details). `icon`: an item icon node (see itemIcons) before the text. */
+  toast(text: string, tone: "info" | "warn" = "info", long = false, icon?: Node): void {
     const t = el("div", `wilds-toast ${tone}${long ? " long" : ""}`, text);
+    if (icon) t.prepend(icon, text ? " " : "");
     this.toasts.append(t);
     while (this.toasts.children.length > 3) this.toasts.firstElementChild?.remove();
     setTimeout(() => t.remove(), tone === "warn" ? 3200 : 2400);
@@ -867,14 +868,18 @@ export class WildsHud {
     const describe = (id: string | null) => {
       const d = id ? defs.items[id] : null;
       if (!id || !d) foot.replaceChildren(document.createTextNode(wt("bag.tapItem")));
-      else foot.replaceChildren(el("b", undefined, `${d.icon} ${d.name}`), document.createTextNode(` · ${inv[id] ?? 0}`));
+      else {
+        const name = el("b");
+        name.append(itemIconNode(id, defs), ` ${d.name}`);
+        foot.replaceChildren(name, document.createTextNode(` · ${inv[id] ?? 0}`));
+      }
     };
     for (const [id, n] of Object.entries(inv)) {
       if (!n) continue;
       const d = defs.items[id];
-      const c = el("button", `wilds-cell${id === sel ? " sel" : ""}`, d?.icon ?? "?");
+      const c = el("button", `wilds-cell${id === sel ? " sel" : ""}`);
       c.setAttribute("aria-label", d?.name ?? id);
-      c.append(el("em", undefined, String(n)));
+      c.append(d ? itemIconNode(id, defs) : "?", el("em", undefined, String(n)));
       c.addEventListener("click", () => {
         this.bagSel = id;
         for (const x of grid.children) x.classList.toggle("sel", x === c);
@@ -903,7 +908,9 @@ export class WildsHud {
       b.append(sw, cost);
       b.addEventListener("click", () => {
         if (!this.affordable(id)) {
-          this.toast(`${r.name}: ${Object.entries(r.cost).map(([k, n]) => `${n}${defs.items[k]?.icon ?? k}`).join(" ")}`, "warn");
+          const t = el("span", undefined, `${r.name}: `);
+          t.insertAdjacentHTML("beforeend", formatCostHtml(r.cost, defs));
+          this.toast("", "warn", false, t);
           return;
         }
         this.arm(id);
@@ -936,7 +943,8 @@ export class WildsHud {
       card.append(el("p", "sub", wt("ko.bagStays", { minutes: 20 })));
       const row = el("div", "wilds-lost");
       for (const [id, n] of items) {
-        const slot = el("span", undefined, defs?.items[id]?.icon ?? "?");
+        const slot = el("span");
+        slot.append(defs?.items[id] ? itemIconNode(id, defs) : "?");
         slot.title = defs?.items[id]?.name ?? id;
         slot.append(el("em", undefined, String(n)));
         row.append(slot);

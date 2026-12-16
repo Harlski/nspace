@@ -222,6 +222,12 @@ type PlayerRec = {
   channel: { nodeId: string; startedAt: number; durationMs: number } | null;
   nextAttackAt: number;
   inRange: boolean;
+  /**
+   * Mid-fight sidestep: the player walked by hand (floor tap / joystick) while fighting an
+   * enemy. The fight stays locked on; no swings or auto-chase until they stop, then it resumes
+   * from wherever they land (see processFight).
+   */
+  sidestep: boolean;
   nextPathAt: number;
   walkGoal: { x: number; z: number } | null;
   rttMs: number;
@@ -250,6 +256,11 @@ type EnemyState = {
   target: string | null;
   windupId: string | null;
   damageBy: Map<string, number>;
+  /**
+   * Lost its target hurt: it heals back to full only at this time (and only if nobody has picked
+   * the fight back up), so a player who runs out of range has a moment to come back and finish it.
+   */
+  healAt: number | null;
   /** Ember Edge damage over time. */
   burn: { by: string; dps: number; until: number; nextAt: number } | null;
 };
@@ -455,6 +466,10 @@ const PING_INTERVAL_MS = 2000;
 /** How long after the last hit taken the player counts as "in combat". */
 export const COMBAT_LOCK_MS = 6000;
 const SELF_REGEN_SEND_MS = 500;
+/** A sidestep that ends further than this past melee reach counts as walking away from the fight. */
+const SIDESTEP_KEEP_TILES = 2.5;
+/** How long a hurt enemy keeps its damage after losing its target before healing to full. */
+export const ENEMY_HEAL_GRACE_MS = 7000;
 const PATH_RETRY_MS = 450;
 
 const k2 = (x: number, z: number): string => `${x},${z}`;
@@ -585,6 +600,13 @@ export class WildsEngine {
     const p = this.players.get(address);
     if (!p || !p.present) return;
     if (!p.engage && !p.channel) return;
+    // Dodging mid-fight keeps the target: no re-tapping a moving enemy after every step.
+    if (p.engage?.kind === "enemy" && this.enemies.get(p.engage.id)?.alive) {
+      p.sidestep = true;
+      p.inRange = false;
+      p.walkGoal = null;
+      return;
+    }
     p.engage = null;
     p.channel = null;
     p.walkGoal = null;
@@ -768,6 +790,7 @@ export class WildsEngine {
       p.engage &&
       p.engage.kind === e.kind &&
       JSON.stringify(p.engage) === JSON.stringify(e);
+    p.sidestep = false;
     if (!same) {
       p.channel = null;
       p.inRange = false;
@@ -902,6 +925,7 @@ export class WildsEngine {
 
   private clearEngage(address: string, p: PlayerRec): void {
     p.engage = null;
+    p.sidestep = false;
     p.channel = null;
     p.walkGoal = null;
     p.inRange = false;
@@ -1071,7 +1095,17 @@ export class WildsEngine {
     const stats = abilityStats(p.prof.run.abilities);
     // No swinging out of the safe camp: step out to fight.
     const inCamp = this.inSafe(tileOf(view.x), tileOf(view.z));
-    const inRange = !inCamp && dist(view.x, view.z, e.x, e.z) <= stats.meleeRange;
+    const d = dist(view.x, view.z, e.x, e.z);
+    const inRange = !inCamp && d <= stats.meleeRange;
+    if (p.sidestep) {
+      // Still walking: the player is steering, never fight it.
+      if (view.moving) return;
+      // Stopped well clear (or in camp): they walked away, the fight is over.
+      if (inCamp || d > stats.meleeRange + SIDESTEP_KEEP_TILES) return this.clearEngage(address, p);
+      // Stopped just out of reach while the blow is still coming: hold, don't walk back into it.
+      if (!inRange && e.mode === "windup") return;
+      p.sidestep = false;
+    }
     if (!inRange) {
       p.inRange = false;
       // Chase: re-path when idle, or when the enemy has drifted away from our walk goal.
@@ -1193,6 +1227,7 @@ export class WildsEngine {
     const dealt = Math.min(dmg, e.hp);
     e.hp -= dealt;
     e.damageBy.set(by, (e.damageBy.get(by) ?? 0) + dealt);
+    if (e.hp > 0) e.healAt = null;
     if (!e.target && e.hp > 0) {
       e.target = by;
       if (e.mode !== "windup") e.mode = "chase";
@@ -1804,12 +1839,14 @@ export class WildsEngine {
       target: null,
       windupId: null,
       damageBy: new Map(),
+      healAt: null,
       burn: null,
     };
   }
 
   private dropTarget(e: EnemyState): void {
     e.target = null;
+    if (e.hp < ENEMIES[e.kind].maxHp) e.healAt = this.host.now() + ENEMY_HEAL_GRACE_MS;
     if (e.mode === "chase") e.mode = "return";
     this.dirtyEnemies.add(e.seed.id);
   }
@@ -1935,6 +1972,15 @@ export class WildsEngine {
       }
       if (e.mode === "windup") continue;
 
+      // Left alone long enough after losing its target: back to full.
+      if (e.healAt !== null && !e.target && now >= e.healAt) {
+        e.healAt = null;
+        e.hp = def.maxHp;
+        e.burn = null;
+        e.damageBy.clear();
+        this.dirtyEnemies.add(e.seed.id);
+      }
+
       // Validate / acquire a target. Nobody in the safe camp can be chased or attacked.
       if (e.target) {
         const v = this.views.get(e.target);
@@ -1962,6 +2008,7 @@ export class WildsEngine {
         }
         if (best) {
           e.target = best;
+          e.healAt = null;
           e.mode = "chase";
           e.nextAttackAt = Math.max(e.nextAttackAt, now + 500);
           this.dirtyEnemies.add(e.seed.id);
@@ -1996,11 +2043,9 @@ export class WildsEngine {
 
       if (e.mode === "return" || (e.mode === "chase" && !e.target)) {
         e.mode = "return";
+        if (e.healAt === null && e.hp < def.maxHp) e.healAt = now + ENEMY_HEAL_GRACE_MS;
         if (e.x === e.seed.x && e.z === e.seed.z) {
           e.mode = "idle";
-          e.hp = def.maxHp;
-          e.burn = null;
-          e.damageBy.clear();
           this.dirtyEnemies.add(e.seed.id);
           continue;
         }
@@ -2011,7 +2056,6 @@ export class WildsEngine {
             e.nextStepAt = now + def.stepMs;
             if (cheb(e.x, e.z, e.seed.x, e.seed.z) <= 1) {
               e.mode = "idle";
-              e.hp = def.maxHp;
               this.dirtyEnemies.add(e.seed.id);
             }
           }
@@ -2342,6 +2386,7 @@ export class WildsEngine {
         channel: null,
         nextAttackAt: 0,
         inRange: false,
+        sidestep: false,
         nextPathAt: 0,
         walkGoal: null,
         rttMs: 100,

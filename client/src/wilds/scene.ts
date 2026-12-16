@@ -1543,7 +1543,9 @@ export class WildsScene {
     clientY: number,
     camera: THREE.Camera,
     rect: DOMRect,
-    tolPx: number
+    tolPx: number,
+    /** Extra px of tolerance for some pickables (moving enemies, the current fight). */
+    bonusPx: (p: Pickable) => number = () => 0
   ): Pickable | null {
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
@@ -1552,7 +1554,7 @@ export class WildsScene {
       return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
     };
     let best: Pickable | null = null;
-    let bestD = tolPx;
+    let bestD = 0;
     for (const o of this.pickables) {
       const p = o.userData.wilds as Pickable | undefined;
       if (!p) continue;
@@ -1568,7 +1570,8 @@ export class WildsScene {
       const dy = sb.y - sa.y;
       const len2 = dx * dx + dy * dy || 1;
       const t = Math.max(0, Math.min(1, ((clientX - sa.x) * dx + (clientY - sa.y) * dy) / len2));
-      const d = Math.hypot(clientX - (sa.x + dx * t), clientY - (sa.y + dy * t));
+      // Distance past the object's own tolerance edge: < 0 is inside, more negative is better.
+      const d = Math.hypot(clientX - (sa.x + dx * t), clientY - (sa.y + dy * t)) - tolPx - bonusPx(p);
       if (d < bestD) {
         bestD = d;
         best = p;
@@ -1638,6 +1641,16 @@ export class WildsScene {
   }
 
   /** Where a node stands and how tall it is (for gather effects). */
+  /** Tiles a live enemy stands on: where it is stepping to and, mid-step, where it came from. */
+  enemyTiles(id: string): Array<{ x: number; z: number }> | null {
+    const w = this.enemies.get(id)?.wire;
+    if (!w || !w.alive) return null;
+    return [
+      { x: w.x, z: w.z },
+      { x: w.fromX, z: w.fromZ },
+    ];
+  }
+
   nodeAnchor(id: string): { x: number; z: number; top: number; kind: NodeWire["kind"]; yaw: number } | null {
     const v = this.nodes.get(id);
     if (!v) return null;

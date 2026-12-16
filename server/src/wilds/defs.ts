@@ -34,7 +34,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   stone: { name: "Stone", icon: "🪨" },
   copper: { name: "Copper ore", icon: "🟠" },
   fish: { name: "Raw fish", icon: "🐟" },
-  cookedFish: { name: "Cooked fish", icon: "🍤" },
+  // No cooked-fish emoji exists (🍤 is shrimp); the client draws its own icon, this is the text fallback.
+  cookedFish: { name: "Cooked fish", icon: "🐟" },
   gel: { name: "Slime gel", icon: "🟢" },
   cap: { name: "Mushroom cap", icon: "🍄" },
   shell: { name: "Beetle shell", icon: "🪲" },
