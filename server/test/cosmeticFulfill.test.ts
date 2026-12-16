@@ -214,3 +214,14 @@ test("phone QR is a standard Nimiq payment link carrying the exact intent memo",
   assert.equal(u.protocol, "nimiq:");
   assert.equal(u.searchParams.get("message"), "NSPACE:pi:1234-abcd");
 });
+
+test("a failed intent reports a stable error code, not the service's reason text", async () => {
+  const W = "NQ07FAILD0000000000000000000000000001";
+  const created = await fulfill.createCosmeticUnlockPaymentIntent(W, "aura-b");
+  assert.ok(created.ok, JSON.stringify(created));
+  intents.markUnlockIntent(created.intent.intentId, "failed", {
+    failureReason: "This transaction hash is already bound to another intent",
+  });
+  const r = await fulfill.confirmRecordedCosmeticUnlock(created.intent.intentId);
+  assert.deepEqual(r, { ok: false, error: "payment_failed" });
+});

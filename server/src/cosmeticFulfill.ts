@@ -135,7 +135,9 @@ export async function confirmRecordedCosmeticUnlock(
     return { ok: true, granted: false, cosmeticSku: rec.cosmeticSku, txHash: rec.txHash };
   }
   if (rec.status === "failed") {
-    return { ok: false, error: rec.failureReason ?? "payment_failed" };
+    // Stable codes for clients (the stored reason is free text from the service).
+    const expired = /expired|ttl/i.test(rec.failureReason ?? "");
+    return { ok: false, error: expired ? "payment_expired" : "payment_failed" };
   }
 
   const got = await pi.get(id);

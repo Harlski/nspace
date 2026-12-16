@@ -174,6 +174,10 @@ export async function verifyIntentTx(
   const other = store.findByVerifiedTx(hash);
   if (other && other.id !== live.id) {
     const msg = "This transaction hash is already bound to another intent";
+    // Auto-scan: another intent's payment to the same recipient is just not ours; keep waiting.
+    if (opts?.softMismatch) {
+      return { ok: false, intent: rowToPublic(live), chainMessage: msg };
+    }
     store.updateStatus(live.id, "failed", { failure_reason: msg });
     const failed = store.findById(live.id)!;
     return { ok: false, intent: rowToPublic(failed), chainMessage: msg };
@@ -256,6 +260,8 @@ export function getIntent(store: IntentStore, intentId: string): PublicIntent | 
   return rowToPublic(assertFresh(row, store));
 }
 
+const SCAN_TX_LIMIT = 400;
+
 /** Scan recipient history and verify the first matching on-chain payment (no user tx hash). */
 export async function checkIntentPayment(
   store: IntentStore,
@@ -283,10 +289,12 @@ export async function checkIntentPayment(
       chainMessage: "Payment auto-check unavailable (RPC not configured)",
     };
   }
+  // The recipient is also the payout hot wallet (a send every ~10 s), so the window must
+  // cover a whole intent TTL of mostly outgoing transactions.
   const txs = await fetchRecentTransactionsForAddress(
     rpcUrl,
     live.recipient_address,
-    160
+    SCAN_TX_LIMIT
   );
   const createdSec = Math.floor(live.created_at_ms / 1000);
   const expectedRecipient = normalizeWalletId(live.recipient_address);
@@ -303,6 +311,9 @@ export async function checkIntentPayment(
       if (!to || to !== expectedRecipient) return false;
       const value = BigInt(String(tx.value ?? 0));
       if (value < requiredLuna) return false;
+      // Already confirmed a different intent (same price, same recipient): not ours.
+      const bound = store.findByVerifiedTx(hash);
+      if (bound && bound.id !== live.id) return false;
       return true;
     })
     .sort((a, b) => Number(b.timestamp ?? 0) - Number(a.timestamp ?? 0));

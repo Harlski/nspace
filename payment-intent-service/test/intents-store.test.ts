@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AppConfig } from "../src/config.js";
 import { registerBuiltinFeatureHandlers } from "../src/features/builtin.js";
-import { createIntent, getIntent, isSenderAllowed } from "../src/intents.js";
+import { createIntent, getIntent, isSenderAllowed, verifyIntentTx } from "../src/intents.js";
 import { IntentStore } from "../src/store.js";
 
 registerBuiltinFeatureHandlers();
@@ -79,4 +79,27 @@ test("cosmetic unlocks accept a payment from any wallet; other features need the
     assert.equal(isSenderAllowed(row, stranger), false, kind);
     assert.equal(isSenderAllowed(row, payer), true, kind);
   }
+});
+
+test("a scan that sees another intent's payment keeps waiting instead of failing", async () => {
+  const store = new IntentStore(":memory:");
+  const mk = (sku: string) =>
+    createIntent(store, testCfg, {
+      featureKind: "nspace.cosmetic.unlock",
+      payerWallet: testRecipient,
+      featurePayload: { cosmeticSku: sku, amountLuna: "100" },
+    });
+  const frost = await mk("frost");
+  const prism = await mk("prism");
+  store.updateStatus(frost.intentId, "confirmed", { verified_tx_hash: "tx-frost" });
+
+  // Auto-scan (soft): the Frost payment is not Prism's, Prism stays payable.
+  const soft = await verifyIntentTx(store, testCfg, prism.intentId, "tx-frost", { softMismatch: true });
+  assert.equal(soft.ok, false);
+  assert.equal(getIntent(store, prism.intentId)?.status, "pending");
+
+  // Explicit verify with someone else's hash is still refused hard.
+  const hard = await verifyIntentTx(store, testCfg, prism.intentId, "tx-frost");
+  assert.equal(hard.ok, false);
+  assert.equal(getIntent(store, prism.intentId)?.status, "failed");
 });
