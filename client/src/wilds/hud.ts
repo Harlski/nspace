@@ -15,6 +15,8 @@ import type {
   ZoneWire,
 } from "./types.js";
 import { wt, zoneName } from "./i18n.js";
+import { TELEGRAM_URL } from "../socialLinks.js";
+import telegramIconUrl from "../assets/social/telegram.svg?url";
 import { itemIconHtml, itemIconNode } from "./itemIcons.js";
 
 const STYLE_ID = "wilds-hud-style";
@@ -208,6 +210,12 @@ const CSS = `
 .wilds-card .primary{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348}
 .wilds-summit{text-align:center}
 .wilds-summit .peak{font-size:42px;line-height:1;margin:6px 0 8px}
+.wilds-thanks{margin:0 0 4px;padding:12px 14px;border-radius:14px;background:rgba(0,0,0,.22)}
+.wilds-thanks strong{display:block;font:900 15px/1.3 Muli,Mulish,system-ui,sans-serif;margin-bottom:4px}
+.wilds-thanks p{margin:0 0 10px;font-size:13px;opacity:.85}
+.wilds-tg{pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:40px;border-radius:20px;background:rgba(255,255,255,.12);color:#fff;font:800 13.5px Muli,Mulish,system-ui,sans-serif;text-decoration:none;touch-action:manipulation}
+.wilds-tg:hover{filter:brightness(1.08)}
+.wilds-tg img{width:22px;height:22px}
 .wilds-result{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 12px;padding:10px 14px;border-radius:14px;background:rgba(0,0,0,.22);text-align:left}
 .wilds-result b{font:900 38px/1 Muli,Mulish,system-ui,sans-serif;font-variant-numeric:tabular-nums;background:linear-gradient(#fff6c8,#E9B213);-webkit-background-clip:text;background-clip:text;color:transparent}
 .wilds-result span{font-size:12.5px;line-height:1.5;opacity:.9}
@@ -247,6 +255,22 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** Stop taps on HUD controls from reaching the game canvas underneath. */
+/** End of the Wilds: thank the player and ask for ideas in the community Telegram. */
+function thanksBlock(): HTMLElement {
+  const box = el("div", "wilds-thanks");
+  const tg = el("a", "wilds-tg");
+  tg.href = TELEGRAM_URL;
+  tg.target = "_blank";
+  tg.rel = "noopener noreferrer";
+  const icon = el("img");
+  icon.src = telegramIconUrl;
+  icon.alt = "";
+  icon.setAttribute("aria-hidden", "true");
+  tg.append(icon, wt("summit.telegram"));
+  box.append(el("strong", undefined, wt("summit.thanksTitle")), el("p", undefined, wt("summit.thanksBody")), tg);
+  return box;
+}
+
 function shield(e: HTMLElement): HTMLElement {
   for (const ev of ["pointerdown", "pointerup", "click", "touchstart", "wheel"]) {
     e.addEventListener(ev, (x) => x.stopPropagation(), { passive: true });
@@ -1054,6 +1078,7 @@ export class WildsHud {
       el("p", "sub", first ? wt("summit.first") : wt("summit.again", { count: abilities }))
     );
     if (ranked) card.append(rankedResultBlock(ranked));
+    card.append(thanksBlock());
     this.showCard(card, undefined, wt("summit.keepExploring"));
   }
 
