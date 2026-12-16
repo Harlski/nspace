@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   attachCosmeticPrefabSafe,
+  auraEffectsActive,
   avatarTrailMoving,
   buildStaticPreviewTrail,
   cosmeticTrailPresetForGroup,
@@ -18,8 +19,8 @@ import {
 } from "./cosmeticPrefabFactory.js";
 import { cosmeticPrefabTint } from "./cosmeticPrefabRegistry.js";
 import { bubbleLookFor, nameplateLookFor } from "./cosmeticLooks.js";
+import { AVATAR_DEPTH_OCCLUDER_RENDER_ORDER } from "./avatarLayers.js";
 import {
-  AVATAR_DEPTH_OCCLUDER_RENDER_ORDER,
   deployableEffectsActive,
   startDeployableEffect,
   tickDeployableEffects,
@@ -100,8 +101,8 @@ export { tickDeployableEffects };
 
 /**
  * Invisible copy of an avatar's identicon that only writes depth, and only while a usable is
- * playing, so the usable's particles behind the player are hidden by the identicon and the
- * ones in front draw over it. Add as a child of the identicon sprite (inherits its size and
+ * playing or an aura is worn, so effect particles behind the player are hidden by the
+ * identicon and the ones in front draw over it (see `avatarLayers.ts`). Add as a child of the identicon sprite (inherits its size and
  * position); it follows the identicon's texture and fades with it.
  */
 export function attachAvatarDepthOccluder(identicon: THREE.Sprite): THREE.Sprite {
@@ -126,7 +127,8 @@ export function attachAvatarDepthOccluder(identicon: THREE.Sprite): THREE.Sprite
     }
     mat.rotation = src.rotation;
     // Off unless an effect needs it; a faded (ghost / leaving) avatar never occludes.
-    mat.depthWrite = deployableEffectsActive() && src.opacity > 0.6 && src.map != null;
+    mat.depthWrite =
+      (deployableEffectsActive() || auraEffectsActive()) && src.opacity > 0.6 && src.map != null;
   };
   identicon.add(occluder);
   return occluder;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { glyphTexture, makePointsWorldSized } from "./procGlyphs.js";
+import { AROUND_AVATAR_RENDER_ORDER } from "./avatarLayers.js";
 import {
   auraOrbitDefs,
   getCosmeticPrefabDef,
@@ -17,8 +18,39 @@ import {
 
 export const SKIP_BLOCK_PICK = "skipBlockPickAndBounds";
 export const TRAIL_RENDER_ORDER = 1;
-/** Identicon sprites draw at renderOrder 2 - aura always sits beneath the player. */
+/** Aura floor sigils / glow draw beneath the player (identicons are renderOrder 2). */
 export const AURA_RENDER_ORDER = 1;
+/** Aura parts around the body (orbits, rising motes, light column) wrap the player. */
+const AURA_AROUND_RENDER_ORDER = AROUND_AVATAR_RENDER_ORDER;
+
+/** Live aura roots, so avatar depth occluders only switch on while an aura is worn. */
+const liveAuras = new Set<THREE.Object3D>();
+
+let auraActiveCache = { at: -Infinity, value: false };
+
+function inScene(o: THREE.Object3D): boolean {
+  let p: THREE.Object3D | null = o;
+  while (p) {
+    if ((p as THREE.Scene).isScene) return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+/** True while any aura is in a scene (cached briefly: every avatar asks once per frame). */
+export function auraEffectsActive(): boolean {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (now - auraActiveCache.at < 250) return auraActiveCache.value;
+  let value = false;
+  for (const a of liveAuras) {
+    if (inScene(a)) {
+      value = true;
+      break;
+    }
+  }
+  auraActiveCache = { at: now, value };
+  return value;
+}
 
 const AURA_KEY = "cosmeticAuraMesh";
 const AURA_PRESET_KEY = "cosmeticAuraPreset";
@@ -522,6 +554,7 @@ export function tickCosmeticTrailForAvatar(
 }
 
 function disposeAura(aura: THREE.Object3D): void {
+  liveAuras.delete(aura);
   aura.traverse((child) => {
     if (child instanceof THREE.Mesh || child instanceof THREE.Points) {
       child.geometry.dispose();
@@ -592,7 +625,7 @@ function addOrbitSparks(aura: THREE.Group, orbit: AuraOrbitDef, layerIndex: numb
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   const sparks = new THREE.Points(sparkGeo, orbitSparkMaterial(orbit));
   sparks.name = `auraOrbit${layerIndex}`;
-  sparks.renderOrder = AURA_RENDER_ORDER;
+  sparks.renderOrder = AURA_AROUND_RENDER_ORDER;
   sparks.userData[SKIP_BLOCK_PICK] = true;
   sparks.userData.sparkSeeds = seeds;
   makePointsWorldSized(sparks, orbit.sprite.size ?? 0.22);
@@ -673,7 +706,7 @@ function addRiseLayer(aura: THREE.Group, rise: AuraRiseDef, index: number): void
   });
   const pts = new THREE.Points(geo, mat);
   pts.name = `auraRise${index}`;
-  pts.renderOrder = AURA_RENDER_ORDER;
+  pts.renderOrder = AURA_AROUND_RENDER_ORDER;
   pts.frustumCulled = false;
   pts.userData[SKIP_BLOCK_PICK] = true;
   pts.userData.riseSeeds = seeds;
@@ -730,7 +763,7 @@ function addBeamLayer(aura: THREE.Group, beam: AuraBeamDef): void {
   geo.translate(0, beam.height / 2, 0);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "auraBeam";
-  mesh.renderOrder = AURA_RENDER_ORDER;
+  mesh.renderOrder = AURA_AROUND_RENDER_ORDER;
   mesh.userData[SKIP_BLOCK_PICK] = true;
   aura.add(mesh);
 }
@@ -750,6 +783,7 @@ function ensureAura(group: THREE.Group, presetId: string | null | undefined): vo
 
   const aura = new THREE.Group();
   aura.name = AURA_KEY;
+  liveAuras.add(aura);
   aura.position.y = def.yOffset;
   aura.userData[SKIP_BLOCK_PICK] = true;
   group.userData[AURA_PRESET_KEY] = presetId;

@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { deployableLookFor, type DeployableKind } from "./cosmeticLooks.js";
 import { glyphTexture, makePointsWorldSized, type GlyphId } from "./procGlyphs.js";
+import { AROUND_AVATAR_RENDER_ORDER } from "./avatarLayers.js";
 
 const SKIP = "skipBlockPickAndBounds";
 const TAU = Math.PI * 2;
@@ -42,14 +43,8 @@ type ActiveEffect = {
 
 const active = new Set<ActiveEffect>();
 
-/**
- * Draw order around avatars, so the player stands *inside* a usable: identicons draw at 2,
- * then each avatar's depth-only occluder (see `Game.makeAvatar`), then the effect with depth
- * test on - the parts in front of the player draw over the identicon, the parts behind it
- * are hidden by it.
- */
-export const AVATAR_DEPTH_OCCLUDER_RENDER_ORDER = 2.5;
-export const DEPLOYABLE_RENDER_ORDER = 2.6;
+/** Usables draw around the player (see `avatarLayers.ts`). */
+export const DEPLOYABLE_RENDER_ORDER = AROUND_AVATAR_RENDER_ORDER;
 
 /** True while any usable effect is live (avatar occluders only write depth then). */
 export function deployableEffectsActive(): boolean {
