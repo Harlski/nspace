@@ -1,15 +1,16 @@
 /**
  * The Shaper checkout: the screen a player sees from "Buy" to "It's yours!".
  *
- * One controller runs the purchase (review → wallet → confirming → unlocked, or failed) and one
- * of five designs draws it. While we pick a design, dev builds show a design switcher and a
+ * One controller runs the purchase (review → wallet → confirming → unlocked, or failed) and the
+ * Reveal screen draws it: a dark full-screen stage where the item is hidden until the payment
+ * confirms. Five reveal variations are switchable in dev builds while one is picked, plus a
  * "Simulate" toggle that walks the screens without paying.
  *
- * 1 Card     vendor-menu card with a four-step progress track
- * 2 Receipt  Hexley's parchment receipt, stamped PAID
- * 3 Forge    a hexagon whose six edges light up as the payment goes through
- * 4 Chat     Hexley talks you through it, answers are chips
- * 5 Reveal   full-screen spotlight; the item is revealed in colour when unlocked
+ * 1 Spotlight  silhouette under a spotlight, revealed in colour with turning rays
+ * 2 Vault      sealed in a hexagon vault whose halves split open
+ * 3 Curtain    behind stage curtains that part
+ * 4 Card       a face-down Shaper card that flips over
+ * 5 Aura       a ring in the item's rarity colour fills, then bursts
  */
 import type { UnlockIntentWire } from "./api.js";
 import {
@@ -19,14 +20,14 @@ import {
   type CosmeticUnlockFailure,
 } from "./unlockCheckout.js";
 
-export const CHECKOUT_DESIGNS = ["card", "receipt", "forge", "chat", "reveal"] as const;
+export const CHECKOUT_DESIGNS = ["spotlight", "vault", "curtain", "card", "aura"] as const;
 export type CheckoutDesign = (typeof CHECKOUT_DESIGNS)[number];
 const DESIGN_LABEL: Record<CheckoutDesign, string> = {
-  card: "1 Card",
-  receipt: "2 Receipt",
-  forge: "3 Forge",
-  chat: "4 Chat",
-  reveal: "5 Reveal",
+  spotlight: "1 Spotlight",
+  vault: "2 Vault",
+  curtain: "3 Curtain",
+  card: "4 Card",
+  aura: "5 Aura",
 };
 
 export type CheckoutPhase = "review" | "wallet" | "confirming" | "unlocked" | "failed";
@@ -82,7 +83,7 @@ function readDesign(): CheckoutDesign {
   } catch {
     /* ignore */
   }
-  return "card";
+  return "spotlight";
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -113,11 +114,6 @@ function elapsed(state: State, prefix = ""): HTMLElement {
   return s;
 }
 
-function shortId(id: string | undefined | null): string {
-  if (!id) return "";
-  return id.length > 12 ? `${id.slice(0, 6)}…${id.slice(-4)}` : id;
-}
-
 function primaryFor(s: State, a: Actions, cls: string): HTMLElement | null {
   switch (s.phase) {
     case "review":
@@ -142,269 +138,76 @@ function secondaryFor(s: State, a: Actions, cls: string): HTMLElement | null {
   return null;
 }
 
-const HEADLINE: Record<CheckoutPhase, string> = {
-  review: "Ready to make it yours?",
-  wallet: "Approve the payment in your wallet",
-  confirming: "Confirming on the Nimiq network",
-  unlocked: "Unlocked!",
-  failed: "Something went wrong",
-};
-
 function failureHeadline(s: State): string {
   if (s.failure?.reason === "cancelled") return "Payment cancelled";
   if (s.failure?.reason === "timeout") return "Still confirming";
   return "Something went wrong";
 }
 
-// ---- Design 1: Card ------------------------------------------------------------------------
+// ---- Reveal (five variations) ---------------------------------------------------------------
 
-function renderCard(s: State, a: Actions, host: CheckoutHost): HTMLElement {
-  const card = el("div", "shaper-co-card");
-  const steps: Array<[CheckoutPhase, string]> = [
-    ["review", "Review"],
-    ["wallet", "Wallet"],
-    ["confirming", "Confirm"],
-    ["unlocked", "Unlocked"],
-  ];
-  const order = steps.map(([p]) => p);
-  // A payment that is still confirming stays on the Confirm step.
-  const at =
-    s.phase === "failed" ? (s.failure?.reason === "timeout" ? 2 : -1) : order.indexOf(s.phase);
-  const track = el("ol", "shaper-co-card__track");
-  steps.forEach(([, label], i) => {
-    const li = el("li", "shaper-co-card__step");
-    if (at > i || s.phase === "unlocked") li.classList.add("is-done");
-    if (at === i && s.phase !== "unlocked") li.classList.add("is-now");
-    if (s.phase === "failed" && at < 0) li.classList.add("is-failed");
-    li.append(el("span", "shaper-co-card__dot", at > i || s.phase === "unlocked" ? "✓" : String(i + 1)), el("span", "", label));
-    track.append(li);
-  });
-  const item = el("div", "shaper-co-card__item");
-  const th = el("div", "shaper-co-card__thumb");
-  th.append(s.item.thumb());
-  const info = el("div", "shaper-co-card__info");
-  info.append(
-    el("div", "shaper-co-card__name", s.item.displayName),
-    el("div", `shaper-co-card__meta rarity--${s.item.rarity}`, `${s.item.rarity} · ${s.item.slotLabel}`)
-  );
-  const price = el("div", "shaper-co-card__price");
-  price.append(el("strong", "", s.item.priceLabel), el("span", "", " NIM"));
-  item.append(th, info, price);
+const RARITY_COLOR: Record<string, string> = {
+  legendary: "#fbbf24",
+  epic: "#c084fc",
+  rare: "#38bdf8",
+  common: "#cbd5e1",
+};
 
-  const status = el("div", "shaper-co-card__status");
-  const h = el("h3", "", s.phase === "failed" ? failureHeadline(s) : HEADLINE[s.phase]);
-  status.append(h);
-  if (s.phase === "review") {
-    status.append(el("p", "", `Paid in NIM from ${host.payerLabel ?? "your wallet"}. Unlocks for good, wear it any time.`));
-  } else if (s.phase === "wallet") {
-    status.append(el("div", "shaper-co__spinner"), el("p", "", "Nimiq Pay or Hub opened in a new window."));
-  } else if (s.phase === "confirming") {
-    const p = el("p", "");
-    p.append("Waiting for the block to confirm · ", elapsed(s));
-    status.append(el("div", "shaper-co__bar"), p);
-    if (s.intent) status.append(el("p", "shaper-co__fine", `Payment ${shortId(s.intent.intentId)}`));
-  } else if (s.phase === "unlocked") {
-    status.classList.add("is-success");
-    status.append(el("p", "", `${s.item.displayName} is in your Wardrobe.`));
-  } else {
-    status.classList.add("is-failed");
-    status.append(el("p", "", s.failure?.message ?? ""));
-  }
-  const actions = el("div", "shaper-co-card__actions");
-  const sec = secondaryFor(s, a, "shaper-co-card__btn");
-  const pri = primaryFor(s, a, "shaper-co-card__btn shaper-co-card__btn--primary");
-  if (sec) actions.append(sec);
-  if (pri) actions.append(pri);
-  card.append(el("div", "shaper-co-card__title", "Checkout"), track, item, status, actions);
-  return card;
-}
+const PROGRESS: Record<CheckoutPhase, number> = {
+  review: 0,
+  wallet: 30,
+  confirming: 70,
+  unlocked: 100,
+  failed: 0,
+};
 
-// ---- Design 2: Receipt ---------------------------------------------------------------------
-
-function renderReceipt(s: State, a: Actions, host: CheckoutHost): HTMLElement {
-  const paper = el("div", "shaper-co-receipt");
-  const head = el("div", "shaper-co-receipt__head");
-  const face = el("img", "shaper-co-receipt__face");
-  face.src = host.vendorFaceUrl;
-  face.alt = "";
-  head.append(face, el("div", "shaper-co-receipt__shop", "✦ THE SHAPER ✦"), el("div", "shaper-co-receipt__sub", `Served by ${host.vendorName}`));
-  const lines = el("div", "shaper-co-receipt__lines");
-  const row = (l: string, r: string, cls = ""): HTMLElement => {
-    const d = el("div", `shaper-co-receipt__row ${cls}`);
-    d.append(el("span", "", l), el("span", "", r));
-    return d;
-  };
-  const th = el("div", "shaper-co-receipt__thumb");
-  th.append(s.item.thumb());
-  lines.append(
-    th,
-    row(`1 × ${s.item.displayName}`, `${s.item.priceLabel}`),
-    row(s.item.slotLabel, s.item.rarity, "is-dim"),
-    el("hr"),
-    row("TOTAL (NIM)", s.item.priceLabel, "is-total")
-  );
-  const foot = el("div", "shaper-co-receipt__foot");
-  if (s.phase === "review") {
-    foot.append(el("p", "", "Sign below with your wallet ✍"));
-  } else if (s.phase === "wallet") {
-    foot.append(el("p", "shaper-co-receipt__wait", "Awaiting your signature"));
-  } else if (s.phase === "confirming") {
-    const p = el("p", "shaper-co-receipt__wait");
-    p.append("Posting to the ledger · ", elapsed(s));
-    foot.append(p);
-    if (s.intent) foot.append(el("p", "shaper-co-receipt__ref", `Ref ${shortId(s.intent.intentId)}`));
-  } else if (s.phase === "unlocked") {
-    foot.append(el("p", "", "Thank you, come again!"));
-  } else {
-    foot.append(el("p", "shaper-co-receipt__err", `${failureHeadline(s)}. ${s.failure?.message ?? ""}`));
-  }
-  if (s.phase === "unlocked") paper.append(el("div", "shaper-co-receipt__stamp", "PAID"));
-  if (s.phase === "failed" && s.failure?.reason !== "timeout") {
-    paper.append(el("div", "shaper-co-receipt__stamp is-void", "VOID"));
-  }
-  const actions = el("div", "shaper-co-receipt__actions");
-  const sec = secondaryFor(s, a, "shaper-co-receipt__btn");
-  const pri = primaryFor(s, a, "shaper-co-receipt__btn shaper-co-receipt__btn--primary");
-  if (sec) actions.append(sec);
-  if (pri) actions.append(pri);
-  paper.append(head, lines, foot, actions);
-  return paper;
-}
-
-// ---- Design 3: Forge -----------------------------------------------------------------------
-
-function renderForge(s: State, a: Actions): HTMLElement {
-  const wrap = el("div", "shaper-co-forge");
-  const lit = s.phase === "review" ? 0 : s.phase === "wallet" ? 2 : s.phase === "confirming" ? 4 : s.phase === "unlocked" ? 6 : 0;
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "-110 -110 220 220");
-  svg.classList.add("shaper-co-forge__hex");
-  const pts = Array.from({ length: 6 }, (_, i) => {
-    const ang = (Math.PI / 3) * i - Math.PI / 2;
-    return [Math.cos(ang) * 96, Math.sin(ang) * 96] as const;
-  });
-  const bg = document.createElementNS(ns, "polygon");
-  bg.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
-  bg.setAttribute("class", "shaper-co-forge__bg");
-  svg.append(bg);
-  for (let i = 0; i < 6; i++) {
-    const [x1, y1] = pts[i]!;
-    const [x2, y2] = pts[(i + 1) % 6]!;
-    const line = document.createElementNS(ns, "line");
-    line.setAttribute("x1", String(x1));
-    line.setAttribute("y1", String(y1));
-    line.setAttribute("x2", String(x2));
-    line.setAttribute("y2", String(y2));
-    let cls = "shaper-co-forge__edge";
-    if (i < lit) cls += " is-lit";
-    if (s.phase === "confirming" && (i === 4 || i === 5)) cls += " is-charging";
-    if (s.phase === "failed") cls += " is-failed";
-    line.setAttribute("class", cls);
-    line.style.setProperty("--i", String(i));
-    svg.append(line);
-  }
-  const stage = el("div", `shaper-co-forge__stage is-${s.phase}`);
-  const core = el("div", "shaper-co-forge__core");
-  core.append(s.item.thumb());
-  stage.append(svg, core);
-  if (s.phase === "unlocked") stage.append(el("div", "shaper-co-forge__burst"));
-  const label = el("div", "shaper-co-forge__label");
-  label.append(el("div", "shaper-co-forge__name", s.item.displayName));
-  const caption =
-    s.phase === "review"
-      ? `${s.item.priceLabel} NIM · ${s.item.slotLabel}`
-      : s.phase === "wallet"
-        ? "Sign in your wallet to begin forging"
-        : s.phase === "confirming"
-          ? "Forging on chain"
-          : s.phase === "unlocked"
-            ? "Forged. It's yours."
-            : `${failureHeadline(s)}. ${s.failure?.message ?? ""}`;
-  const cap = el("div", "shaper-co-forge__caption", caption);
-  if (s.phase === "confirming") cap.append(" · ", elapsed(s));
-  label.append(cap);
-  const actions = el("div", "shaper-co-forge__actions");
-  const sec = secondaryFor(s, a, "shaper-co-forge__btn");
-  const pri = primaryFor(s, a, "shaper-co-forge__btn shaper-co-forge__btn--primary");
-  if (sec) actions.append(sec);
-  if (pri) actions.append(pri);
-  wrap.append(stage, label, actions);
-  return wrap;
-}
-
-// ---- Design 4: Chat ------------------------------------------------------------------------
-
-function renderChat(s: State, a: Actions, host: CheckoutHost): HTMLElement {
-  const box = el("div", "shaper-co-chat");
-  const head = el("div", "shaper-co-chat__head");
-  const face = el("img", "shaper-co-chat__face");
-  face.src = host.vendorFaceUrl;
-  face.alt = "";
-  const who = el("div", "");
-  who.append(el("div", "shaper-co-chat__who", host.vendorName), el("div", "shaper-co-chat__role", "● online"));
-  head.append(face, who);
-  const log = el("div", "shaper-co-chat__log");
-  const say = (text: string | Node, me = false, extra?: HTMLElement): void => {
-    const b = el("div", `shaper-co-chat__msg${me ? " is-me" : ""}`);
-    b.append(text);
-    if (extra) b.append(extra);
-    log.append(b);
-  };
-  const th = el("div", "shaper-co-chat__thumb");
-  th.append(s.item.thumb());
-  say(`Excellent taste! ${s.item.displayName} is ${s.item.priceLabel} NIM.`, false, th);
-  const reached = (p: CheckoutPhase): boolean => {
-    const order: CheckoutPhase[] = ["review", "wallet", "confirming", "unlocked"];
-    if (s.phase === "failed") return false;
-    return order.indexOf(s.phase) >= order.indexOf(p);
-  };
-  if (reached("wallet") || (s.phase === "failed" && s.intent)) {
-    say(`I'll take it!`, true);
-    say("Splendid. Your wallet is open, just approve the payment there.");
-  }
-  if (reached("confirming") || (s.phase === "failed" && s.failure?.reason === "timeout")) {
-    const t = el("span", "");
-    t.append("Payment sent. I'm watching the network for it… ", elapsed(s, ""));
-    say(t);
-  }
-  if (s.phase === "confirming" || s.phase === "wallet") {
-    const typing = el("div", "shaper-co-chat__msg shaper-co-chat__typing");
-    typing.append(el("i"), el("i"), el("i"));
-    log.append(typing);
-  }
-  if (s.phase === "unlocked") {
-    say(`It's confirmed. ${s.item.displayName} is yours, forever! ✦`);
-  }
-  if (s.phase === "failed") {
-    say(
-      s.failure?.reason === "cancelled"
-        ? "No worries, nothing was charged. Want to try again?"
-        : s.failure?.reason === "timeout"
-          ? "The network's taking its time. It'll unlock the moment it confirms, even if you walk away."
-          : `Hmm. ${s.failure?.message ?? "That didn't work."}`
-    );
-  }
-  const chips = el("div", "shaper-co-chat__chips");
-  const pri = primaryFor(s, a, "shaper-co-chat__chip shaper-co-chat__chip--primary");
-  const sec = secondaryFor(s, a, "shaper-co-chat__chip");
-  if (pri) chips.append(pri);
-  if (sec) chips.append(sec);
-  box.append(head, log, chips);
-  return box;
-}
-
-// ---- Design 5: Reveal ----------------------------------------------------------------------
-
-function renderReveal(s: State, a: Actions): HTMLElement {
-  const stage = el("div", `shaper-co-reveal is-${s.phase}`);
-  stage.append(el("div", "shaper-co-reveal__rays"), el("div", "shaper-co-reveal__spot"));
+/** The item plus whatever hides it until unlocked, per variation. */
+function revealItem(s: State, variant: CheckoutDesign): HTMLElement {
   const item = el("div", "shaper-co-reveal__item");
-  item.append(s.item.thumb());
+  if (variant === "card") {
+    const card = el("div", "rv-cardface");
+    const inner = el("div", "rv-card__inner");
+    const back = el("div", "rv-card__back");
+    back.append(el("span", "rv-card__mark", "✦"), el("span", "rv-card__brand", "THE SHAPER"));
+    const front = el("div", "rv-card__front");
+    const art = el("div", "rv-card__art");
+    art.append(s.item.thumb());
+    front.append(el("div", "rv-card__rarity", s.item.rarity), art, el("div", "rv-card__label", s.item.displayName));
+    inner.append(back, front);
+    card.append(inner, el("div", "rv-card__shine"));
+    item.append(card);
+    return item;
+  }
+  const art = el("div", "shaper-co-reveal__art");
+  art.append(s.item.thumb());
+  item.append(art);
+  if (variant === "vault") {
+    item.append(el("div", "rv-vault__half rv-vault__half--l"), el("div", "rv-vault__half rv-vault__half--r"), el("div", "rv-vault__seam"));
+  } else if (variant === "curtain") {
+    item.append(el("div", "rv-drape rv-drape--l"), el("div", "rv-drape rv-drape--r"), el("div", "rv-drape__valance"));
+  } else if (variant === "aura") {
+    const ring = el("div", "rv-ring");
+    ring.style.setProperty("--p", `${PROGRESS[s.phase]}`);
+    item.prepend(ring);
+    if (s.phase === "unlocked") item.append(el("div", "rv-ring__burst"));
+  }
+  return item;
+}
+
+function renderReveal(s: State, a: Actions, variant: CheckoutDesign): HTMLElement {
+  const stage = el("div", `shaper-co-reveal rv-${variant} is-${s.phase}`);
+  stage.style.setProperty("--rarity", RARITY_COLOR[s.item.rarity] ?? RARITY_COLOR.common!);
+  stage.append(el("div", "shaper-co-reveal__rays"), el("div", "shaper-co-reveal__spot"));
   const banner = el(
     "div",
     "shaper-co-reveal__banner",
-    s.phase === "unlocked" ? "UNLOCKED" : s.phase === "failed" ? failureHeadline(s).toUpperCase() : s.item.rarity.toUpperCase()
+    s.phase === "unlocked"
+      ? variant === "aura"
+        ? `${s.item.rarity.toUpperCase()} UNLOCKED`
+        : "UNLOCKED"
+      : s.phase === "failed"
+        ? failureHeadline(s).toUpperCase()
+        : s.item.rarity.toUpperCase()
   );
   const name = el("div", "shaper-co-reveal__name", s.item.displayName);
   const sub = el(
@@ -423,15 +226,14 @@ function renderReveal(s: State, a: Actions): HTMLElement {
   if (s.phase === "confirming") sub.append(" · ", elapsed(s));
   const progress = el("div", "shaper-co-reveal__progress");
   const fill = el("div", "shaper-co-reveal__fill");
-  fill.style.width =
-    s.phase === "review" ? "0%" : s.phase === "wallet" ? "30%" : s.phase === "confirming" ? "70%" : s.phase === "unlocked" ? "100%" : "0%";
+  fill.style.width = `${PROGRESS[s.phase]}%`;
   progress.append(fill);
   const actions = el("div", "shaper-co-reveal__actions");
   const sec = secondaryFor(s, a, "shaper-co-reveal__btn");
   const pri = primaryFor(s, a, "shaper-co-reveal__btn shaper-co-reveal__btn--primary");
   if (sec) actions.append(sec);
   if (pri) actions.append(pri);
-  stage.append(banner, item, name, sub, progress, actions);
+  stage.append(banner, revealItem(s, variant), name, sub, progress, actions);
   return stage;
 }
 
@@ -532,17 +334,8 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
 
   function render(): void {
     if (closed) return;
-    overlay.className = `shaper-co shaper-co--${design} is-${state.phase}`;
-    const view =
-      design === "receipt"
-        ? renderReceipt(state, actions, host)
-        : design === "forge"
-          ? renderForge(state, actions)
-          : design === "chat"
-            ? renderChat(state, actions, host)
-            : design === "reveal"
-              ? renderReveal(state, actions)
-              : renderCard(state, actions, host);
+    overlay.className = `shaper-co shaper-co--reveal is-${state.phase}`;
+    const view = renderReveal(state, actions, design);
     body.replaceChildren(view);
     renderDev();
   }
