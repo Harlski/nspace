@@ -219,7 +219,6 @@ import { invalidateWardrobeCache } from "./cosmetics/api.js";
 import { cosmeticThumbnailDataUrl } from "./cosmetics/cosmeticThumbnail.js";
 import { createShaperVendorPanel } from "./cosmetics/shaperVendorPanel.js";
 import {
-  CHECKOUT_DESIGNS,
   isShaperCheckoutOpenFor,
   openShaperCheckout,
   type CheckoutPhase,
@@ -1274,12 +1273,7 @@ function enterGame(
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
       /** Screenshot helper: open the checkout on a fake item at a given design + phase. */
-      checkoutDemo: (
-        design: (typeof CHECKOUT_DESIGNS)[number],
-        phase: CheckoutPhase,
-        failure?: "cancelled" | "timeout" | "error"
-      ) => {
-        localStorage.setItem("nspace.shaperCheckoutButtons", design);
+      checkoutDemo: (phase: CheckoutPhase, failure?: "cancelled" | "timeout" | "error") => {
         const swatch = (): HTMLElement => {
           const img = document.createElement("img");
           img.src = cosmeticThumbnailDataUrl("aura-shaper-prismatic") ?? "";

@@ -3,15 +3,8 @@
  *
  * One controller runs the purchase (review → wallet → confirming → unlocked, or failed) and the
  * Reveal screen draws it: a dark full-screen stage where the item stands as a silhouette under
- * a spotlight until the payment confirms, then flashes into colour. Five button styles are
- * switchable in dev builds while one is picked, plus a "Simulate" toggle that walks the screens
- * without paying.
- *
- * 1 Solid    solid gold primary, quiet outline secondary
- * 2 Stacked  one wide primary, secondary as a text link underneath
- * 3 Hex      elongated hexagons, like the floor markers
- * 4 Glass    frosted buttons with a glowing gold edge
- * 5 Plate    both buttons on a dark plate, like the try-on bar
+ * a spotlight until the payment confirms, then flashes into colour. One wide gold action, with
+ * the way out as a text link underneath.
  */
 import type { UnlockIntentWire } from "./api.js";
 import {
@@ -20,16 +13,6 @@ import {
   waitForCosmeticUnlock,
   type CosmeticUnlockFailure,
 } from "./unlockCheckout.js";
-
-export const CHECKOUT_DESIGNS = ["solid", "stacked", "hex", "glass", "plate"] as const;
-export type CheckoutDesign = (typeof CHECKOUT_DESIGNS)[number];
-const DESIGN_LABEL: Record<CheckoutDesign, string> = {
-  solid: "1 Solid",
-  stacked: "2 Stacked",
-  hex: "3 Hex",
-  glass: "4 Glass",
-  plate: "5 Plate",
-};
 
 export type CheckoutPhase = "review" | "wallet" | "confirming" | "unlocked" | "failed";
 
@@ -73,19 +56,6 @@ type Actions = {
   checkAgain: () => void;
   equip: () => void;
 };
-
-const DESIGN_KEY = "nspace.shaperCheckoutButtons";
-const SIMULATE_KEY = "nspace.shaperCheckoutSimulate";
-
-function readDesign(): CheckoutDesign {
-  try {
-    const v = localStorage.getItem(DESIGN_KEY);
-    if (v && (CHECKOUT_DESIGNS as readonly string[]).includes(v)) return v as CheckoutDesign;
-  } catch {
-    /* ignore */
-  }
-  return "solid";
-}
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -170,8 +140,8 @@ function revealItem(s: State): HTMLElement {
   return item;
 }
 
-function renderReveal(s: State, a: Actions, buttons: CheckoutDesign): HTMLElement {
-  const stage = el("div", `shaper-co-reveal rv-spotlight co-btns--${buttons} is-${s.phase}`);
+function renderReveal(s: State, a: Actions): HTMLElement {
+  const stage = el("div", `shaper-co-reveal is-${s.phase}`);
   stage.style.setProperty("--rarity", RARITY_COLOR[s.item.rarity] ?? RARITY_COLOR.common!);
   stage.append(el("div", "shaper-co-reveal__rays"), el("div", "shaper-co-reveal__spot"));
   const banner = el(
@@ -228,13 +198,6 @@ export function isShaperCheckoutOpenFor(cosmeticSku: string): boolean {
 
 export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): ShaperCheckout {
   current?.close();
-  let design = readDesign();
-  let simulate = false;
-  try {
-    simulate = import.meta.env.DEV && localStorage.getItem(SIMULATE_KEY) === "1";
-  } catch {
-    /* ignore */
-  }
   const state: State = {
     phase: "review",
     item,
@@ -258,12 +221,6 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   });
   overlay.addEventListener("keydown", (e) => e.stopPropagation());
 
-  let devBar: HTMLElement | null = null;
-  if (import.meta.env.DEV) {
-    devBar = el("div", "shaper-co__dev");
-    overlay.append(devBar);
-  }
-
   const tick = window.setInterval(() => {
     for (const n of overlay.querySelectorAll<HTMLElement>(".shaper-co__elapsed")) {
       const since = Number(n.dataset.since ?? Date.now());
@@ -278,40 +235,10 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     equip: () => void equip(),
   };
 
-  function renderDev(): void {
-    if (!devBar) return;
-    devBar.replaceChildren(el("span", "", "Design"));
-    for (const d of CHECKOUT_DESIGNS) {
-      const b = button(`shaper-co__devbtn${d === design ? " is-on" : ""}`, DESIGN_LABEL[d], () => {
-        design = d;
-        try {
-          localStorage.setItem(DESIGN_KEY, d);
-        } catch {
-          /* ignore */
-        }
-        render();
-      });
-      devBar.append(b);
-    }
-    const sim = button(`shaper-co__devbtn${simulate ? " is-on" : ""}`, simulate ? "Simulate ✓" : "Simulate", () => {
-      simulate = !simulate;
-      try {
-        localStorage.setItem(SIMULATE_KEY, simulate ? "1" : "0");
-      } catch {
-        /* ignore */
-      }
-      render();
-    });
-    sim.title = "Walk through the screens without paying";
-    devBar.append(sim);
-  }
-
   function render(): void {
     if (closed) return;
     overlay.className = `shaper-co shaper-co--reveal is-${state.phase}`;
-    const view = renderReveal(state, actions, design);
-    body.replaceChildren(view);
-    renderDev();
+    body.replaceChildren(renderReveal(state, actions));
   }
 
   function set(patch: Partial<State>): void {
@@ -319,16 +246,8 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     render();
   }
 
-  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
   async function pay(): Promise<void> {
     set({ phase: "wallet", failure: null, intent: null });
-    if (simulate) {
-      await wait(1800);
-      if (closed) return;
-      set({ intent: { intentId: "pi_simulated_0001", amountLuna: "100", amountNimLabel: item.priceLabel, recipient: "", memo: "" } });
-      return void confirm();
-    }
     const created = await createCosmeticUnlockIntent(item.cosmeticSku);
     if (closed) return;
     if (!created.ok) return set({ phase: "failed", failure: created });
@@ -345,12 +264,6 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     set({ phase: "confirming", failure: null, confirmStartedAt: Date.now() });
     abort?.abort();
     abort = new AbortController();
-    if (simulate) {
-      await wait(4500);
-      if (closed) return;
-      set({ phase: "unlocked" });
-      return;
-    }
     const r = await waitForCosmeticUnlock(intent.intentId, item.cosmeticSku, { signal: abort.signal });
     if (closed) return;
     if (r.ok) {
@@ -364,7 +277,7 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   async function equip(): Promise<void> {
     set({ equipping: true });
     try {
-      if (!simulate) await host.equip(item);
+      await host.equip(item);
       set({ equipping: false, equipped: true });
     } catch {
       set({ equipping: false });

@@ -21461,7 +21461,7 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   background: #ffc14d;
 }
 
-/* ==== The Shaper checkout: Reveal (five button styles while one is picked) ================= */
+/* ==== The Shaper checkout: Reveal ========================================================== */
 .shaper-co {
   position: fixed;
   inset: 0;
@@ -21494,37 +21494,6 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 .shaper-co button:disabled {
   opacity: 0.6;
   cursor: default;
-}
-.shaper-co__dev {
-  position: fixed;
-  top: 0.75rem;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 0.25rem;
-  align-items: center;
-  padding: 0.3rem 0.4rem 0.3rem 0.8rem;
-  border-radius: 999px;
-  background: rgba(18, 21, 46, 0.95);
-  border: 1px solid rgba(246, 174, 45, 0.5);
-  font-size: 0.75rem;
-  font-weight: 800;
-  color: #f6ae2d;
-}
-.shaper-co__devbtn {
-  border: 0;
-  border-radius: 999px;
-  padding: 0.3rem 0.7rem;
-  background: transparent;
-  color: #e6e8f2;
-  font-weight: 700 !important;
-}
-.shaper-co__devbtn.is-on {
-  background: #f6ae2d;
-  color: #1a1530;
-}
-@keyframes shaper-co-spin {
-  to { transform: rotate(360deg); }
 }
 .shaper-co__elapsed {
   font-variant-numeric: tabular-nums;
@@ -21626,7 +21595,7 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   transform: scale(1.1);
   filter: drop-shadow(0 0 22px rgba(246, 174, 45, 0.7));
 }
-.rv-spotlight.is-unlocked .shaper-co-reveal__art {
+.shaper-co-reveal.is-unlocked .shaper-co-reveal__art {
   animation: rv-colour-in 1.1s ease-out both;
 }
 @keyframes rv-colour-in {
@@ -21678,47 +21647,23 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   transform: translateY(1px) scale(0.98);
 }
 
-/* 1 · Solid: solid gold primary, quiet outline secondary */
-.co-btns--solid .shaper-co-reveal__btn {
-  border-radius: 12px;
-  padding: 0.8rem 1.4rem;
-  background: transparent;
-  border: 1px solid rgba(233, 236, 255, 0.22);
-  color: #c9cce4;
-}
-.co-btns--solid .shaper-co-reveal__btn:hover:not(:disabled) {
-  border-color: rgba(233, 236, 255, 0.45);
-  color: #fff;
-}
-.co-btns--solid .shaper-co-reveal__btn--primary {
-  min-width: 11rem;
-  background: #f6ae2d;
-  border-color: #f6ae2d;
-  color: #1f2348;
-  box-shadow: 0 6px 0 #b9791a, 0 10px 24px rgba(246, 174, 45, 0.25);
-}
-.co-btns--solid .shaper-co-reveal__btn--primary:hover:not(:disabled) {
-  background: #ffc14d;
-  color: #1f2348;
-}
-
-/* 2 · Stacked: one wide primary, secondary as a text link underneath */
-.co-btns--stacked .shaper-co-reveal__actions {
+/* One wide gold action, the way out as a text link underneath. */
+.shaper-co-reveal .shaper-co-reveal__actions {
   flex-direction: column-reverse;
   gap: 0.35rem;
 }
-.co-btns--stacked .shaper-co-reveal__btn {
+.shaper-co-reveal .shaper-co-reveal__btn {
   background: none;
   color: #8a90c4;
   padding: 0.4rem 0.8rem;
   font-size: 0.85rem;
   font-weight: 700 !important;
 }
-.co-btns--stacked .shaper-co-reveal__btn:hover:not(:disabled) {
+.shaper-co-reveal .shaper-co-reveal__btn:hover:not(:disabled) {
   color: #e9ecff;
   text-decoration: underline;
 }
-.co-btns--stacked .shaper-co-reveal__btn--primary {
+.shaper-co-reveal .shaper-co-reveal__btn--primary {
   width: 17rem;
   padding: 0.95rem 1rem;
   border-radius: 999px;
@@ -21728,91 +21673,19 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   letter-spacing: 0.02em;
   box-shadow: 0 0 0 3px rgba(246, 174, 45, 0.18), 0 12px 30px rgba(246, 174, 45, 0.3);
 }
-.co-btns--stacked .shaper-co-reveal__btn--primary:hover:not(:disabled) {
+.shaper-co-reveal .shaper-co-reveal__btn--primary:hover:not(:disabled) {
   color: #1f2348;
   text-decoration: none;
   filter: brightness(1.06);
 }
 
-/* 3 · Hex: elongated hexagons, like the floor markers */
-.co-btns--hex .shaper-co-reveal__btn {
-  padding: 0.8rem 1.8rem;
-  background: #2a3068;
-  color: #e9ecff;
-  clip-path: polygon(1rem 0, calc(100% - 1rem) 0, 100% 50%, calc(100% - 1rem) 100%, 1rem 100%, 0 50%);
-}
-.co-btns--hex .shaper-co-reveal__btn:hover:not(:disabled) {
-  background: #353d82;
-}
-.co-btns--hex .shaper-co-reveal__btn--primary {
-  min-width: 11rem;
-  background: #f6ae2d;
-  color: #1f2348;
-}
-.co-btns--hex .shaper-co-reveal__btn--primary:hover:not(:disabled) {
-  background: #ffc14d;
-}
-
-/* 4 · Glass: frosted buttons with a glowing gold edge */
-.co-btns--glass .shaper-co-reveal__btn {
-  border-radius: 14px;
-  padding: 0.8rem 1.4rem;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #d7dbff;
-  backdrop-filter: blur(6px);
-}
-.co-btns--glass .shaper-co-reveal__btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-}
-.co-btns--glass .shaper-co-reveal__btn--primary {
-  min-width: 11rem;
-  background: linear-gradient(180deg, rgba(246, 174, 45, 0.28), rgba(246, 174, 45, 0.12));
-  border-color: rgba(246, 174, 45, 0.8);
-  color: #ffd98a;
-  box-shadow: 0 0 18px rgba(246, 174, 45, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-.co-btns--glass .shaper-co-reveal__btn--primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, rgba(246, 174, 45, 0.4), rgba(246, 174, 45, 0.18));
-  color: #fff;
-}
-
-/* 5 · Plate: both buttons on a dark plate, like the try-on bar */
-.co-btns--plate .shaper-co-reveal__actions {
-  gap: 0.4rem;
-  padding: 0.4rem;
-  border-radius: 999px;
-  background: rgba(18, 21, 46, 0.96);
-  border: 1px solid #2f3670;
-  box-shadow: 0 14px 34px rgba(5, 8, 24, 0.55);
-}
-.co-btns--plate .shaper-co-reveal__btn {
-  border-radius: 999px;
-  padding: 0.7rem 1.2rem;
-  background: #1f2348;
-  border: 1px solid #3a4180;
-  color: #e9ecff;
-}
-.co-btns--plate .shaper-co-reveal__btn:hover:not(:disabled) {
-  background: #2a3068;
-}
-.co-btns--plate .shaper-co-reveal__btn--primary {
-  min-width: 10rem;
-  background: #f6ae2d;
-  border-color: #f6ae2d;
-  color: #1f2348;
-}
-.co-btns--plate .shaper-co-reveal__btn--primary:hover:not(:disabled) {
-  background: #ffc14d;
-}
-
 /* Spotlight: silhouette until revealed ---------------------------------------------------- */
-.rv-spotlight:not(.is-unlocked) .shaper-co-reveal__art {
+.shaper-co-reveal:not(.is-unlocked) .shaper-co-reveal__art {
   filter: brightness(0) drop-shadow(0 0 1px rgba(255, 255, 255, 0.5));
 }
-.rv-spotlight.is-review .shaper-co-reveal__art {
+.shaper-co-reveal.is-review .shaper-co-reveal__art {
   filter: grayscale(1) brightness(0.55);
 }
-.rv-spotlight.is-confirming .shaper-co-reveal__art {
+.shaper-co-reveal.is-confirming .shaper-co-reveal__art {
   animation: shaper-co-float 1.6s ease-in-out infinite;
 }
