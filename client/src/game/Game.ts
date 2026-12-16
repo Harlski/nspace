@@ -146,10 +146,6 @@ import {
 } from "./tagCallBubblePick.js";
 import { t } from "@nspace/i18n";
 
-/** Try-on bar designs for The Shaper (dev picker while one is chosen). */
-export const TRY_ON_BAR_STYLES = ["plate", "hex", "hexley"] as const;
-export type TryOnBarStyle = (typeof TRY_ON_BAR_STYLES)[number];
-
 const LS_ZOOM_MIN = "nspace_zoom_min";
 const LS_ZOOM_MAX = "nspace_zoom_max";
 const LS_ZOOM_FRUSTUM = "nspace_zoom_frustum";
@@ -22466,18 +22462,15 @@ export class Game {
   }
 
   private static readonly GALLERY_TRY_ON_RADIUS = 2.35;
-  private static readonly ATELIER_TRY_ON_RADIUS = 1.2;
+  /** Under one tile: only the hex you are standing on counts, not its neighbours. */
+  private static readonly ATELIER_TRY_ON_RADIUS = 0.6;
 
   private ensureGalleryTryOnUi(): void {
     if (this.galleryTryOnUi) return;
     const host = this.canvasHost.parentElement ?? this.canvasHost;
     const wrap = document.createElement("div");
-    wrap.className = `cosmetic-gallery-tryon shaper-tryon shaper-tryon--${this.tryOnBarStyle}`;
+    wrap.className = "cosmetic-gallery-tryon shaper-tryon";
     wrap.hidden = true;
-    const face = document.createElement("img");
-    face.className = "shaper-tryon__face";
-    face.src = ATELIER_NPC_FACE_URL;
-    face.alt = "";
     const panel = document.createElement("div");
     panel.className = "shaper-tryon__panel";
     const thumb = document.createElement("div");
@@ -22514,7 +22507,7 @@ export class Game {
     });
     actions.append(btn, shopBtn);
     panel.append(thumb, info, actions);
-    wrap.append(face, panel);
+    wrap.append(panel);
     wrap.addEventListener("pointerdown", (e) => e.stopPropagation());
     host.appendChild(wrap);
     this.galleryTryOnUi = wrap;
@@ -22643,9 +22636,6 @@ export class Game {
     const btn = q<HTMLButtonElement>(".shaper-tryon__try");
     const shopBtn = q<HTMLButtonElement>(".cosmetic-gallery-tryon__btn--shop");
     thumb.replaceChildren();
-    const hexley = this.tryOnBarStyle === "hexley";
-    // Hexley's own face is already beside the bubble in that design.
-    thumb.hidden = hexley && it?.kind === "vendor";
     if (showcase) {
       const accent =
         this.atelierWire?.stations.find((st) => st.kind === showcase.slot)?.color ?? 0xf6ae2d;
@@ -22659,13 +22649,8 @@ export class Game {
       } else {
         thumb.append(createPresetSwatch(showcase.presetId, showcase.slot));
       }
-      const noun = Game.TRY_ON_SLOT_NOUN[showcase.slot];
       name.textContent = showcase.label;
-      sub.textContent = hexley
-        ? worn
-          ? `Suits you! Want to make it yours?`
-          : `Ooh, a fine ${noun.toLowerCase()}. Try it on?`
-        : noun;
+      sub.textContent = Game.TRY_ON_SLOT_NOUN[showcase.slot];
       btn.textContent = worn ? "Wearing ✓" : "Try on";
       btn.classList.toggle("cosmetic-gallery-tryon__btn--active", worn);
       shopBtn.hidden = !this.atelierInteractHandler;
@@ -22680,14 +22665,7 @@ export class Game {
         thumb.textContent = "🪞";
       }
       name.textContent = it.kind === "vendor" ? (this.atelierWire?.npc.name ?? "Hexley") : "Fitting Mirror";
-      sub.textContent =
-        it.kind === "vendor"
-          ? hexley
-            ? "Browse everything I have in stock."
-            : "The Shaper"
-          : hexley
-            ? "See every Look on yourself."
-            : "Try on anything";
+      sub.textContent = it.kind === "vendor" ? "The Shaper" : "Try on anything";
       btn.textContent = it.kind === "vendor" ? "Talk" : "Look";
       btn.classList.remove("cosmetic-gallery-tryon__btn--active");
       shopBtn.hidden = true;
@@ -22897,34 +22875,6 @@ export class Game {
   }
 
   private atelierMarkers: AtelierMarkers | null = null;
-  private tryOnBarStyle: TryOnBarStyle = Game.readTryOnBarStyle();
-  private static readonly TRY_ON_BAR_STYLE_KEY = "nspace.shaperTryOnStyle";
-
-  private static readTryOnBarStyle(): TryOnBarStyle {
-    try {
-      const v = localStorage.getItem(Game.TRY_ON_BAR_STYLE_KEY);
-      if (v && (TRY_ON_BAR_STYLES as readonly string[]).includes(v)) return v as TryOnBarStyle;
-    } catch {
-      /* storage unavailable */
-    }
-    return "plate";
-  }
-
-  /** Switch The Shaper's try-on bar design (kept for this browser while we pick one). */
-  setTryOnBarStyle(style: TryOnBarStyle): void {
-    if (!TRY_ON_BAR_STYLES.includes(style)) return;
-    this.tryOnBarStyle = style;
-    try {
-      localStorage.setItem(Game.TRY_ON_BAR_STYLE_KEY, style);
-    } catch {
-      /* storage unavailable */
-    }
-    this.removeGalleryTryOnUi();
-    this.ensureGalleryTryOnUi();
-    this.tryOnBarShownKey = "";
-    this.updateGalleryTryOnUi();
-  }
-
   private buildAtelierMarkers(): void {
     this.atelierMarkers?.dispose();
     this.atelierMarkers = null;

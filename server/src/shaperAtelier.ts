@@ -104,17 +104,17 @@ export const ATELIER_NPC_NAME = "Hexley";
 export const ATELIER_NPC_ADDRESS = "NQ07SHAPERMIRAVENDOR0000000000000000";
 
 const COUNTER = { x0: -2, x1: 2, z: -9 } as const;
-/** Hexley stands in front of his counter, facing the room. */
-const NPC_Z = COUNTER.z + 1.2;
+/** Hexley stands in front of his counter, facing the room (on a tile centre). */
+const NPC_Z = COUNTER.z + 1;
 const MIRROR = { x: 0, z: -4 } as const;
 const PEDESTAL = { x: 0, z: 2 } as const;
 /** Top of the pedestal; the featured mannequin stands on it. */
 const PEDESTAL_TOP_Y = 0.3;
 
 const AURA_CENTER = { x: -9, z: -6 } as const;
-const AURA_RADIUS = 2.9;
-const TRAIL_LANES_X = [-12.5, -10.5, -8.5, -6.5, -4.5] as const;
-const TRAIL_LANE_Z = 2.5;
+const AURA_RADIUS = 3;
+const TRAIL_LANES_X = [-13, -11, -9, -7, -5] as const;
+const TRAIL_LANE_Z = 3;
 const TRAIL_PACE = 5.5;
 const NAMEPLATE_SPOTS = [
   { x: 5, z: -10 },
@@ -158,12 +158,20 @@ function rowsFor(slot: CosmeticSlot): ShaperCatalogRow[] {
 export function buildAtelierShowcases(): AtelierShowcaseWire[] {
   const out: AtelierShowcaseWire[] = [];
   let index = 0;
+  /**
+   * Players stand on whole tiles, so every mannequin and its try-on spot sit on tile centres:
+   * the mannequin on (x, z) rounded, its try-on tile `tryDz` tiles in front (+z, towards the
+   * camera) unless the station says otherwise.
+   */
   const push = (
     row: ShaperCatalogRow,
-    x: number,
-    z: number,
-    extra: Partial<AtelierShowcaseWire> = {}
+    rawX: number,
+    rawZ: number,
+    extra: Partial<AtelierShowcaseWire> & { tryDz?: number } = {}
   ): void => {
+    const { tryDz = 1, ...rest } = extra;
+    const x = Math.round(rawX);
+    const z = Math.round(rawZ);
     out.push({
       id: `atelier-${row.presetId}`,
       presetId: row.presetId,
@@ -174,32 +182,26 @@ export function buildAtelierShowcases(): AtelierShowcaseWire[] {
       z,
       kind: row.slot === "deployable" ? "floor" : "mannequin",
       tryOnX: x,
-      tryOnZ: z + 1.1,
-      ...extra,
+      tryOnZ: z + tryDz,
+      ...rest,
     });
   };
 
   const auras = rowsFor("aura");
   auras.forEach((row, i) => {
     const a = (i / Math.max(1, auras.length)) * Math.PI * 2 - Math.PI / 2;
-    push(
-      row,
-      round2(AURA_CENTER.x + Math.cos(a) * AURA_RADIUS),
-      round2(AURA_CENTER.z + Math.sin(a) * AURA_RADIUS)
-    );
+    push(row, AURA_CENTER.x + Math.cos(a) * AURA_RADIUS, AURA_CENTER.z + Math.sin(a) * AURA_RADIUS);
   });
 
   rowsFor("trail").forEach((row, i) => {
     const x = TRAIL_LANES_X[i % TRAIL_LANES_X.length]!;
-    push(row, x, TRAIL_LANE_Z, {
-      trailPaceTiles: TRAIL_PACE,
-      tryOnZ: TRAIL_LANE_Z - 1.1,
-    });
+    // Trail mannequins pace away from you along +z, so you stand at the start of the lane.
+    push(row, x, TRAIL_LANE_Z, { trailPaceTiles: TRAIL_PACE, tryDz: -1 });
   });
 
   rowsFor("nameplate").forEach((row, i) => {
     const s = NAMEPLATE_SPOTS[i % NAMEPLATE_SPOTS.length]!;
-    push(row, s.x, s.z, { tryOnZ: s.z + 0.9 });
+    push(row, s.x, s.z);
   });
 
   rowsFor("chatBubble").forEach((row, i) => {
@@ -209,7 +211,7 @@ export function buildAtelierShowcases(): AtelierShowcaseWire[] {
 
   rowsFor("deployable").forEach((row, i) => {
     const s = USABLE_SPOTS[i % USABLE_SPOTS.length]!;
-    push(row, s.x, s.z, { tryOnZ: s.z + 1 });
+    push(row, s.x, s.z);
   });
 
   const featured = SHAPER_CATALOG.find((r) => r.presetId === FEATURED_PRESET);
@@ -225,14 +227,10 @@ export function buildAtelierShowcases(): AtelierShowcaseWire[] {
       y: PEDESTAL_TOP_Y,
       kind: "mannequin",
       tryOnX: PEDESTAL.x,
-      tryOnZ: PEDESTAL.z + 1.4,
+      tryOnZ: PEDESTAL.z + 1,
     });
   }
   return out;
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }
 
 export function buildAtelierWire(): AtelierWire {
@@ -257,8 +255,8 @@ export function buildAtelierWire(): AtelierWire {
       { kind: "deployable", title: "Usables", x: 9.5, z: 5.5, hx: 4.6, hz: 3, color: 0x34d399, tab: "deployable" },
     ],
     interacts: [
-      { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: NPC_Z + 1.3, radius: 1.3, tab: "featured" },
-      { id: "mirror", kind: "mirror", label: "Use the Fitting Mirror", x: MIRROR.x, z: MIRROR.z, radius: 1.1, tab: "aura" },
+      { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: NPC_Z + 1, radius: 0.6, tab: "featured" },
+      { id: "mirror", kind: "mirror", label: "Use the Fitting Mirror", x: MIRROR.x, z: MIRROR.z, radius: 0.6, tab: "aura" },
     ],
   };
 }

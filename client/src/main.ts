@@ -1071,44 +1071,6 @@ function enterGame(
     onLoadoutChanged: () => invalidateWardrobeCache(),
   });
   game.setAtelierInteractHandler((tab, presetId) => shaperVendor.open(tab, presetId));
-  // Dev builds: pick The Shaper's try-on bar design while we decide on one.
-  let shaperStylePicker: HTMLElement | null = null;
-  if (import.meta.env.DEV) {
-    const picker = document.createElement("div");
-    picker.className = "shaper-style-picker";
-    picker.hidden = true;
-    const label = document.createElement("span");
-    label.textContent = "Buttons";
-    picker.append(label);
-    const styles = [
-      ["plate", "Plate"],
-      ["hex", "Hex"],
-      ["hexley", "Hexley"],
-    ] as const;
-    const current = (): string => {
-      try {
-        return localStorage.getItem("nspace.shaperTryOnStyle") ?? "plate";
-      } catch {
-        return "plate";
-      }
-    };
-    const buttons = styles.map(([id, text]) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = text;
-      b.dataset.style = id;
-      b.addEventListener("click", () => {
-        game.setTryOnBarStyle(id);
-        for (const o of buttons) o.classList.toggle("is-on", o.dataset.style === id);
-      });
-      b.classList.toggle("is-on", current() === id);
-      return b;
-    });
-    picker.append(...buttons);
-    picker.addEventListener("pointerdown", (e) => e.stopPropagation());
-    document.body.appendChild(picker);
-    shaperStylePicker = picker;
-  }
 
   if (camJitCapture) {
     game.enableCameraJitterCapture(true);
@@ -1300,8 +1262,6 @@ function enterGame(
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
-      tryOnStyle: (style: Parameters<typeof game.setTryOnBarStyle>[0]) =>
-        game.setTryOnBarStyle(style),
     };
   }
   // wilds: controller (alpha; reached only through an admin-placed teleporter)
@@ -6390,7 +6350,6 @@ function enterGame(
       game.setWorldcupPortals(msg.worldcupPortals ?? []);
       game.setCosmeticGallery(msg.cosmeticGallery ?? null);
       if (!msg.cosmeticGallery?.atelier) shaperVendor.close();
-      if (shaperStylePicker) shaperStylePicker.hidden = !msg.cosmeticGallery?.atelier;
       lastPlayers = streamMode || msg.streamObserver
         ? [...msg.others]
         : [msg.self, ...msg.others];

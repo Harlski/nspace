@@ -52,3 +52,21 @@ test("floor tint covers the whole room exactly once", () => {
   assert.equal(new Set(tiles.map((t) => `${t.x},${t.z}`)).size, w * d);
   assert.equal(tiles.length, w * d);
 });
+
+test("every place to stand is a whole tile, one action per tile, never under a mannequin", () => {
+  const spots = [
+    ...buildAtelierShowcases().map((s) => ({ id: s.id, x: s.tryOnX ?? s.x, z: s.tryOnZ ?? s.z })),
+    ...buildAtelierWire().interacts.map((it) => ({ id: it.id, x: it.x, z: it.z })),
+  ];
+  const seen = new Map<string, string>();
+  for (const sp of spots) {
+    assert.ok(Number.isInteger(sp.x) && Number.isInteger(sp.z), `${sp.id} at ${sp.x},${sp.z}`);
+    const k = `${sp.x},${sp.z}`;
+    assert.ok(!seen.has(k), `${sp.id} shares ${k} with ${seen.get(k)}`);
+    seen.set(k, sp.id);
+  }
+  for (const s of buildAtelierShowcases()) {
+    assert.ok(Number.isInteger(s.x) && Number.isInteger(s.z), `${s.id} mannequin off-grid`);
+    assert.ok(!seen.has(`${s.x},${s.z}`) || s.kind === "floor", `${s.id} stands on a try-on tile`);
+  }
+});
