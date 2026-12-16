@@ -14,6 +14,7 @@ import type {
   WildsDefs,
   ZoneWire,
 } from "./types.js";
+import { wt, zoneName } from "./i18n.js";
 
 const STYLE_ID = "wilds-hud-style";
 
@@ -21,37 +22,12 @@ const CSS = `
 .wilds-hud{position:fixed;inset:0;pointer-events:none;z-index:40;font:500 14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f8fafc}
 .wilds-hud *{box-sizing:border-box}
 .wilds-top{position:absolute;left:calc(10px + env(safe-area-inset-left,0px));top:calc(var(--wilds-top, 56px) + 6px);display:flex;flex-direction:column;align-items:flex-start;gap:5px;width:min(230px,calc(100% - 110px))}
-.wilds-hp{pointer-events:auto;display:flex;align-items:center;gap:6px;width:100%;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.78);backdrop-filter:blur(6px)}
-.wilds-hp-bar{flex:1;height:10px;border-radius:999px;background:rgba(255,255,255,.15);overflow:hidden}
-.wilds-hp-fill{height:100%;width:100%;border-radius:999px;background:linear-gradient(90deg,#22c55e,#4ade80);transition:width .2s ease,background .2s}
-.wilds-hp-fill.low{background:linear-gradient(90deg,#dc2626,#f87171)}
-.wilds-hp-num{text-align:right;font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
-.wilds-ping{font-size:11px;opacity:.7;text-align:right;white-space:nowrap}
 
 .wilds-hp.hit{animation:wilds-shake .25s}
 @keyframes wilds-shake{0%,100%{transform:none}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 .wilds-x{pointer-events:auto;border:0;border-radius:999px;width:32px;height:32px;background:rgba(255,255,255,.14);color:inherit;font-size:16px;cursor:pointer}
-.wilds-rail{position:absolute;right:calc(10px + env(safe-area-inset-right,0px));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px}
-@media (max-height:500px){.wilds-rail{top:calc(var(--wilds-top, 44px) + 50px);transform:none;gap:6px}.wilds-rail .wilds-btn{width:48px;height:48px;font-size:21px}.wilds-btn small{display:none}}
-.wilds-btn{pointer-events:auto;position:relative;width:56px;height:56px;border-radius:18px;border:1px solid rgba(255,255,255,.18);background:rgba(15,23,42,.82);color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-.wilds-btn:active{transform:scale(.94)}
-.wilds-btn.on{background:#2563eb;border-color:#93c5fd}
-.wilds-btn[disabled]{opacity:.45}
-.wilds-btn small{position:absolute;bottom:-14px;left:0;right:0;font-size:10px;text-align:center;opacity:.85;text-shadow:0 1px 2px #000}
-.wilds-badge{position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#f59e0b;color:#111;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
-.wilds-sheet{pointer-events:auto;position:absolute;left:0;right:0;bottom:0;max-height:min(50vh,360px);display:none;flex-direction:column;background:rgba(15,23,42,.96);border-radius:18px 18px 0 0;padding:12px 14px calc(14px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.35)}
 .wilds-sheet.on{display:flex}
-@media (min-width:760px){.wilds-sheet{left:auto;right:84px;bottom:auto;top:50%;transform:translateY(-50%);width:340px;border-radius:18px}}
-.wilds-sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
-.wilds-sheet-head h3{margin:0;font-size:16px}
 .wilds-sheet-body{overflow:auto;-webkit-overflow-scrolling:touch}
-.wilds-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}
-.wilds-cell{position:relative;height:52px;border:0;border-radius:12px;background:rgba(255,255,255,.07);color:inherit;font-size:26px;line-height:52px;text-align:center;padding:0;cursor:pointer;touch-action:manipulation}
-.wilds-cell em{position:absolute;right:4px;bottom:2px;font:700 12px/1 system-ui,sans-serif;font-style:normal;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px #000}
-.wilds-menu{pointer-events:auto;position:fixed;z-index:70;min-width:150px;padding:6px;border-radius:14px;background:rgba(15,23,42,.97);box-shadow:0 10px 30px rgba(0,0,0,.45);font:500 14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:#f8fafc}
-.wilds-menu b{display:block;padding:6px 10px 4px;font-size:12px;opacity:.7;font-weight:600}
-.wilds-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.wilds-menu button:hover,.wilds-menu button:active{background:rgba(255,255,255,.1)}
 .wilds-hurt{position:absolute;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 70px 18px rgba(239,68,68,.85)}
 .wilds-hurt.on{animation:wilds-hurt .45s ease-out}
 @keyframes wilds-hurt{0%{opacity:1}100%{opacity:0}}
@@ -61,7 +37,6 @@ const CSS = `
 .wilds-item em{font-style:normal;font-weight:700;font-variant-numeric:tabular-nums}
 .wilds-hint{font-size:13px;opacity:.8;margin:10px 2px 0}
 .wilds-row{display:flex;gap:8px;margin-top:10px}
-.wilds-pill{pointer-events:auto;flex:1;min-height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:inherit;font:inherit;cursor:pointer}
 .wilds-buildbar{pointer-events:auto;position:absolute;right:calc(10px + env(safe-area-inset-right,0px));top:calc(var(--wilds-top, 44px) + 50px);max-height:calc(100% - var(--wilds-top, 44px) - var(--wilds-bottom, 10px) - 60px);display:none;flex-direction:column;align-items:center;gap:4px;padding:4px;border-radius:16px;background:rgba(15,23,42,.88)}
 .wilds-buildbar.on{display:flex}
 .wilds-hud.building .wilds-rail{display:none}
@@ -76,36 +51,9 @@ const CSS = `
 .wilds-bb{flex:none;width:46px;height:40px;border-radius:12px;border:0;background:rgba(255,255,255,.1);color:inherit;font-size:20px;cursor:pointer;touch-action:manipulation}
 .wilds-bb.on{background:#b91c1c}
 @media (max-height:500px){.wilds-buildbar{top:auto;max-height:none;bottom:var(--hud-nimiq-pay-bottom-inset, 10px);right:calc(84px + env(safe-area-inset-right,0px));max-width:calc(100% - 320px);flex-direction:row}.wilds-blocks{flex-direction:row;overflow-x:auto;overflow-y:hidden}.wilds-bb{height:52px}}
-.wilds-toasts{display:flex;flex-direction:column;align-items:center;gap:6px}
-.wilds-toast{padding:7px 12px;border-radius:10px;background:rgba(15,23,42,.88);font-size:13px;animation:wilds-in .18s ease-out;max-width:100%}
-.wilds-toast.warn{background:rgba(127,29,29,.92)}
 @keyframes wilds-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
-.wilds-modal{pointer-events:auto;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:60;padding:16px}
-.wilds-card{width:min(340px,100%);background:#0f172a;color:#f8fafc;border-radius:18px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.5);font:500 14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-.wilds-card h3{margin:0 0 6px;font-size:18px}
-.wilds-card p{margin:0 0 12px;opacity:.85}
-.wilds-card .wilds-items{margin-bottom:14px}
-.wilds-card .wilds-row button{min-height:48px}
-.wilds-card .primary{background:#2563eb;border-color:#93c5fd}
-.wilds-zone{pointer-events:auto;display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.7);font-size:12px;white-space:nowrap}
-.wilds-zone b{font-weight:700}
-.wilds-zone i{font-style:normal;opacity:.7}
 .wilds-abilities{pointer-events:auto;display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
-.wilds-ab{border:0;min-width:34px;height:30px;padding:0 7px;border-radius:999px;background:rgba(88,28,135,.82);color:#fff;font:600 13px/1 system-ui,sans-serif;display:flex;align-items:center;gap:3px;cursor:pointer;touch-action:manipulation}
-.wilds-ab sup{font-size:10px;opacity:.9}
-.wilds-ab.new{background:linear-gradient(135deg,#f59e0b,#facc15);color:#1c1917;animation:wilds-glow 1.1s ease-in-out infinite}
 @keyframes wilds-glow{0%,100%{box-shadow:0 0 0 0 rgba(250,204,21,.7)}50%{box-shadow:0 0 0 6px rgba(250,204,21,0)}}
-.wilds-camp{display:none;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(120,83,20,.82);color:#fef3c7;font:600 12px/1.2 system-ui,sans-serif;white-space:nowrap}
-.wilds-camp.on{display:flex}
-.wilds-btn .cd{position:absolute;inset:0;border-radius:18px;background:rgba(0,0,0,.55);transform-origin:bottom;pointer-events:none}
-.wilds-kicker{font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
-.wilds-lost{display:flex;flex-wrap:wrap;gap:4px 10px;margin:0 0 14px;font-size:15px;font-variant-numeric:tabular-nums}
-.wilds-card .sub{font-size:13px;opacity:.7;margin:0 0 12px}
-.wilds-ranked{display:none;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(180,83,9,.88);color:#fff7ed;font:700 12px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
-.wilds-ranked.on{display:flex}
-.wilds-cs{width:min(340px,100%);border-radius:10px;overflow:hidden;background:#1F2348;color:#fff;box-shadow:0 20px 50px rgba(0,0,0,.55);font-family:"Mulish","Muli",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
-.wilds-cs-h{padding:16px 16px 14px;background:radial-gradient(120% 140% at 100% 0%,#260133 0%,#1F2348 60%)}
-.wilds-cs-h small{display:block;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.5)}
 .wilds-cs-h b{display:block;font-size:20px;font-weight:800;margin-top:2px}
 .wilds-cs-h b span{color:#E9B213}
 .wilds-cs-b{padding:4px 16px 16px}
@@ -113,7 +61,7 @@ const CSS = `
 .wilds-hexes{display:flex;gap:4px}
 .wilds-hex{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:default;touch-action:manipulation}
 .wilds-hex i{width:38px;height:34px;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);background:rgba(255,255,255,.12);display:grid;place-items:center;font-size:13px;font-weight:800;font-style:normal;color:rgba(255,255,255,.4)}
-.wilds-hex span{max-width:100%;font-size:10.5px;font-weight:700;color:rgba(255,255,255,.35);text-align:center;line-height:1.15;overflow-wrap:anywhere}
+.wilds-hex span{max-width:calc(100% + 8px);margin:0 -4px;font-size:10px;font-weight:700;letter-spacing:-.01em;color:rgba(255,255,255,.35);text-align:center;line-height:1.15;hyphens:auto;overflow-wrap:anywhere}
 .wilds-hex.open{cursor:pointer}
 .wilds-hex.open i{background:linear-gradient(135deg,#0582CA,#265DD7);color:#fff}
 .wilds-hex.open span{color:rgba(255,255,255,.8)}
@@ -121,7 +69,6 @@ const CSS = `
 .wilds-hex.here i{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348}
 .wilds-hex.here span{color:#fff}
 .wilds-cs-lock{margin:8px 0 0;font-size:12px;font-weight:700;color:#EC991C;text-align:center}
-.wilds-cs-card{margin-top:14px;padding:12px;border-radius:8px;background:rgba(255,255,255,.07)}
 .wilds-score{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:14px;line-height:1.9}
 .wilds-score span{font-weight:700;color:rgba(255,255,255,.55)}
 .wilds-score b{font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
@@ -130,22 +77,12 @@ const CSS = `
 .wilds-cs-go{display:block;width:100%;height:42px;margin-top:10px;border:0;border-radius:21px;background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348;font:800 14px "Mulish","Muli",system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
 .wilds-cs-go:active{transform:scale(.98)}
 .wilds-cs-row{display:flex;gap:8px;margin-top:10px}
-.wilds-cs-ghost{flex:1;height:42px;border-radius:21px;border:2px solid rgba(255,255,255,.2);background:none;color:#fff;font:800 13px "Mulish","Muli",system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
-.wilds-tabs{display:flex;gap:6px;margin:4px 0 10px}
-.wilds-tabs button{flex:1;min-height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:transparent;color:inherit;font:inherit;cursor:pointer}
-.wilds-tabs button.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35)}
-.wilds-board{width:min(400px,100%);max-height:calc(100vh - 32px);overflow:auto}
 .wilds-rows{display:flex;flex-direction:column;gap:3px}
-.wilds-rowx{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:8px;padding:7px 8px;border-radius:10px;background:rgba(255,255,255,.05);font-size:13px}
-.wilds-rowx.me{background:rgba(37,99,235,.35);outline:1px solid rgba(147,197,253,.6)}
 .wilds-rowx b{font-variant-numeric:tabular-nums;text-align:center;opacity:.85}
 .wilds-rowx span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wilds-rowx span i{display:block;font-style:normal;font-size:11px;opacity:.65}
 .wilds-rowx em{font-style:normal;font-variant-numeric:tabular-nums;font-weight:600}
 .wilds-gap{text-align:center;opacity:.4;font-size:12px;line-height:1}
-.wilds-result{display:flex;align-items:baseline;gap:10px;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35)}
-.wilds-result b{font-size:22px;font-variant-numeric:tabular-nums}
-.wilds-result span{font-size:13px;opacity:.85}
 .wilds-hud,.wilds-modal,.wilds-menu{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .wilds-top,.wilds-rail{transition:opacity .8s ease}
 .wilds-hud.intro .wilds-top,.wilds-hud.intro .wilds-rail{opacity:0}
@@ -180,6 +117,107 @@ const CSS = `
 .wilds-pick-go:disabled{opacity:.35;cursor:default}
 @media (max-width:420px){.wilds-pick-row{gap:8px}.wilds-phex{width:74px;height:84px}.wilds-phex .ic{font-size:28px}.wilds-phex .st{bottom:13px}}
 @media (max-height:500px){.wilds-pick{gap:5px}.wilds-phex{width:62px;height:70px}.wilds-phex .ic{font-size:24px}.wilds-phex .st{bottom:10px;font-size:10px}.wilds-pick-info{min-height:0;padding:5px 12px}.wilds-pick-go{height:36px}}
+/* ---- HUD: hex frame (zone / camp / ranked chips, HP, abilities, rail) ---- */
+.wilds-top{font-family:Muli,Mulish,system-ui,sans-serif}
+.wilds-hexbox{position:relative;isolation:isolate}
+.wilds-hexbox::before,.wilds-hexbox::after{content:"";position:absolute;z-index:-1;clip-path:polygon(9px 0,calc(100% - 9px) 0,100% 50%,calc(100% - 9px) 100%,9px 100%,0 50%)}
+.wilds-hexbox::before{inset:0;background:var(--hb-edge,#E9B213)}
+.wilds-hexbox::after{inset:1.5px;background:var(--hb-fill,#1F2348)}
+.wilds-zone{pointer-events:auto;display:flex;align-items:center;gap:6px;padding:5px 15px;font:900 11.5px/1.2 Muli,Mulish,system-ui,sans-serif;white-space:nowrap}
+.wilds-zone i{font-style:normal;color:#E9B213}
+.wilds-zone b{font-weight:900}
+.wilds-camp{display:none;align-items:center;gap:5px;padding:5px 15px;font:900 11.5px/1.2 Muli,Mulish,system-ui,sans-serif;white-space:nowrap;color:#d9f5c0;--hb-edge:#88B04B;--hb-fill:#1d3a2a}
+.wilds-camp.on{display:flex}
+.wilds-ranked{display:none;align-items:center;gap:5px;padding:5px 15px;font:900 11.5px/1.2 Muli,Mulish,system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;color:#ffe2c4;--hb-edge:#FC8702;--hb-fill:#3a1d10}
+.wilds-ranked.on{display:flex}
+.wilds-hp{pointer-events:auto;display:flex;align-items:center;gap:7px;width:100%;padding:5px 16px;font:900 12px/1 Muli,Mulish,system-ui,sans-serif}
+.wilds-hp-bar{flex:1;display:flex;gap:2px;height:13px;padding:2px;background:#10153a;border-radius:2px}
+.wilds-hp-bar i{position:relative;flex:1;background:#232a55;overflow:hidden}
+.wilds-hp-bar i b{position:absolute;left:0;top:0;bottom:0;width:100%;background:#4ade80;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25);transition:width .2s ease}
+.wilds-hp-bar.low i b{background:#ef4444}
+.wilds-hp-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wilds-ping{font-size:10px;opacity:.6;text-align:right;white-space:nowrap}
+.wilds-ab{position:relative;isolation:isolate;border:0;padding:0;width:30px;height:34px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:linear-gradient(#FFD24A,#c98a00);color:#fff;font:15px/1 system-ui,sans-serif;display:grid;place-items:center;cursor:pointer;touch-action:manipulation}
+.wilds-ab::after{content:"";position:absolute;inset:1.5px;z-index:-1;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:linear-gradient(#2d3375,#1F2348)}
+.wilds-ab sup{position:absolute;left:0;right:0;bottom:3px;text-align:center;font:900 8.5px/1 Muli,Mulish,system-ui,sans-serif;color:#E9B213}
+.wilds-ab.new::after{background:linear-gradient(135deg,#f59e0b,#facc15)}
+.wilds-ab.new{animation:wilds-glow 1.1s ease-in-out infinite}
+.wilds-rail{position:absolute;right:calc(10px + env(safe-area-inset-right,0px));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:22px}
+.wilds-btn{pointer-events:auto;position:relative;isolation:isolate;width:58px;height:64px;border:0;padding:0;background:none;color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.wilds-btn::before,.wilds-btn::after{content:"";position:absolute;z-index:-1;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+.wilds-btn::before{inset:0;background:linear-gradient(#FFD24A,#c98a00)}
+.wilds-btn::after{inset:3px;background:linear-gradient(#2a3070,#1F2348)}
+.wilds-btn.on::after{background:linear-gradient(#E9B213,#c98a00)}
+.wilds-btn:active{transform:scale(.94)}
+.wilds-btn[disabled]{opacity:.45}
+.wilds-btn small{position:absolute;bottom:-15px;left:-6px;right:-6px;font:900 10px/1 Muli,Mulish,system-ui,sans-serif;text-align:center;color:#fff;text-shadow:0 1px 2px #000,0 0 4px #000}
+.wilds-btn .cd{position:absolute;inset:3px;z-index:0;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:rgba(0,0,0,.55);transform-origin:bottom;pointer-events:none}
+.wilds-badge{position:absolute;z-index:1;top:-4px;right:-6px;min-width:22px;height:20px;padding:0 6px;border-radius:999px;background:#E9B213;color:#1F2348;border:2px solid #1F2348;font:900 11px/1 Muli,Mulish,system-ui,sans-serif;display:flex;align-items:center;justify-content:center}
+@media (max-height:500px){.wilds-rail{top:calc(var(--wilds-top, 44px) + 50px);transform:none;gap:6px}.wilds-rail .wilds-btn{width:46px;height:52px;font-size:20px}.wilds-btn small{display:none}}
+
+/* ---- Bag: voxel blocks ---- */
+.wilds-sheet{pointer-events:auto;position:absolute;left:0;right:0;bottom:0;max-height:min(50vh,360px);display:none;flex-direction:column;padding:12px 14px calc(14px + env(safe-area-inset-bottom,0px));background:#2b3570;border:3px solid #10153a;border-bottom:0;border-radius:8px 8px 0 0;box-shadow:inset 0 4px 0 rgba(255,255,255,.14),0 -6px 0 rgba(0,0,0,.25);font-family:Muli,Mulish,system-ui,sans-serif}
+@media (min-width:760px){.wilds-sheet{left:auto;right:84px;bottom:auto;top:50%;transform:translateY(-50%);width:340px;border-bottom:3px solid #10153a;border-radius:6px;box-shadow:inset 0 4px 0 rgba(255,255,255,.14),inset 0 -6px 0 rgba(0,0,0,.3),0 8px 0 rgba(0,0,0,.35)}}
+.wilds-sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.wilds-sheet-head h3{margin:0;font:900 16px/1 Muli,Mulish,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.5px;text-shadow:0 2px 0 #10153a}
+.wilds-sheet .wilds-x{width:30px;height:30px;border-radius:4px;background:#ef4444;border:2px solid #10153a;box-shadow:inset 0 -3px 0 rgba(0,0,0,.3);font:900 13px/1 Muli,Mulish,system-ui,sans-serif}
+.wilds-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}
+.wilds-cell{position:relative;height:52px;border-radius:4px;background:#1d2552;border:2px solid #10153a;box-shadow:inset 0 3px 0 rgba(0,0,0,.35);color:inherit;font-size:26px;line-height:48px;text-align:center;padding:0;cursor:pointer;touch-action:manipulation}
+.wilds-cell.sel{background:#FFD24A}
+.wilds-cell em{position:absolute;right:4px;bottom:2px;font:900 12px/1 Muli,Mulish,system-ui,sans-serif;font-style:normal;font-variant-numeric:tabular-nums;color:#fff;text-shadow:0 1px 0 #000,0 -1px 0 #000,1px 0 0 #000,-1px 0 0 #000}
+.wilds-bag-foot{margin-top:10px;padding:7px 10px;background:#1d2552;border:2px solid #10153a;border-radius:4px;font:800 12.5px/1.2 Muli,Mulish,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wilds-bag-foot b{color:#FFD24A}
+
+/* ---- Right-click menu: Nimiq glass ---- */
+.wilds-menu{pointer-events:auto;position:fixed;z-index:70;min-width:180px;padding:6px;border-radius:16px;background:rgba(31,35,72,.78);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 30px rgba(0,0,0,.4);font:800 14px/1.3 Muli,Mulish,system-ui,sans-serif;color:#fff}
+.wilds-menu b{display:block;padding:6px 10px 4px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#E9B213}
+.wilds-menu button{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:42px;padding:0 12px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;white-space:nowrap}
+.wilds-menu button small{font-size:12px;font-weight:700;opacity:.7}
+.wilds-menu button:hover,.wilds-menu button:active{background:rgba(255,255,255,.1)}
+
+/* ---- Notices: minimal, one line ---- */
+.wilds-toasts{display:flex;flex-direction:column;align-items:flex-start;gap:5px;width:max-content;max-width:calc(100vw - 20px);pointer-events:none}
+.wilds-toast{padding:6px 14px;border-radius:999px;background:rgba(8,10,22,.72);font:700 12.5px/1.3 Muli,Mulish,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;animation:wilds-in .18s ease-out}
+.wilds-toast.warn{color:#ffb38a}
+.wilds-toast.long{white-space:normal;max-width:min(300px,calc(100vw - 20px));border-radius:14px}
+
+/* ---- Cards: Nimiq glass (leaderboard, summit, ranked result); voxel (knocked out) ---- */
+.wilds-modal{pointer-events:auto;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,20,.5);z-index:60;padding:16px}
+.wilds-card{width:min(360px,100%);background:rgba(31,35,72,.8);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:18px;box-shadow:0 14px 40px rgba(0,0,0,.45);color:#fff;font:600 14px/1.4 Muli,Mulish,system-ui,sans-serif}
+.wilds-card h3{margin:0 0 6px;font:900 19px/1.2 Muli,Mulish,system-ui,sans-serif}
+.wilds-card p{margin:0 0 12px;opacity:.85}
+.wilds-card .sub{font-size:13px;opacity:.75;margin:0 0 12px}
+.wilds-card .wilds-items{margin-bottom:14px}
+.wilds-kicker{font:800 10.5px/1.2 Muli,Mulish,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#E9B213;margin-bottom:3px}
+.wilds-pill{pointer-events:auto;flex:1;min-height:44px;border-radius:22px;border:0;background:rgba(255,255,255,.1);color:inherit;font:800 14px Muli,Mulish,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+.wilds-card .primary{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348}
+.wilds-summit{text-align:center}
+.wilds-summit .peak{font-size:42px;line-height:1;margin:6px 0 8px}
+.wilds-result{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 12px;padding:10px 14px;border-radius:14px;background:rgba(0,0,0,.22);text-align:left}
+.wilds-result b{font:900 38px/1 Muli,Mulish,system-ui,sans-serif;font-variant-numeric:tabular-nums;background:linear-gradient(#fff6c8,#E9B213);-webkit-background-clip:text;background-clip:text;color:transparent}
+.wilds-result span{font-size:12.5px;line-height:1.5;opacity:.9}
+.wilds-result span strong{display:block;font-weight:900}
+.wilds-tabs{display:flex;gap:0;margin:6px 0 10px;padding:3px;border-radius:12px;background:rgba(0,0,0,.25)}
+.wilds-tabs button{flex:1;min-height:32px;border-radius:10px;border:0;background:transparent;color:inherit;font:800 12.5px Muli,Mulish,system-ui,sans-serif;opacity:.7;cursor:pointer}
+.wilds-tabs button.on{background:rgba(255,255,255,.12);opacity:1}
+.wilds-board{width:min(400px,100%);max-height:calc(100vh - 32px);overflow:auto}
+.wilds-rowx{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:8px;padding:7px 10px;border-radius:12px;background:rgba(255,255,255,.05);font-size:13px}
+.wilds-rowx.me{background:rgba(233,178,19,.16);box-shadow:inset 0 0 0 1px rgba(233,178,19,.5)}
+.wilds-rowx.top b{color:#E9B213}
+.wilds-card.voxel{background:#2b3570;backdrop-filter:none;-webkit-backdrop-filter:none;border:3px solid #10153a;border-radius:6px;box-shadow:inset 0 4px 0 rgba(255,255,255,.14),inset 0 -6px 0 rgba(0,0,0,.3),0 8px 0 rgba(0,0,0,.35);text-align:center}
+.wilds-card.voxel h3{text-transform:uppercase;letter-spacing:.5px;text-shadow:0 2px 0 #10153a}
+.wilds-card.voxel .primary{background:#4ade80;color:#0b3d1a;border:3px solid #10153a;border-radius:5px;box-shadow:inset 0 3px 0 rgba(255,255,255,.25),inset 0 -5px 0 rgba(0,0,0,.25);text-transform:uppercase;font-weight:900}
+.wilds-card.voxel .wilds-result{background:#1d2552;border:2px solid #10153a;border-radius:4px}
+.wilds-lost{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:0 0 14px}
+.wilds-lost span{position:relative;width:52px;height:52px;border-radius:4px;background:#1d2552;border:2px solid #10153a;box-shadow:inset 0 3px 0 rgba(0,0,0,.35);font-size:24px;line-height:48px;text-align:center}
+.wilds-lost span em{position:absolute;right:4px;bottom:2px;font:900 12px/1 Muli,Mulish,system-ui,sans-serif;font-style:normal;color:#fff;text-shadow:0 1px 0 #000,0 -1px 0 #000,1px 0 0 #000,-1px 0 0 #000}
+
+/* ---- Camp stone: Nimiq glass ---- */
+.wilds-cs{width:min(360px,100%);border-radius:20px;overflow:hidden;background:rgba(31,35,72,.8);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.45);font-family:Muli,Mulish,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+.wilds-cs-h{padding:16px 16px 6px}
+.wilds-cs-h small{display:block;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#E9B213}
+.wilds-cs-card{margin-top:14px;padding:10px 12px;border-radius:14px;background:rgba(0,0,0,.22)}
+.wilds-cs-ghost{flex:1;height:42px;border-radius:21px;border:0;background:rgba(255,255,255,.1);color:#fff;font:800 13px Muli,Mulish,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -222,6 +260,8 @@ export type WildsHudActions = {
 };
 
 const INTRO_MS = 3000;
+/** Blocks in the voxel HP bar. */
+const HP_SEGMENTS = 10;
 
 /** Zone title colour (and glow) by zone index: Meadow, Mire, Crystal Hollow, Ember Ridge, Frostfell, Stormcrown. */
 const ZONE_TINT: Record<number, [string, string]> = {
@@ -250,7 +290,8 @@ function blockContextMenu(e: MouseEvent): void {
 export class WildsHud {
   private readonly root: HTMLElement;
   private readonly hp: HTMLElement;
-  private readonly hpFill: HTMLElement;
+  private readonly hpBar: HTMLElement;
+  private readonly hpSegs: HTMLElement[];
   private readonly hpNum: HTMLElement;
   private readonly ping: HTMLElement;
   private readonly hurt: HTMLElement;
@@ -265,6 +306,10 @@ export class WildsHud {
   private readonly zoneChip: HTMLElement;
   private readonly campChip: HTMLElement;
   private readonly rankedChip: HTMLElement;
+  private readonly sheetClose: HTMLElement;
+  private readonly doneBtn: HTMLElement;
+  private readonly introKicker: HTMLElement;
+  private zone: ZoneWire | null = null;
   /** Ranked clock, re-based on each `wildsSelf`. */
   private rankedSince: number | null = null;
   private stoneModal: HTMLElement | null = null;
@@ -290,6 +335,8 @@ export class WildsHud {
   private readonly blockList: HTMLElement;
   private readonly removeBtn: HTMLButtonElement;
   private panel: "bag" | null = null;
+  /** Item picked in the bag (named in its footer). */
+  private bagSel: string | null = null;
   private buildOpen = false;
   private lastArmed: string | null = null;
   private frameKey = "";
@@ -309,29 +356,36 @@ export class WildsHud {
     }
     this.root = el("div", "wilds-hud");
     const top = el("div", "wilds-top");
-    this.hp = shield(el("div", "wilds-hp"));
+    this.hp = shield(el("div", "wilds-hp wilds-hexbox"));
     this.hp.append(el("span", undefined, "❤️"));
+    // Segmented (voxel) bar: each block fills its share of the HP.
     const bar = el("div", "wilds-hp-bar");
-    this.hpFill = el("div", "wilds-hp-fill");
-    bar.append(this.hpFill);
+    this.hpBar = bar;
+    this.hpSegs = Array.from({ length: HP_SEGMENTS }, () => {
+      const seg = el("i");
+      const fill = el("b");
+      seg.append(fill);
+      bar.append(seg);
+      return fill;
+    });
     this.hpNum = el("span", "wilds-hp-num", "100/100");
     this.ping = el("span", "wilds-ping", "");
     this.hp.append(bar, this.hpNum, this.ping);
 
     this.hurt = el("div", "wilds-hurt");
     this.toasts = el("div", "wilds-toasts");
-    this.zoneChip = shield(el("div", "wilds-zone"));
+    this.zoneChip = shield(el("div", "wilds-zone wilds-hexbox"));
     this.abilityRow = shield(el("div", "wilds-abilities"));
-    this.campChip = el("div", "wilds-camp", "🏕️ Safe camp - enemies can't reach you here");
-    this.rankedChip = el("div", "wilds-ranked");
+    this.campChip = el("div", "wilds-camp wilds-hexbox");
+    this.rankedChip = el("div", "wilds-ranked wilds-hexbox");
     top.append(this.zoneChip, this.rankedChip, this.campChip, this.hp, this.abilityRow, this.toasts);
 
     const rail = el("div", "wilds-rail");
-    this.bagBtn = this.railButton("🎒", "Bag", () => this.togglePanel("bag"));
+    this.bagBtn = this.railButton("🎒", () => this.togglePanel("bag"));
     this.bagBadge = el("span", "wilds-badge", "0");
     this.bagBtn.append(this.bagBadge);
-    this.buildBtn = this.railButton("🔨", "Build", () => (this.buildOpen ? this.exitBuild() : this.openBuild()));
-    this.eatBtn = this.railButton("🍽️", "Eat", () => this.actions.onEat());
+    this.buildBtn = this.railButton("🔨", () => (this.buildOpen ? this.exitBuild() : this.openBuild()));
+    this.eatBtn = this.railButton("🍽️", () => this.actions.onEat());
     this.eatBadge = el("span", "wilds-badge", "0");
     this.eatCd = el("span", "cd");
     this.eatBtn.append(this.eatBadge, this.eatCd);
@@ -341,7 +395,7 @@ export class WildsHud {
     const head = el("div", "wilds-sheet-head");
     this.sheetTitle = el("h3");
     const close = el("button", "wilds-x", "✕");
-    close.setAttribute("aria-label", "Close");
+    this.sheetClose = close;
     close.addEventListener("click", () => this.togglePanel(null));
     head.append(this.sheetTitle, close);
     this.sheetBody = el("div", "wilds-sheet-body");
@@ -351,27 +405,51 @@ export class WildsHud {
     this.buildBar = shield(el("div", "wilds-buildbar"));
     this.blockList = el("div", "wilds-blocks");
     this.removeBtn = el("button", "wilds-bb", "🗑️");
-    this.removeBtn.setAttribute("aria-label", "Remove my blocks");
     this.removeBtn.addEventListener("click", () => this.setRemoveMode(!this.removeMode));
     const done = el("button", "wilds-bb", "✕");
-    done.setAttribute("aria-label", "Done building");
+    this.doneBtn = done;
     done.addEventListener("click", () => this.exitBuild());
     this.buildBar.append(done, this.removeBtn, this.blockList);
 
     this.intro = el("div", "wilds-intro");
     const introText = el("div", "wilds-intro-t");
     this.introName = el("b");
-    introText.append(el("small", undefined, "WILDS"), this.introName);
+    this.introKicker = el("small");
+    introText.append(this.introKicker, this.introName);
     this.intro.append(el("div", "wilds-mist"), introText);
 
     this.root.innerHTML = HEX_DEFS;
     this.root.append(this.hurt, top, rail, this.sheet, this.buildBar, this.intro);
+    this.relabel();
   }
 
-  private railButton(icon: string, label: string, onClick: () => void): HTMLButtonElement {
+  /** Fixed labels in the player's language (again after a language switch). */
+  relabel(): void {
+    const rail: Array<[HTMLElement, string]> = [
+      [this.eatBtn, wt("hud.eat")],
+      [this.bagBtn, wt("hud.bag")],
+      [this.buildBtn, wt("hud.build")],
+    ];
+    for (const [b, label] of rail) {
+      b.setAttribute("aria-label", label);
+      const small = b.querySelector("small");
+      if (small) small.textContent = label;
+    }
+    this.campChip.textContent = `🏕️ ${wt("hud.safeCamp")}`;
+    this.sheetClose.setAttribute("aria-label", wt("hud.close"));
+    this.removeBtn.setAttribute("aria-label", wt("hud.removeBlocks"));
+    this.doneBtn.setAttribute("aria-label", wt("hud.doneBuilding"));
+    this.introKicker.textContent = wt("hud.introKicker");
+    if (this.zone) this.setZone(this.zone);
+    if (this.self) this.renderAbilities(this.self);
+    this.pickKey = "";
+    this.syncPick();
+    this.render();
+  }
+
+  private railButton(icon: string, onClick: () => void): HTMLButtonElement {
     const b = el("button", "wilds-btn", icon);
-    b.setAttribute("aria-label", label);
-    b.append(el("small", undefined, label));
+    b.append(el("small"));
     b.addEventListener("click", onClick);
     shield(b);
     return b;
@@ -425,10 +503,11 @@ export class WildsHud {
     if (layer.parentElement !== this.root) this.root.insertBefore(layer, this.hurt.nextSibling);
   }
 
-    setZone(zone: ZoneWire): void {
+  setZone(zone: ZoneWire): void {
+    this.zone = zone;
     this.zoneChip.replaceChildren(
-      el("i", undefined, `Zone ${zone.index}/${zone.total}`),
-      el("b", undefined, zone.name)
+      el("i", undefined, wt("hud.zoneOf", { index: zone.index, total: zone.total })),
+      el("b", undefined, zoneName(zone.index, zone.name))
     );
   }
 
@@ -447,8 +526,10 @@ export class WildsHud {
     const prevHp = this.self?.hp ?? self.hp;
     this.self = self;
     const f = Math.max(0, Math.min(1, self.hp / Math.max(1, self.maxHp)));
-    this.hpFill.style.width = `${f * 100}%`;
-    this.hpFill.classList.toggle("low", f <= 0.3);
+    this.hpSegs.forEach((seg, k) => {
+      seg.style.width = `${Math.max(0, Math.min(1, f * HP_SEGMENTS - k)) * 100}%`;
+    });
+    this.hpBar.classList.toggle("low", f <= 0.3);
     this.hpNum.textContent = `${self.hp}/${self.maxHp}`;
     if (self.hp < prevHp) {
       this.hp.classList.remove("hit");
@@ -489,7 +570,7 @@ export class WildsHud {
     const [color, glow] = ZONE_TINT[zone.index] ?? ["#ffffff", "rgba(255,255,255,.4)"];
     this.intro.style.setProperty("--zc", color);
     this.intro.style.setProperty("--zg", glow);
-    this.introName.textContent = zone.name;
+    this.introName.textContent = zoneName(zone.index, zone.name);
     this.intro.className = "wilds-intro on mist";
     this.root.classList.add("intro");
     this.introUntil = performance.now() + INTRO_MS;
@@ -519,7 +600,7 @@ export class WildsHud {
       const b = el("button", "wilds-ab", d.icon);
       b.setAttribute("aria-label", d.name);
       if (n > 1) b.append(el("sup", undefined, `×${n}`));
-      b.addEventListener("click", () => this.toast(`${d.icon} ${d.name}${n > 1 ? ` ×${n}` : ""}: ${d.desc}`));
+      b.addEventListener("click", () => this.toast(`${d.icon} ${d.name}${n > 1 ? ` ×${n}` : ""}: ${d.desc}`, "info", true));
       this.abilityRow.append(b);
     }
   }
@@ -553,10 +634,10 @@ export class WildsHud {
     const wrap = shield(el("div", "wilds-pick"));
     const row = el("div", "wilds-pick-row");
     const info = el("div", "wilds-pick-info");
-    const go = el("button", "wilds-pick-go", "Confirm");
+    const go = el("button", "wilds-pick-go", wt("pick.confirm"));
     go.disabled = true;
     const hint = () => {
-      info.replaceChildren(el("b", undefined, "Pick an ability"), el("span", undefined, "Tap one to read it"));
+      info.replaceChildren(el("b", undefined, wt("pick.title")), el("span", undefined, wt("pick.hint")));
     };
     hint();
     let chosen: string | null = null;
@@ -599,8 +680,9 @@ export class WildsHud {
     this.ping.textContent = ms > 0 ? `${Math.round(ms)}ms` : "";
   }
 
-  toast(text: string, tone: "info" | "warn" = "info"): void {
-    const t = el("div", `wilds-toast ${tone}`, text);
+  /** One-line notice; `long` lets a description wrap (ability details). */
+  toast(text: string, tone: "info" | "warn" = "info", long = false): void {
+    const t = el("div", `wilds-toast ${tone}${long ? " long" : ""}`, text);
     this.toasts.append(t);
     while (this.toasts.children.length > 3) this.toasts.firstElementChild?.remove();
     setTimeout(() => t.remove(), tone === "warn" ? 3200 : 2400);
@@ -612,6 +694,11 @@ export class WildsHud {
 
   isRemoveMode(): boolean {
     return this.removeMode;
+  }
+
+  /** True once the zone-entry intro has finished. */
+  introDone(): boolean {
+    return performance.now() >= this.introUntil;
   }
 
   /** True while the build bar is open (taps on outlined tiles build). */
@@ -713,7 +800,7 @@ export class WildsHud {
     const left = Math.max(0, this.eatReadyAt - performance.now());
     this.eatCd.style.transform = `scaleY(${Math.min(1, left / this.eatCdMs)})`;
     if (this.rankedSince !== null) {
-      const text = `🏁 Ranked ${formatClock(performance.now() - this.rankedSince)}`;
+      const text = `🏁 ${wt("hud.ranked", { clock: formatClock(performance.now() - this.rankedSince) })}`;
       if (this.rankedChip.textContent !== text) this.rankedChip.textContent = text;
     }
   }
@@ -731,7 +818,10 @@ export class WildsHud {
     const m = shield(el("div", "wilds-menu"));
     m.append(el("b", undefined, title));
     for (const it of items) {
-      const b = el("button", undefined, it.label);
+      // "Attune · 4 Iron, 2 Crystal": action on the left, detail on the right.
+      const [main, ...rest] = it.label.split(" · ");
+      const b = el("button", undefined, main);
+      if (rest.length > 0) b.append(el("small", undefined, rest.join(" · ")));
       b.type = "button";
       b.addEventListener("click", () => {
         this.closeMenu();
@@ -770,18 +860,31 @@ export class WildsHud {
     if (defs && this.buildOpen) this.renderBlocks(defs, inv);
     if (!defs || !this.panel) return;
     this.sheetBody.replaceChildren();
-    this.sheetTitle.textContent = "Bag";
+    this.sheetTitle.textContent = wt("bag.title");
     const grid = el("div", "wilds-items");
+    const foot = el("div", "wilds-bag-foot");
+    const sel = this.bagSel && (inv[this.bagSel] ?? 0) > 0 ? this.bagSel : null;
+    const describe = (id: string | null) => {
+      const d = id ? defs.items[id] : null;
+      if (!id || !d) foot.replaceChildren(document.createTextNode(wt("bag.tapItem")));
+      else foot.replaceChildren(el("b", undefined, `${d.icon} ${d.name}`), document.createTextNode(` · ${inv[id] ?? 0}`));
+    };
     for (const [id, n] of Object.entries(inv)) {
       if (!n) continue;
       const d = defs.items[id];
-      const c = el("button", "wilds-cell", d?.icon ?? "?");
+      const c = el("button", `wilds-cell${id === sel ? " sel" : ""}`, d?.icon ?? "?");
       c.setAttribute("aria-label", d?.name ?? id);
       c.append(el("em", undefined, String(n)));
-      c.addEventListener("click", () => this.toast(`${d?.icon ?? ""} ${d?.name ?? id}`));
+      c.addEventListener("click", () => {
+        this.bagSel = id;
+        for (const x of grid.children) x.classList.toggle("sel", x === c);
+        describe(id);
+      });
       grid.append(c);
     }
-    this.sheetBody.append(grid.childElementCount === 0 ? el("p", "wilds-hint", "Empty") : grid);
+    describe(sel);
+    if (grid.childElementCount === 0) this.sheetBody.append(el("p", "wilds-hint", wt("bag.empty")));
+    else this.sheetBody.append(grid, foot);
   }
 
   private renderBlocks(defs: WildsDefs, inv: Inventory): void {
@@ -813,30 +916,31 @@ export class WildsHud {
 
   /** Summit reached: the first clear, or the end of a ranked run (which comes with its result). */
   showCleared(abilities: number, first: boolean, ranked: RankedOutcomeWire | null): void {
-    const card = el("div", "wilds-card");
+    const card = el("div", "wilds-card wilds-summit");
     card.append(
-      el("h3", undefined, "🏔️ Summit reached"),
-      el(
-        "p",
-        "sub",
-        first
-          ? "The Wilds are cleared. Every zone is open from the camp stones now - keep exploring and getting stronger."
-          : `${abilities} abilit${abilities === 1 ? "y" : "ies"} · bag kept`
-      )
+      el("div", "wilds-kicker", wt("summit.kicker")),
+      el("h3", undefined, wt("summit.title")),
+      el("div", "peak", "🏔️"),
+      el("p", "sub", first ? wt("summit.first") : wt("summit.again", { count: abilities }))
     );
     if (ranked) card.append(rankedResultBlock(ranked));
-    this.showCard(card);
+    this.showCard(card, undefined, wt("summit.keepExploring"));
   }
 
   showKnockedOut(lost: Inventory, defs: WildsDefs | null, ranked: RankedOutcomeWire | null = null): void {
-    const card = el("div", "wilds-card");
-    card.append(el("h3", undefined, "Knocked out"));
+    const card = el("div", "wilds-card voxel");
+    card.append(el("h3", undefined, wt("ko.title")));
     if (ranked) card.append(rankedResultBlock(ranked));
     const items = Object.entries(lost).filter(([, n]) => (n ?? 0) > 0);
     if (items.length > 0) {
-      card.append(el("p", "sub", "Bag left where you fell · 20 min"));
+      card.append(el("p", "sub", wt("ko.bagStays", { minutes: 20 })));
       const row = el("div", "wilds-lost");
-      for (const [id, n] of items) row.append(el("span", undefined, `${defs?.items[id]?.icon ?? "?"}${n}`));
+      for (const [id, n] of items) {
+        const slot = el("span", undefined, defs?.items[id]?.icon ?? "?");
+        slot.title = defs?.items[id]?.name ?? id;
+        slot.append(el("em", undefined, String(n)));
+        row.append(slot);
+      }
       card.append(row);
     }
     this.showCard(card);
@@ -846,17 +950,17 @@ export class WildsHud {
   showRankedResult(r: RankedOutcomeWire): void {
     const card = el("div", "wilds-card");
     card.append(
-      el("div", "wilds-kicker", "Today's ranked run"),
-      el("h3", undefined, r.end === "left" ? "You left the Wilds" : "Ranked run over"),
+      el("div", "wilds-kicker", wt("ranked.today")),
+      el("h3", undefined, wt(r.end === "left" ? "ranked.left" : "ranked.over")),
       rankedResultBlock(r)
     );
     this.showCard(card);
   }
 
-  private showCard(card: HTMLElement, onClose?: () => void): HTMLElement {
+  private showCard(card: HTMLElement, onClose?: () => void, okLabel = wt("hud.ok")): HTMLElement {
     const wrap = shield(el("div", "wilds-modal"));
     const row = el("div", "wilds-row");
-    const ok = el("button", "wilds-pill primary", "OK");
+    const ok = el("button", "wilds-pill primary", okLabel);
     ok.addEventListener("click", () => {
       wrap.remove();
       onClose?.();
@@ -897,18 +1001,18 @@ export class WildsHud {
     const s = o.self;
     const card = el("div", "wilds-cs");
     const head = el("div", "wilds-cs-h");
-    const title = el("b", undefined, `${o.zoneName} `);
-    title.append(el("span", undefined, "camp"));
-    head.append(el("small", undefined, "Camp stone"), title);
+    const title = el("b", undefined, wt("stone.campOf", { zone: zoneName(o.zoneIndex, o.zoneName) }));
+    head.append(el("small", undefined, wt("stone.title")), title);
     const body = el("div", "wilds-cs-b");
 
-    body.append(el("div", "wilds-cs-l", "Travel to"));
+    body.append(el("div", "wilds-cs-l", wt("stone.travelTo")));
     const hexes = el("div", "wilds-hexes");
     for (const z of o.zones) {
       const b = el("button", `wilds-hex ${z.state}`);
-      b.setAttribute("aria-label", z.name);
+      const name = zoneName(z.index, z.name);
+      b.setAttribute("aria-label", name);
       b.disabled = z.state !== "open";
-      b.append(el("i", undefined, String(z.index)), el("span", undefined, z.name));
+      b.append(el("i", undefined, String(z.index)), el("span", undefined, name));
       if (z.state === "open") {
         b.addEventListener("click", () => {
           this.closeStone();
@@ -918,7 +1022,7 @@ export class WildsHud {
       hexes.append(b);
     }
     body.append(hexes);
-    if (s.travel.locked === "grave") body.append(el("p", "wilds-cs-lock", "🎒 Get your bag back to travel"));
+    if (s.travel.locked === "grave") body.append(el("p", "wilds-cs-lock", `🎒 ${wt("stone.bagLock")}`));
 
     const rc = el("div", "wilds-cs-card");
     const line = (label: string, value: string | null, rank?: number) => {
@@ -929,15 +1033,15 @@ export class WildsHud {
       return r;
     };
     const fmt = (sc: RankedScoreWire | null) =>
-      sc ? `${sc.cleared ? "🏔️ Cleared" : sc.zoneName} · ${formatClock(sc.timeMs)}` : null;
+      sc ? `${sc.cleared ? `🏔️ ${wt("depth.cleared")}` : zoneName(sc.depth, sc.zoneName)} · ${formatClock(sc.timeMs)}` : null;
     rc.append(
       s.ranked.active
-        ? line("Today", `🏁 ${formatClock(s.ranked.elapsedMs)}`)
-        : line("Today", fmt(o.today), o.today?.rank),
-      line("Yesterday", fmt(o.yesterday), o.yesterday?.rank)
+        ? line(wt("stone.today"), `🏁 ${formatClock(s.ranked.elapsedMs)}`)
+        : line(wt("stone.today"), fmt(o.today), o.today?.rank),
+      line(wt("stone.yesterday"), fmt(o.yesterday), o.yesterday?.rank)
     );
     if (!s.ranked.active && s.ranked.availableToday && o.zoneIndex === 1) {
-      const go = el("button", "wilds-cs-go", "Start ranked run");
+      const go = el("button", "wilds-cs-go", wt("stone.startRanked"));
       go.addEventListener("click", () => {
         this.closeStone();
         o.onRankedStart();
@@ -947,12 +1051,12 @@ export class WildsHud {
     body.append(rc);
 
     const row = el("div", "wilds-cs-row");
-    const board = el("button", "wilds-cs-ghost", "Leaderboard");
+    const board = el("button", "wilds-cs-ghost", wt("board.title"));
     board.addEventListener("click", () => {
       this.closeStone();
       o.onBoard();
     });
-    const close = el("button", "wilds-cs-ghost", "Close");
+    const close = el("button", "wilds-cs-ghost", wt("hud.close"));
     close.addEventListener("click", () => this.closeStone());
     row.append(board, close);
     body.append(row);
@@ -970,10 +1074,10 @@ export class WildsHud {
   showBoard(b: BoardWire): void {
     this.boardModal?.remove();
     const card = el("div", "wilds-card wilds-board");
-    card.append(el("h3", undefined, "🏆 Wilds ranked"));
+    card.append(el("div", "wilds-kicker", wt("board.kicker")), el("h3", undefined, `🏆 ${wt("board.title")}`));
     const tabs = el("div", "wilds-tabs");
-    const tToday = el("button", "on", `Today · ${b.day}`);
-    const tAll = el("button", undefined, "All time");
+    const tToday = el("button", "on", wt("board.todayTab", { day: b.day }));
+    const tAll = el("button", undefined, wt("board.allTime"));
     tabs.append(tToday, tAll);
     const body = el("div");
     const render = (which: "today" | "all") => {
@@ -984,7 +1088,7 @@ export class WildsHud {
       body.replaceChildren();
       if (list.length === 0) {
         body.append(
-          el("p", "wilds-note", which === "today" ? "No ranked runs yet today - be the first." : "No ranked runs yet.")
+          el("p", "wilds-note", wt(which === "today" ? "board.emptyToday" : "board.emptyAll"))
         );
         return;
       }
@@ -1012,20 +1116,23 @@ export function formatClock(ms: number): string {
 }
 
 function depthLabel(r: { cleared: boolean; depth: number; zoneName: string }): string {
-  return r.cleared ? "🏔️ Cleared" : `Zone ${r.depth} · ${r.zoneName}`;
+  return r.cleared
+    ? `🏔️ ${wt("depth.cleared")}`
+    : `${wt("depth.zone", { depth: r.depth })} · ${zoneName(r.depth, r.zoneName)}`;
 }
 
 function rankedResultBlock(r: RankedOutcomeWire): HTMLElement {
   const box = el("div", "wilds-result");
   box.append(el("b", undefined, `#${r.rankToday}`));
-  const parts = [depthLabel(r), formatClock(r.timeMs)];
-  if (r.personalBest) parts.push("✨ personal best");
-  box.append(el("span", undefined, `today · ${parts.join(" · ")}`));
+  const info = el("span");
+  info.append(el("strong", undefined, wt("ranked.today")), document.createTextNode(`${depthLabel(r)} · ${formatClock(r.timeMs)}`));
+  if (r.personalBest) info.append(el("br"), document.createTextNode(`✨ ${wt("ranked.personalBest")}`));
+  box.append(info);
   return box;
 }
 
 function boardRow(r: BoardRowWire, showDay: boolean): HTMLElement {
-  const row = el("div", `wilds-rowx${r.me ? " me" : ""}`);
+  const row = el("div", `wilds-rowx${r.me ? " me" : ""}${r.rank <= 3 ? " top" : ""}`);
   const name = el("span", undefined, r.name);
   name.append(el("i", undefined, showDay ? `${depthLabel(r)} · ${r.day}` : depthLabel(r)));
   row.append(el("b", undefined, String(r.rank)), name, el("em", undefined, formatClock(r.timeMs)));

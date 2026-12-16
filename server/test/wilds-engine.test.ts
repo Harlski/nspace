@@ -1114,7 +1114,7 @@ test("one ranked run per UTC day", () => {
   w.advance(100);
   w.send("A", { type: "wildsRankedStart" });
   assert.equal(w.world.profile("A").ranked, null);
-  assert.ok(w.sent.some((s) => s.msg.type === "wildsNotice" && /today's ranked run/.test(s.msg.text)));
+  assert.ok(w.sent.some((s) => s.msg.type === "wildsNotice" && s.msg.key === "rankedTomorrow"));
   w.advance(24 * 60 * 60 * 1000, 60 * 60 * 1000);
   w.move("A", STAND.x, STAND.z);
   w.advance(100);

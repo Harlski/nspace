@@ -14,6 +14,7 @@ import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
 import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
 import { WildsHud } from "./hud.js";
+import { gateName, localizeDefs, noticeText, onWildsLocaleChange, waystoneName, wt } from "./i18n.js";
 import { WildsScene } from "./scene.js";
 import {
   WILDS_ROOM_ID,
@@ -49,13 +50,14 @@ const LONG_PRESS_MS = 450;
 /** How long a player's HP stays over their head after being hit. */
 const COMBAT_SHOW_MS = 6000;
 const LONG_PRESS_SLOP = 12;
+/** Node verb (server id, English) -> menu action key (`wilds.menu.<key>`). */
 const VERB_ACTION: Record<string, string> = {
-  Chopping: "Chop",
-  Mining: "Mine",
-  Fishing: "Fish",
-  Cooking: "Cook",
-  Cutting: "Cut",
-  Digging: "Dig",
+  Chopping: "chop",
+  Mining: "mine",
+  Fishing: "fish",
+  Cooking: "cook",
+  Cutting: "cut",
+  Digging: "dig",
 };
 type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone" | "campstone"; id: string };
 
@@ -82,7 +84,9 @@ export class WildsController {
   private readonly swingImpact = new Map<string, { at: number; x: number; z: number; heavy: boolean }>();
   private readonly hud: WildsHud;
   private active = false;
+  /** Defs with names in the player's language (`rawDefs` as the server sent them). */
   private defs: WildsDefs | null = null;
+  private rawDefs: WildsDefs | null = null;
   private self: SelfWire | null = null;
   private buildRange = 3;
   private readonly nodeNames = new Map<string, string>();
@@ -203,6 +207,7 @@ export class WildsController {
     this.o.game.setWorldContextInterceptor((x, y) => this.openMenuAt(x, y));
     this.o.game.setHideSelfNameTag(true);
     this.listenPointers();
+    this.unlisten.push(onWildsLocaleChange(() => this.relocalize()));
     this.unhookFrame = this.o.game.addFrameHook((dt, now) => {
       const cam = this.o.game.camera as THREE.OrthographicCamera;
       const h = this.o.game.renderer.domElement.clientHeight;
@@ -216,6 +221,15 @@ export class WildsController {
       this.syncOverlays(now);
       return true;
     }, { afterCamera: true });
+  }
+
+  /** Language switched while in the Wilds: re-translate names and HUD labels. */
+  private relocalize(): void {
+    if (this.rawDefs) {
+      this.defs = localizeDefs(this.rawDefs);
+      this.hud.setDefs(this.defs);
+    }
+    this.hud.relabel();
   }
 
   /** Pointer type (tap tolerance) and touch long-press -> action menu (iOS has no contextmenu). */
@@ -304,7 +318,7 @@ export class WildsController {
         } else if (recipe) {
           sendWilds(ws, { type: "wildsPlace", recipe, x: tile.x, z: tile.z });
         } else {
-          this.hud.toast(this.hud.canAffordAny() ? "Pick a block first" : "Not enough materials", "warn");
+          this.hud.toast(wt(this.hud.canAffordAny() ? "toast.pickBlock" : "toast.notEnough"), "warn");
         }
         return true;
       }
@@ -318,7 +332,7 @@ export class WildsController {
     if (hit.kind === "bag") {
       const bag = this.bags.find((b) => b.id === hit.id);
       if (bag && !bag.mine) {
-        this.hud.toast("Not your bag", "warn");
+        this.hud.toast(wt("notice.notYourBag"), "warn");
         return true;
       }
     }
@@ -353,28 +367,28 @@ export class WildsController {
     if (t.kind === "node") {
       const kind = this.nodeKinds.get(t.id) ?? "";
       const def = defs?.nodes[kind];
-      title = def?.name ?? "Node";
-      go(VERB_ACTION[def?.verb ?? ""] ?? def?.verb ?? "Use");
+      title = def?.name ?? wt("menu.node");
+      go(wt(`menu.${VERB_ACTION[def?.verb ?? ""] ?? "use"}`));
     } else if (t.kind === "enemy") {
       const kind = this.enemyKinds.get(t.id) ?? "";
-      title = defs?.enemies[kind]?.name ?? "Enemy";
-      go("Attack");
+      title = defs?.enemies[kind]?.name ?? wt("menu.enemy");
+      go(wt("menu.attack"));
     } else if (t.kind === "gate") {
       const g = this.gates.get(t.id);
-      title = g?.name ?? "Gate";
-      if (!g || g.kind === "return" || g.unlocked) go("Cross");
-      else go(`Open · ${this.costText(g.cost)}`);
+      title = g ? gateName(g.id, g.name) : wt("menu.gate");
+      if (!g || g.kind === "return" || g.unlocked) go(wt("menu.cross"));
+      else go(`${wt("menu.open")} · ${this.costText(g.cost)}`);
     } else if (t.kind === "waystone") {
       const w = this.waystone;
-      title = w?.name ?? "Waystone";
-      if (w && !w.unlocked && Object.keys(w.cost).length > 0) go(`Attune · ${this.costText(w.cost)}`);
-      else go("Travel");
+      title = w ? waystoneName(w.id, w.name) : wt("menu.waystone");
+      if (w && !w.unlocked && Object.keys(w.cost).length > 0) go(`${wt("menu.attune")} · ${this.costText(w.cost)}`);
+      else go(wt("menu.travel"));
     } else if (t.kind === "campstone") {
-      title = "Camp stone";
-      go("Open");
+      title = wt("stone.title");
+      go(wt("menu.open"));
     } else {
-      title = "Bag";
-      go("Pick up");
+      title = wt("bag.title");
+      go(wt("menu.pickUp"));
     }
     this.menuOpenedAt = performance.now();
     this.hud.showMenu(clientX, clientY, title, items);
@@ -414,6 +428,8 @@ export class WildsController {
     const rx = p ? Math.round(p.x) : 0;
     const rz = p ? Math.round(p.z) : 0;
     this.hud.setInCamp(!!p && !!s0 && rx >= s0.minX && rx <= s0.maxX && rz >= s0.minZ && rz <= s0.maxZ);
+    // Ability waiting: light the camp up (after the zone intro) until it's picked.
+    this.scene.setCampCall(!!s?.run.offer && this.hud.introDone());
     this.syncPlayerHp(nowMs);
   }
 
@@ -533,15 +549,16 @@ export class WildsController {
       case "wildsWelcome": {
         if (!this.active) this.enter();
         this.scene.clear();
-        this.defs = msg.defs;
+        this.rawDefs = msg.defs;
+        this.defs = localizeDefs(msg.defs);
         this.buildRange = msg.combat.buildRange;
         this.buildingEnabled = msg.building;
         this.hud.setBuildingEnabled(msg.building);
-        this.hud.setDefs(msg.defs);
+        this.hud.setDefs(this.defs);
         this.nodeNames.clear();
         this.nodeKinds.clear();
         for (const n of msg.nodes) {
-          this.nodeNames.set(n.id, msg.defs.nodes[n.kind]?.name ?? n.kind);
+          this.nodeNames.set(n.id, this.defs.nodes[n.kind]?.name ?? n.kind);
           this.nodeKinds.set(n.id, n.kind);
           this.scene.upsertNode(n);
         }
@@ -573,7 +590,7 @@ export class WildsController {
         }
         this.applySelf(msg.self);
         if (msg.bags.some((b) => b.mine && b.kind === "grave")) {
-          this.hud.toast("Your bag is here - walk over it");
+          this.hud.toast(wt("toast.bagHere"));
         }
         return;
       }
@@ -713,7 +730,8 @@ export class WildsController {
         const atNode = node && node.x === msg.x && node.z === msg.z ? node : null;
         const y = atNode ? Math.min(atNode.top, 1.6) + 0.45 : 0.9;
         if (items.length === 0) {
-          if (msg.note) this.numbers.note(msg.x, y, msg.z, msg.note);
+          const note = msg.noteKey ? wt(`gain.${msg.noteKey}`, undefined, msg.note) : msg.note;
+          if (note) this.numbers.note(msg.x, y, msg.z, note);
           game.requestRenderFor(1200);
           return;
         }
@@ -734,7 +752,7 @@ export class WildsController {
         return;
       }
       case "wildsNotice":
-        this.hud.toast(msg.text, msg.tone);
+        this.hud.toast(noticeText(msg, this.defs), msg.tone);
         return;
       case "wildsDeath":
         // Shown after the Hub welcome so it isn't wiped by the room transition.

@@ -13,9 +13,10 @@
 | Player control | Player Menu **Language** row (guest + full); updates preference, `document.documentElement.lang`, and subscribed chrome immediately |
 | Fallback | Missing alternate-locale strings render the English catalog value (never raw keys when `en` has the string) |
 | Catalogs | JSON under `packages/i18n/src/locales/` (`en.json`, `tr.json`, `pt-BR.json`, `vi.json`, `es.json`, `fil.json`) |
+| Worktrees | `client/vite.config.ts` aliases `@nspace/i18n` to this checkout's `packages/i18n/dist`, so a worktree sharing the main `node_modules` serves its own catalogs (run `npm run build:i18n` after editing them) |
 | Client boot | [`client/src/i18n/bootstrap.ts`](../client/src/i18n/bootstrap.ts) via `bootstrapClientI18n()` early in [`client/src/main.ts`](../client/src/main.ts) |
 
-**Tracer surface today:** Player Menu labels / Language chooser ([`client/src/ui/playerMenu.ts`](../client/src/ui/playerMenu.ts)). Catalogs already hold keys for other product chrome (achievements, feedback, legal ack chrome, nav titles, …) ahead of full call-site migration.
+**Tracer surface today:** Player Menu labels / Language chooser ([`client/src/ui/playerMenu.ts`](../client/src/ui/playerMenu.ts)). **The Wilds** is fully localized under `wilds.*` (HUD, menus, cards, item / ability / enemy / zone / gate names and server notices): see [`client/src/wilds/i18n.ts`](../client/src/wilds/i18n.ts) and [`server/src/wilds/notices.ts`](../server/src/wilds/notices.ts). Server messages send a notice key plus id params, with English text as the fallback. Catalogs already hold keys for other product chrome (achievements, feedback, legal ack chrome, nav titles, …) ahead of full call-site migration.
 
 ## Scope rules (v1)
 

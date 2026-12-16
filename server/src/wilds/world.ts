@@ -195,11 +195,11 @@ export class WildsWorld implements WildsWorldLink {
    * Start today's ranked run: a fresh run from zone 1 with an empty bag (the main bag is set
    * aside and comes back when the run ends). Returns a reason when it can't start.
    */
-  startRanked(address: string, now: number): string | null {
+  startRanked(address: string, now: number): "rankedAlreadyOn" | "rankedTomorrow" | null {
     const p = this.profile(address);
-    if (p.ranked) return "Your ranked run is already under way.";
+    if (p.ranked) return "rankedAlreadyOn";
     const day = utcDay(now);
-    if (p.rankedDay === day) return "You've had today's ranked run. Next one after midnight UTC.";
+    if (p.rankedDay === day) return "rankedTomorrow";
     p.ranked = { day, startedAt: now, reachedAt: { "1": 0 }, stash: { ...p.inv } };
     p.rankedDay = day;
     p.inv = {};

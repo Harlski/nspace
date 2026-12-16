@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   createTranslator,
@@ -70,5 +71,42 @@ describe("createTranslator", () => {
     i18n.setLocale("tr");
     assert.equal(hits, 1);
     assert.equal(i18n.getLocale(), "tr");
+  });
+});
+
+describe("wilds catalog", () => {
+  const locales = ["en", "tr", "pt-BR", "vi", "es", "fil"] as const;
+  const read = (loc: string) =>
+    JSON.parse(readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), "utf8")) as Record<string, string>;
+  const enKeys = Object.keys(read("en")).filter((k) => k.startsWith("wilds."));
+
+  it("has every wilds key in every locale", () => {
+    assert.ok(enKeys.length > 150);
+    for (const loc of locales) {
+      const cat = read(loc);
+      const missing = enKeys.filter((k) => !(k in cat));
+      assert.deepEqual(missing, [], `${loc} is missing wilds keys`);
+    }
+  });
+
+  it("formats every wilds string without falling back", () => {
+    const values = { index: 2, total: 6, clock: "1:02", count: 3, minutes: 20, depth: 3, day: "2026-01-01",
+      zone: "Z", gate: "G", gateLower: "g", waystone: "W", node: "N", item: "I", itemLower: "i", ability: "A",
+      icon: "*", recipe: "R", cost: "1" };
+    for (const loc of locales) {
+      const i18n = createTranslator(loc);
+      const cat = read(loc);
+      for (const k of enKeys) {
+        const out = i18n.t(k, values);
+        assert.ok(out.length > 0 && !out.includes("{"), `${loc} ${k}: ${out}`);
+        if (cat[k]!.includes("{")) assert.notEqual(out, cat[k], `${loc} ${k} did not format`);
+      }
+    }
+  });
+
+  it("translates zone names and plurals", () => {
+    assert.equal(createTranslator("es").t("wilds.zone.1"), "Pradera");
+    assert.equal(createTranslator("en").t("wilds.summit.again", { count: 1 }), "1 ability · bag kept");
+    assert.equal(createTranslator("pt-BR").t("wilds.summit.again", { count: 2 }), "2 habilidades · bolsa mantida");
   });
 });

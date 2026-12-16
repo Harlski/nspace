@@ -246,8 +246,8 @@ export type WildsServerMsg =
       address?: string;
     }
   | { type: "wildsGateShort"; gateId: string }
-  | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string }
-  | { type: "wildsNotice"; text: string; tone: "info" | "warn" }
+  | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string; noteKey?: string }
+  | { type: "wildsNotice"; text: string; tone: "info" | "warn"; key?: string; params?: Record<string, string> }
   | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
   | { type: "wildsPing"; t: number; rttMs: number };
 

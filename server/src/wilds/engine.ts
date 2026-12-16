@@ -77,6 +77,7 @@ import {
   type WildsBounds,
   type ZoneDef,
 } from "./layout.js";
+import { GAIN_NOTE_EN, noticeText, type GainNoteKey, type Notice, type NoticeKey, type NoticeParams } from "./notices.js";
 import { utcDay, type RankedBoard, type RankedEnd, type RankedResult } from "./ranked.js";
 import { LEVEL_OFFER, addXp, maxHpOf, nextOffer, type WildsProfile } from "./run.js";
 
@@ -94,7 +95,7 @@ export interface WildsWorldLink {
   travelZones(address: string, fromZone: number): number[];
   travelLock(address: string): "ranked" | "grave" | null;
   rankedAvailable(address: string, now: number): boolean;
-  startRanked(address: string, now: number): string | null;
+  startRanked(address: string, now: number): NoticeKey | null;
   noteZoneReached(address: string, zoneIndex: number, now: number): void;
   readonly board: RankedBoard;
 }
@@ -445,8 +446,8 @@ export type WildsOutMsg =
       address?: string;
     }
   | { type: "wildsGateShort"; gateId: string }
-  | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string }
-  | { type: "wildsNotice"; text: string; tone: "info" | "warn" }
+  | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string; noteKey?: GainNoteKey }
+  | { type: "wildsNotice"; text: string; tone: "info" | "warn"; key?: NoticeKey; params?: NoticeParams }
   | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
   | { type: "wildsPing"; t: number; rttMs: number };
 
@@ -656,7 +657,7 @@ export class WildsEngine {
         if (!isAbilityId(id) || !run.offer || !run.offer.options.includes(id)) return;
         // Abilities are chosen at a safe camp, never mid-fight.
         if (!this.playerInCamp(address)) {
-          this.notice(address, "Rest at a safe camp to choose", "warn");
+          this.notice(address, "pickAtCamp", "warn");
           return;
         }
         const hpBefore = maxHpOf(p.prof);
@@ -668,7 +669,7 @@ export class WildsEngine {
         nextOffer(run, this.zone.index, () => this.host.rng());
         // Hearty: the extra max HP arrives filled.
         p.prof.hp += Math.max(0, maxHpOf(p.prof) - hpBefore);
-        this.notice(address, `${ABILITIES[id].icon} ${ABILITIES[id].name}`, "info");
+        this.notice(address, { key: "abilityPicked", params: { icon: ABILITIES[id].icon, ability: id } }, "info");
         this.sendSelf(address, p);
         this.host.persist();
         return;
@@ -697,7 +698,7 @@ export class WildsEngine {
         const key = this.host.topBlockKey(x, z);
         const owned = key ? this.blocks.get(key) : undefined;
         if (!key || !owned || owned.owner !== address) {
-          this.notice(address, "You can only remove blocks you placed.", "warn");
+          this.notice(address, "ownBlocksOnly", "warn");
           return;
         }
         this.setEngage(address, p, { kind: "remove", x, z }, now);
@@ -720,7 +721,7 @@ export class WildsEngine {
         const n = this.nodes.get(id);
         if (!n) return;
         if (n.respawnAt !== null) {
-          this.notice(address, `This ${NODES[n.seed.kind].name.toLowerCase()} is depleted.`, "warn");
+          this.notice(address, { key: "nodeDepleted", params: { node: n.seed.kind } }, "warn");
           return;
         }
         this.setEngage(address, p, { kind: "node", id }, now);
@@ -751,7 +752,7 @@ export class WildsEngine {
         const b = this.bags.get(id);
         if (!b) return;
         if (b.owner !== address) {
-          this.notice(address, "That bag belongs to someone else.", "warn");
+          this.notice(address, "notYourBag", "warn");
           return;
         }
         this.setEngage(address, p, { kind: "bag", id }, now);
@@ -953,7 +954,7 @@ export class WildsEngine {
       }
     }
     if (!chasing) {
-      this.notice(address, "Can't reach that from here.", "warn");
+      this.notice(address, "cantReach", "warn");
       this.clearEngage(address, p);
     }
   }
@@ -970,7 +971,7 @@ export class WildsEngine {
     p.nextPathAt = now + PATH_RETRY_MS;
     if (tileOf(view.x) === x && tileOf(view.z) === z) return;
     if (!this.host.walkTo(address, x, z)) {
-      this.notice(address, "Can't reach that from here.", "warn");
+      this.notice(address, "cantReach", "warn");
       this.clearEngage(address, p);
     }
   }
@@ -985,7 +986,7 @@ export class WildsEngine {
     const n = this.nodes.get(nodeId);
     if (!n) return this.clearEngage(address, p);
     if (n.respawnAt !== null) {
-      this.notice(address, `The ${NODES[n.seed.kind].name.toLowerCase()} is depleted.`, "info");
+      this.notice(address, { key: "nodeDepleted", params: { node: n.seed.kind } }, "info");
       return this.clearEngage(address, p);
     }
     const inRange = cheb(view.x, view.z, n.seed.x, n.seed.z) <= INTERACT_RANGE;
@@ -1001,8 +1002,8 @@ export class WildsEngine {
     const stats = abilityStats(p.prof.run.abilities);
     const cycleMs = Math.round(def.cycleMs * stats.gatherMult);
     if (def.cook && (p.prof.inv[def.cook.input] ?? 0) <= 0) {
-      const what = ITEMS[def.cook.input].name.toLowerCase();
-      this.notice(address, p.channel ? `Out of ${what}.` : `You have no ${what} to cook.`, "info");
+      const params = { itemLower: def.cook.input };
+      this.notice(address, { key: p.channel ? "outOf" : "noneToCook", params }, "info");
       return this.clearEngage(address, p);
     }
     if (!p.channel || p.channel.nodeId !== nodeId) {
@@ -1031,7 +1032,7 @@ export class WildsEngine {
       this.reward(address, def.nimLuna, `gather:${n.seed.kind}`);
       this.gainXp(address, p, GATHER_XP);
       if (inventoryCount(added) < inventoryCount(gain)) {
-        this.notice(address, "Your bag is full for that item.", "warn");
+        this.notice(address, "bagFull", "warn");
       }
       this.host.persist();
     } else {
@@ -1040,7 +1041,8 @@ export class WildsEngine {
         items: {},
         x: n.seed.x,
         z: n.seed.z,
-        note: def.mayMiss ? "Nothing bit" : "Nothing",
+        note: GAIN_NOTE_EN[def.mayMiss ? "nothingBit" : "nothing"],
+        noteKey: def.mayMiss ? "nothingBit" : "nothing",
       });
     }
     if (n.charges <= 0) {
@@ -1181,7 +1183,7 @@ export class WildsEngine {
     nextOffer(run, this.zone.index, () => this.host.rng());
     const v = this.views.get(address);
     this.host.broadcast({ type: "wildsFx", fx: "levelUp", address, x: v?.x ?? 0, z: v?.z ?? 0 });
-    this.notice(address, "✨ You feel stronger.", "info");
+    this.notice(address, "stronger", "info");
     this.sendSelf(address, p);
     this.host.persist();
   }
@@ -1299,7 +1301,7 @@ export class WildsEngine {
     }
     if (this.hasGraveBeyond(address, g)) {
       this.crossTo(address, p, g.toX, g.toZ);
-      this.notice(address, `${g.name}: free - your bag is ahead`, "info");
+      this.notice(address, { key: "gateOpenBagAhead", params: { gate: g.id }, en: { gate: g.name } }, "info");
       this.sendSelf(address, p);
       return;
     }
@@ -1311,7 +1313,7 @@ export class WildsEngine {
     spend(p.prof.inv, g.cost);
     run.unlocked.push(g.unlockId);
     this.crossTo(address, p, g.toX, g.toZ);
-    this.notice(address, `${g.name} opened`, "info");
+    this.notice(address, { key: "gateOpened", params: { gate: g.id }, en: { gate: g.name } }, "info");
     this.host.send(address, { type: "wildsGates", gates: this.gatesFor(address) });
     this.sendSelf(address, p);
     this.host.persist();
@@ -1332,7 +1334,7 @@ export class WildsEngine {
     }
     spend(p.prof.inv, w.cost);
     run.unlocked.push(id);
-    this.notice(address, `${w.name} attuned`, "info");
+    this.notice(address, { key: "waystoneAttuned", params: { waystone: w.id }, en: { waystone: w.name } }, "info");
     return true;
   }
 
@@ -1355,7 +1357,7 @@ export class WildsEngine {
         const abilities = Object.values(run.abilities).reduce((a, b) => a + (b ?? 0), 0);
         this.host.send(address, { type: "wildsCleared", abilities, first });
       } else {
-        this.notice(address, "Summit conquered - the camp stone takes you to any zone.", "info");
+        this.notice(address, "summit", "info");
       }
       this.sendSelf(address, p);
       this.host.persist();
@@ -1372,7 +1374,7 @@ export class WildsEngine {
   /** Standing in the safe camp (where the fight is over): the camp stone's actions work. */
   private atCamp(address: string): boolean {
     if (this.playerInCamp(address)) return true;
-    this.notice(address, "Use the camp stone from inside the safe camp.", "warn");
+    this.notice(address, "standInCamp", "warn");
     return false;
   }
 
@@ -1381,16 +1383,16 @@ export class WildsEngine {
     if (!this.atCamp(address)) return;
     const lock = this.world.travelLock(address);
     if (lock === "ranked") {
-      this.notice(address, "No fast travel during a ranked run - walk it.", "warn");
+      this.notice(address, "noTravelRanked", "warn");
       return;
     }
     if (lock === "grave") {
-      this.notice(address, "Recover your bag first - walk back to it.", "warn");
+      this.notice(address, "bagFirst", "warn");
       return;
     }
     const target = zoneByIndex(zoneIndex);
     if (!target || !this.world.travelZones(address, this.zone.index).includes(zoneIndex)) {
-      this.notice(address, "You haven't reached that zone on this run.", "warn");
+      this.notice(address, "zoneNotReached", "warn");
       return;
     }
     p.engage = null;
@@ -1408,7 +1410,7 @@ export class WildsEngine {
   /** Today's ranked run: zone 1's camp stone, once per UTC day. */
   private startRanked(address: string, p: PlayerRec, now: number): void {
     if (this.zone.index !== 1) {
-      this.notice(address, "Ranked runs start at the Meadow camp stone.", "warn");
+      this.notice(address, "rankedInMeadow", "warn");
       return;
     }
     if (!this.atCamp(address)) return;
@@ -1421,7 +1423,7 @@ export class WildsEngine {
     p.channel = null;
     p.walkGoal = null;
     nextOffer(p.prof.run, this.zone.index, () => this.host.rng());
-    this.notice(address, "🏁 Ranked run started - the clock is running. Good luck!", "info");
+    this.notice(address, "rankedStarted", "info");
     this.host.send(address, { type: "wildsGates", gates: this.gatesFor(address) });
     this.sendSelf(address, p);
     this.host.persist();
@@ -1498,17 +1500,19 @@ export class WildsEngine {
     x: number,
     z: number,
     now: number
-  ): string | null {
+  ): Notice | NoticeKey | null {
     const r = RECIPES[recipe];
-    if (!canAfford(p.prof.inv, r.cost)) return `${r.name} needs ${formatCost(r.cost)}.`;
-    if (!this.inBounds(x, z) || !this.host.isFloorWalkable(x, z)) return "You can't build there.";
-    if (x === WILDS_HUB_DOOR.x && z === WILDS_HUB_DOOR.z) return "Keep the exit clear.";
-    if (cheb(x, z, WILDS_SPAWN.x, WILDS_SPAWN.z) <= 1) return "Keep the arrival point clear.";
-    if (this.enemyOn(x, z)) return "Something is standing there.";
-    for (const b of this.bags.values()) if (b.x === x && b.z === z) return "There's a bag there.";
+    if (!canAfford(p.prof.inv, r.cost)) {
+      return { key: "cantAfford", params: { recipe, cost: formatCost(r.cost) }, en: { recipe: r.name } };
+    }
+    if (!this.inBounds(x, z) || !this.host.isFloorWalkable(x, z)) return "cantBuildThere";
+    if (x === WILDS_HUB_DOOR.x && z === WILDS_HUB_DOOR.z) return "keepExitClear";
+    if (cheb(x, z, WILDS_SPAWN.x, WILDS_SPAWN.z) <= 1) return "keepArrivalClear";
+    if (this.enemyOn(x, z)) return "somethingInWay";
+    for (const b of this.bags.values()) if (b.x === x && b.z === z) return "bagThere";
     for (const [addr, v] of this.views) {
       if (tileOf(v.x) === x && tileOf(v.z) === z) {
-        return addr === address ? "Step off that tile first." : "Someone is standing there.";
+        return addr === address ? "stepOff" : "someoneThere";
       }
     }
     void now;
@@ -1519,7 +1523,7 @@ export class WildsEngine {
     const r = RECIPES[recipe];
     const key = this.host.placeBlock(x, z, r.colorRgb);
     if (!key) {
-      this.notice(address, "That stack is full.", "warn");
+      this.notice(address, "stackFull", "warn");
       return;
     }
     spend(p.prof.inv, r.cost);
@@ -1532,7 +1536,7 @@ export class WildsEngine {
     const key = this.host.topBlockKey(x, z);
     const owned = key ? this.blocks.get(key) : undefined;
     if (!key || !owned || owned.owner !== address) {
-      this.notice(address, "You can only remove blocks you placed.", "warn");
+      this.notice(address, "ownBlocksOnly", "warn");
       return;
     }
     if (!this.host.removeBlock(key)) return;
@@ -1579,7 +1583,7 @@ export class WildsEngine {
         items: added,
         x: b.x,
         z: b.z,
-        note: b.kind === "grave" ? "Recovered" : undefined,
+        ...(b.kind === "grave" ? { note: GAIN_NOTE_EN.recovered, noteKey: "recovered" as const } : {}),
       });
       this.sendSelf(address, p);
       this.host.persist();
@@ -1668,11 +1672,11 @@ export class WildsEngine {
       .sort((a, b) => (FOODS[b]?.heal ?? 0) - (FOODS[a]?.heal ?? 0))[0];
     if (!food) {
       const raw = (p.prof.inv.fish ?? 0) > 0;
-      this.notice(address, raw ? "Cook your fish at a campfire first." : "You have nothing to eat.", "warn");
+      this.notice(address, raw ? "cookAtCampfire" : "nothingToEat", "warn");
       return;
     }
     if (p.prof.hp >= maxHpOf(p.prof)) {
-      this.notice(address, "You're already at full health.", "info");
+      this.notice(address, "fullHealth", "info");
       return;
     }
     if (now < p.nextEatAt) return;
@@ -1709,7 +1713,7 @@ export class WildsEngine {
       x: view.x,
       z: view.z,
     });
-    if (secondWind) this.notice(address, "🌬️ Second Wind! You shrug off the blow.", "info");
+    if (secondWind) this.notice(address, "secondWind", "info");
     if (stats.thorns > 0 && by.alive) {
       this.damageEnemy(by, address, Math.max(1, Math.round(dmg * stats.thorns)), now, "thorns");
     }
@@ -2245,8 +2249,10 @@ export class WildsEngine {
     this.host.send(address, { type: "wildsSelf", self: this.selfWire(address, p) });
   }
 
-  private notice(address: string, text: string, tone: "info" | "warn"): void {
-    this.host.send(address, { type: "wildsNotice", text, tone });
+  private notice(address: string, n: NoticeKey | Notice, tone: "info" | "warn"): void {
+    const { key, params, en } = typeof n === "string" ? { key: n, params: undefined, en: undefined } : n;
+    const text = noticeText(key, params, en);
+    this.host.send(address, { type: "wildsNotice", text, tone, key, ...(params ? { params } : {}) });
   }
 
   private welcome(address: string): WildsOutMsg {

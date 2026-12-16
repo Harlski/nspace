@@ -853,6 +853,47 @@ function makeHpBar(): { bar: THREE.Group; fill: THREE.Mesh } {
   return { bar, fill };
 }
 
+const CAMP_CURTAIN_FADE_MS = 700;
+
+/**
+ * Four open walls of additive gold light standing on the camp's edge, bright at the ground and
+ * fading out at the top (vertex alpha). Animated in `update`.
+ */
+function makeCampCurtain(x0: number, x1: number, z0: number, z1: number): { group: THREE.Group; mat: THREE.MeshBasicMaterial } {
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const wall = (w: number): THREE.PlaneGeometry => {
+    const g = new THREE.PlaneGeometry(w, 1);
+    const pos = g.getAttribute("position");
+    const col: number[] = [];
+    for (let k = 0; k < pos.count; k++) col.push(1, 0.82, 0.3, pos.getY(k) > 0 ? 0 : 1);
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
+    return g;
+  };
+  const group = new THREE.Group();
+  const w = x1 - x0;
+  const d = z1 - z0;
+  for (const [len, x, z, ry] of [
+    [w, (x0 + x1) / 2, z0, 0],
+    [w, (x0 + x1) / 2, z1, 0],
+    [d, x0, (z0 + z1) / 2, Math.PI / 2],
+    [d, x1, (z0 + z1) / 2, Math.PI / 2],
+  ] as const) {
+    const m = new THREE.Mesh(wall(len), mat);
+    m.position.set(x, 0.5, z);
+    m.rotation.y = ry;
+    m.renderOrder = 3;
+    group.add(m);
+  }
+  return { group, mat };
+}
+
 /** Gold cubes rising out of a loot bag's neck. */
 const BAG_SPARKLES = 9;
 
@@ -919,6 +960,11 @@ export class WildsScene {
   private readonly telegraphs = new Map<string, TelegraphView>();
   private readonly walls = new THREE.Group();
   private readonly camp = new THREE.Group();
+  /** Gold light curtain around the camp while an ability pick is waiting. */
+  private campCurtain: { group: THREE.Group; mat: THREE.MeshBasicMaterial } | null = null;
+  private campCurtainOn = false;
+  /** 0..1 fade of the curtain, eased toward `campCurtainOn`. */
+  private campCurtainK = 0;
   private readonly fx: FxView[] = [];
   private readonly pulses: PulseView[] = [];
   private waystone: { wire: WaystoneWire; group: THREE.Group } | null = null;
@@ -1132,6 +1178,7 @@ export class WildsScene {
    */
   setSafeCamp(r: TileRect | null): void {
     for (const c of [...this.camp.children]) this.removeObj(c);
+    this.campCurtain = null;
     if (!r) return;
     const x0 = r.minX - 0.5;
     const x1 = r.maxX + 0.5;
@@ -1152,6 +1199,9 @@ export class WildsScene {
     );
     line.renderOrder = 2;
     this.camp.add(line);
+    this.campCurtain = makeCampCurtain(x0, x1, z0, z1);
+    this.campCurtain.group.visible = this.campCurtainK > 0;
+    this.camp.add(this.campCurtain.group);
     // Lanterns on the corners away from the map edge (the west edge is the hub door wall).
     for (const [x, z] of [
       [r.maxX + 0.35, r.minZ - 0.35],
@@ -1170,6 +1220,11 @@ export class WildsScene {
       post.position.set(x, 0, z);
       this.camp.add(post);
     }
+  }
+
+  /** Show the gold light curtain around the camp (an ability pick is waiting there). */
+  setCampCall(on: boolean): void {
+    this.campCurtainOn = on;
   }
 
   /** Lightning bolt striking (x,z). */
@@ -1911,6 +1966,24 @@ export class WildsScene {
         p.ring.position.copy(p.to);
         p.ring.scale.setScalar(1.6 + k * 1.6);
         ringMat.opacity = 1 - k;
+      }
+    }
+    const cc = this.campCurtain;
+    if (cc) {
+      const target = this.campCurtainOn ? 1 : 0;
+      const step = dtSec / (CAMP_CURTAIN_FADE_MS / 1000);
+      this.campCurtainK = target > this.campCurtainK
+        ? Math.min(1, this.campCurtainK + step)
+        : Math.max(0, this.campCurtainK - step);
+      cc.group.visible = this.campCurtainK > 0;
+      if (cc.group.visible) {
+        // Breathes up and down; fades with the on/off state.
+        const h = 0.75 + 0.35 * Math.sin(this.time * 2);
+        for (const w of cc.group.children) {
+          w.scale.y = h;
+          w.position.y = h / 2;
+        }
+        cc.mat.opacity = (0.55 + 0.25 * Math.sin(this.time * 2)) * this.campCurtainK;
       }
     }
     for (const c of this.camp.children) {

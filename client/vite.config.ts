@@ -186,6 +186,13 @@ function nspaceAppVersionPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [nspaceAppVersionPlugin(), patchnotesSpaFallbackPlugin()],
+  resolve: {
+    /**
+     * This checkout's catalogs (built by `prebuild` / `build:i18n`), not whichever copy a
+     * shared `node_modules` links to: git worktrees share the main checkout's node_modules.
+     */
+    alias: { "@nspace/i18n": resolve(__dirname, "../packages/i18n/dist/index.js") },
+  },
   /** Shown on the wallet login / main menu - matches monorepo root `package.json` `version`. */
   define: {
     __NSPACE_APP_VERSION__: JSON.stringify(appDisplayVersion),
