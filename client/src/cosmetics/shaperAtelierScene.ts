@@ -130,8 +130,6 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
   root.add(
     box(cw - 0.4, 0.12, 0.02, stdMat(0xf9a8d4, { emissive: 0xf9a8d4, emissiveIntensity: 0.9 }), cx, 0.3, c.z + 0.41)
   );
-  // Step Hexley stands on (hidden by the counter from the front).
-  root.add(box(cw, 0.45, 0.9, stdMat(WOOD_DARK), cx, 0, c.z - 0.75));
   // Back shelf wall with glowing cubbies.
   const shelfZ = c.z - 1.9;
   root.add(box(cw + 1, 2.4, 0.35, stdMat(WOOD_DARK), cx, 0, shelfZ));
@@ -229,7 +227,7 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
   root.add(box(0.3, 2.6, 0.3, pillarMat, wire.entry.x - 1.9, 0, archZ));
   root.add(box(0.3, 2.6, 0.3, pillarMat, wire.entry.x + 1.9, 0, archZ));
   root.add(box(4.1, 0.25, 0.35, stdMat(GOLD, { metalness: 0.6, roughness: 0.3 }), wire.entry.x, 2.6, archZ));
-  const archSign = atelierSignSprite("Welcome to the Atelier", 0xf9a8d4, 0.6);
+  const archSign = atelierSignSprite("Welcome to The Shaper", 0xf9a8d4, 0.6);
   archSign.position.set(wire.entry.x, 3.15, archZ);
   root.add(archSign);
 

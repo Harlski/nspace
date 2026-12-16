@@ -1,5 +1,5 @@
 /**
- * The Shaper vendor menu: Hexley's panel in the Atelier. One place to browse every slot, try a
+ * The Shaper vendor menu: Hexley's panel in The Shaper. One place to browse every slot, try a
  * Look on yourself (local preview), buy it (Cosmetic Unlock checkout) and equip it.
  */
 import {
@@ -17,7 +17,7 @@ import { createPresetSwatch } from "./presetSwatch.js";
 import { runCosmeticUnlockCheckout } from "./unlockCheckout.js";
 import { formatLunaAsNimLabel } from "../unlockPad/nimLuna.js";
 
-/** Portrait of the Atelier vendor (menu header + in-world avatar). */
+/** Portrait of Hexley, The Shaper's vendor (menu header + in-world avatar). */
 export const ATELIER_NPC_FACE_URL = "/assets/shaper/vendor-face.png";
 
 export type ShaperVendorHost = {

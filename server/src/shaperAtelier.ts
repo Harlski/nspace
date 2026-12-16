@@ -4,7 +4,7 @@
  * One vendor (Hexley, behind the counter at the back), a station per slot and a walkway from
  * the entry at the front:
  *
- *                [ Hexley's counter ]       Nameplates
+ *                [ counter ] Hexley         Nameplates
  *   Auras            Fitting Mirror        Bubbles
  *   Trails           Featured pedestal     Usables
  *                         Entry
@@ -103,9 +103,9 @@ export const ATELIER_NPC_NAME = "Hexley";
 
 export const ATELIER_NPC_ADDRESS = "NQ07SHAPERMIRAVENDOR0000000000000000";
 
-const COUNTER = { x0: -2, x1: 2, z: -8 } as const;
-/** Hexley stands right behind the counter top, not a tile back. */
-const NPC_Z = COUNTER.z - 0.7;
+const COUNTER = { x0: -2, x1: 2, z: -9 } as const;
+/** Hexley stands in front of his counter, facing the room. */
+const NPC_Z = COUNTER.z + 1.2;
 const MIRROR = { x: 0, z: -4 } as const;
 const PEDESTAL = { x: 0, z: 2 } as const;
 /** Top of the pedestal; the featured mannequin stands on it. */
@@ -257,21 +257,22 @@ export function buildAtelierWire(): AtelierWire {
       { kind: "deployable", title: "Usables", x: 9.5, z: 5.5, hx: 4.6, hz: 3, color: 0x34d399, tab: "deployable" },
     ],
     interacts: [
-      { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: COUNTER.z + 1.3, radius: 1.3, tab: "featured" },
+      { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: NPC_Z + 1.3, radius: 1.3, tab: "featured" },
       { id: "mirror", kind: "mirror", label: "Use the Fitting Mirror", x: MIRROR.x, z: MIRROR.z, radius: 1.1, tab: "aura" },
     ],
   };
 }
 
-/** Furniture tiles players walk around (counter + Hexley's back room + pedestal). */
+/** Furniture tiles players walk around (counter + shelf, Hexley, pedestal). */
 export function atelierBlockedTiles(): Array<{ x: number; z: number }> {
   const out: Array<{ x: number; z: number }> = [];
   for (let x = COUNTER.x0; x <= COUNTER.x1; x++) {
     out.push({ x, z: COUNTER.z });
     out.push({ x, z: COUNTER.z - 1 });
     out.push({ x, z: COUNTER.z - 2 });
-    out.push({ x, z: COUNTER.z - 3 });
   }
+  // Hexley's own tile, so nobody walks through him.
+  out.push({ x: 0, z: Math.round(NPC_Z) });
   out.push({ x: PEDESTAL.x, z: PEDESTAL.z });
   return out;
 }

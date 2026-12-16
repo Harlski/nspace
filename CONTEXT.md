@@ -604,19 +604,15 @@ signed-in admin; any `NQ…` address may be entered. The target player need not 
 _Avoid_: try-on, fitting room, mannequin.
 
 **The Shaper**:
-The player-facing in-world showroom for cosmetics. Its code-defined layout is the **Atelier**;
-admins may still place **Sale Displays** on top. Players visit to browse, try, and buy Catalog
-Entries. Distinct from the **Wardrobe** shop shelf and from operator **Catalog Preview**. Sale
-Displays may also exist outside The Shaper.
-_Avoid_: preset gallery, SKU gallery.
-
-**Atelier**:
-The Shaper's room layout: Hexley (the vendor NPC) behind a counter, a Fitting Mirror, a featured
-pedestal and one floor-tinted station per slot (no signs) with a mannequin per Shaper Look.
-Every spot a player can act from (each try-on spot, Hexley's counter, the mirror) has a
-**Stand-here Marker**; standing on one shows its action. Talking to Hexley, or "Details & buy"
-at any mannequin, opens the **Vendor Menu**; earned Looks live in its Earned tab.
-_Avoid_: showroom grid, gallery layout.
+The player-facing in-world cosmetics shop, and the name of its room (players never see another
+name for it). Its code-defined layout (`shaperAtelier.ts`) has Hexley (the vendor NPC) in front
+of his counter, a Fitting Mirror, a featured pedestal and one floor-tinted station per slot (no
+signs) with a mannequin per Shaper Look. Every spot a player can act from has a hexagon
+**Stand-here Marker**; standing on one shows the try-on bar. Talking to Hexley, or "Details &
+buy" on the try-on bar, opens the **Vendor Menu**; earned Looks live in its Earned tab. Admins
+may still place **Sale Displays** on top. Distinct from the **Wardrobe** shop shelf and from
+operator **Catalog Preview**. Sale Displays may also exist outside The Shaper.
+_Avoid_: Atelier (code-internal only), preset gallery, SKU gallery.
 
 **Vendor Menu**:
 Hexley's panel in the Atelier: tabs per slot plus Featured and Earned; Try on (local preview),

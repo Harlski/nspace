@@ -34,12 +34,9 @@ import {
   buildAtelierScene,
   type AtelierScene,
 } from "../cosmetics/shaperAtelierScene.js";
-import {
-  ATELIER_MARKER_STYLES,
-  buildAtelierMarkers,
-  type AtelierMarkerStyle,
-  type AtelierMarkers,
-} from "../cosmetics/shaperAtelierMarkers.js";
+import { buildAtelierMarkers, type AtelierMarkers } from "../cosmetics/shaperAtelierMarkers.js";
+import { cosmeticThumbnailDataUrl } from "../cosmetics/cosmeticThumbnail.js";
+import { createPresetSwatch } from "../cosmetics/presetSwatch.js";
 import {
   SALE_DISPLAY_BUY_PAD_OFFSET,
   isStandingOnSaleDisplayBuyPad,
@@ -148,6 +145,10 @@ import {
   type CanvasAabb,
 } from "./tagCallBubblePick.js";
 import { t } from "@nspace/i18n";
+
+/** Try-on bar designs for The Shaper (dev picker while one is chosen). */
+export const TRY_ON_BAR_STYLES = ["plate", "hex", "hexley"] as const;
+export type TryOnBarStyle = (typeof TRY_ON_BAR_STYLES)[number];
 
 const LS_ZOOM_MIN = "nspace_zoom_min";
 const LS_ZOOM_MAX = "nspace_zoom_max";
@@ -22471,11 +22472,28 @@ export class Game {
     if (this.galleryTryOnUi) return;
     const host = this.canvasHost.parentElement ?? this.canvasHost;
     const wrap = document.createElement("div");
-    wrap.className = "cosmetic-gallery-tryon";
+    wrap.className = `cosmetic-gallery-tryon shaper-tryon shaper-tryon--${this.tryOnBarStyle}`;
     wrap.hidden = true;
+    const face = document.createElement("img");
+    face.className = "shaper-tryon__face";
+    face.src = ATELIER_NPC_FACE_URL;
+    face.alt = "";
+    const panel = document.createElement("div");
+    panel.className = "shaper-tryon__panel";
+    const thumb = document.createElement("div");
+    thumb.className = "shaper-tryon__thumb";
+    const info = document.createElement("div");
+    info.className = "shaper-tryon__info";
+    const name = document.createElement("div");
+    name.className = "shaper-tryon__name";
+    const sub = document.createElement("div");
+    sub.className = "shaper-tryon__sub";
+    info.append(name, sub);
+    const actions = document.createElement("div");
+    actions.className = "shaper-tryon__actions";
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "cosmetic-gallery-tryon__btn";
+    btn.className = "cosmetic-gallery-tryon__btn shaper-tryon__try";
     btn.addEventListener("click", () => {
       if (this.galleryNearestShowcase) {
         this.tryOnGalleryShowcase(this.galleryNearestShowcase);
@@ -22494,14 +22512,29 @@ export class Game {
       const tab: AtelierTab = sc.slot;
       this.atelierInteractHandler?.(tab, sc.presetId);
     });
-    wrap.append(btn, shopBtn);
+    actions.append(btn, shopBtn);
+    panel.append(thumb, info, actions);
+    wrap.append(face, panel);
+    wrap.addEventListener("pointerdown", (e) => e.stopPropagation());
     host.appendChild(wrap);
     this.galleryTryOnUi = wrap;
   }
 
+  /** What the try-on bar currently shows; rebuilt only when this changes. */
+  private tryOnBarShownKey = "";
+
+  private static readonly TRY_ON_SLOT_NOUN: Record<CosmeticGalleryShowcaseWire["slot"], string> = {
+    aura: "Aura",
+    trail: "Trail",
+    nameplate: "Nameplate",
+    chatBubble: "Chat bubble",
+    deployable: "Usable",
+  };
+
   private removeGalleryTryOnUi(): void {
     this.galleryTryOnUi?.remove();
     this.galleryTryOnUi = null;
+    this.tryOnBarShownKey = "";
   }
 
   private isGalleryShowcaseWorn(showcase: CosmeticGalleryShowcaseWire): boolean {
@@ -22587,31 +22620,79 @@ export class Game {
   }
 
   private updateGalleryTryOnUi(): void {
-    if (!this.galleryTryOnUi) return;
+    const ui = this.galleryTryOnUi;
+    if (!ui) return;
     const showcase = this.galleryNearestShowcase;
-    const btn = this.galleryTryOnUi.querySelector(
-      ".cosmetic-gallery-tryon__btn"
-    ) as HTMLButtonElement | null;
-    const shopBtn = this.galleryTryOnUi.querySelector(
-      ".cosmetic-gallery-tryon__btn--shop"
-    ) as HTMLButtonElement | null;
-    if (!btn) return;
-    if (shopBtn) shopBtn.hidden = !showcase || !this.atelierInteractHandler;
-    if (!showcase) {
-      const it = this.atelierNearestInteract;
-      if (it && this.atelierInteractHandler) {
-        btn.textContent = it.label;
-        btn.classList.remove("cosmetic-gallery-tryon__btn--active");
-        this.galleryTryOnUi.hidden = false;
-      } else {
-        this.galleryTryOnUi.hidden = true;
-      }
+    const it = showcase ? null : this.atelierNearestInteract;
+    const worn = showcase ? this.isGalleryShowcaseWorn(showcase) : false;
+    const key = showcase
+      ? `s:${showcase.id}:${worn ? 1 : 0}`
+      : it && this.atelierInteractHandler
+        ? `i:${it.id}`
+        : "";
+    if (key === this.tryOnBarShownKey) return;
+    this.tryOnBarShownKey = key;
+    if (!key) {
+      ui.hidden = true;
       return;
     }
-    const worn = this.isGalleryShowcaseWorn(showcase);
-    btn.textContent = worn ? `Wearing: ${showcase.label}` : `Try it on: ${showcase.label}`;
-    btn.classList.toggle("cosmetic-gallery-tryon__btn--active", worn);
-    this.galleryTryOnUi.hidden = false;
+    const q = <T extends HTMLElement>(sel: string) => ui.querySelector(sel) as T;
+    const thumb = q<HTMLDivElement>(".shaper-tryon__thumb");
+    const name = q<HTMLDivElement>(".shaper-tryon__name");
+    const sub = q<HTMLDivElement>(".shaper-tryon__sub");
+    const btn = q<HTMLButtonElement>(".shaper-tryon__try");
+    const shopBtn = q<HTMLButtonElement>(".cosmetic-gallery-tryon__btn--shop");
+    thumb.replaceChildren();
+    const hexley = this.tryOnBarStyle === "hexley";
+    // Hexley's own face is already beside the bubble in that design.
+    thumb.hidden = hexley && it?.kind === "vendor";
+    if (showcase) {
+      const accent =
+        this.atelierWire?.stations.find((st) => st.kind === showcase.slot)?.color ?? 0xf6ae2d;
+      ui.style.setProperty("--shaper-accent", `#${accent.toString(16).padStart(6, "0")}`);
+      const url = cosmeticThumbnailDataUrl(showcase.presetId);
+      if (url) {
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = "";
+        thumb.append(img);
+      } else {
+        thumb.append(createPresetSwatch(showcase.presetId, showcase.slot));
+      }
+      const noun = Game.TRY_ON_SLOT_NOUN[showcase.slot];
+      name.textContent = showcase.label;
+      sub.textContent = hexley
+        ? worn
+          ? `Suits you! Want to make it yours?`
+          : `Ooh, a fine ${noun.toLowerCase()}. Try it on?`
+        : noun;
+      btn.textContent = worn ? "Wearing ✓" : "Try on";
+      btn.classList.toggle("cosmetic-gallery-tryon__btn--active", worn);
+      shopBtn.hidden = !this.atelierInteractHandler;
+    } else if (it) {
+      ui.style.setProperty("--shaper-accent", it.kind === "vendor" ? "#f6ae2d" : "#dbe8ff");
+      if (it.kind === "vendor") {
+        const img = document.createElement("img");
+        img.src = ATELIER_NPC_FACE_URL;
+        img.alt = "";
+        thumb.append(img);
+      } else {
+        thumb.textContent = "🪞";
+      }
+      name.textContent = it.kind === "vendor" ? (this.atelierWire?.npc.name ?? "Hexley") : "Fitting Mirror";
+      sub.textContent =
+        it.kind === "vendor"
+          ? hexley
+            ? "Browse everything I have in stock."
+            : "The Shaper"
+          : hexley
+            ? "See every Look on yourself."
+            : "Try on anything";
+      btn.textContent = it.kind === "vendor" ? "Talk" : "Look";
+      btn.classList.remove("cosmetic-gallery-tryon__btn--active");
+      shopBtn.hidden = true;
+    }
+    ui.hidden = false;
   }
 
   private clearGalleryTryOnState(): void {
@@ -22769,10 +22850,9 @@ export class Game {
     this.requestRender();
   }
 
-  private static readonly ATELIER_NPC_STEP_Y = 0.45;
   private atelierGreeted = false;
   private static readonly ATELIER_GREETINGS = [
-    "Welcome to the Atelier! Come say hi.",
+    "Welcome to The Shaper! Come say hi.",
     "Looking sharp! Want to try something new?",
     "Fresh Looks on every station. Ask me anything!",
   ];
@@ -22786,8 +22866,7 @@ export class Game {
 
     const g = this.makeAvatar(wire.npc.fakeAddress, "");
     g.userData.galleryShowcase = true;
-    // He stands on a step behind the counter so his face clears the counter top.
-    g.position.set(wire.npc.x, Game.ATELIER_NPC_STEP_Y, wire.npc.z);
+    g.position.set(wire.npc.x, 0, wire.npc.z);
     this.scene.add(g);
     const player: PlayerState = {
       address: wire.npc.fakeAddress,
@@ -22818,32 +22897,32 @@ export class Game {
   }
 
   private atelierMarkers: AtelierMarkers | null = null;
-  private atelierMarkerStyle: AtelierMarkerStyle = Game.readAtelierMarkerStyle();
-  private static readonly ATELIER_MARKER_STYLE_KEY = "nspace.atelierMarkerStyle";
+  private tryOnBarStyle: TryOnBarStyle = Game.readTryOnBarStyle();
+  private static readonly TRY_ON_BAR_STYLE_KEY = "nspace.shaperTryOnStyle";
 
-  private static readAtelierMarkerStyle(): AtelierMarkerStyle {
+  private static readTryOnBarStyle(): TryOnBarStyle {
     try {
-      const v = localStorage.getItem(Game.ATELIER_MARKER_STYLE_KEY);
-      if (v && (ATELIER_MARKER_STYLES as readonly string[]).includes(v)) {
-        return v as AtelierMarkerStyle;
-      }
+      const v = localStorage.getItem(Game.TRY_ON_BAR_STYLE_KEY);
+      if (v && (TRY_ON_BAR_STYLES as readonly string[]).includes(v)) return v as TryOnBarStyle;
     } catch {
       /* storage unavailable */
     }
-    return "ring";
+    return "plate";
   }
 
-  /** Switch the Atelier's "stand here" markers (kept for this browser while we pick one). */
-  setAtelierMarkerStyle(style: AtelierMarkerStyle): void {
-    if (!ATELIER_MARKER_STYLES.includes(style)) return;
-    this.atelierMarkerStyle = style;
+  /** Switch The Shaper's try-on bar design (kept for this browser while we pick one). */
+  setTryOnBarStyle(style: TryOnBarStyle): void {
+    if (!TRY_ON_BAR_STYLES.includes(style)) return;
+    this.tryOnBarStyle = style;
     try {
-      localStorage.setItem(Game.ATELIER_MARKER_STYLE_KEY, style);
+      localStorage.setItem(Game.TRY_ON_BAR_STYLE_KEY, style);
     } catch {
       /* storage unavailable */
     }
-    if (this.atelierWire) this.buildAtelierMarkers();
-    this.requestRender();
+    this.removeGalleryTryOnUi();
+    this.ensureGalleryTryOnUi();
+    this.tryOnBarShownKey = "";
+    this.updateGalleryTryOnUi();
   }
 
   private buildAtelierMarkers(): void {
@@ -22869,7 +22948,7 @@ export class Game {
         color: it.kind === "vendor" ? 0xf6ae2d : 0xdbe8ff,
       });
     }
-    const markers = buildAtelierMarkers(spots, this.atelierMarkerStyle);
+    const markers = buildAtelierMarkers(spots);
     this.scene.add(markers.root);
     this.atelierMarkers = markers;
   }
@@ -22929,16 +23008,7 @@ export class Game {
       const activeId =
         this.galleryNearestShowcase?.id ??
         (this.atelierNearestInteract ? `interact:${this.atelierNearestInteract.id}` : null);
-      if (
-        this.atelierMarkers.update(
-          now,
-          this.selfMesh.position.x,
-          this.selfMesh.position.z,
-          activeId
-        )
-      ) {
-        active = true;
-      }
+      if (this.atelierMarkers.update(now, activeId)) active = true;
     }
     const npc = this.atelierNpc;
     if (npc) {

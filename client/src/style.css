@@ -21354,8 +21354,8 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   transform: scale(3.4);
 }
 
-/* Dev-only: Atelier "stand here" marker style picker. */
-.atelier-marker-picker {
+/* Dev-only: The Shaper try-on bar style picker. */
+.shaper-style-picker {
   position: fixed;
   left: 50%;
   top: 116px;
@@ -21371,14 +21371,14 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   font: 700 12px "Muli", "Mulish", sans-serif;
   color: #f6ae2d;
 }
-.atelier-marker-picker[hidden] {
+.shaper-style-picker[hidden] {
   display: none;
 }
-.atelier-marker-picker span {
+.shaper-style-picker span {
   margin-right: 4px;
   opacity: 0.8;
 }
-.atelier-marker-picker button {
+.shaper-style-picker button {
   border: 0;
   border-radius: 999px;
   padding: 4px 10px;
@@ -21387,7 +21387,253 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   font: inherit;
   cursor: pointer;
 }
-.atelier-marker-picker button.is-on {
+.shaper-style-picker button.is-on {
   background: #f6ae2d;
   color: #1a1530;
+}
+
+/* ---- The Shaper try-on bar (three designs while one is picked) ------------------------- */
+.shaper-tryon {
+  --shaper-accent: #f6ae2d;
+  align-items: flex-end;
+  gap: 0;
+  font-family: "Muli", "Mulish", system-ui, sans-serif;
+}
+.shaper-tryon .cosmetic-gallery-tryon__btn {
+  max-width: none;
+  box-shadow: none;
+}
+.shaper-tryon__face {
+  display: none;
+}
+.shaper-tryon__panel {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  animation: shaper-tryon-in 0.16s ease-out;
+}
+@keyframes shaper-tryon-in {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.shaper-tryon__thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.9rem;
+  height: 2.9rem;
+  font-size: 1.5rem;
+  overflow: hidden;
+}
+.shaper-tryon__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.shaper-tryon__thumb > span {
+  transform: scale(1.6);
+}
+.shaper-tryon__info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.shaper-tryon__name {
+  font-weight: 900;
+  font-size: 0.98rem;
+  white-space: nowrap;
+}
+.shaper-tryon__sub {
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.shaper-tryon__actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+/* A · Plate: a vendor-menu card with gold trim. */
+.shaper-tryon--plate .shaper-tryon__panel {
+  background: rgba(18, 21, 46, 0.96);
+  border: 1px solid #2f3670;
+  border-top: 2px solid var(--shaper-accent);
+  border-radius: 16px;
+  padding: 0.55rem 0.6rem 0.55rem 0.6rem;
+  box-shadow: 0 14px 34px rgba(5, 8, 24, 0.55);
+  color: #e9ecff;
+}
+.shaper-tryon--plate .shaper-tryon__thumb {
+  background: #1f2348;
+  border-radius: 12px;
+  border: 1px solid #3a4180;
+}
+.shaper-tryon--plate .shaper-tryon__info {
+  margin-right: 0.5rem;
+}
+.shaper-tryon--plate .shaper-tryon__sub {
+  color: var(--shaper-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.66rem;
+}
+.shaper-tryon--plate .cosmetic-gallery-tryon__btn {
+  border-radius: 999px;
+  padding: 0.55rem 1rem;
+  font-weight: 800;
+  background: #1f2348;
+  border: 1px solid #3a4180;
+  color: #e9ecff;
+}
+.shaper-tryon--plate .cosmetic-gallery-tryon__btn:hover {
+  background: #2a3068;
+}
+.shaper-tryon--plate .cosmetic-gallery-tryon__btn--active {
+  border-color: #34d399;
+  color: #a7f3d0;
+}
+.shaper-tryon--plate .cosmetic-gallery-tryon__btn--shop {
+  background: #f6ae2d;
+  border-color: #f6ae2d;
+  color: #1f2348;
+}
+.shaper-tryon--plate .cosmetic-gallery-tryon__btn--shop:hover {
+  background: #ffc14d;
+}
+
+/* B · Hex: hexagon shapes like the floor tiles and the identicons. */
+.shaper-tryon--hex .shaper-tryon__panel {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 24rem;
+  gap: 0.45rem 0.55rem;
+}
+.shaper-tryon--hex .shaper-tryon__thumb {
+  width: 3.4rem;
+  height: 3rem;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  background: var(--shaper-accent);
+  padding: 3px;
+}
+.shaper-tryon--hex .shaper-tryon__thumb img,
+.shaper-tryon--hex .shaper-tryon__thumb > span {
+  background: #12152e;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+.shaper-tryon--hex .shaper-tryon__info {
+  padding: 0.35rem 1.4rem;
+  background: rgba(18, 21, 46, 0.94);
+  color: #fff;
+  clip-path: polygon(0.9rem 0, calc(100% - 0.9rem) 0, 100% 50%, calc(100% - 0.9rem) 100%, 0.9rem 100%, 0 50%);
+  border-left: 0;
+}
+.shaper-tryon--hex .shaper-tryon__sub {
+  color: var(--shaper-accent);
+  font-size: 0.68rem;
+}
+.shaper-tryon--hex .shaper-tryon__actions {
+  flex-basis: 100%;
+  justify-content: center;
+  gap: 0.3rem;
+}
+.shaper-tryon--hex .cosmetic-gallery-tryon__btn {
+  border: 0;
+  border-radius: 0;
+  padding: 0.65rem 1.6rem;
+  font-weight: 900;
+  font-size: 0.86rem;
+  background: #2a3068;
+  color: #fff;
+  clip-path: polygon(0.95rem 0, calc(100% - 0.95rem) 0, 100% 50%, calc(100% - 0.95rem) 100%, 0.95rem 100%, 0 50%);
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.4));
+}
+.shaper-tryon--hex .cosmetic-gallery-tryon__btn:hover {
+  background: #353d82;
+}
+.shaper-tryon--hex .cosmetic-gallery-tryon__btn--active {
+  background: #1d6b52;
+}
+.shaper-tryon--hex .cosmetic-gallery-tryon__btn--shop {
+  background: #f6ae2d;
+  color: #1f2348;
+}
+.shaper-tryon--hex .cosmetic-gallery-tryon__btn--shop:hover {
+  background: #ffc14d;
+}
+
+/* C · Hexley: Hexley offers it himself in his royal-scroll speech bubble. */
+.shaper-tryon--hexley .shaper-tryon__face {
+  display: block;
+  pointer-events: none;
+  width: 4.6rem;
+  height: 4.6rem;
+  object-fit: contain;
+  margin-right: 0.2rem;
+  filter: drop-shadow(0 0 8px rgba(246, 174, 45, 0.55));
+}
+.shaper-tryon--hexley .shaper-tryon__panel {
+  position: relative;
+  margin-bottom: 1.2rem;
+  background: linear-gradient(#fbf1d6, #f1dfb0);
+  border: 2px solid #b8893a;
+  border-radius: 14px;
+  padding: 0.6rem 0.75rem;
+  color: #4a2f12;
+  box-shadow: 0 12px 30px rgba(5, 8, 24, 0.45);
+}
+.shaper-tryon--hexley .shaper-tryon__panel::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  bottom: 14px;
+  width: 18px;
+  height: 18px;
+  background: #f3e3b8;
+  border-left: 2px solid #b8893a;
+  border-bottom: 2px solid #b8893a;
+  transform: rotate(45deg);
+}
+.shaper-tryon--hexley .shaper-tryon__thumb {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  background: #2a2140;
+  border: 2px solid #b8893a;
+}
+.shaper-tryon--hexley .shaper-tryon__name {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 1.02rem;
+}
+.shaper-tryon--hexley .shaper-tryon__sub {
+  font-weight: 600;
+  color: #7a5a2c;
+}
+.shaper-tryon--hexley .shaper-tryon__info {
+  margin-right: 0.35rem;
+}
+.shaper-tryon--hexley .cosmetic-gallery-tryon__btn {
+  border-radius: 10px;
+  padding: 0.5rem 0.9rem;
+  font-weight: 800;
+  background: transparent;
+  border: 2px solid #b8893a;
+  color: #4a2f12;
+}
+.shaper-tryon--hexley .cosmetic-gallery-tryon__btn:hover {
+  background: rgba(184, 137, 58, 0.15);
+}
+.shaper-tryon--hexley .cosmetic-gallery-tryon__btn--active {
+  border-color: #2f855a;
+  color: #22543d;
+}
+.shaper-tryon--hexley .cosmetic-gallery-tryon__btn--shop {
+  background: #4a2f12;
+  border-color: #4a2f12;
+  color: #fbe7b5;
+}
+.shaper-tryon--hexley .cosmetic-gallery-tryon__btn--shop:hover {
+  background: #5e3d18;
 }
