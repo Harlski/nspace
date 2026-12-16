@@ -187,6 +187,7 @@ import {
   isShaperReachable,
   resolveCosmeticGalleryJoinCode,
 } from "./cosmeticGallery.js";
+import { atelierBlockedTiles, atelierFloorColors } from "./shaperAtelier.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
 import {
   isJoinCode,
@@ -5405,6 +5406,7 @@ export function getRoomLayoutSnapshot(roomIdRaw: string): RoomLayoutSnapshot | n
     defs.find((d) => d.id === roomId) ??
     listDeletedRoomDefinitions().find((d) => d.id === roomId);
   if (!def) return null;
+  ensureShaperAtelierLayout(roomId);
   const rb = getRoomBaseBounds(roomId);
   const doors = getDoorsForRoom(roomId).map((d) => ({
     x: d.x,
@@ -7774,6 +7776,18 @@ function syncPublicDirectoryRoom(): void {
 let wildsWorldInst: WildsWorld | null = null;
 let wildsLastTickAt = 0;
 
+/**
+ * The Shaper's Atelier is code-defined: re-apply its floor tint + furniture No-Walk before each
+ * welcome (cheap, ~400 tiles) so a persisted room snapshot can never drift from the layout.
+ */
+function ensureShaperAtelierLayout(roomId: string): void {
+  if (!isCosmeticGalleryRoom(roomId)) return;
+  const colors = baseFloorColorMap(roomId);
+  colors.clear();
+  for (const t of atelierFloorColors()) colors.set(tileKey(t.x, t.z), t.colorRgb);
+  replaceRoomNoWalkFloor(roomId, atelierBlockedTiles());
+}
+
 /** Seed a zone's code-defined map (floor tint + water / wall / node / gate No-Walk) per boot. */
 function seedWildsRoomLayout(zone: WildsZoneDef): void {
   const colors = baseFloorColorMap(zone.roomId);
@@ -8112,6 +8126,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       .filter((c) => c.address !== address)
       .map((c) => playerToOutState(c, targetRoomId))
   ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p)));
+  ensureShaperAtelierLayout(targetRoomId);
   const rb = getRoomBaseBounds(targetRoomId);
   const doors = welcomeDoorsForRoom(targetRoomId, address);
   
@@ -10402,6 +10417,7 @@ export function addClient(
   ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p)));
   const selfOut = playerToOutState(conn, roomId);
 
+  ensureShaperAtelierLayout(roomId);
   const rb = getRoomBaseBounds(roomId);
   const doors = welcomeDoorsForRoom(roomId, address);
 

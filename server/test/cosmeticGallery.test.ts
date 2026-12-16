@@ -17,6 +17,7 @@ import {
 import { isShopPubliclyOpen } from "../src/shopAccess.js";
 import { patchAdminRuntimeSettings } from "../src/adminRuntimeSettingsStore.js";
 import { listCosmeticPresets } from "../src/cosmeticPresets.js";
+import { getDoorsForRoom } from "../src/roomLayouts.js";
 
 const adminDir = fs.mkdtempSync(path.join(os.tmpdir(), "nspace-gallery-shop-"));
 process.env.ADMIN_RUNTIME_SETTINGS_FILE = path.join(adminDir, "settings.json");
@@ -78,14 +79,32 @@ describe("cosmeticGallery", () => {
     assert.equal(resolveCosmeticGalleryJoinCode("hub"), null);
   });
 
-  it("does not inject auto Preset gallery into welcome extras", () => {
+  it("sends the Atelier (mannequins + Hexley) in welcome only when The Shaper is on", () => {
     assert.deepEqual(cosmeticGalleryWelcomeExtras(COSMETIC_GALLERY_ROOM_ID), {});
+    assert.deepEqual(cosmeticGalleryWelcomeExtras("hub"), {});
+    process.env.SHAPER_ENABLED = "1";
+    const extras = cosmeticGalleryWelcomeExtras(COSMETIC_GALLERY_ROOM_ID);
+    assert.ok(extras.cosmeticGallery?.showcases.length);
+    assert.equal(extras.cosmeticGallery?.atelier?.npc.name, "Hexley");
     assert.deepEqual(cosmeticGalleryWelcomeExtras("hub"), {});
   });
 
   it("keeps buildCosmeticGalleryPayload for offline layout reference only", () => {
     const { showcases } = buildCosmeticGalleryPayload();
     assert.equal(showcases.length, listCosmeticPresets().length);
+  });
+
+  it("adds a Hub door to The Shaper (and an Atelier door back) only while reachable", () => {
+    const toShaper = () =>
+      getDoorsForRoom("chamber").filter((d) => d.targetRoomId === COSMETIC_GALLERY_ROOM_ID);
+    assert.equal(toShaper().length, 0);
+    process.env.SHAPER_ENABLED = "1";
+    assert.equal(toShaper().length, 1);
+    const back = getDoorsForRoom(COSMETIC_GALLERY_ROOM_ID);
+    assert.equal(back.length, 1);
+    assert.equal(back[0]!.targetRoomId, "chamber");
+    process.env.SHOP_ENABLED = "0";
+    assert.equal(toShaper().length, 0);
   });
 
   it("recognizes gallery room id only when opted in", () => {

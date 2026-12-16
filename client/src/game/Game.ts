@@ -22,6 +22,18 @@ import type {
   CosmeticGalleryShowcaseWire,
   CosmeticGalleryWire,
 } from "../cosmetics/galleryTypes.js";
+import { isCosmeticShopRoomId } from "../cosmetics/galleryTypes.js";
+import type {
+  AtelierInteractWire,
+  AtelierTab,
+  AtelierWire,
+} from "../cosmetics/galleryTypes.js";
+import { ATELIER_NPC_FACE_URL } from "../cosmetics/shaperVendorPanel.js";
+import {
+  atelierSignSprite,
+  buildAtelierScene,
+  type AtelierScene,
+} from "../cosmetics/shaperAtelierScene.js";
 import {
   SALE_DISPLAY_BUY_PAD_OFFSET,
   isStandingOnSaleDisplayBuyPad,
@@ -1861,6 +1873,24 @@ export class Game {
   private galleryTryOnUi: HTMLElement | null = null;
   private galleryTryOnDeployablePreset: string | null = null;
   private galleryTryOnDeployableFx: PersistentDeployableFx | null = null;
+  /** The Shaper's Atelier: furniture, Hexley (vendor NPC) and interaction spots. */
+  private atelierScene: AtelierScene | null = null;
+  private atelierWire: AtelierWire | null = null;
+  private atelierNpc: {
+    group: THREE.Group;
+    player: PlayerState;
+    bubble: {
+      sprite: THREE.Sprite;
+      mat: THREE.SpriteMaterial;
+      tex: THREE.CanvasTexture;
+      width: number;
+      height: number;
+    } | null;
+  } | null = null;
+  private atelierNearestInteract: AtelierInteractWire | null = null;
+  private atelierInteractHandler:
+    | ((tab: AtelierTab, presetId?: string) => void)
+    | null = null;
   private selfPlayerSnapshot: PlayerState | null = null;
   private readonly selfExtrapGoal = new THREE.Vector3();
   private readonly others = new Map<string, THREE.Group>();
@@ -14964,7 +14994,19 @@ export class Game {
     const marker = this.doorMarkerMeshes.get(k);
     if (isDoor) {
       if (!marker) {
-        const doorMarker = this.createPortalPillarMesh(wx, wz);
+        const door = this.doors.find((d) => d.x === Math.floor(wx) && d.z === Math.floor(wz));
+        const toShaper = door ? isCosmeticShopRoomId(door.targetRoomId) : false;
+        const doorMarker = this.createPortalPillarMesh(
+          wx,
+          wz,
+          toShaper ? { pillarColorRgb: 0xf6ae2d } : undefined
+        );
+        if (toShaper) {
+          // The Hub's door into The Shaper gets a sign so it reads as a shop entrance.
+          const sign = atelierSignSprite("✦ The Shaper", 0xf6ae2d, 0.7);
+          sign.position.set(0, 1.9, 0);
+          doorMarker.add(sign);
+        }
         this.scene.add(doorMarker);
         this.doorMarkerMeshes.set(k, doorMarker);
       }
@@ -14972,6 +15014,12 @@ export class Game {
       this.scene.remove(marker);
       marker.geometry.dispose();
       (marker.material as THREE.Material).dispose();
+      for (const child of marker.children) {
+        if (child instanceof THREE.Sprite) {
+          child.material.map?.dispose();
+          child.material.dispose();
+        }
+      }
       this.doorMarkerMeshes.delete(k);
     }
   }
@@ -22397,6 +22445,15 @@ export class Game {
         );
       }
     }
+    if (payload?.atelier) {
+      // Mannequins already wear their name; the Atelier's station signs replace floor plaques.
+      for (const e of this.cosmeticGalleryEntries) {
+        if (e.showcase.kind === "mannequin" && e.showcase.slot !== "chatBubble") {
+          e.plaque.visible = false;
+        }
+      }
+      this.buildAtelier(payload.atelier);
+    }
     this.ensureGalleryTryOnUi();
     this.requestRender(400);
   }
@@ -22415,9 +22472,22 @@ export class Game {
     btn.addEventListener("click", () => {
       if (this.galleryNearestShowcase) {
         this.tryOnGalleryShowcase(this.galleryNearestShowcase);
+      } else if (this.atelierNearestInteract) {
+        this.atelierInteractHandler?.(this.atelierNearestInteract.tab);
       }
     });
-    wrap.append(btn);
+    const shopBtn = document.createElement("button");
+    shopBtn.type = "button";
+    shopBtn.className = "cosmetic-gallery-tryon__btn cosmetic-gallery-tryon__btn--shop";
+    shopBtn.textContent = "Details & buy";
+    shopBtn.hidden = true;
+    shopBtn.addEventListener("click", () => {
+      const sc = this.galleryNearestShowcase;
+      if (!sc) return;
+      const tab: AtelierTab = sc.slot;
+      this.atelierInteractHandler?.(tab, sc.presetId);
+    });
+    wrap.append(btn, shopBtn);
     host.appendChild(wrap);
     this.galleryTryOnUi = wrap;
   }
@@ -22493,20 +22563,43 @@ export class Game {
       }
     }
     this.galleryNearestShowcase = best;
+    let bestInteract: AtelierInteractWire | null = null;
+    if (!best && this.atelierWire) {
+      let bestI = Infinity;
+      for (const it of this.atelierWire.interacts) {
+        const d = Math.hypot(sx - it.x, sz - it.z);
+        if (d < it.radius && d < bestI) {
+          bestI = d;
+          bestInteract = it;
+        }
+      }
+    }
+    this.atelierNearestInteract = bestInteract;
     this.updateGalleryTryOnUi();
   }
 
   private updateGalleryTryOnUi(): void {
     if (!this.galleryTryOnUi) return;
     const showcase = this.galleryNearestShowcase;
-    if (!showcase) {
-      this.galleryTryOnUi.hidden = true;
-      return;
-    }
     const btn = this.galleryTryOnUi.querySelector(
       ".cosmetic-gallery-tryon__btn"
     ) as HTMLButtonElement | null;
+    const shopBtn = this.galleryTryOnUi.querySelector(
+      ".cosmetic-gallery-tryon__btn--shop"
+    ) as HTMLButtonElement | null;
     if (!btn) return;
+    if (shopBtn) shopBtn.hidden = !showcase || !this.atelierInteractHandler;
+    if (!showcase) {
+      const it = this.atelierNearestInteract;
+      if (it && this.atelierInteractHandler) {
+        btn.textContent = it.label;
+        btn.classList.remove("cosmetic-gallery-tryon__btn--active");
+        this.galleryTryOnUi.hidden = false;
+      } else {
+        this.galleryTryOnUi.hidden = true;
+      }
+      return;
+    }
     const worn = this.isGalleryShowcaseWorn(showcase);
     btn.textContent = worn ? `Wearing: ${showcase.label}` : `Try it on: ${showcase.label}`;
     btn.classList.toggle("cosmetic-gallery-tryon__btn--active", worn);
@@ -22527,6 +22620,7 @@ export class Game {
 
   private clearCosmeticGallery(): void {
     this.clearGalleryTryOnState();
+    this.clearAtelier();
     if (this.cosmeticGalleryEntries.length === 0) return;
     for (const entry of this.cosmeticGalleryEntries) {
       entry.plaque.removeFromParent();
@@ -22578,6 +22672,208 @@ export class Game {
       );
       if (updateCosmeticTrailPuffsForGroup(g, now)) active = true;
       if (updateCosmeticAuraForGroup(g, now)) active = true;
+    }
+    return active;
+  }
+
+  /** Opens the vendor menu (Hexley, stations, mirror, trophy case). Set by main. */
+  setAtelierInteractHandler(
+    handler: ((tab: AtelierTab, presetId?: string) => void) | null
+  ): void {
+    this.atelierInteractHandler = handler;
+    this.updateGalleryTryOnUi();
+  }
+
+  /** True while the local player is in The Shaper's Atelier. */
+  isInAtelier(): boolean {
+    return this.atelierWire !== null;
+  }
+
+  /** Vendor menu "Try on": same local-only channel as walking up to a mannequin. */
+  tryOnAtelierPreset(
+    slot: CosmeticGalleryShowcaseWire["slot"],
+    presetId: string,
+    label: string
+  ): void {
+    this.tryOnGalleryShowcase({
+      id: `atelier-menu-${presetId}`,
+      presetId,
+      label,
+      slot,
+      fakeAddress: "",
+      x: 0,
+      z: 0,
+      kind: slot === "deployable" ? "floor" : "mannequin",
+    });
+  }
+
+  /** Is this preset currently being tried on (Atelier / gallery channel)? */
+  isAtelierPresetTriedOn(
+    slot: CosmeticGalleryShowcaseWire["slot"],
+    presetId: string
+  ): boolean {
+    if (slot === "deployable") return this.galleryTryOnDeployablePreset === presetId;
+    return this.galleryTryOnSlots[slot] === presetId;
+  }
+
+  /** Drop a try-on (after equipping the real thing, or "Take off"). */
+  clearAtelierTryOn(slot: CosmeticGalleryShowcaseWire["slot"]): void {
+    if (slot === "deployable") {
+      this.galleryTryOnDeployablePreset = null;
+      this.refreshGalleryTryOnDeployableFx();
+    } else {
+      delete this.galleryTryOnSlots[slot];
+    }
+    if (this.selfPlayerSnapshot) {
+      this.refreshSelfCosmeticsFromState(this.selfPlayerSnapshot);
+    }
+    this.updateGalleryTryOnUi();
+    this.requestRender();
+  }
+
+  /** Hexley greets you with a chat bubble when you walk up to him. */
+  sayAsAtelierNpc(text: string): void {
+    const npc = this.atelierNpc;
+    if (!npc) return;
+    if (npc.bubble) {
+      npc.bubble.sprite.removeFromParent();
+      npc.bubble.mat.map = null;
+      npc.bubble.mat.dispose();
+      npc.bubble.tex.dispose();
+      npc.bubble = null;
+    }
+    if (!text) {
+      this.requestRender();
+      return;
+    }
+    const { sprite, texture, width, height } = createChatBubbleSprite(text, {
+      bubblePreset: "bubble-shaper-royal-scroll",
+    });
+    npc.group.add(sprite);
+    npc.bubble = {
+      sprite,
+      mat: sprite.material as THREE.SpriteMaterial,
+      tex: texture,
+      width,
+      height,
+    };
+    this.layoutGalleryChatBubble(npc.group, npc.bubble);
+    this.requestRender();
+  }
+
+  private atelierGreeted = false;
+  private static readonly ATELIER_GREETINGS = [
+    "Welcome to the Atelier! Come say hi.",
+    "Looking sharp! Want to try something new?",
+    "Fresh Looks on every station. Ask me anything!",
+  ];
+
+  private buildAtelier(wire: AtelierWire): void {
+    this.clearAtelier();
+    this.atelierWire = wire;
+    const scene = buildAtelierScene(wire);
+    this.scene.add(scene.root);
+    this.atelierScene = scene;
+
+    const g = this.makeAvatar(wire.npc.fakeAddress, "");
+    g.userData.galleryShowcase = true;
+    g.position.set(wire.npc.x, 0, wire.npc.z);
+    this.scene.add(g);
+    const player: PlayerState = {
+      address: wire.npc.fakeAddress,
+      displayName: wire.npc.name,
+      x: wire.npc.x,
+      y: 0,
+      z: wire.npc.z,
+      vx: 0,
+      vz: 0,
+      cosmeticAura: "aura-shaper-hexfield",
+      cosmeticNameplate: "nameplate-shaper-gilded",
+      cosmeticChatBubble: "bubble-shaper-royal-scroll",
+      cosmeticTrail: null,
+    };
+    this.replaceAvatarNameLabel(
+      g,
+      `${wire.npc.name} · ${wire.npc.title}`,
+      false,
+      "nameplate-shaper-gilded"
+    );
+    this.layoutGalleryHeadLabel(g);
+    this.applyAtelierNpcFace(g);
+    syncCosmeticLoadoutVfx(g, player, false);
+    this.atelierNpc = { group: g, player, bubble: null };
+    this.atelierGreeted = false;
+    this.markSceneMutation("atelier:add");
+  }
+
+  /** Vendor NPC portrait (hexagon face) instead of an address identicon, a touch larger. */
+  private applyAtelierNpcFace(g: THREE.Group): void {
+    const body = g.userData.identiconMesh as THREE.Sprite | undefined;
+    if (!body) return;
+    // Stops the async identicon load (it checks the group's address) from overwriting the face.
+    g.userData.address = "atelier-npc";
+    const mat = body.material as THREE.SpriteMaterial;
+    new THREE.TextureLoader().load(ATELIER_NPC_FACE_URL, (tex: THREE.Texture) => {
+      if (!this.atelierNpc || this.atelierNpc.group !== g) {
+        tex.dispose();
+        return;
+      }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      mat.map = tex;
+      mat.color.setHex(0xffffff);
+      mat.needsUpdate = true;
+      this.requestRender();
+    });
+    const k = 1.25;
+    body.scale.multiplyScalar(k);
+    body.position.y *= k;
+  }
+
+  /** Display name of the Atelier vendor (from the welcome wire). */
+  atelierNpcName(): string | null {
+    return this.atelierWire?.npc.name ?? null;
+  }
+
+  private clearAtelier(): void {
+    this.atelierNearestInteract = null;
+    if (this.atelierNpc) {
+      this.sayAsAtelierNpc("");
+      this.disposeAvatarGroup(this.atelierNpc.group);
+      this.scene.remove(this.atelierNpc.group);
+      this.atelierNpc = null;
+    }
+    if (this.atelierScene) {
+      this.atelierScene.dispose();
+      this.atelierScene = null;
+    }
+    if (this.atelierWire) {
+      this.atelierWire = null;
+      this.markSceneMutation("atelier:clear");
+    }
+  }
+
+  private updateAtelier(now: number): boolean {
+    let active = false;
+    if (this.atelierScene?.tick(now)) active = true;
+    const npc = this.atelierNpc;
+    if (npc) {
+      if (updateCosmeticAuraForGroup(npc.group, now)) active = true;
+      if (this.selfMesh) {
+        const d = Math.hypot(
+          this.selfMesh.position.x - npc.group.position.x,
+          this.selfMesh.position.z - npc.group.position.z
+        );
+        if (d < 4.2 && !this.atelierGreeted) {
+          this.atelierGreeted = true;
+          const lines = Game.ATELIER_GREETINGS;
+          this.sayAsAtelierNpc(lines[Math.floor(Math.random() * lines.length)]!);
+        } else if (d > 6 && this.atelierGreeted) {
+          this.atelierGreeted = false;
+          this.sayAsAtelierNpc("");
+        }
+      }
+      if (npc.group.userData.nameSprite) this.layoutGalleryHeadLabel(npc.group);
+      if (npc.bubble) this.layoutGalleryChatBubble(npc.group, npc.bubble);
     }
     return active;
   }
@@ -22673,6 +22969,7 @@ export class Game {
     if (this.cosmeticGalleryEntries.length === 0) return false;
     const now = performance.now();
     let active = false;
+    if (this.updateAtelier(now)) active = true;
     this.updateGalleryTryOnProximity();
     if (this.galleryTryOnDeployableFx?.root && this.selfMesh) {
       this.galleryTryOnDeployableFx.root.position.set(

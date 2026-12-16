@@ -604,11 +604,23 @@ signed-in admin; any `NQ…` address may be entered. The target player need not 
 _Avoid_: try-on, fitting room, mannequin.
 
 **The Shaper**:
-The player-facing in-world showroom for cosmetics, laid out from **Sale Displays** (not an
-auto grid of every Preset). Players visit to browse, try, and buy bound Catalog Entries.
-Distinct from the **Wardrobe** shop shelf and from operator **Catalog Preview**. Sale Displays
-may also exist outside The Shaper.
-_Avoid_: preset gallery, mannequin room, SKU gallery.
+The player-facing in-world showroom for cosmetics. Its code-defined layout is the **Atelier**;
+admins may still place **Sale Displays** on top. Players visit to browse, try, and buy Catalog
+Entries. Distinct from the **Wardrobe** shop shelf and from operator **Catalog Preview**. Sale
+Displays may also exist outside The Shaper.
+_Avoid_: preset gallery, SKU gallery.
+
+**Atelier**:
+The Shaper's room layout: Hexley (the vendor NPC) behind a counter, a Fitting Mirror, and one
+station per slot (Aura Circle, Trail Runway, Nameplate Wall, Bubble Booth, Usables Workshop,
+Today's Featured, Trophy Case) with a mannequin per Shaper Look. Talking to Hexley, or any
+station, opens the **Vendor Menu**.
+_Avoid_: showroom grid, gallery layout.
+
+**Vendor Menu**:
+Hexley's panel in the Atelier: tabs per slot plus Featured and Earned; Try on (local preview),
+Buy (Cosmetic Unlock checkout) and Equip in one place.
+_Avoid_: shop modal, store popup.
 
 **Sale Display**:
 An admin-placed in-world fixture that starts unbound and, once configured, binds to one

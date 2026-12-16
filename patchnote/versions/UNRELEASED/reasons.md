@@ -34,6 +34,14 @@ _Add a one-line roll-up here when the buffer gets long._
 - `shaperCatalog.ts`: 28 Shaper Catalog Entries (6 auras, 5 trails, 5 nameplates, 5 chat bubbles, 6 usables) with Rarity and launch price (10/25/50/100 NIM). `seedShaperCatalog()` at boot creates missing rows only; operator edits survive.
 - `CatalogEntryPublic.rarity` from the Preset.
 
+- The Shaper room is now the **Atelier** (`shaperAtelier.ts`): code-defined 23x17 layout (floor tint, furniture No-Walk, re-applied on welcome like Wilds zones), a mannequin or usable demo for every Shaper Look, and an `atelier` block in the `cosmeticGallery` welcome payload (Hexley NPC, stations, interaction spots). Spawn moves to the entry. New Hub (`chamber`) door at (6,0) into The Shaper, only while The Shaper is reachable; the Atelier entry arch is a door back to the Hub. The vendor NPC is Hexley (hexagon portrait in `client/public/assets/shaper/vendor-face.png`).
+
+### Client (Atelier)
+
+- `shaperAtelierScene.ts` draws the furniture (counter, back shelf, trophy case, Fitting Mirror, featured pedestal, station signs, entry arch). Game adds Hexley (avatar wearing Shaper Looks, greets you when you walk up) and Atelier interaction prompts on the existing try-on bar, plus "Details & buy" next to any mannequin.
+- `shaperVendorPanel.ts`: Hexley's Vendor Menu (Featured / Auras / Trails / Nameplates / Bubbles / Usables / Earned) with Try on, Buy (Cosmetic Unlock checkout) and Equip.
+- Dev-only `window.__nspaceDev` (`joinRoom`, `moveTo`, `openShaper`) for headless playtests; stripped from production builds.
+
 ### payment-intent-service
 
 - _(none in this change set)_

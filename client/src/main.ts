@@ -216,6 +216,7 @@ import { nimToLunaString } from "./ui/objectPrefabAuthoring.js";
 import { createHud } from "./ui/hud.js";
 import { createLoadingFeedbackController } from "./ui/loadingFeedback.js";
 import { invalidateWardrobeCache } from "./cosmetics/api.js";
+import { createShaperVendorPanel } from "./cosmetics/shaperVendorPanel.js";
 import { fetchMyAchievements, invalidateAchievementsCache } from "./achievements/api.js";
 import { TELESCOPE_ACHIEVEMENT_ID } from "./telescope/constants.js";
 import { chatBubbleClassForPreset } from "./cosmetics/loadoutVfx.js";
@@ -1060,6 +1061,16 @@ function enterGame(
   });
 
   const game = new Game(canvasHost);
+  // The Shaper's Atelier: Hexley's vendor menu (opened from Hexley, stations, mirror, trophy case).
+  const shaperVendor = createShaperVendorPanel(document.body, {
+    tryOn: (slot, presetId, label) => game.tryOnAtelierPreset(slot, presetId, label),
+    isTriedOn: (slot, presetId) => game.isAtelierPresetTriedOn(slot, presetId),
+    takeOff: (slot) => game.clearAtelierTryOn(slot),
+    npcSay: (text) => game.sayAsAtelierNpc(text),
+    npcName: () => game.atelierNpcName(),
+    onLoadoutChanged: () => invalidateWardrobeCache(),
+  });
+  game.setAtelierInteractHandler((tab, presetId) => shaperVendor.open(tab, presetId));
 
   if (camJitCapture) {
     game.enableCameraJitterCapture(true);
@@ -1241,6 +1252,17 @@ function enterGame(
   function sendJoinRoomGuarded(socket: WebSocket, roomId: string): void {
     if (tagBlocksRoomChange(roomId)) return;
     sendJoinRoom(socket, roomId);
+  }
+  if (import.meta.env.DEV) {
+    // Dev-only console / headless-playtest hooks (never in production builds).
+    (window as unknown as { __nspaceDev?: unknown }).__nspaceDev = {
+      joinRoom: (id: string) => ws && sendJoinRoomGuarded(ws, id),
+      roomId: () => game.getRoomId(),
+      pos: () => game.getSelfPosition(),
+      moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
+      openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
+        shaperVendor.open(tab, presetId),
+    };
   }
   // wilds: controller (alpha; reached only through an admin-placed teleporter)
   const wilds = new WildsController({
@@ -6327,6 +6349,7 @@ function enterGame(
       // worldcup: live 1v1 spectate portals in this room.
       game.setWorldcupPortals(msg.worldcupPortals ?? []);
       game.setCosmeticGallery(msg.cosmeticGallery ?? null);
+      if (!msg.cosmeticGallery?.atelier) shaperVendor.close();
       lastPlayers = streamMode || msg.streamObserver
         ? [...msg.others]
         : [msg.self, ...msg.others];

@@ -10,3 +10,4 @@ _(Draft — not published.)_
 - **New cosmetics in the Shop:** 28 new items: six auras (Emberheart, Frostbloom, Hexfield, Void Rift, Sakura Drift, Prismatic), five trails, five nameplates, five chat bubbles and six usable items (confetti, fireworks, bubbles, a raincloud, a disco ball, hearts). Each item has a rarity.
 - **Usable items** play a real effect where you aim them, from Action Wheel → Items.
 - Aura sparkles that were too small to see now show up properly.
+- **The Shaper has a new home, the Atelier.** Meet Hexley at his counter to browse every item, try it on, buy it and wear it in one menu. A new door on the east side of the Hub takes you there. Each station shows the items on mannequins: walk up to try one on, walk the Trail Runway to see trails, and check the Trophy Case for items you earn through Achievements.

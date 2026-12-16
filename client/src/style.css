@@ -21096,3 +21096,260 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 .qr-pay-login-phone .qr-pay-login-phone__nq[hidden] {
   display: none !important;
 }
+
+/* ---------- The Shaper: Hexley's vendor menu (Atelier) ---------- */
+.cosmetic-gallery-tryon {
+  display: flex;
+  gap: 0.5rem;
+}
+.cosmetic-gallery-tryon[hidden] {
+  display: none;
+}
+.cosmetic-gallery-tryon__btn--shop {
+  border-color: rgba(246, 174, 45, 0.7);
+  color: #ffe2a8;
+}
+.cosmetic-gallery-tryon__btn[hidden] {
+  display: none;
+}
+
+.shaper-vendor {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(34rem, 100vw);
+  z-index: 400;
+  display: flex;
+  padding: 0.75rem;
+  box-sizing: border-box;
+  pointer-events: none;
+  font-family: "Muli", "Mulish", system-ui, sans-serif;
+}
+.shaper-vendor__card {
+  pointer-events: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-height: 0;
+  background: rgba(18, 21, 46, 0.96);
+  color: #e9ecff;
+  border: 1px solid #2f3670;
+  border-radius: 18px;
+  padding: 0.9rem;
+  box-shadow: 0 20px 50px rgba(5, 8, 24, 0.55);
+  animation: shaper-vendor-in 0.18s ease-out;
+}
+@keyframes shaper-vendor-in {
+  from { transform: translateX(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.shaper-vendor__npc {
+  display: grid;
+  grid-template-columns: 3.6rem minmax(0, 1fr) auto;
+  gap: 0.4rem 0.75rem;
+  align-items: center;
+}
+.shaper-vendor__face {
+  width: 3.6rem;
+  height: 3.6rem;
+  object-fit: contain;
+  filter: drop-shadow(0 0 6px rgba(246, 174, 45, 0.55));
+}
+.shaper-vendor__who h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 900;
+  color: #fff;
+}
+.shaper-vendor__role {
+  font-size: 0.8rem;
+  color: #aab0d8;
+}
+.shaper-vendor__close {
+  appearance: none;
+  border: 1px solid #3a4180;
+  background: #1f2348;
+  color: #d7dbff;
+  border-radius: 50%;
+  width: 2.4rem;
+  height: 2.4rem;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.shaper-vendor__close:hover { background: #2a3068; }
+.shaper-vendor__say {
+  grid-column: 1 / -1;
+  background: #1f2348;
+  border: 1px solid #3a4180;
+  border-radius: 12px;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.86rem;
+  color: #d7dbff;
+  min-height: 1.2em;
+}
+.shaper-vendor__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.shaper-vendor__tab {
+  appearance: none;
+  font: 700 0.8rem "Muli", "Mulish", sans-serif;
+  color: #c9cce4;
+  background: #1f2348;
+  border: 1px solid #2f3670;
+  border-radius: 999px;
+  padding: 0.4rem 0.75rem;
+  min-height: 2.2rem;
+  cursor: pointer;
+}
+.shaper-vendor__tab[aria-selected="true"] {
+  background: #f6ae2d;
+  color: #1f2348;
+  border-color: #f6ae2d;
+}
+.shaper-vendor__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12.5rem;
+  gap: 0.6rem;
+}
+.shaper-vendor__grid {
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr));
+  gap: 0.45rem;
+  align-content: start;
+  padding: 3px;
+}
+.shaper-vendor__empty {
+  grid-column: 1 / -1;
+  color: #aab0d8;
+  font-size: 0.86rem;
+  padding: 1rem 0.25rem;
+}
+.shaper-vendor__item {
+  appearance: none;
+  background: #1a1e40;
+  border: 2px solid #2a3068;
+  border-radius: 12px;
+  padding: 0.45rem;
+  cursor: pointer;
+  text-align: center;
+  color: inherit;
+  font: inherit;
+}
+.shaper-vendor__item b {
+  display: block;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  margin-top: 0.2rem;
+}
+.shaper-vendor__item small {
+  font-size: 0.72rem;
+  color: #aab0d8;
+}
+.shaper-vendor__item small.shaper-vendor__owned {
+  color: #5eead4;
+  font-weight: 800;
+}
+.shaper-vendor__item--common { border-color: #4b5363; }
+.shaper-vendor__item--rare { border-color: #1f6fb0; }
+.shaper-vendor__item--epic { border-color: #6a3bc0; }
+.shaper-vendor__item--legendary {
+  border-color: #b07a00;
+  box-shadow: inset 0 0 18px rgba(233, 162, 19, 0.25);
+}
+.shaper-vendor__item[aria-pressed="true"] {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+}
+.shaper-vendor__thumb {
+  display: block;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: #0c1018;
+}
+.shaper-vendor__thumb--sm { width: 3.6rem; height: 3.6rem; }
+.shaper-vendor__thumb--lg { width: 7rem; height: 7rem; border-radius: 12px; }
+.shaper-vendor__thumb--ph {
+  display: grid;
+  place-items: center;
+  font-size: 1.6rem;
+  color: #f6ae2d;
+}
+.shaper-vendor__thumb--lg.shaper-vendor__thumb--ph { font-size: 3rem; }
+.shaper-vendor__detail {
+  overflow-y: auto;
+  background: #1a1e40;
+  border-radius: 14px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.shaper-vendor__detail h3 {
+  margin: 0.2rem 0 0;
+  font-size: 1rem;
+  color: #fff;
+  text-align: center;
+}
+.shaper-vendor__meta {
+  text-align: center;
+  font-size: 0.78rem;
+  color: #aab0d8;
+}
+.shaper-vendor__rarity {
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.72rem;
+}
+.shaper-vendor__rarity--common { color: #cbd5e1; }
+.shaper-vendor__rarity--rare { color: #60a5fa; }
+.shaper-vendor__rarity--epic { color: #c084fc; }
+.shaper-vendor__rarity--legendary { color: #fbbf24; }
+.shaper-vendor__rarity--earned { color: #5eead4; }
+.shaper-vendor__desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #c9cce4;
+}
+.shaper-vendor__btn {
+  appearance: none;
+  font: 800 0.88rem "Muli", "Mulish", sans-serif;
+  border: 0;
+  border-radius: 10px;
+  min-height: 2.6rem;
+  cursor: pointer;
+}
+.shaper-vendor__btn--try { background: #2a3068; color: #fff; }
+.shaper-vendor__btn--try:hover { background: #343c80; }
+.shaper-vendor__btn--buy { background: #f6ae2d; color: #1f2348; }
+.shaper-vendor__btn--buy:hover { background: #ffc04d; }
+.shaper-vendor__btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+  background: #2a3068;
+  color: #c9cce4;
+}
+@media (max-width: 640px) {
+  .shaper-vendor {
+    top: auto;
+    width: 100vw;
+    height: 62vh;
+    padding: 0.4rem;
+  }
+  .shaper-vendor__body { grid-template-columns: minmax(0, 1fr); }
+  .shaper-vendor__detail { max-height: 13rem; }
+}
+.shaper-vendor__thumb--ph .wardrobe-swatch {
+  transform: scale(1.9);
+}
+.shaper-vendor__thumb--lg.shaper-vendor__thumb--ph .wardrobe-swatch {
+  transform: scale(3.4);
+}

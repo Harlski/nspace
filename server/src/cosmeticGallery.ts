@@ -10,19 +10,22 @@ import {
 } from "./cosmeticPresets.js";
 import { normalizeJoinCode } from "./joinCode.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
+import {
+  ATELIER_BOUNDS,
+  ATELIER_SPAWN,
+  buildAtelierShowcases,
+  buildAtelierWire,
+  type AtelierWire,
+} from "./shaperAtelier.js";
 
 export const COSMETIC_GALLERY_ROOM_ID = "cosmetic-gallery";
 export const COSMETIC_GALLERY_JOIN_CODE = "SPACER";
 
-export const COSMETIC_GALLERY_BOUNDS = {
-  minX: -13,
-  maxX: 17,
-  minZ: -17,
-  maxZ: 29,
-} as const;
+/** The Atelier layout (see `shaperAtelier.ts`). */
+export const COSMETIC_GALLERY_BOUNDS = ATELIER_BOUNDS;
 
-/** Visitor spawn west of the trail lanes, facing along the map length. */
-export const COSMETIC_GALLERY_DEFAULT_SPAWN = { x: -10, z: -14 } as const;
+/** Visitor spawn at the Atelier entry, facing Hexley's counter. */
+export const COSMETIC_GALLERY_DEFAULT_SPAWN = ATELIER_SPAWN;
 
 /** Parallel lanes along map length (+Z); tighter spacing between lanes (+X). */
 const TRAIL_LANE_SPACING = 1.8;
@@ -55,6 +58,8 @@ export type CosmeticGalleryShowcaseWire = {
 
 export type CosmeticGalleryWire = {
   showcases: CosmeticGalleryShowcaseWire[];
+  /** The Atelier furniture, vendor NPC and interaction spots. */
+  atelier?: AtelierWire;
 };
 
 /**
@@ -155,8 +160,10 @@ export function buildCosmeticGalleryPayload(): CosmeticGalleryWire {
 export function cosmeticGalleryWelcomeExtras(
   roomId: string
 ): { cosmeticGallery?: CosmeticGalleryWire } {
-  // Auto Preset gallery retired (ADR 0015 / Sale Displays). The Shaper room remains;
-  // merchandising is curated Sale Displays only.
-  void roomId;
-  return {};
+  // The Atelier: code-defined mannequins per Shaper Look plus the vendor (Hexley). Curated Sale
+  // Displays (ADR 0015) still work on top of it.
+  if (!isCosmeticGalleryRoom(roomId)) return {};
+  return {
+    cosmeticGallery: { showcases: buildAtelierShowcases(), atelier: buildAtelierWire() },
+  };
 }

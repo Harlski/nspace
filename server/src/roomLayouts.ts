@@ -37,8 +37,12 @@ import { TUTORIAL_ROOM_ID, TUTORIAL_STAGING_ROOM_ID } from "./tutorial/roomIds.j
 import { TUTORIAL_DEFAULT_BOUNDS } from "./tutorialTemplate/bootstrapShell.js";
 import {
   COSMETIC_GALLERY_BOUNDS,
+  COSMETIC_GALLERY_DEFAULT_SPAWN,
+  COSMETIC_GALLERY_ROOM_ID,
   isCosmeticGalleryRoom,
+  isShaperReachable,
 } from "./cosmeticGallery.js";
+import { ATELIER_EXIT_DOOR } from "./shaperAtelier.js";
 // wilds: dev gathering / combat room (feature-flagged, deletable - grep "wilds")
 import {
   WILDS_DISPLAY_NAME,
@@ -224,6 +228,9 @@ const CHAMBER_DOORS: DoorDef[] = [
   },
 ];
 
+/** East-edge Hub door into The Shaper (only while The Shaper is reachable). */
+export const CHAMBER_SHAPER_DOOR = { x: 6, z: 0 } as const;
+
 /** Hub tile where players land when leaving the maze (also used when maze entry is denied). */
 export const HUB_MAZE_EXIT_SPAWN = { x: -1, z: -11 } as const;
 
@@ -339,7 +346,31 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
       },
     ];
   }
-  if (id === CHAMBER_ROOM_ID) return CHAMBER_DOORS;
+  if (id === CHAMBER_ROOM_ID) {
+    if (!isShaperReachable()) return CHAMBER_DOORS;
+    return [
+      ...CHAMBER_DOORS,
+      {
+        x: CHAMBER_SHAPER_DOOR.x,
+        z: CHAMBER_SHAPER_DOOR.z,
+        targetRoomId: COSMETIC_GALLERY_ROOM_ID,
+        spawnX: COSMETIC_GALLERY_DEFAULT_SPAWN.x,
+        spawnZ: COSMETIC_GALLERY_DEFAULT_SPAWN.z,
+      },
+    ];
+  }
+  // The Shaper: the Atelier entry arch leads back to the Hub, next to the Shaper door.
+  if (isCosmeticGalleryRoom(id)) {
+    return [
+      {
+        x: ATELIER_EXIT_DOOR.x,
+        z: ATELIER_EXIT_DOOR.z,
+        targetRoomId: CHAMBER_ROOM_ID,
+        spawnX: CHAMBER_SHAPER_DOOR.x - 1,
+        spawnZ: CHAMBER_SHAPER_DOOR.z,
+      },
+    ];
+  }
   if (id === CANVAS_ROOM_ID) return CANVAS_DOORS;
   if (id === PIXEL_ROOM_ID) return PIXEL_DOORS;
   // wilds: west-edge door back to the Hub (chamber) default spawn

@@ -23,8 +23,52 @@ export type CosmeticGalleryShowcaseWire = {
   tryOnZ?: number;
 };
 
+/** Vendor-menu tab a station / interaction opens. */
+export type AtelierTab =
+  | "featured"
+  | "aura"
+  | "trail"
+  | "nameplate"
+  | "chatBubble"
+  | "deployable"
+  | "earned";
+
+export type AtelierStationWire = {
+  kind: "aura" | "trail" | "nameplate" | "chatBubble" | "deployable" | "featured";
+  title: string;
+  x: number;
+  z: number;
+  hx: number;
+  hz: number;
+  color: number;
+  tab: AtelierTab;
+};
+
+export type AtelierInteractWire = {
+  id: string;
+  kind: "vendor" | "mirror" | "trophy";
+  label: string;
+  x: number;
+  z: number;
+  radius: number;
+  tab: AtelierTab;
+};
+
+/** The Atelier layout of The Shaper (server `shaperAtelier.ts`). */
+export type AtelierWire = {
+  version: 1;
+  npc: { name: string; title: string; x: number; z: number; fakeAddress: string };
+  counter: { x0: number; x1: number; z: number };
+  trophy: { x0: number; x1: number; z: number };
+  mirror: { x: number; z: number };
+  pedestal: { x: number; z: number };
+  stations: AtelierStationWire[];
+  interacts: AtelierInteractWire[];
+};
+
 export type CosmeticGalleryWire = {
   showcases: CosmeticGalleryShowcaseWire[];
+  atelier?: AtelierWire;
 };
 
 /** Join code for the in-world cosmetic shop (The Shaper room). */
