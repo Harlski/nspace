@@ -614,6 +614,12 @@ may still place **Sale Displays** on top. Distinct from the **Wardrobe** shop sh
 operator **Catalog Preview**. Sale Displays may also exist outside The Shaper.
 _Avoid_: Atelier (code-internal only), preset gallery, SKU gallery.
 
+**Shaper Checkout**:
+The screen from "Buy" to "Unlocked" for a Cosmetic Unlock: review, approve in the wallet,
+confirming on chain, unlocked (with "Wear it now"). The server confirms and grants the
+Entitlement even if the checkout is closed; the player is told when it lands.
+_Avoid_: payment modal, purchase popup.
+
 **Vendor Menu**:
 Hexley's panel in the Atelier: tabs per slot plus Featured and Earned; Try on (local preview),
 Buy (Cosmetic Unlock checkout) and Equip in one place.

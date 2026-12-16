@@ -53,6 +53,7 @@ import {
   broadcastRoomCatalogRefresh,
   broadcastShopAccessState,
   deliverAchievementUnlocksForWallet,
+  notifyCosmeticUnlockGranted,
   canTeleporterDestinationRoom,
   clearSpentTutorialMineClaimsForWallet,
   directInviteOnCreated,
@@ -277,7 +278,10 @@ import type { PassiveSlot } from "./cosmeticPresets.js";
 import {
   createCosmeticUnlockPaymentIntent,
   confirmCosmeticUnlockPaymentForSku,
+  resumeCosmeticUnlockWatchers,
+  setCosmeticUnlockGrantedHandler,
 } from "./cosmeticFulfill.js";
+import { devShopPriceLuna } from "./cosmeticDevPrice.js";
 import {
   confirmUnlockPadPayment,
   createUnlockPadPaymentIntent,
@@ -2260,11 +2264,8 @@ app.post("/api/cosmetics/unlock-sync", requireJwt, async (req, res) => {
       res.status(status).json({ error: result.error, pending: result.pending });
       return;
     }
-    if (result.granted) {
-      recordPaidInStyle(wallet, (unlocks) =>
-        deliverAchievementUnlocksForWallet(wallet, unlocks)
-      );
-    }
+    // Paid In Style + the in-game unlock message run in the granted handler (shared with the
+    // server-side watcher), so they fire once whichever path confirmed first.
     res.json(result);
   } catch (e) {
     console.error("[api/cosmetics/unlock-sync]", e);
@@ -4159,8 +4160,25 @@ function shutdown(signal: string): void {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
+setCosmeticUnlockGrantedHandler(({ wallet, cosmeticSku, intentId }) => {
+  const entry = getCatalogEntry(cosmeticSku);
+  notifyCosmeticUnlockGranted(wallet, {
+    cosmeticSku,
+    presetId: entry?.presetId ?? "",
+    displayName: entry?.displayName ?? cosmeticSku,
+    intentId,
+  });
+  recordPaidInStyle(wallet, (unlocks) => deliverAchievementUnlocksForWallet(wallet, unlocks));
+});
+
 server.listen(PORT, HOST, () => {
   listOpenMiningChallengeWallets();
+  {
+    const resumed = resumeCosmeticUnlockWatchers();
+    if (resumed) console.log(`[cosmetic-unlock] watching ${resumed} pending payment(s)`);
+    const dev = devShopPriceLuna();
+    if (dev != null) console.warn(`[cosmetic-unlock] COSMETIC_DEV_PRICE_NIM active: shop items cost ${dev} luna`);
+  }
   logListenUrls(PORT, HOST);
   console.log(
     "[feedback] Telegram config:",

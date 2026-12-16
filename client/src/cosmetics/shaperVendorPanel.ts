@@ -14,7 +14,7 @@ import type { AtelierTab, CosmeticGallerySlot } from "./galleryTypes.js";
 import { cosmeticThumbnailDataUrl } from "./cosmeticThumbnail.js";
 import { deployableEmoji } from "./cosmeticLooks.js";
 import { createPresetSwatch } from "./presetSwatch.js";
-import { runCosmeticUnlockCheckout } from "./unlockCheckout.js";
+import { openShaperCheckout } from "./shaperCheckout.js";
 import { formatLunaAsNimLabel } from "../unlockPad/nimLuna.js";
 
 /** Portrait of Hexley, The Shaper's vendor (menu header + in-world avatar). */
@@ -291,7 +291,7 @@ export function createShaperVendorPanel(
       main.disabled = true;
     } else {
       main.textContent = price ? `Buy · ${price} NIM` : "Get";
-      main.addEventListener("click", () => void buy(it));
+      main.addEventListener("click", () => buy(it));
     }
     if (busy) main.disabled = true;
     detailEl.append(main);
@@ -314,21 +314,39 @@ export function createShaperVendorPanel(
     }
   }
 
-  async function buy(it: ShopEntry): Promise<void> {
-    busy = true;
-    render();
-    say("Opening checkout in Nimiq Pay or Hub…");
-    const res = await runCosmeticUnlockCheckout(it.cosmeticSku, (m) => say(m));
-    busy = false;
-    if (res.ok) {
-      invalidateWardrobeCache();
-      owned.add(it.cosmeticSku);
-      say(`It's yours! ${it.displayName} is in your Wardrobe.`, true);
-      await load();
-      return;
-    }
-    say(res.message);
-    render();
+  function buy(it: ShopEntry): void {
+    const slot = it.slot as CosmeticGallerySlot;
+    say("Excellent choice! Let's wrap it up.");
+    openShaperCheckout(
+      {
+        cosmeticSku: it.cosmeticSku,
+        presetId: it.presetId,
+        slot: it.slot,
+        slotLabel: SLOT_LABEL[it.slot] ?? it.slot,
+        displayName: it.displayName,
+        rarity: it.rarity ?? "common",
+        priceLabel: formatLunaAsNimLabel(it.priceLuna),
+        thumb: () => thumb(it, "lg"),
+        equippable: slot !== "deployable",
+      },
+      {
+        vendorName: api.npcName?.() || "Hexley",
+        vendorFaceUrl: ATELIER_NPC_FACE_URL,
+        equip: async () => {
+          const r = await updateLoadoutSlot(it.slot, it.cosmeticSku);
+          loadout = r.loadout;
+          api.takeOff(slot);
+          api.onLoadoutChanged?.();
+          render();
+        },
+        onUnlocked: () => {
+          invalidateWardrobeCache();
+          owned.add(it.cosmeticSku);
+          say(`It's yours! ${it.displayName} is in your Wardrobe.`, true);
+          void load();
+        },
+      }
+    );
   }
 
   function onKey(e: KeyboardEvent): void {

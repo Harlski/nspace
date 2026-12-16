@@ -216,7 +216,18 @@ import { nimToLunaString } from "./ui/objectPrefabAuthoring.js";
 import { createHud } from "./ui/hud.js";
 import { createLoadingFeedbackController } from "./ui/loadingFeedback.js";
 import { invalidateWardrobeCache } from "./cosmetics/api.js";
+import { cosmeticThumbnailDataUrl } from "./cosmetics/cosmeticThumbnail.js";
 import { createShaperVendorPanel } from "./cosmetics/shaperVendorPanel.js";
+import {
+  CHECKOUT_DESIGNS,
+  isShaperCheckoutOpenFor,
+  openShaperCheckout,
+  type CheckoutPhase,
+} from "./cosmetics/shaperCheckout.js";
+import {
+  COSMETIC_GRANTED_EVENT,
+  type CosmeticGrantedDetail,
+} from "./cosmetics/unlockCheckout.js";
 import { fetchMyAchievements, invalidateAchievementsCache } from "./achievements/api.js";
 import { TELESCOPE_ACHIEVEMENT_ID } from "./telescope/constants.js";
 import { chatBubbleClassForPreset } from "./cosmetics/loadoutVfx.js";
@@ -1262,6 +1273,42 @@ function enterGame(
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
+      /** Screenshot helper: open the checkout on a fake item at a given design + phase. */
+      checkoutDemo: (
+        design: (typeof CHECKOUT_DESIGNS)[number],
+        phase: CheckoutPhase,
+        failure?: "cancelled" | "timeout" | "error"
+      ) => {
+        localStorage.setItem("nspace.shaperCheckoutDesign", design);
+        const swatch = (): HTMLElement => {
+          const img = document.createElement("img");
+          img.src = cosmeticThumbnailDataUrl("aura-shaper-prismatic") ?? "";
+          img.alt = "";
+          img.className = "shaper-vendor__thumb shaper-vendor__thumb--lg";
+          return img;
+        };
+        const co = openShaperCheckout(
+          {
+            cosmeticSku: "demo-prismatic",
+            presetId: "aura-shaper-prismatic",
+            slot: "aura",
+            slotLabel: "Aura",
+            displayName: "Prismatic",
+            rarity: "legendary",
+            priceLabel: "0.001",
+            thumb: swatch,
+            equippable: true,
+          },
+          {
+            vendorName: "Hexley",
+            vendorFaceUrl: "/assets/shaper/vendor-face.png",
+            payerLabel: "NQ07 …0001",
+            equip: async () => {},
+            onUnlocked: () => {},
+          }
+        );
+        co.showPhase(phase, failure);
+      },
     };
   }
   // wilds: controller (alpha; reached only through an admin-placed teleporter)
@@ -5879,6 +5926,24 @@ function enterGame(
   const handleServerMessage = async (msg: ServerMessage): Promise<void> => {
     if (isWildsServerMsg(msg)) {
       wilds.handleMessage(msg);
+      return;
+    }
+    if (msg.type === "cosmeticUnlockGranted") {
+      // The server confirmed a paid unlock (maybe after the checkout was closed or the page
+      // reloaded): refresh the Wardrobe, let an open checkout finish, otherwise say so here.
+      invalidateWardrobeCache();
+      window.dispatchEvent(
+        new CustomEvent<CosmeticGrantedDetail>(COSMETIC_GRANTED_EVENT, {
+          detail: {
+            cosmeticSku: msg.cosmeticSku,
+            displayName: msg.displayName,
+            presetId: msg.presetId,
+          },
+        })
+      );
+      if (!isShaperCheckoutOpenFor(msg.cosmeticSku)) {
+        hud.showBriefToast(`✦ Unlocked: ${msg.displayName}. It's in your Wardrobe.`);
+      }
       return;
     }
     if (msg.type === "achievementUnlocked") {

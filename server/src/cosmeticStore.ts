@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { withDevShopPrice } from "./cosmeticDevPrice.js";
 import type Database from "better-sqlite3";
 import { initCampaignStore, getCampaignDatabase, _resetCampaignStoreForTests } from "./campaignStore.js";
 import {
@@ -344,7 +345,7 @@ export function listPublishedShop(): CatalogEntryPublic[] {
        ORDER BY collection COLLATE NOCASE, sort_order, display_name`
     )
     .all() as CatalogRow[];
-  return rows.map(rowToPublic);
+  return rows.map(rowToPublic).map(withDevShopPrice);
 }
 
 /** Published achievement reward catalog — always visible in Wardrobe, never purchasable. */
@@ -867,14 +868,15 @@ export function validateUnlockIntent(
   if (hasEntitlement(wallet, entry.cosmeticSku)) {
     return { ok: false, error: "already_owned" };
   }
+  const priced = withDevShopPrice(entry);
   let amountLuna: bigint;
   try {
-    amountLuna = BigInt(entry.priceLuna);
+    amountLuna = BigInt(priced.priceLuna);
   } catch {
     return { ok: false, error: "invalid_price" };
   }
   if (amountLuna < 1n) return { ok: false, error: "invalid_price" };
-  return { ok: true, entry, amountLuna };
+  return { ok: true, entry: priced, amountLuna };
 }
 
 export function getLoadout(wallet: string): LoadoutPublic {

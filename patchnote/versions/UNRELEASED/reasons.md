@@ -49,3 +49,10 @@ _Add a one-line roll-up here when the buffer gets long._
 ### Deploy / ops
 
 - New optional env `SHAPER_CATALOG_SEED` = `publish` | `draft` | `off`. Default **draft in production** (operators publish from `/admin/cosmetics`), publish elsewhere.
+
+### Cosmetic Unlock payments
+- Every Cosmetic Unlock intent is now recorded (`cosmetic_unlock_intents`) with its wallet, sku and quoted amount, and confirmation only grants that binding. Before, `/api/cosmetics/unlock-sync` trusted the sku in the request, so one paid intent could unlock any same-priced item (or several). Unknown intents, other payers and other skus are refused; the amount is checked against the quote, not today's price, and the idempotency key includes the amount so a price change never hands back a stale intent.
+- The server watches pending intents in the background (`watchCosmeticUnlockIntent`, resumed on boot) and grants on confirmation, so a purchase lands even if the checkout is closed, the page reloads or the chain is slow. Whichever path grants first sends `cosmeticUnlockGranted` over WS and records Paid In Style once.
+- Client: `shaperCheckout.ts` is the checkout screen (review → wallet → confirming → unlocked, with "Check again" after a slow confirmation). Five designs (Card, Receipt, Forge, Chat, Reveal) are switchable in dev builds, with a Simulate toggle that walks the screens without paying. A `cosmeticUnlockGranted` that arrives with no checkout open shows a toast.
+- `COSMETIC_DEV_PRICE_NIM` dev price override (see developer notes).
+

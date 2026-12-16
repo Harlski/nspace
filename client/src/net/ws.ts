@@ -818,6 +818,14 @@ export type ServerMessage =
       address: string;
     }
   | {
+      /** A paid Cosmetic Unlock was confirmed on chain and granted (server watcher or sync). */
+      type: "cosmeticUnlockGranted";
+      cosmeticSku: string;
+      presetId: string;
+      displayName: string;
+      intentId: string;
+    }
+  | {
       /** Header Announcement (e.g. a Nimiq Live draw winner) for the header marquee. */
       type: "headerAnnouncement";
       id: string;

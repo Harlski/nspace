@@ -2151,6 +2151,13 @@ type OutMsg =
   | {
       type: "achievementCelebration";
       address: string;
+    }
+  | {
+      type: "cosmeticUnlockGranted";
+      cosmeticSku: string;
+      presetId: string;
+      displayName: string;
+      intentId: string;
     };
 
 function deliverAchievementUnlocks(
@@ -2246,6 +2253,21 @@ function achievementUnlockHandlerForAddress(address: string) {
       }
     }
   };
+}
+
+/** A paid Cosmetic Unlock was granted: tell every open connection of that wallet. */
+export function notifyCosmeticUnlockGranted(
+  wallet: string,
+  info: { cosmeticSku: string; presetId: string; displayName: string; intentId: string }
+): void {
+  const compact = compactAddress(wallet);
+  for (const room of rooms.values()) {
+    for (const conn of room.values()) {
+      if (compactAddress(conn.address) === compact) {
+        wsSafeSend(conn.ws, { type: "cosmeticUnlockGranted", ...info } satisfies OutMsg);
+      }
+    }
+  }
 }
 
 /** HTTP/fulfill paths that unlock achievements while a wallet is online. */

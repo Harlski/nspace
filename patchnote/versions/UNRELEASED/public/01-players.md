@@ -11,3 +11,4 @@ _(Draft — not published.)_
 - **Usable items** play a real effect where you aim them, from Action Wheel → Items.
 - Aura sparkles that were too small to see now show up properly.
 - **The Shaper is now a proper shop.** Meet Hexley at his counter to browse every item, try it on, buy it and wear it in one menu. A new door on the east side of the Hub takes you there. Each station shows the items on mannequins. Stand on the glowing hexagon in front of one to try it on, and find items you earn through Achievements in Hexley's Earned tab.
+- **Buying in The Shaper is smoother.** A checkout screen walks you from paying to wearing your new item, and the item unlocks as soon as the payment confirms, even if you close the screen or reload. You'll get a message when it lands.
