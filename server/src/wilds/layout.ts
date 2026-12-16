@@ -28,9 +28,9 @@ export const WILDS_HUB_DOOR = { x: -16, z: 0 } as const;
 export const WILDS_CAMPFIRE = { x: -12, z: -2 } as const;
 /**
  * Camp stone, in every zone's safe camp: fast travel to zones you have reached, today's
- * ranked run (zone 1) and the leaderboard.
+ * ranked run (zone 1) and the leaderboard. On the west edge, left of the Hub door on screen.
  */
-export const WILDS_CAMP_STONE = { id: "campstone", x: -12, z: 2 } as const;
+export const WILDS_CAMP_STONE = { id: "campstone", x: -16, z: 2 } as const;
 
 export type NodeSeed = { id: string; kind: NodeKind; x: number; z: number };
 export type EnemySeed = { id: string; kind: EnemyKind; x: number; z: number };

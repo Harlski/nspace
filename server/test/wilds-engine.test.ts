@@ -966,7 +966,7 @@ test("open-zone waystones are attuned once per run with the zone's drops", () =>
 // ---------------------------------------------------------------------------- camp stone
 
 const STONE = WILDS_CAMP_STONE;
-const STAND = { x: STONE.x - 1, z: STONE.z };
+const STAND = { x: STONE.x + 1, z: STONE.z };
 
 function boardOf(w: W, addr: string) {
   for (let i = w.sent.length - 1; i >= 0; i--) {

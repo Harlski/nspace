@@ -2870,6 +2870,20 @@ export function createHud(
   // Loading overlay for room transitions
   const loadingOverlay = document.createElement("div");
   loadingOverlay.className = "loading-overlay";
+  /**
+   * Room changes black out the play area only: the top strip (toolbar + marquee) stays visible
+   * above the overlay. Before the HUD is laid out (first load, menus) the strip has no height and
+   * the overlay covers the whole screen as before.
+   */
+  const syncLoadingOverlayTop = (): void => {
+    const r = topStrip.getBoundingClientRect();
+    loadingOverlay.style.top = r.height > 0 && r.bottom > 0 ? `${Math.floor(r.bottom)}px` : "";
+  };
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (!loadingOverlay.hidden) syncLoadingOverlayTop();
+    }).observe(topStrip);
+  }
   loadingOverlay.hidden = true;
   loadingOverlay.innerHTML = `
     <div class="loading-overlay__content">
@@ -13069,18 +13083,27 @@ export function createHud(
     playerBar.title = showUsername
       ? `${playerBarDisplayName.trim()} (${formatWalletAddressGap4(compact)})`
       : compact;
-    playerBarIdenticon.hidden = false;
-    playerBarIdenticon.removeAttribute("src");
-    playerBarIdenticon.dataset.address = compact;
-    playerMenu.syncIdenticonFromBar(playerBarIdenticon);
-    void import("../game/identiconTexture.js").then(({ warmIdenticonCache }) =>
-      warmIdenticonCache(compact)
-    );
+    // Called on every room change: keep the drawn identicon when the wallet is unchanged, so the
+    // top bar (and the player menu, which mirrors it) doesn't blank and redraw.
+    const sameIdenticon =
+      playerBarIdenticon.dataset.address === compact &&
+      !!playerBarIdenticon.getAttribute("src") &&
+      !playerBarIdenticon.hidden;
+    if (!sameIdenticon) {
+      playerBarIdenticon.hidden = false;
+      playerBarIdenticon.removeAttribute("src");
+      playerBarIdenticon.dataset.address = compact;
+      playerMenu.syncIdenticonFromBar(playerBarIdenticon);
+      void import("../game/identiconTexture.js").then(({ warmIdenticonCache }) =>
+        warmIdenticonCache(compact)
+      );
+    }
     playerBar.classList.add("hud-player-bar--interactive");
     playerBar.tabIndex = 0;
     playerBar.setAttribute("role", "button");
     playerBar.setAttribute("aria-label", playerBarAriaLabel(feedbackHasUnread));
     playerBar.style.cursor = "pointer";
+    if (sameIdenticon) return;
     void (async (): Promise<void> => {
       try {
         const { identiconDataUrl } = await import("../game/identiconTexture.js");
@@ -18627,6 +18650,7 @@ export function createHud(
           opts?.blackout === true
         );
         loadingOverlay.hidden = false;
+        syncLoadingOverlayTop();
         if (opts?.blackout === true) {
           loadingShownAt = null;
         } else if (loadingShownAt === null) {

@@ -2834,13 +2834,53 @@ export function tutorialHubExitDoorForWallet(wallet: string) {
   });
 }
 
+/**
+ * wilds: the teleporter tile each wallet entered the Wilds from. Kept across zone travel and
+ * reconnects (door transitions reconnect), so the zone 1 door can take them back onto it.
+ * In memory only: after a server restart the door falls back to the Hub default spawn.
+ */
+const wildsEntryOrigin = new Map<string, { roomId: string; x: number; z: number }>();
+
+/**
+ * wilds: the west door goes back the way you came. Zone 1: onto the teleporter you entered by
+ * (its room's default spawn if it is gone). Later zones: the previous zone's start, in its camp.
+ * Null keeps the static door (Hub default spawn).
+ */
+function wildsDoorTargetFor(
+  roomId: string,
+  wallet: string
+): { targetRoomId: string; spawnX: number; spawnZ: number } | null {
+  const zone = WILDS_ZONES.find((z) => z.roomId === normalizeRoomId(roomId));
+  if (!zone) return null;
+  if (zone.index > 1) {
+    const prev = WILDS_ZONES.find((z) => z.index === zone.index - 1);
+    return prev ? { targetRoomId: prev.roomId, spawnX: WILDS_SPAWN.x, spawnZ: WILDS_SPAWN.z } : null;
+  }
+  const origin = wildsEntryOrigin.get(wallet);
+  if (!origin) return null;
+  const originId = normalizeRoomId(origin.roomId);
+  if (isWildsRoomId(originId) || !hasRoom(originId)) return null;
+  const tile = snapToTile(origin.x, origin.z);
+  const onTeleporter =
+    teleporterStillOnTile(originId, tile.x, tile.z) && isWalkableForRoom(originId, tile.x, tile.z);
+  const spawn = onTeleporter
+    ? tile
+    : originId === CHAMBER_ROOM_ID
+      ? { x: CHAMBER_DEFAULT_SPAWN.x, z: CHAMBER_DEFAULT_SPAWN.z }
+      : resolveStandardJoinSpawn(originId);
+  return { targetRoomId: originId, spawnX: spawn.x, spawnZ: spawn.z };
+}
+
 function welcomeDoorsForRoom(roomId: string, wallet: string) {
+  const wildsDoor = isWildsRoomId(roomId) ? wildsDoorTargetFor(roomId, wallet) : null;
   return doorsForWelcomeWithTutorialExit(
     roomId,
     wallet,
     getDoorsForRoom(roomId),
     placedMap(roomId)
-  ).map((d) => ({
+  )
+    .map((d) => (wildsDoor ? { ...d, ...wildsDoor } : d))
+    .map((d) => ({
     x: d.x,
     z: d.z,
     targetRoomId: normalizeRoomId(d.targetRoomId),
@@ -12227,6 +12267,10 @@ export function addClient(
           );
           // wilds: always arrive at the zone's spawn so a landing tile can't skip the barriers
           const wildsLanding = isWildsRoomId(destinationRoomId) ? wildsSpawnFor(destinationRoomId) : null;
+          // wilds: remember this teleporter so the zone 1 door brings you back onto it
+          if (wildsLanding && !isWildsRoomId(currentRoomId)) {
+            wildsEntryOrigin.set(address, { roomId: normalizeRoomId(currentRoomId), x: here.x, z: here.z });
+          }
           teleportPlayer(
             conn,
             normalizeRoomId(t.targetRoomId),

@@ -14,7 +14,7 @@ import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
 import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
 import { itemIconNode } from "./itemIcons.js";
-import { WildsHud } from "./hud.js";
+import { DEFAULT_WILDS_ENTRY_STYLE, WILDS_ENTRY_STYLES, WildsHud, type WildsEntryStyle } from "./hud.js";
 import { gateName, localizeDefs, noticeText, onWildsLocaleChange, waystoneName, wt } from "./i18n.js";
 import { WildsScene } from "./scene.js";
 import {
@@ -32,6 +32,33 @@ import {
   type WildsDefs,
   type WildsServerMsg,
 } from "./types.js";
+
+/** Lift the arrival cover anyway if the Wilds content never arrives. */
+const REVEAL_FALLBACK_MS = 5000;
+const LS_ENTRY_STYLE = "nspace_wilds_entry";
+
+/** `dev-wilds` is zone 1, `dev-wilds-N` zone N. */
+function zoneIndexOfRoom(roomId: string): number {
+  const m = /^dev-wilds-(\d+)$/.exec(roomId);
+  return m ? Number(m[1]) : 1;
+}
+
+/** Arrival look: `?wildsEntry=` (remembered) or the default. */
+function entryStyle(): WildsEntryStyle {
+  const ok = (v: string | null): v is WildsEntryStyle => !!v && (WILDS_ENTRY_STYLES as readonly string[]).includes(v);
+  try {
+    const q = new URLSearchParams(location.search).get("wildsEntry");
+    if (ok(q)) {
+      localStorage.setItem(LS_ENTRY_STYLE, q);
+      return q;
+    }
+    const saved = localStorage.getItem(LS_ENTRY_STYLE);
+    if (ok(saved)) return saved;
+  } catch {
+    /* storage optional */
+  }
+  return DEFAULT_WILDS_ENTRY_STYLE;
+}
 
 export type WildsControllerOpts = {
   game: Game;
@@ -91,6 +118,7 @@ export class WildsController {
   private readonly swingImpact = new Map<string, { at: number; x: number; z: number; heavy: boolean }>();
   private readonly hud: WildsHud;
   private active = false;
+  private revealFallback = 0;
   /** Defs with names in the player's language (`rawDefs` as the server sent them). */
   private defs: WildsDefs | null = null;
   private rawDefs: WildsDefs | null = null;
@@ -155,6 +183,13 @@ export class WildsController {
     const inWilds = isWildsRoomId(roomId);
     if (inWilds && !this.active) this.enter();
     else if (!inWilds && this.active) this.exit();
+    if (inWilds) {
+      // The room's own welcome comes before the Wilds content (wildsWelcome): cover the frame
+      // now so the room is never seen empty, and reveal it once the content is drawn.
+      this.hud.coverForLoad(zoneIndexOfRoom(roomId), entryStyle());
+      clearTimeout(this.revealFallback);
+      this.revealFallback = window.setTimeout(() => this.revealZone(), REVEAL_FALLBACK_MS);
+    }
     if (!inWilds && this.pendingKnockout) {
       const lost = this.pendingKnockout;
       this.pendingKnockout = null;
@@ -277,7 +312,24 @@ export class WildsController {
     });
   }
 
+  /** Lift the arrival cover (see onRoomWelcome). */
+  private revealZone(): void {
+    clearTimeout(this.revealFallback);
+    if (!this.active || !this.hud.isCovered()) return;
+    const game = this.o.game;
+    const me = game.getAvatarWorldPosition(this.o.selfAddress());
+    let at: { x: number; y: number } | null = null;
+    if (me) {
+      const v = new THREE.Vector3(me.x, me.y + 0.4, me.z).project(game.camera);
+      const r = game.renderer.domElement.getBoundingClientRect();
+      at = { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+    }
+    game.requestRenderFor(3000);
+    this.hud.reveal(at);
+  }
+
   private exit(): void {
+    clearTimeout(this.revealFallback);
     this.active = false;
     this.o.game.setWorldTapInterceptor(null);
     this.o.game.setWorldContextInterceptor(null);
@@ -606,11 +658,13 @@ export class WildsController {
         this.safe = msg.zone.safe;
         this.scene.setSafeCamp(msg.zone.safe);
         this.hud.setZone(msg.zone);
-        if (this.zoneIndex !== msg.zone.index) {
-          this.zoneIndex = msg.zone.index;
-          this.hud.showIntro(msg.zone);
-        }
+        this.zoneIndex = msg.zone.index;
         this.applySelf(msg.self);
+        if (this.hud.isCovered()) {
+          // Two painted frames with the new content (meshes uploaded) before lifting the cover.
+          game.requestRenderFor(400);
+          requestAnimationFrame(() => requestAnimationFrame(() => this.revealZone()));
+        }
         if (msg.bags.some((b) => b.mine && b.kind === "grave")) {
           this.hud.toast(wt("toast.bagHere"));
         }
