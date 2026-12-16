@@ -601,5 +601,7 @@
   "wilds.zone.3": "Gruta de Cristal",
   "wilds.zone.4": "Serra das Brasas",
   "wilds.zone.5": "Monte Gélido",
-  "wilds.zone.6": "Coroa da Tempestade"
+  "wilds.zone.6": "Coroa da Tempestade",
+  "wilds.hud.level": "Nv {level}",
+  "wilds.fx.levelUp": "Subiu de nível!"
 }

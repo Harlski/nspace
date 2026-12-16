@@ -642,5 +642,7 @@
   "wilds.zone.3": "Crystal Hollow",
   "wilds.zone.4": "Ember Ridge",
   "wilds.zone.5": "Frostfell",
-  "wilds.zone.6": "Stormcrown"
+  "wilds.zone.6": "Stormcrown",
+  "wilds.hud.level": "Lv {level}",
+  "wilds.fx.levelUp": "Level up!"
 }

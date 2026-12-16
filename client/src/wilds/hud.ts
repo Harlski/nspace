@@ -140,6 +140,16 @@ const CSS = `
 .wilds-hp-bar i{position:relative;flex:1;background:#232a55;overflow:hidden}
 .wilds-hp-bar i b{position:absolute;left:0;top:0;bottom:0;width:100%;background:#4ade80;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25);transition:width .2s ease}
 .wilds-hp-bar.low i b{background:#ef4444}
+/* Level + XP strip under the HP bar; "+n" floats up from its right end on each gain. */
+.wilds-xp{pointer-events:auto;position:relative;display:flex;align-items:center;gap:7px;width:100%;padding:3px 16px;font:900 11px/1 Muli,Mulish,system-ui,sans-serif;--hb-edge:#8a6cff;--hb-fill:#1b1840}
+.wilds-xp-lv{white-space:nowrap;color:#d9ccff;font-variant-numeric:tabular-nums}
+.wilds-xp-bar{flex:1;height:6px;padding:1px;background:#10153a;border-radius:2px;overflow:hidden}
+.wilds-xp-bar b{display:block;height:100%;width:0;background:linear-gradient(90deg,#8a6cff,#c9b6ff);transition:width .35s ease}
+.wilds-xp.full .wilds-xp-bar b{background:linear-gradient(90deg,#E9B213,#ffe58a)}
+.wilds-xp.pop .wilds-xp-bar b{filter:brightness(1.6)}
+.wilds-xp-gain{position:absolute;left:100%;margin-left:6px;top:1px;font:900 12px/1 Muli,Mulish,system-ui,sans-serif;color:#e4d9ff;text-shadow:0 1px 3px #000;white-space:nowrap;pointer-events:none;animation:wilds-xp-up 1.1s ease-out forwards}
+.wilds-xp-gain.low{color:#9ca3af}
+@keyframes wilds-xp-up{0%{transform:translateY(4px);opacity:0}15%{transform:translateY(-4px);opacity:1}75%{opacity:1}100%{transform:translateY(-16px);opacity:0}}
 .wilds-hp-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .wilds-ping{font-size:10px;opacity:.6;text-align:right;white-space:nowrap}
 .wilds-ab{position:relative;isolation:isolate;border:0;padding:0;width:30px;height:34px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:linear-gradient(#FFD24A,#c98a00);color:#fff;font:15px/1 system-ui,sans-serif;display:grid;place-items:center;cursor:pointer;touch-action:manipulation}
@@ -301,6 +311,9 @@ export class WildsHud {
   private readonly root: HTMLElement;
   private readonly hp: HTMLElement;
   private readonly hpBar: HTMLElement;
+  private readonly xp: HTMLElement;
+  private readonly xpLv: HTMLElement;
+  private readonly xpFill: HTMLElement;
   private readonly hpSegs: HTMLElement[];
   private readonly hpNum: HTMLElement;
   private readonly ping: HTMLElement;
@@ -384,13 +397,20 @@ export class WildsHud {
     this.ping = el("span", "wilds-ping", "");
     this.hp.append(bar, this.hpNum, this.ping);
 
+    this.xp = shield(el("div", "wilds-xp wilds-hexbox"));
+    this.xpLv = el("span", "wilds-xp-lv", "Lv 1");
+    const xpBar = el("div", "wilds-xp-bar");
+    this.xpFill = el("b");
+    xpBar.append(this.xpFill);
+    this.xp.append(this.xpLv, xpBar);
+
     this.hurt = el("div", "wilds-hurt");
     this.toasts = el("div", "wilds-toasts");
     this.zoneChip = shield(el("div", "wilds-zone wilds-hexbox"));
     this.abilityRow = shield(el("div", "wilds-abilities"));
     this.campChip = el("div", "wilds-camp wilds-hexbox");
     this.rankedChip = el("div", "wilds-ranked wilds-hexbox");
-    top.append(this.zoneChip, this.rankedChip, this.campChip, this.hp, this.abilityRow, this.toasts);
+    top.append(this.zoneChip, this.rankedChip, this.campChip, this.hp, this.xp, this.abilityRow, this.toasts);
 
     const rail = el("div", "wilds-rail");
     this.bagBtn = this.railButton("🎒", () => this.togglePanel("bag"));
@@ -544,6 +564,12 @@ export class WildsHud {
     });
     this.hpBar.classList.toggle("low", f <= 0.3);
     this.hpNum.textContent = `${self.hp}/${self.maxHp}`;
+    // Level and progress to the next one. At the cap the bar stays full and gold; the cap itself
+    // is never shown.
+    const capped = self.run.xpNext <= 0;
+    this.xpLv.textContent = wt("hud.level", { level: self.run.level }, `Lv ${self.run.level}`);
+    this.xpFill.style.width = `${capped ? 100 : Math.max(0, Math.min(1, self.run.xp / self.run.xpNext)) * 100}%`;
+    this.xp.classList.toggle("full", capped);
     if (self.hp < prevHp) {
       this.hp.classList.remove("hit");
       void this.hp.offsetWidth;
@@ -761,6 +787,16 @@ export class WildsHud {
     this.pick = wrap;
     this.pickKey = key;
     requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add("in")));
+  }
+
+  /** "+n" floating up from the XP bar; grey when this zone gives reduced experience. */
+  xpGained(amount: number, reduced: boolean): void {
+    const g = el("span", `wilds-xp-gain${reduced ? " low" : ""}`, `+${amount}`);
+    this.xp.append(g);
+    while (this.xp.querySelectorAll(".wilds-xp-gain").length > 3) this.xp.querySelector(".wilds-xp-gain")?.remove();
+    setTimeout(() => g.remove(), 1150);
+    this.xp.classList.add("pop");
+    setTimeout(() => this.xp.classList.remove("pop"), 250);
   }
 
   setRtt(ms: number): void {
@@ -1038,7 +1074,8 @@ export class WildsHud {
       }
       card.append(row);
     }
-    this.showCard(card);
+    // Only OK closes it: a stray tap beside the card must not hide what you lost.
+    this.showCard(card, undefined, wt("hud.ok"), false);
   }
 
   /** A ranked run ended some other way (left the Wilds, or recorded while you were away). */
@@ -1052,7 +1089,8 @@ export class WildsHud {
     this.showCard(card);
   }
 
-  private showCard(card: HTMLElement, onClose?: () => void, okLabel = wt("hud.ok")): HTMLElement {
+  /** `tapOutside`: a tap on the dimmed backdrop closes the card too. */
+  private showCard(card: HTMLElement, onClose?: () => void, okLabel = wt("hud.ok"), tapOutside = true): HTMLElement {
     const wrap = shield(el("div", "wilds-modal"));
     const row = el("div", "wilds-row");
     const ok = el("button", "wilds-pill primary", okLabel);
@@ -1064,7 +1102,7 @@ export class WildsHud {
     card.append(row);
     wrap.append(card);
     wrap.addEventListener("click", (e) => {
-      if (e.target === wrap) {
+      if (tapOutside && e.target === wrap) {
         wrap.remove();
         onClose?.();
       }

@@ -5,5 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
 - Fixed the map looking stretched when zoomed far out in large rooms.

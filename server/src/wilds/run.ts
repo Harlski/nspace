@@ -31,9 +31,9 @@ export type RunState = {
    */
   offer: { zone: number; options: AbilityId[] } | null;
   secondWindUsed: boolean;
-  /** Hidden experience toward the next level (never sent to the client). */
+  /** Experience toward the next level (shown as the XP bar). */
   xp: number;
-  /** Hidden level, starting at 1. */
+  /** Level, starting at 1 (shown; the cap is not). */
   level: number;
   /** Level-up picks earned but not offered yet (one offer is shown at a time). */
   pendingPicks: number;
@@ -51,6 +51,8 @@ export type RankedRun = {
   reachedAt: Record<string, number>;
   /** The main bag, set aside for the run (a ranked run starts with an empty bag). */
   stash: Inventory;
+  /** The main run (levels, abilities), set aside while the ranked run starts from level 1. */
+  runStash: RunState | null;
 };
 
 export type WildsProfile = {
@@ -212,5 +214,11 @@ function sanitizeRanked(raw: unknown): RankedRun | null {
     }
   }
   if (!reachedAt["1"] && reachedAt["1"] !== 0) reachedAt["1"] = 0;
-  return { day: o.day, startedAt, reachedAt, stash: sanitizeInventory(o.stash) };
+  return {
+    day: o.day,
+    startedAt,
+    reachedAt,
+    stash: sanitizeInventory(o.stash),
+    runStash: o.runStash && typeof o.runStash === "object" ? sanitizeRun(o.runStash) : null,
+  };
 }

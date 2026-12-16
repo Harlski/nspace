@@ -601,5 +601,7 @@
   "wilds.zone.3": "Hang Pha Lê",
   "wilds.zone.4": "Sườn Than Hồng",
   "wilds.zone.5": "Vùng Băng Giá",
-  "wilds.zone.6": "Vương Miện Bão"
+  "wilds.zone.6": "Vương Miện Bão",
+  "wilds.hud.level": "Cấp {level}",
+  "wilds.fx.levelUp": "Lên cấp!"
 }

@@ -131,6 +131,13 @@ function rewriteFrozenMarkdown(content, nextVersion) {
     `**Patch-notes version:** \`${nextVersion}\` (frozen via \`npm run prepare-merge\`).`
   );
   out = out.replace(/\(`UNRELEASED`\)/g, `(\`${nextVersion}\`)`);
+  // Frozen notes ship as-is on /patchnotes: drop the working-bucket draft marker, and turn
+  // an untouched operators placeholder into a plain "nothing to do" line.
+  out = out.replace(/^_\(Draft — not published\.\)_\n(\n)?/m, "");
+  out = out.replace(
+    "- _Deploy / config deltas vs previous patch-notes version._",
+    "- No deploy or config changes in this version."
+  );
   return out;
 }
 

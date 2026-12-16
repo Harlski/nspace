@@ -601,5 +601,7 @@
   "wilds.zone.3": "Gruta de Cristal",
   "wilds.zone.4": "Cresta Ardiente",
   "wilds.zone.5": "Tierra Helada",
-  "wilds.zone.6": "Corona de Tormenta"
+  "wilds.zone.6": "Corona de Tormenta",
+  "wilds.hud.level": "Nv {level}",
+  "wilds.fx.levelUp": "¡Subes de nivel!"
 }

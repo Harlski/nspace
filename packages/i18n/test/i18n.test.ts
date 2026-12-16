@@ -92,7 +92,7 @@ describe("wilds catalog", () => {
   it("formats every wilds string without falling back", () => {
     const values = { index: 2, total: 6, clock: "1:02", count: 3, minutes: 20, depth: 3, day: "2026-01-01",
       zone: "Z", gate: "G", gateLower: "g", waystone: "W", node: "N", item: "I", itemLower: "i", ability: "A",
-      icon: "*", recipe: "R", cost: "1" };
+      icon: "*", recipe: "R", cost: "1", level: 7 };
     for (const loc of locales) {
       const i18n = createTranslator(loc);
       const cat = read(loc);

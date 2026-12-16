@@ -601,5 +601,7 @@
   "wilds.zone.3": "Kristal Oyuk",
   "wilds.zone.4": "Kor Sırtı",
   "wilds.zone.5": "Ayazdağ",
-  "wilds.zone.6": "Fırtınataç"
+  "wilds.zone.6": "Fırtınataç",
+  "wilds.hud.level": "Sv {level}",
+  "wilds.fx.levelUp": "Seviye atladın!"
 }

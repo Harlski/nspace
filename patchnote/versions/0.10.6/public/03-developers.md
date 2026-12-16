@@ -5,7 +5,6 @@
 
 ---
 
-_(Draft — not published.)_
 - Client (Wilds): `WildsHud.coverForLoad(zoneIndex, style)` on every Wilds room `welcome` and `WildsHud.reveal(at)` once `wildsWelcome` content has painted (two frames; 5 s fallback). Styles `title` (default), `ready`, `mist`, `iris`, chosen with `?wildsEntry=` (remembered in localStorage `nspace_wilds_entry`). The cover spans the play area below the top bar (`--wilds-top`) and overhangs the frame by 3 px. Replaces `showIntro`.
 - Client: the room loading overlay starts at the bottom of `.hud-top-strip` when it is laid out (ResizeObserver keeps it in step), so the toolbar and marquee stay visible during room changes; full screen otherwise.
 - Client: `syncTopBarPlayerIdentity` keeps the drawn identicon when the wallet is unchanged instead of clearing and regenerating it.

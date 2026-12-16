@@ -601,5 +601,7 @@
   "wilds.zone.3": "Kristal na Lungga",
   "wilds.zone.4": "Tagaytay ng Baga",
   "wilds.zone.5": "Lupang Yelo",
-  "wilds.zone.6": "Korona ng Bagyo"
+  "wilds.zone.6": "Korona ng Bagyo",
+  "wilds.hud.level": "Lv {level}",
+  "wilds.fx.levelUp": "Level up!"
 }

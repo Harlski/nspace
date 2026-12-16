@@ -9,6 +9,7 @@ import {
   DODGE_RTT_CAP_MS,
   GATHER_XP,
   MAX_LEVEL,
+  xpMultiplier,
   xpToNext,
   type Inventory,
   type ItemId,
@@ -775,7 +776,7 @@ test("hidden experience survives a save", () => {
   assert.equal(p.run.pendingPicks, 1);
 });
 
-test("a kill gives hidden experience; a level-up offers an ability without showing a number", () => {
+test("a kill gives experience; a level-up offers an ability and the HUD gets the level but not the cap", () => {
   const w = duel(0, { xp: xpToNext(1) - 1 });
   const d = w.eng()._debug();
   d.players.get("A")!.prof.hp = 10_000;
@@ -788,8 +789,56 @@ test("a kill gives hidden experience; a level-up offers an ability without showi
   const self = lastSelf(w, "A")!;
   assert.equal(self.run.offerKind, "level");
   assert.equal(self.run.offer?.length, 3);
-  assert.ok(!("xp" in self.run) && !("level" in self.run), "levels stay hidden");
+  assert.equal(self.run.level, 2);
+  assert.equal(self.run.xpNext, xpToNext(2));
+  assert.ok(!JSON.stringify(self).includes("MAX"), "the cap is never named");
+  assert.ok(w.sent.some((s) => s.to === "A" && s.msg.type === "wildsXp" && s.msg.amount === ENEMIES.slime.xp));
   assert.ok(w.sent.some((s) => s.msg.type === "wildsFx" && s.msg.fx === "levelUp"));
+});
+
+test("outgrown zones give less experience; the cap shows as an empty next level", () => {
+  assert.equal(xpMultiplier(3, 1), 1);
+  assert.equal(xpMultiplier(4, 1), 0.5);
+  assert.equal(xpMultiplier(5, 1), 0.25);
+  assert.equal(xpMultiplier(9, 1), 0.1);
+  assert.equal(xpMultiplier(9, 6), 1);
+  const w = duel(0, { level: 6 });
+  const d = w.eng()._debug();
+  d.players.get("A")!.prof.hp = 10_000;
+  d.enemies.get(SLIME.id)!.hp = 1;
+  w.advance(100);
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(1000);
+  const xp = w.sent.filter((s) => s.to === "A" && s.msg.type === "wildsXp").map((s) => (s.msg as { amount: number }).amount);
+  assert.deepEqual(xp, [1], "a slime at level 6 gives the 1 XP floor");
+  assert.equal(lastSelf(w, "A")!.run.xpMult, 0.1);
+  const capped = duel(0, { level: MAX_LEVEL });
+  assert.equal(lastSelf(capped, "A")!.run.xpNext, 0);
+});
+
+test("after the summit, leaving keeps your levels and abilities; a knockout resets them", () => {
+  const w = makeWorld(snap({ A: { ...profile({}, 100, { reached: 6, level: 9, abilities: { sharp: 2 } }), cleared: true } }));
+  w.world.endRun("A", "left", w.now);
+  assert.equal(w.world.profile("A").run.level, 9);
+  assert.equal(w.world.profile("A").run.abilities.sharp, 2);
+  w.world.endRun("A", "knockout", w.now);
+  assert.equal(w.world.profile("A").run.level, 1);
+  assert.deepEqual(w.world.profile("A").run.abilities, {});
+});
+
+test("before the summit, leaving still resets the run", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 3, level: 5 }) }));
+  w.world.endRun("A", "left", w.now);
+  assert.equal(w.world.profile("A").run.level, 1);
+});
+
+test("a ranked run starts at level 1 and gives the main run back, even after a ranked knockout", () => {
+  const w = makeWorld(snap({ A: { ...profile({}, 100, { reached: 6, level: 9, abilities: { sharp: 2 } }), cleared: true } }));
+  assert.equal(w.world.startRanked("A", w.now), null);
+  assert.equal(w.world.profile("A").run.level, 1);
+  w.world.endRun("A", "knockout", w.now);
+  assert.equal(w.world.profile("A").run.level, 9);
+  assert.equal(w.world.profile("A").run.abilities.sharp, 2);
 });
 
 test("gathering trickles hidden experience", () => {
