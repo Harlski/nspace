@@ -37,3 +37,20 @@ export function withDevShopPrice<T extends { priceLuna: string; collection: stri
   if (real <= 0n) return entry;
   return { ...entry, priceLuna: dev.toString() };
 }
+
+/** Luna → NIM decimal string without trailing zeros (`100n` → `"0.001"`), no grouping. */
+export function lunaToNimDecimal(luna: bigint): string {
+  const whole = luna / 100_000n;
+  const frac = (luna % 100_000n).toString().padStart(5, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+/**
+ * Standard Nimiq payment link (`nimiq:` URI, same shape as `@nimiq/utils`
+ * `createNimiqRequestLink` type URI): what Nimiq Pay's and Nimiq Wallet's QR scanners accept.
+ * `message` becomes the transaction's UTF-8 data, so it must be the intent memo verbatim.
+ */
+export function buildNimiqPaymentLink(recipient: string, amountLuna: bigint, message: string): string {
+  const address = recipient.replace(/\s+/g, "").toUpperCase();
+  return `nimiq:${address}?amount=${lunaToNimDecimal(amountLuna)}&message=${encodeURIComponent(message)}`;
+}

@@ -126,8 +126,12 @@ export type UnlockIntentWire = {
   expiresAt?: string;
 };
 
-/** Links for paying on a phone: the QR encodes `payDeepLink` (opens `spaUrl` inside Nimiq Pay). */
-export type UnlockPhonePayWire = { spaUrl: string; payDeepLink: string };
+/**
+ * Links for paying on a phone. The QR encodes `requestLink` (a `nimiq:` payment link with the
+ * intent memo; Nimiq Pay's scanner only reads payment links). `payDeepLink` opens the phone
+ * page `spaUrl` inside Nimiq Pay when tapped from outside the app.
+ */
+export type UnlockPhonePayWire = { spaUrl: string; payDeepLink: string; requestLink?: string };
 
 export async function createUnlockIntent(
   cosmeticSku: string

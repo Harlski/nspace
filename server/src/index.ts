@@ -283,7 +283,7 @@ import {
   getCosmeticUnlockPayInfo,
   setCosmeticUnlockGrantedHandler,
 } from "./cosmeticFulfill.js";
-import { devShopPriceLuna } from "./cosmeticDevPrice.js";
+import { buildNimiqPaymentLink, devShopPriceLuna } from "./cosmeticDevPrice.js";
 import {
   confirmUnlockPadPayment,
   createUnlockPadPaymentIntent,
@@ -2243,7 +2243,12 @@ app.post("/api/cosmetics/unlock-intent", requireJwt, async (req, res) => {
         ...result.intent,
         amountNimLabel: formatLunaAsNimLabel(luna),
       },
-      phonePay: { spaUrl, payDeepLink: buildQrPayLoginDeepLink(spaUrl) },
+      phonePay: {
+        spaUrl,
+        payDeepLink: buildQrPayLoginDeepLink(spaUrl),
+        // What the checkout QR encodes: Nimiq Pay's scanner only reads payment links.
+        requestLink: buildNimiqPaymentLink(result.intent.recipient, luna, result.intent.memo),
+      },
     });
   } catch (e) {
     console.error("[api/cosmetics/unlock-intent]", e);

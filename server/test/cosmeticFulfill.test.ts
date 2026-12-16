@@ -203,3 +203,14 @@ test("phone pay info: what to send, who must send it, and the live status", asyn
   const after = await fulfill.getCosmeticUnlockPayInfo(id);
   assert.ok(after.ok && after.pay.status === "granted");
 });
+
+test("phone QR is a standard Nimiq payment link carrying the exact intent memo", () => {
+  assert.equal(devPrice.lunaToNimDecimal(100n), "0.001");
+  assert.equal(devPrice.lunaToNimDecimal(1_000_000n), "10");
+  assert.equal(devPrice.lunaToNimDecimal(1_250_000n), "12.5");
+  const link = devPrice.buildNimiqPaymentLink("NQ07 ABCD EFGH", 100n, "NSPACE:pi:1234-abcd");
+  assert.equal(link, "nimiq:NQ07ABCDEFGH?amount=0.001&message=NSPACE%3Api%3A1234-abcd");
+  const u = new URL(link);
+  assert.equal(u.protocol, "nimiq:");
+  assert.equal(u.searchParams.get("message"), "NSPACE:pi:1234-abcd");
+});

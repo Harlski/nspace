@@ -6,8 +6,9 @@
  * a spotlight until the payment confirms, then flashes into colour. One wide gold action, with
  * the way out as a text link underneath.
  *
- * "Pay with your phone" swaps the item for a QR code: scanning it opens the phone checkout
- * page inside Nimiq Pay (`shaperPhonePay.ts`), and this screen keeps watching the same intent.
+ * "Pay with your phone" swaps the item for a QR code: a standard `nimiq:` payment link (amount +
+ * the intent memo as message) that Nimiq Pay's scanner pays directly; this screen keeps watching
+ * the same intent until the server confirms it.
  */
 import { isNimiqPayMiniApp } from "../auth/nimiq.js";
 import type { UnlockIntentWire, UnlockPhonePayWire } from "./api.js";
@@ -154,6 +155,11 @@ function phoneLink(a: Actions): HTMLElement {
   return b;
 }
 
+/** Nimiq payment link when the server sends one (older servers: the mini-app deep link). */
+function qrTextFor(p: UnlockPhonePayWire): string {
+  return p.requestLink || p.payDeepLink;
+}
+
 /** QR card shown in place of the item while waiting for the phone. */
 function revealQr(s: State): HTMLElement {
   const wrap = el("div", "shaper-co-reveal__qr");
@@ -199,7 +205,7 @@ function renderReveal(s: State, a: Actions): HTMLElement {
       : s.phase === "wallet"
         ? "Approve the payment in your wallet"
         : s.phase === "qr"
-          ? `Scan with your phone and pay ${s.item.priceLabel} NIM in Nimiq Pay`
+          ? `Open Nimiq Pay on your phone, tap Scan, and pay ${s.item.priceLabel} NIM`
         : s.phase === "confirming"
           ? "Revealing once the network confirms"
           : s.phase === "unlocked"
@@ -211,9 +217,12 @@ function renderReveal(s: State, a: Actions): HTMLElement {
   if (s.phase === "qr") {
     note = el("div", "shaper-co-reveal__note");
     note.append("Waiting for your phone · ", elapsed(s));
-    if (s.payerLabel) {
-      note.append(el("br"), `Pay from the wallet you're signed in with (${s.payerLabel})`);
-    }
+    note.append(
+      el("br"),
+      s.payerLabel
+        ? `Pay from the wallet you're signed in with (${s.payerLabel}) and don't change the amount or message`
+        : "Don't change the amount or message"
+    );
   }
   const progress = el("div", "shaper-co-reveal__progress");
   const fill = el("div", "shaper-co-reveal__fill");
@@ -352,7 +361,7 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
       });
     }
     set({ intent: created.intent, phonePay: created.phonePay });
-    void drawQr(created.phonePay.payDeepLink);
+    void drawQr(qrTextFor(created.phonePay));
     abort = new AbortController();
     // Watch for as long as the intent lives: the phone may take a while to scan and confirm.
     const left = Date.parse(created.intent.expiresAt ?? "") - Date.now();
@@ -372,7 +381,7 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
       const { default: QrCreator } = await import("qr-creator");
       const node = el("div", "shaper-co-reveal__qrcode");
       QrCreator.render({ text, radius: 0.35, ecLevel: "M", fill: "#111", background: "#fff", size: 220 }, node);
-      if (!closed && state.phonePay?.payDeepLink === text) set({ qrEl: node });
+      if (!closed && state.phonePay && qrTextFor(state.phonePay) === text) set({ qrEl: node });
     } catch {
       if (!closed && state.phase === "qr") {
         set({
@@ -453,8 +462,15 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
       });
       if (phase === "qr") {
         const spaUrl = `${location.origin}/pay/shaper/pi_8f3a2c91d0e4`;
-        set({ phonePay: { spaUrl, payDeepLink: `nimiqpay://miniapp?url=${spaUrl}` }, qrEl: null });
-        void drawQr(state.phonePay!.payDeepLink);
+        set({
+          phonePay: {
+            spaUrl,
+            payDeepLink: `nimiqpay://miniapp?url=${spaUrl}`,
+            requestLink: "nimiq:NQ0700000000000000000000000000000000?amount=0.001&message=NSPACE%3Api%3A8f3a2c91-d0e4-4b6a-9c1e-2f7d3a5b8c90",
+          },
+          qrEl: null,
+        });
+        void drawQr(qrTextFor(state.phonePay!));
       }
     },
     close,
