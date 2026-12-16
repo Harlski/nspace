@@ -14,3 +14,4 @@ _(Draft — not published.)_
 - **Buying in The Shaper is smoother.** A checkout screen walks you from paying to wearing your new item, and the item unlocks as soon as the payment confirms, even if you close the screen or reload. You'll get a message when it lands.
 - **Pay with your phone.** At checkout, pick "Pay with Nimiq Pay on your phone", then scan the QR code with Nimiq Pay's scanner and confirm. The item unlocks on your computer once it confirms. Any wallet can pay, so a friend can scan and pay for you too.
 - **Trying on a speech bubble shows that bubble.** The "Hello!" preview now uses the bubble you're trying on, not the one you're wearing.
+- **Usables play around you.** Disco Ball, Raincloud, Confetti and the other usables now go off centred on your character as soon as you pick them from the action wheel, so you're standing inside the effect. No more tapping a tile.

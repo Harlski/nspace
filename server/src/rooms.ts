@@ -11708,9 +11708,7 @@ export function addClient(
       const cosmeticSku = String(
         (msg as { cosmeticSku?: string }).cosmeticSku ?? ""
       ).trim();
-      const tx = Math.floor(Number((msg as { x?: unknown }).x));
-      const tz = Math.floor(Number((msg as { z?: unknown }).z));
-      if (!cosmeticSku || !Number.isFinite(tx) || !Number.isFinite(tz)) return;
+      if (!cosmeticSku) return;
       const deployNow = Date.now();
       const deployPose = playerPoseNow(
         conn,
@@ -11719,6 +11717,10 @@ export function addClient(
         placedMap(deployRoomId)
       );
       const playerTile = snapToTile(deployPose.x, deployPose.z);
+      // Usables play centred on the player (they stand inside the effect, like the Wilds
+      // level-up), from the server's pose; the x / z the client sends are ignored.
+      const tx = playerTile.x;
+      const tz = playerTile.z;
       const validated = validateCosmeticDeploy({
         wallet: address,
         roomId: deployRoomId,
@@ -11728,7 +11730,8 @@ export function addClient(
         tileX: tx,
         tileZ: tz,
         deployablesAllowed: getDynamicRoomDeployablesAllowed(deployRoomId),
-        isWalkable: (x, z) => isWalkableForRoom(deployRoomId, x, z),
+        // The player is standing on it.
+        isWalkable: () => true,
       });
       if (!validated.ok) {
         wsSafeSend(ws, {

@@ -370,7 +370,7 @@ Apply min/max when admin saves Deployable Catalog Entry (document defaults in im
 - `cooldownSec`: 5–3600
 - `durationSec`: 1–60
 - `roomCap`: 1–20
-- `deployRange`: 1–5 tiles
+- `deployRange`: 1–5 tiles (kept for admin/data compatibility; since usables play on the player's own tile it no longer limits anything)
 
 Exact numbers are implementation constants, not admin-editable.
 

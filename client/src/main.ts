@@ -1269,6 +1269,11 @@ function enterGame(
     (window as unknown as { __nspaceDev?: unknown }).__nspaceDev = {
       joinRoom: (id: string) => ws && sendJoinRoomGuarded(ws, id),
       roomId: () => game.getRoomId(),
+      /** Use an owned usable (deploys on your own tile, like the action wheel). */
+      useItem: (sku: string) => {
+        const p = game.getSelfPosition();
+        if (ws && p) sendDeployCosmetic(ws, sku, Math.round(p.x), Math.round(p.z));
+      },
       /** Try on a Look as in The Shaper (e.g. tryOn("chatBubble", "bubble-shaper-…")). */
       tryOn: (slot: Parameters<typeof game.tryOnAtelierPreset>[0], presetId: string) =>
         game.tryOnAtelierPreset(slot, presetId, presetId),
@@ -4677,8 +4682,12 @@ function enterGame(
               ) => sendMosquitoTagAction(socket, action),
             }
           : undefined,
-      onArmDeployable: () => {
-        hud.setStatus("Tap a walkable tile to deploy your item.");
+      // Usables play centred on you (like the Wilds level-up): no tile to pick.
+      onArmDeployable: (sku: string) => {
+        hud.clearDeployableArm();
+        const self = game.getSelfPosition();
+        if (!self || socket.readyState !== WebSocket.OPEN) return;
+        sendDeployCosmetic(socket, sku, Math.round(self.x), Math.round(self.z));
       },
     });
 
@@ -4827,14 +4836,6 @@ function enterGame(
         sendMoveSaleDisplay(socket, saleDisplayMoveId, x, z);
         saleDisplayMoveId = null;
         syncSaleDisplayBuildFloorPick();
-        return;
-      }
-      if (hud.isDeployableArmed()) {
-        const sku = hud.getArmedDeployableSku();
-        if (sku && socket.readyState === WebSocket.OPEN) {
-          sendDeployCosmetic(socket, sku, x, z);
-          hud.clearDeployableArm();
-        }
         return;
       }
       // Check if in signpost mode (only in build mode)

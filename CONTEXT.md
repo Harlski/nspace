@@ -741,8 +741,10 @@ _Avoid_: colour picker (too narrow — sigils pick shapes), style submenu.
 
 **Deployable**:
 A cosmetic whose Slot is deployable — owned like any Entitlement, **used** from the Action
-Wheel by arming it and tapping a walkable tile. Server enforces cooldown, duration, and
-room limits; operator-tunable fields on the Catalog Entry override Preset defaults in v1.
+Wheel: it plays at once centred on the player's own tile (the player stands inside the
+effect, like the Wilds level-up; no tile to pick). The server places it from its own pose of
+the player. Server enforces cooldown, duration, and room limits; operator-tunable fields on
+the Catalog Entry override Preset defaults in v1.
 _Avoid_: consumable, throwable, placeable effect.
 
 **Cosmetic Store**:
