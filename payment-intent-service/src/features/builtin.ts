@@ -76,6 +76,8 @@ const billboardSlotHandler: PaymentFeatureHandler = {
 /** Paid cosmetic unlock (fulfilled by game server after verify). */
 const cosmeticUnlockHandler: PaymentFeatureHandler = {
   kind: "nspace.cosmetic.unlock",
+  // Paid by QR from any wallet; the game server grants the item to payerWallet.
+  anySender: true,
   validatePayload(payload) {
     if (payload !== null && typeof payload !== "object") {
       throw new Error("featurePayload must be an object or null");

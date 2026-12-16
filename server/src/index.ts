@@ -2258,7 +2258,7 @@ app.post("/api/cosmetics/unlock-intent", requireJwt, async (req, res) => {
 
 /**
  * Phone checkout page (no sign-in): what to pay for one Cosmetic Unlock intent. Only intents
- * this server created; the payment still only counts if it comes from the intent's payer.
+ * this server created. Any wallet may pay; the item unlocks for the wallet that opened checkout.
  */
 app.get("/api/cosmetics/unlock-intent/:intentId/pay", async (req, res) => {
   try {

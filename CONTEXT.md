@@ -620,7 +620,8 @@ confirming on chain, unlocked (with "Wear it now"). The server confirms and gran
 Entitlement even if the checkout is closed; the player is told when it lands. A player can
 instead pick **Phone Pay**: the checkout shows a QR with a standard Nimiq payment link
 (`nimiq:<recipient>?amount=…&message=<intent memo>`) that Nimiq Pay's scanner pays directly;
-the payment only counts from the signed-in wallet with the amount and message unchanged.
+any wallet may pay (the memo binds the payment to the intent) and the item unlocks for the
+player who opened the checkout, as long as the amount and message are unchanged.
 _Avoid_: payment modal, purchase popup.
 
 **Vendor Menu**:

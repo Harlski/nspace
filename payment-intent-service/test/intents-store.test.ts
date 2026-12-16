@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AppConfig } from "../src/config.js";
 import { registerBuiltinFeatureHandlers } from "../src/features/builtin.js";
-import { createIntent, getIntent } from "../src/intents.js";
+import { createIntent, getIntent, isSenderAllowed } from "../src/intents.js";
 import { IntentStore } from "../src/store.js";
 
 registerBuiltinFeatureHandlers();
@@ -66,4 +66,17 @@ test("createIntent for unlock pad quotes amount from payload", async () => {
   });
   assert.equal(pub.featureKind, "nspace.unlock_pad");
   assert.equal(pub.amountLuna, "250000");
+});
+
+test("cosmetic unlocks accept a payment from any wallet; other features need the payer", () => {
+  const payer = "NQ0700000000000000000000000000000001";
+  const stranger = "NQ52 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB";
+  const cosmetic = { feature_kind: "nspace.cosmetic.unlock", payer_wallet: payer };
+  assert.equal(isSenderAllowed(cosmetic, stranger), true);
+  assert.equal(isSenderAllowed(cosmetic, payer), true);
+  for (const kind of ["nspace.unlock_pad", "nspace.billboard.slot", "nspace.not-registered"]) {
+    const row = { feature_kind: kind, payer_wallet: payer };
+    assert.equal(isSenderAllowed(row, stranger), false, kind);
+    assert.equal(isSenderAllowed(row, payer), true, kind);
+  }
 });

@@ -3,8 +3,8 @@
  * page; scanning it opens the page inside Nimiq Pay, which sends the exact amount + memo the
  * server's Payment Intent watches for. The desktop keeps watching and plays the reveal.
  *
- * The payment only counts when it comes from the wallet the intent was made for, so the page
- * names that wallet (masked) before paying.
+ * Any wallet may pay (the intent memo binds the payment); the item always unlocks for the
+ * wallet the checkout was opened by, which the page names (masked).
  */
 import { isNimiqPayMiniApp } from "../auth/nimiq.js";
 import { sendBasicTransactionWithDataViaPay } from "../pay/sendBasicWithData.js";
@@ -114,7 +114,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
           openBtn.hidden = false;
         }
         payerEl.hidden = false;
-        payerEl.innerHTML = `Pay from the wallet you're signed in with:<br><strong></strong>`;
+        payerEl.innerHTML = `Any wallet can pay. It unlocks for:<br><strong></strong>`;
         payerEl.querySelector("strong")!.textContent = info?.payerHint ?? "";
         break;
       case "sending":

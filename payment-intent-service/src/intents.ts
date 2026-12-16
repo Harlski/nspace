@@ -57,6 +57,15 @@ function assertFresh(row: PaymentIntentRow, store: IntentStore): PaymentIntentRo
   return row;
 }
 
+/** Sender rule for one intent: its feature may accept any wallet (see `anySender`). */
+export function isSenderAllowed(
+  row: Pick<PaymentIntentRow, "feature_kind" | "payer_wallet">,
+  sender: string
+): boolean {
+  if (getFeatureHandler(row.feature_kind)?.anySender) return true;
+  return normalizeWalletId(sender) === row.payer_wallet;
+}
+
 export async function validateRecipientAddress(address: string): Promise<void> {
   const Nimiq = await import("@nimiq/core");
   Nimiq.Address.fromUserFriendlyAddress(address.trim());
@@ -210,8 +219,7 @@ export async function verifyIntentTx(
     return fail("Recipient address does not match payment intent");
   }
 
-  const sender = normalizeWalletId(details.sender);
-  if (sender !== live.payer_wallet) {
+  if (!isSenderAllowed(live, details.sender)) {
     return fail("Sender does not match intent payerWallet");
   }
 

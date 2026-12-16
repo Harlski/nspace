@@ -22,4 +22,10 @@ export interface PaymentFeatureHandler {
   quote(input: FeatureQuoteInput): FeatureQuoteResult | Promise<FeatureQuoteResult>;
   /** Optional JSON-schema–light validation before quote. */
   validatePayload?(payload: unknown): void;
+  /**
+   * When true, any wallet may send the payment (e.g. scanned from a phone, or a gift): the
+   * unique intent memo alone binds the transaction to the intent, and fulfilment still goes
+   * to `payerWallet`. Default: the sender must be `payerWallet`.
+   */
+  readonly anySender?: boolean;
 }

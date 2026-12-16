@@ -38,7 +38,7 @@ export type CheckoutItem = {
 export type CheckoutHost = {
   vendorName: string;
   vendorFaceUrl: string;
-  /** Short payer label, e.g. "NQ07 …0001". */
+  /** Short label of the wallet the item unlocks for, e.g. "NQ07 … 0001". */
   payerLabel?: string;
   equip: (item: CheckoutItem) => Promise<void>;
   onUnlocked: (item: CheckoutItem) => void;
@@ -220,8 +220,8 @@ function renderReveal(s: State, a: Actions): HTMLElement {
     note.append(
       el("br"),
       s.payerLabel
-        ? `Pay from the wallet you're signed in with (${s.payerLabel}) and don't change the amount or message`
-        : "Don't change the amount or message"
+        ? `Any wallet can pay. It unlocks for ${s.payerLabel}. Don't change the amount or message.`
+        : "Any wallet can pay. Don't change the amount or message."
     );
   }
   const progress = el("div", "shaper-co-reveal__progress");

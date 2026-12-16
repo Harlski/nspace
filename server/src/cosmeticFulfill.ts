@@ -261,7 +261,7 @@ export type CosmeticUnlockPayInfo = {
   amountLuna: string;
   recipient: string;
   memo: string;
-  /** First / last groups of the payer address, so the phone can say which wallet must pay. */
+  /** First / last groups of the wallet the item unlocks for (any wallet may pay). */
   payerHint: string;
   /** Binding status: pending until the watcher grants (or the intent fails). */
   status: "pending" | "granted" | "failed";
@@ -276,7 +276,7 @@ function maskWallet(w: string): string {
 
 /**
  * What the phone checkout page needs to pay one recorded intent (public: the intent id is
- * the capability, and the payment only counts when it comes from the bound payer).
+ * the capability; any wallet may pay, the item unlocks for the bound wallet).
  */
 export async function getCosmeticUnlockPayInfo(
   intentId: string
