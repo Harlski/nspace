@@ -15,6 +15,8 @@ import { cosmeticThumbnailDataUrl } from "./cosmeticThumbnail.js";
 import { deployableEmoji } from "./cosmeticLooks.js";
 import { createPresetSwatch } from "./presetSwatch.js";
 import { openShaperCheckout } from "./shaperCheckout.js";
+import { loadCachedSession } from "../auth/session.js";
+import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
 import { formatLunaAsNimLabel } from "../unlockPad/nimLuna.js";
 
 /** Portrait of Hexley, The Shaper's vendor (menu header + in-world avatar). */
@@ -332,6 +334,7 @@ export function createShaperVendorPanel(
       {
         vendorName: api.npcName?.() || "Hexley",
         vendorFaceUrl: ATELIER_NPC_FACE_URL,
+        payerLabel: formatWalletAddressGap4(loadCachedSession()?.address ?? ""),
         equip: async () => {
           const r = await updateLoadoutSlot(it.slot, it.cosmeticSku);
           loadout = r.loadout;

@@ -252,3 +252,56 @@ export function _stopCosmeticUnlockWatchersForTests(): void {
   for (const t of watching.values()) clearTimeout(t);
   watching.clear();
 }
+
+export type CosmeticUnlockPayInfo = {
+  intentId: string;
+  cosmeticSku: string;
+  displayName: string;
+  presetId: string;
+  amountLuna: string;
+  recipient: string;
+  memo: string;
+  /** First / last groups of the payer address, so the phone can say which wallet must pay. */
+  payerHint: string;
+  /** Binding status: pending until the watcher grants (or the intent fails). */
+  status: "pending" | "granted" | "failed";
+  expiresAt: string;
+};
+
+function maskWallet(w: string): string {
+  const groups = normalizeWallet(w).match(/.{1,4}/g) ?? [];
+  if (groups.length <= 3) return groups.join(" ");
+  return `${groups.slice(0, 2).join(" ")} … ${groups[groups.length - 1]}`;
+}
+
+/**
+ * What the phone checkout page needs to pay one recorded intent (public: the intent id is
+ * the capability, and the payment only counts when it comes from the bound payer).
+ */
+export async function getCosmeticUnlockPayInfo(
+  intentId: string
+): Promise<{ ok: true; pay: CosmeticUnlockPayInfo } | { ok: false; error: string }> {
+  const id = String(intentId ?? "").trim();
+  if (!id) return { ok: false, error: "unknown_intent" };
+  const rec = getUnlockIntent(id);
+  if (!rec) return { ok: false, error: "unknown_intent" };
+  if (!pi.isConfigured()) return { ok: false, error: "payment_intent_not_configured" };
+  const got = await pi.get(id);
+  if (!got.ok) return { ok: false, error: got.error };
+  const entry = getCatalogEntry(rec.cosmeticSku);
+  return {
+    ok: true,
+    pay: {
+      intentId: id,
+      cosmeticSku: rec.cosmeticSku,
+      displayName: entry?.displayName ?? rec.cosmeticSku,
+      presetId: entry?.presetId ?? "",
+      amountLuna: rec.amountLuna,
+      recipient: got.intent.recipient,
+      memo: got.intent.memo,
+      payerHint: maskWallet(rec.wallet),
+      status: rec.status === "granted" ? "granted" : rec.status === "failed" ? "failed" : "pending",
+      expiresAt: new Date(rec.expiresAtMs).toISOString(),
+    },
+  };
+}

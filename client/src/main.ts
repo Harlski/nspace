@@ -1,3 +1,4 @@
+import { mountShaperPhonePayPage, parseShaperPhonePayPath } from "./cosmetics/shaperPhonePay.js";
 import "./nimiqStyleShell.js";
 import "./style.css";
 import { bootstrapClientI18n } from "./i18n/bootstrap.js";
@@ -8657,6 +8658,14 @@ function main(): void {
   if (isAuthQrLoginPath()) {
     bootstrapAuthQrLogin();
     return;
+  }
+  {
+    const shaperPayIntent = parseShaperPhonePayPath(location.pathname);
+    const app = document.getElementById("app");
+    if (shaperPayIntent && app) {
+      mountShaperPhonePayPage(app, shaperPayIntent);
+      return;
+    }
   }
   if (isJoinInvitePath()) {
     void bootstrapJoinInvite();

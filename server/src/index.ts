@@ -10,6 +10,7 @@ import dotenv from "dotenv";
 import { timingSafeEqual } from "node:crypto";
 import { createNonce, consumeNonce, verifySession, isGuestSession } from "./auth.js";
 import { registerQrPayLoginRoutes } from "./qrPayLoginRoutes.js";
+import { buildQrPayLoginDeepLink } from "./qrPayLogin.js";
 import { resolvePublicBaseUrl } from "./publicBaseUrl.js";
 import { headerAnnouncements } from "./headerAnnouncements.js";
 import {
@@ -279,6 +280,7 @@ import {
   createCosmeticUnlockPaymentIntent,
   confirmCosmeticUnlockPaymentForSku,
   resumeCosmeticUnlockWatchers,
+  getCosmeticUnlockPayInfo,
   setCosmeticUnlockGrantedHandler,
 } from "./cosmeticFulfill.js";
 import { devShopPriceLuna } from "./cosmeticDevPrice.js";
@@ -2233,15 +2235,36 @@ app.post("/api/cosmetics/unlock-intent", requireJwt, async (req, res) => {
       return;
     }
     const luna = BigInt(result.intent.amountLuna);
+    // Phone checkout: the QR opens this page inside Nimiq Pay, which sends the payment.
+    const spaUrl = `${PUBLIC_BASE_URL.replace(/\/$/, "")}/pay/shaper/${encodeURIComponent(result.intent.intentId)}`;
     res.json({
       entry: result.entry,
       intent: {
         ...result.intent,
         amountNimLabel: formatLunaAsNimLabel(luna),
       },
+      phonePay: { spaUrl, payDeepLink: buildQrPayLoginDeepLink(spaUrl) },
     });
   } catch (e) {
     console.error("[api/cosmetics/unlock-intent]", e);
+    res.status(500).json({ error: "internal" });
+  }
+});
+
+/**
+ * Phone checkout page (no sign-in): what to pay for one Cosmetic Unlock intent. Only intents
+ * this server created; the payment still only counts if it comes from the intent's payer.
+ */
+app.get("/api/cosmetics/unlock-intent/:intentId/pay", async (req, res) => {
+  try {
+    const info = await getCosmeticUnlockPayInfo(String(req.params.intentId ?? ""));
+    if (!info.ok) {
+      res.status(info.error === "unknown_intent" ? 404 : 502).json({ error: info.error });
+      return;
+    }
+    res.json({ ...info.pay, amountNimLabel: formatLunaAsNimLabel(BigInt(info.pay.amountLuna)) });
+  } catch (e) {
+    console.error("[api/cosmetics/unlock-intent/pay]", e);
     res.status(500).json({ error: "internal" });
   }
 });

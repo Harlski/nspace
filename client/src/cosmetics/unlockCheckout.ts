@@ -6,7 +6,12 @@
  * `cosmeticUnlockGranted` message (relayed as a window event by main.ts), since the server
  * also watches the intent in the background.
  */
-import { createUnlockIntent, syncUnlockPayment, type UnlockIntentWire } from "./api.js";
+import {
+  createUnlockIntent,
+  syncUnlockPayment,
+  type UnlockIntentWire,
+  type UnlockPhonePayWire,
+} from "./api.js";
 import {
   isPaymentIntentUserCancel,
   paymentIntentOpeningStatus,
@@ -37,10 +42,12 @@ const ERROR_TEXT: Record<string, string> = {
 /** Step 1: ask the server for a Payment Intent for this item. */
 export async function createCosmeticUnlockIntent(
   cosmeticSku: string
-): Promise<{ ok: true; intent: UnlockIntentWire } | CosmeticUnlockFailure> {
+): Promise<
+  { ok: true; intent: UnlockIntentWire; phonePay: UnlockPhonePayWire | null } | CosmeticUnlockFailure
+> {
   try {
     const created = await createUnlockIntent(cosmeticSku);
-    return { ok: true, intent: created.intent };
+    return { ok: true, intent: created.intent, phonePay: created.phonePay ?? null };
   } catch (e) {
     const code = String((e as Error)?.message ?? e);
     return { ok: false, reason: "error", message: ERROR_TEXT[code] ?? `Couldn't start checkout (${code}).` };

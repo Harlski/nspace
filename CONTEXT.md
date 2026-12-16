@@ -617,7 +617,9 @@ _Avoid_: Atelier (code-internal only), preset gallery, SKU gallery.
 **Shaper Checkout**:
 The screen from "Buy" to "Unlocked" for a Cosmetic Unlock: review, approve in the wallet,
 confirming on chain, unlocked (with "Wear it now"). The server confirms and grants the
-Entitlement even if the checkout is closed; the player is told when it lands.
+Entitlement even if the checkout is closed; the player is told when it lands. A player can
+instead pick **Phone Pay**: the checkout shows a QR that opens the phone pay page inside Nimiq
+Pay, which pays the same intent; the payment only counts from the signed-in wallet.
 _Avoid_: payment modal, purchase popup.
 
 **Vendor Menu**:

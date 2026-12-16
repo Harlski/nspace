@@ -21689,3 +21689,110 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 .shaper-co-reveal.is-confirming .shaper-co-reveal__art {
   animation: shaper-co-float 1.6s ease-in-out infinite;
 }
+
+/* Pay with your phone: QR in place of the item ------------------------------------------ */
+.shaper-co-reveal .shaper-co-reveal__btn--phone {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.15rem 0;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: rgba(167, 139, 250, 0.08);
+  color: #c9c3ff;
+}
+.shaper-co-reveal .shaper-co-reveal__btn--phone:hover:not(:disabled) {
+  text-decoration: none;
+  color: #fff;
+  border-color: rgba(167, 139, 250, 0.7);
+  background: rgba(167, 139, 250, 0.16);
+}
+.shaper-co-reveal__qr {
+  position: relative;
+  width: 15rem;
+  height: 15rem;
+  display: grid;
+  place-items: center;
+  margin: 0.3rem 0 0.4rem;
+  animation: shaper-co-pop 0.35s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.shaper-co-reveal__qrcard {
+  width: 15rem;
+  height: 15rem;
+  display: grid;
+  place-items: center;
+  border-radius: 1.1rem;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(246, 174, 45, 0.35), 0 0 40px rgba(167, 139, 250, 0.35);
+}
+.shaper-co-reveal__qrcode canvas,
+.shaper-co-reveal__qrcode img {
+  display: block;
+  width: 13.25rem;
+  height: 13.25rem;
+}
+.shaper-co-reveal__qrwait {
+  color: #5b6190;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.shaper-co-reveal__qrbadge {
+  position: absolute;
+  right: -1.1rem;
+  bottom: -1.1rem;
+  width: 3.6rem;
+  height: 3.6rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #1f2348;
+  border: 2px solid var(--rarity);
+  font-size: 1.8rem;
+  overflow: hidden;
+}
+.shaper-co-reveal__qrbadge img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.shaper-co-reveal__note {
+  position: relative;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #7c82b8;
+}
+
+/* Phone checkout page (/pay/shaper/:intent) — reuses the QR login phone card. */
+.shaper-phonepay__art {
+  width: 7rem;
+  height: 7rem;
+  margin: 0.4rem auto 0.2rem;
+  display: grid;
+  place-items: center;
+}
+.shaper-phonepay__art img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 0 16px rgba(246, 174, 45, 0.55));
+}
+.shaper-phonepay__price {
+  margin: 0.1rem 0 0.4rem;
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: #f6ae2d;
+}
+.shaper-phonepay__payer {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  opacity: 0.8;
+}
+.shaper-phonepay__payer strong {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.04em;
+}
+.shaper-phonepay[data-phase="granted"] .qr-pay-login-phone__eyebrow {
+  color: #4ade80;
+}

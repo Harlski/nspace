@@ -182,3 +182,24 @@ test("dev price override: shop and intents use it, production ignores it", async
     else process.env.NODE_ENV = prevEnv;
   }
 });
+
+test("phone pay info: what to send, who must send it, and the live status", async () => {
+  const PHONE = "NQ07PHONE0000000000000000000000000001";
+  assert.deepEqual(await fulfill.getCosmeticUnlockPayInfo("pi_nope"), { ok: false, error: "unknown_intent" });
+  const created = await fulfill.createCosmeticUnlockPaymentIntent(PHONE, "aura-b");
+  assert.ok(created.ok, JSON.stringify(created));
+  const id = created.intent.intentId;
+  const info = await fulfill.getCosmeticUnlockPayInfo(id);
+  assert.ok(info.ok, JSON.stringify(info));
+  assert.equal(info.pay.recipient, "NQ00RECIPIENT");
+  assert.equal(info.pay.memo, `nspace:${id}`);
+  assert.equal(info.pay.amountLuna, created.intent.amountLuna);
+  assert.equal(info.pay.displayName, "aura-b");
+  assert.equal(info.pay.status, "pending");
+  assert.ok(info.pay.payerHint.startsWith("NQ07 PHON"), info.pay.payerHint);
+  assert.ok(!info.pay.payerHint.includes(PHONE), "full payer address is not exposed");
+  pay(id);
+  assert.ok((await fulfill.confirmRecordedCosmeticUnlock(id)).ok);
+  const after = await fulfill.getCosmeticUnlockPayInfo(id);
+  assert.ok(after.ok && after.pay.status === "granted");
+});

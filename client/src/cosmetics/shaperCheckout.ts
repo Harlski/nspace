@@ -5,8 +5,12 @@
  * Reveal screen draws it: a dark full-screen stage where the item stands as a silhouette under
  * a spotlight until the payment confirms, then flashes into colour. One wide gold action, with
  * the way out as a text link underneath.
+ *
+ * "Pay with your phone" swaps the item for a QR code: scanning it opens the phone checkout
+ * page inside Nimiq Pay (`shaperPhonePay.ts`), and this screen keeps watching the same intent.
  */
-import type { UnlockIntentWire } from "./api.js";
+import { isNimiqPayMiniApp } from "../auth/nimiq.js";
+import type { UnlockIntentWire, UnlockPhonePayWire } from "./api.js";
 import {
   createCosmeticUnlockIntent,
   payCosmeticUnlockIntent,
@@ -14,7 +18,7 @@ import {
   type CosmeticUnlockFailure,
 } from "./unlockCheckout.js";
 
-export type CheckoutPhase = "review" | "wallet" | "confirming" | "unlocked" | "failed";
+export type CheckoutPhase = "review" | "wallet" | "qr" | "confirming" | "unlocked" | "failed";
 
 export type CheckoutItem = {
   cosmeticSku: string;
@@ -44,6 +48,12 @@ type State = {
   phase: CheckoutPhase;
   item: CheckoutItem;
   intent: UnlockIntentWire | null;
+  phonePay: UnlockPhonePayWire | null;
+  /** Rendered QR (kept across re-renders; null while it is being drawn). */
+  qrEl: HTMLElement | null;
+  /** Hidden when already inside Nimiq Pay: the wallet is right here. */
+  phoneOption: boolean;
+  payerLabel: string;
   confirmStartedAt: number;
   failure: CosmeticUnlockFailure | null;
   equipped: boolean;
@@ -52,6 +62,8 @@ type State = {
 
 type Actions = {
   pay: () => void;
+  payWithPhone: () => void;
+  payHere: () => void;
   close: () => void;
   checkAgain: () => void;
   equip: () => void;
@@ -103,6 +115,7 @@ function primaryFor(s: State, a: Actions, cls: string): HTMLElement | null {
 
 function secondaryFor(s: State, a: Actions, cls: string): HTMLElement | null {
   if (s.phase === "review") return button(cls, "Not now", a.close);
+  if (s.phase === "qr") return button(cls, "Cancel", a.close);
   if (s.phase === "unlocked") return s.item.equippable ? button(cls, "Keep browsing", a.close) : null;
   if (s.phase === "failed") return button(cls, "Close", a.close);
   if (s.phase === "confirming") return button(cls, "Close (it'll still unlock)", a.close);
@@ -127,12 +140,34 @@ const RARITY_COLOR: Record<string, string> = {
 const PROGRESS: Record<CheckoutPhase, number> = {
   review: 0,
   wallet: 30,
+  qr: 30,
   confirming: 70,
   unlocked: 100,
   failed: 0,
 };
 
+const PHONE_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg>`;
+
+function phoneLink(a: Actions): HTMLElement {
+  const b = button("shaper-co-reveal__btn shaper-co-reveal__btn--phone", "", a.payWithPhone);
+  b.innerHTML = `${PHONE_ICON}<span>Pay with Nimiq Pay on your phone</span>`;
+  return b;
+}
+
+/** QR card shown in place of the item while waiting for the phone. */
+function revealQr(s: State): HTMLElement {
+  const wrap = el("div", "shaper-co-reveal__qr");
+  const card = el("div", "shaper-co-reveal__qrcard");
+  if (s.qrEl) card.append(s.qrEl);
+  else card.append(el("div", "shaper-co-reveal__qrwait", "Making your code…"));
+  const badge = el("div", "shaper-co-reveal__qrbadge");
+  badge.append(s.item.thumb());
+  wrap.append(card, badge);
+  return wrap;
+}
+
 function revealItem(s: State): HTMLElement {
+  if (s.phase === "qr") return revealQr(s);
   const item = el("div", "shaper-co-reveal__item");
   const art = el("div", "shaper-co-reveal__art");
   art.append(s.item.thumb());
@@ -151,7 +186,9 @@ function renderReveal(s: State, a: Actions): HTMLElement {
       ? "UNLOCKED"
       : s.phase === "failed"
         ? failureHeadline(s).toUpperCase()
-        : s.item.rarity.toUpperCase()
+        : s.phase === "qr"
+          ? "SCAN TO PAY"
+          : s.item.rarity.toUpperCase()
   );
   const name = el("div", "shaper-co-reveal__name", s.item.displayName);
   const sub = el(
@@ -161,6 +198,8 @@ function renderReveal(s: State, a: Actions): HTMLElement {
       ? `${s.item.slotLabel} · ${s.item.priceLabel} NIM`
       : s.phase === "wallet"
         ? "Approve the payment in your wallet"
+        : s.phase === "qr"
+          ? `Scan with your phone and pay ${s.item.priceLabel} NIM in Nimiq Pay`
         : s.phase === "confirming"
           ? "Revealing once the network confirms"
           : s.phase === "unlocked"
@@ -168,6 +207,14 @@ function renderReveal(s: State, a: Actions): HTMLElement {
             : s.failure?.message ?? ""
   );
   if (s.phase === "confirming") sub.append(" · ", elapsed(s));
+  let note: HTMLElement | null = null;
+  if (s.phase === "qr") {
+    note = el("div", "shaper-co-reveal__note");
+    note.append("Waiting for your phone · ", elapsed(s));
+    if (s.payerLabel) {
+      note.append(el("br"), `Pay from the wallet you're signed in with (${s.payerLabel})`);
+    }
+  }
   const progress = el("div", "shaper-co-reveal__progress");
   const fill = el("div", "shaper-co-reveal__fill");
   fill.style.width = `${PROGRESS[s.phase]}%`;
@@ -175,9 +222,16 @@ function renderReveal(s: State, a: Actions): HTMLElement {
   const actions = el("div", "shaper-co-reveal__actions");
   const sec = secondaryFor(s, a, "shaper-co-reveal__btn");
   const pri = primaryFor(s, a, "shaper-co-reveal__btn shaper-co-reveal__btn--primary");
+  // Stacked bottom-up (column-reverse): gold action on top, way out last.
   if (sec) actions.append(sec);
+  if (s.phase === "review" && s.phoneOption) actions.append(phoneLink(a));
+  if (s.phase === "qr") {
+    actions.append(button("shaper-co-reveal__btn", "Pay on this computer instead", a.payHere));
+  }
   if (pri) actions.append(pri);
-  stage.append(banner, revealItem(s), name, sub, progress, actions);
+  stage.append(banner, revealItem(s), name, sub);
+  if (note) stage.append(note);
+  stage.append(progress, actions);
   return stage;
 }
 
@@ -202,6 +256,10 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     phase: "review",
     item,
     intent: null,
+    phonePay: null,
+    qrEl: null,
+    phoneOption: !isNimiqPayMiniApp(),
+    payerLabel: host.payerLabel ?? "",
     confirmStartedAt: Date.now(),
     failure: null,
     equipped: false,
@@ -230,6 +288,8 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
 
   const actions: Actions = {
     pay: () => void pay(),
+    payWithPhone: () => void payWithPhone(),
+    payHere: () => void payHere(),
     close: () => close(),
     checkAgain: () => void confirm(),
     equip: () => void equip(),
@@ -266,12 +326,73 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     abort = new AbortController();
     const r = await waitForCosmeticUnlock(intent.intentId, item.cosmeticSku, { signal: abort.signal });
     if (closed) return;
+    finish(r);
+  }
+
+  function finish(r: Awaited<ReturnType<typeof waitForCosmeticUnlock>>): void {
     if (r.ok) {
       set({ phase: "unlocked" });
       host.onUnlocked(item);
     } else if (r.reason !== "cancelled") {
       set({ phase: "failed", failure: r });
     }
+  }
+
+  /** Show a QR for the phone checkout page and watch the same intent until it confirms. */
+  async function payWithPhone(): Promise<void> {
+    abort?.abort();
+    set({ phase: "qr", failure: null, intent: null, phonePay: null, qrEl: null, confirmStartedAt: Date.now() });
+    const created = await createCosmeticUnlockIntent(item.cosmeticSku);
+    if (closed || state.phase !== "qr") return;
+    if (!created.ok) return set({ phase: "failed", failure: created });
+    if (!created.phonePay) {
+      return set({
+        phase: "failed",
+        failure: { ok: false, reason: "error", message: "Paying by phone isn't available on this server." },
+      });
+    }
+    set({ intent: created.intent, phonePay: created.phonePay });
+    void drawQr(created.phonePay.payDeepLink);
+    abort = new AbortController();
+    // Watch for as long as the intent lives: the phone may take a while to scan and confirm.
+    const left = Date.parse(created.intent.expiresAt ?? "") - Date.now();
+    const timeoutMs = Number.isFinite(left)
+      ? Math.min(Math.max(left + 60_000, 180_000), 30 * 60_000)
+      : 15 * 60_000;
+    const r = await waitForCosmeticUnlock(created.intent.intentId, item.cosmeticSku, {
+      signal: abort.signal,
+      timeoutMs,
+    });
+    if (closed || state.phase !== "qr") return;
+    finish(r);
+  }
+
+  async function drawQr(text: string): Promise<void> {
+    try {
+      const { default: QrCreator } = await import("qr-creator");
+      const node = el("div", "shaper-co-reveal__qrcode");
+      QrCreator.render({ text, radius: 0.35, ecLevel: "M", fill: "#111", background: "#fff", size: 220 }, node);
+      if (!closed && state.phonePay?.payDeepLink === text) set({ qrEl: node });
+    } catch {
+      if (!closed && state.phase === "qr") {
+        set({
+          phase: "failed",
+          failure: { ok: false, reason: "error", message: "Couldn't draw the QR code. Pay on this computer instead." },
+        });
+      }
+    }
+  }
+
+  /** From the QR screen: pay the same intent with this device's wallet instead. */
+  async function payHere(): Promise<void> {
+    const intent = state.intent;
+    if (!intent) return void pay();
+    abort?.abort();
+    set({ phase: "wallet", failure: null });
+    const paid = await payCosmeticUnlockIntent(intent);
+    if (closed) return;
+    if (!paid.ok) return set({ phase: "failed", failure: paid });
+    void confirm();
   }
 
   async function equip(): Promise<void> {
@@ -330,6 +451,11 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
               }
             : null,
       });
+      if (phase === "qr") {
+        const spaUrl = `${location.origin}/pay/shaper/pi_8f3a2c91d0e4`;
+        set({ phonePay: { spaUrl, payDeepLink: `nimiqpay://miniapp?url=${spaUrl}` }, qrEl: null });
+        void drawQr(state.phonePay!.payDeepLink);
+      }
     },
     close,
     isOpenFor: (sku) => !closed && sku.toLowerCase() === item.cosmeticSku.toLowerCase(),

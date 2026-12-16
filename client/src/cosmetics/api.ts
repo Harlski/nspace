@@ -123,11 +123,15 @@ export type UnlockIntentWire = {
   amountNimLabel: string;
   recipient: string;
   memo: string;
+  expiresAt?: string;
 };
+
+/** Links for paying on a phone: the QR encodes `payDeepLink` (opens `spaUrl` inside Nimiq Pay). */
+export type UnlockPhonePayWire = { spaUrl: string; payDeepLink: string };
 
 export async function createUnlockIntent(
   cosmeticSku: string
-): Promise<{ intent: UnlockIntentWire }> {
+): Promise<{ intent: UnlockIntentWire; phonePay?: UnlockPhonePayWire }> {
   const token = sessionToken();
   if (!token) throw new Error("not_signed_in");
   return apiJson("/api/cosmetics/unlock-intent", {
@@ -138,6 +142,25 @@ export async function createUnlockIntent(
     },
     body: JSON.stringify({ cosmeticSku }),
   });
+}
+
+/** What the phone checkout page pays (public; the intent id is the capability). */
+export type UnlockPayInfoWire = {
+  intentId: string;
+  cosmeticSku: string;
+  displayName: string;
+  presetId: string;
+  amountLuna: string;
+  amountNimLabel: string;
+  recipient: string;
+  memo: string;
+  payerHint: string;
+  status: "pending" | "granted" | "failed";
+  expiresAt: string;
+};
+
+export async function fetchUnlockPayInfo(intentId: string): Promise<UnlockPayInfoWire> {
+  return apiJson(`/api/cosmetics/unlock-intent/${encodeURIComponent(intentId)}/pay`);
 }
 
 export async function syncUnlockPayment(
