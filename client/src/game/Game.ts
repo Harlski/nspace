@@ -5,6 +5,7 @@ import {
   syncCosmeticLoadoutVfx,
   spawnDeployableVfx,
   attachPersistentDeployableVfx,
+  attachAvatarDepthOccluder,
   tickDeployableEffects,
   nameplateColorForPreset,
   tickCosmeticTrailForAvatar,
@@ -19951,6 +19952,8 @@ export class Game {
     body.rotation.copy(this.getIdenticonEuler());
     g.userData.identiconMesh = body;
     g.add(body);
+    // Usables (disco ball, rain…) draw around the player, not just behind the identicon.
+    attachAvatarDepthOccluder(body);
 
     const applyIdenticonTexture = (tex: THREE.CanvasTexture): void => {
       if (g.userData["address"] !== address) return;

@@ -42,6 +42,20 @@ type ActiveEffect = {
 
 const active = new Set<ActiveEffect>();
 
+/**
+ * Draw order around avatars, so the player stands *inside* a usable: identicons draw at 2,
+ * then each avatar's depth-only occluder (see `Game.makeAvatar`), then the effect with depth
+ * test on - the parts in front of the player draw over the identicon, the parts behind it
+ * are hidden by it.
+ */
+export const AVATAR_DEPTH_OCCLUDER_RENDER_ORDER = 2.5;
+export const DEPLOYABLE_RENDER_ORDER = 2.6;
+
+/** True while any usable effect is live (avatar occluders only write depth then). */
+export function deployableEffectsActive(): boolean {
+  return active.size > 0;
+}
+
 function nowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
@@ -507,6 +521,9 @@ function disposeRig(rig: Rig): void {
 
 function mount(effect: ActiveEffect): void {
   effect.rig.root.position.set(effect.x, 0, effect.z);
+  effect.rig.root.traverse((o: THREE.Object3D) => {
+    o.renderOrder = DEPLOYABLE_RENDER_ORDER;
+  });
   effect.rig.root.userData[SKIP] = true;
   effect.scene.add(effect.rig.root);
 }
