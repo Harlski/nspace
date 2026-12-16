@@ -5279,12 +5279,25 @@ export class Game {
     const symTop = halfHeight * 0.5;
     const symBottom = -halfHeight * 0.5;
 
-    return {
-      left: Math.min(symLeft, minX),
-      right: Math.max(symRight, maxX),
-      bottom: Math.min(symBottom, minY),
-      top: Math.max(symTop, maxY),
-    };
+    let left = Math.min(symLeft, minX);
+    let right = Math.max(symRight, maxX);
+    let bottom = Math.min(symBottom, minY);
+    let top = Math.max(symTop, maxY);
+    // Keep pixels square: growing only one axis stretches the view (the iso diamond turned
+    // into a skewed rectangle near a room edge). Pad the other axis evenly to match the
+    // viewport aspect; the room still fits, only the projection scale is uniform.
+    const width = right - left;
+    const height = top - bottom;
+    if (width / height > aspect) {
+      const pad = (width / aspect - height) / 2;
+      top += pad;
+      bottom -= pad;
+    } else {
+      const pad = (height * aspect - width) / 2;
+      right += pad;
+      left -= pad;
+    }
+    return { left, right, bottom, top };
   }
 
   /**
