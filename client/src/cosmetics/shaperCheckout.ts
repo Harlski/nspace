@@ -2,15 +2,16 @@
  * The Shaper checkout: the screen a player sees from "Buy" to "It's yours!".
  *
  * One controller runs the purchase (review → wallet → confirming → unlocked, or failed) and the
- * Reveal screen draws it: a dark full-screen stage where the item is hidden until the payment
- * confirms. Five reveal variations are switchable in dev builds while one is picked, plus a
- * "Simulate" toggle that walks the screens without paying.
+ * Reveal screen draws it: a dark full-screen stage where the item stands as a silhouette under
+ * a spotlight until the payment confirms, then flashes into colour. Five button styles are
+ * switchable in dev builds while one is picked, plus a "Simulate" toggle that walks the screens
+ * without paying.
  *
- * 1 Spotlight  silhouette under a spotlight, revealed in colour with turning rays
- * 2 Vault      sealed in a hexagon vault whose halves split open
- * 3 Curtain    behind stage curtains that part
- * 4 Card       a face-down Shaper card that flips over
- * 5 Aura       a ring in the item's rarity colour fills, then bursts
+ * 1 Solid    solid gold primary, quiet outline secondary
+ * 2 Stacked  one wide primary, secondary as a text link underneath
+ * 3 Hex      elongated hexagons, like the floor markers
+ * 4 Glass    frosted buttons with a glowing gold edge
+ * 5 Plate    both buttons on a dark plate, like the try-on bar
  */
 import type { UnlockIntentWire } from "./api.js";
 import {
@@ -20,14 +21,14 @@ import {
   type CosmeticUnlockFailure,
 } from "./unlockCheckout.js";
 
-export const CHECKOUT_DESIGNS = ["spotlight", "vault", "curtain", "card", "aura"] as const;
+export const CHECKOUT_DESIGNS = ["solid", "stacked", "hex", "glass", "plate"] as const;
 export type CheckoutDesign = (typeof CHECKOUT_DESIGNS)[number];
 const DESIGN_LABEL: Record<CheckoutDesign, string> = {
-  spotlight: "1 Spotlight",
-  vault: "2 Vault",
-  curtain: "3 Curtain",
-  card: "4 Card",
-  aura: "5 Aura",
+  solid: "1 Solid",
+  stacked: "2 Stacked",
+  hex: "3 Hex",
+  glass: "4 Glass",
+  plate: "5 Plate",
 };
 
 export type CheckoutPhase = "review" | "wallet" | "confirming" | "unlocked" | "failed";
@@ -73,7 +74,7 @@ type Actions = {
   equip: () => void;
 };
 
-const DESIGN_KEY = "nspace.shaperCheckoutDesign";
+const DESIGN_KEY = "nspace.shaperCheckoutButtons";
 const SIMULATE_KEY = "nspace.shaperCheckoutSimulate";
 
 function readDesign(): CheckoutDesign {
@@ -83,7 +84,7 @@ function readDesign(): CheckoutDesign {
   } catch {
     /* ignore */
   }
-  return "spotlight";
+  return "solid";
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -144,7 +145,7 @@ function failureHeadline(s: State): string {
   return "Something went wrong";
 }
 
-// ---- Reveal (five variations) ---------------------------------------------------------------
+// ---- Reveal --------------------------------------------------------------------------------
 
 const RARITY_COLOR: Record<string, string> = {
   legendary: "#fbbf24",
@@ -161,50 +162,23 @@ const PROGRESS: Record<CheckoutPhase, number> = {
   failed: 0,
 };
 
-/** The item plus whatever hides it until unlocked, per variation. */
-function revealItem(s: State, variant: CheckoutDesign): HTMLElement {
+function revealItem(s: State): HTMLElement {
   const item = el("div", "shaper-co-reveal__item");
-  if (variant === "card") {
-    const card = el("div", "rv-cardface");
-    const inner = el("div", "rv-card__inner");
-    const back = el("div", "rv-card__back");
-    back.append(el("span", "rv-card__mark", "✦"), el("span", "rv-card__brand", "THE SHAPER"));
-    const front = el("div", "rv-card__front");
-    const art = el("div", "rv-card__art");
-    art.append(s.item.thumb());
-    front.append(el("div", "rv-card__rarity", s.item.rarity), art, el("div", "rv-card__label", s.item.displayName));
-    inner.append(back, front);
-    card.append(inner, el("div", "rv-card__shine"));
-    item.append(card);
-    return item;
-  }
   const art = el("div", "shaper-co-reveal__art");
   art.append(s.item.thumb());
   item.append(art);
-  if (variant === "vault") {
-    item.append(el("div", "rv-vault__half rv-vault__half--l"), el("div", "rv-vault__half rv-vault__half--r"), el("div", "rv-vault__seam"));
-  } else if (variant === "curtain") {
-    item.append(el("div", "rv-drape rv-drape--l"), el("div", "rv-drape rv-drape--r"), el("div", "rv-drape__valance"));
-  } else if (variant === "aura") {
-    const ring = el("div", "rv-ring");
-    ring.style.setProperty("--p", `${PROGRESS[s.phase]}`);
-    item.prepend(ring);
-    if (s.phase === "unlocked") item.append(el("div", "rv-ring__burst"));
-  }
   return item;
 }
 
-function renderReveal(s: State, a: Actions, variant: CheckoutDesign): HTMLElement {
-  const stage = el("div", `shaper-co-reveal rv-${variant} is-${s.phase}`);
+function renderReveal(s: State, a: Actions, buttons: CheckoutDesign): HTMLElement {
+  const stage = el("div", `shaper-co-reveal rv-spotlight co-btns--${buttons} is-${s.phase}`);
   stage.style.setProperty("--rarity", RARITY_COLOR[s.item.rarity] ?? RARITY_COLOR.common!);
   stage.append(el("div", "shaper-co-reveal__rays"), el("div", "shaper-co-reveal__spot"));
   const banner = el(
     "div",
     "shaper-co-reveal__banner",
     s.phase === "unlocked"
-      ? variant === "aura"
-        ? `${s.item.rarity.toUpperCase()} UNLOCKED`
-        : "UNLOCKED"
+      ? "UNLOCKED"
       : s.phase === "failed"
         ? failureHeadline(s).toUpperCase()
         : s.item.rarity.toUpperCase()
@@ -233,7 +207,7 @@ function renderReveal(s: State, a: Actions, variant: CheckoutDesign): HTMLElemen
   const pri = primaryFor(s, a, "shaper-co-reveal__btn shaper-co-reveal__btn--primary");
   if (sec) actions.append(sec);
   if (pri) actions.append(pri);
-  stage.append(banner, revealItem(s, variant), name, sub, progress, actions);
+  stage.append(banner, revealItem(s), name, sub, progress, actions);
   return stage;
 }
 

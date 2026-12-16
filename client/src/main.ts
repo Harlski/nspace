@@ -1279,7 +1279,7 @@ function enterGame(
         phase: CheckoutPhase,
         failure?: "cancelled" | "timeout" | "error"
       ) => {
-        localStorage.setItem("nspace.shaperCheckoutDesign", design);
+        localStorage.setItem("nspace.shaperCheckoutButtons", design);
         const swatch = (): HTMLElement => {
           const img = document.createElement("img");
           img.src = cosmeticThumbnailDataUrl("aura-shaper-prismatic") ?? "";
