@@ -35,6 +35,12 @@ import {
   type AtelierScene,
 } from "../cosmetics/shaperAtelierScene.js";
 import {
+  ATELIER_MARKER_STYLES,
+  buildAtelierMarkers,
+  type AtelierMarkerStyle,
+  type AtelierMarkers,
+} from "../cosmetics/shaperAtelierMarkers.js";
+import {
   SALE_DISPLAY_BUY_PAD_OFFSET,
   isStandingOnSaleDisplayBuyPad,
 } from "../cosmetics/saleDisplayBuyPad.js";
@@ -22352,7 +22358,7 @@ export class Game {
 
       const g = this.makeAvatar(showcase.fakeAddress, "");
       g.userData.galleryShowcase = true;
-      g.position.set(showcase.x, 0, showcase.z);
+      g.position.set(showcase.x, showcase.y ?? 0, showcase.z);
       this.scene.add(g);
       this.markSceneMutation("cosmeticGallery:add");
 
@@ -22446,7 +22452,7 @@ export class Game {
       }
     }
     if (payload?.atelier) {
-      // Mannequins already wear their name; the Atelier's station signs replace floor plaques.
+      // Mannequins already wear their name, so their floor plaques would only repeat it.
       for (const e of this.cosmeticGalleryEntries) {
         if (e.showcase.kind === "mannequin" && e.showcase.slot !== "chatBubble") {
           e.plaque.visible = false;
@@ -22459,6 +22465,7 @@ export class Game {
   }
 
   private static readonly GALLERY_TRY_ON_RADIUS = 2.35;
+  private static readonly ATELIER_TRY_ON_RADIUS = 1.2;
 
   private ensureGalleryTryOnUi(): void {
     if (this.galleryTryOnUi) return;
@@ -22552,7 +22559,8 @@ export class Game {
     const sx = this.selfMesh.position.x;
     const sz = this.selfMesh.position.z;
     let best: CosmeticGalleryShowcaseWire | null = null;
-    let bestDist = Game.GALLERY_TRY_ON_RADIUS;
+    // In the Atelier the floor marker is the trigger, so you must actually stand on it.
+    let bestDist = this.atelierWire ? Game.ATELIER_TRY_ON_RADIUS : Game.GALLERY_TRY_ON_RADIUS;
     for (const entry of this.cosmeticGalleryEntries) {
       const tx = entry.showcase.tryOnX ?? entry.showcase.x;
       const tz = entry.showcase.tryOnZ ?? entry.showcase.z;
@@ -22761,6 +22769,7 @@ export class Game {
     this.requestRender();
   }
 
+  private static readonly ATELIER_NPC_STEP_Y = 0.45;
   private atelierGreeted = false;
   private static readonly ATELIER_GREETINGS = [
     "Welcome to the Atelier! Come say hi.",
@@ -22777,7 +22786,8 @@ export class Game {
 
     const g = this.makeAvatar(wire.npc.fakeAddress, "");
     g.userData.galleryShowcase = true;
-    g.position.set(wire.npc.x, 0, wire.npc.z);
+    // He stands on a step behind the counter so his face clears the counter top.
+    g.position.set(wire.npc.x, Game.ATELIER_NPC_STEP_Y, wire.npc.z);
     this.scene.add(g);
     const player: PlayerState = {
       address: wire.npc.fakeAddress,
@@ -22803,7 +22813,65 @@ export class Game {
     syncCosmeticLoadoutVfx(g, player, false);
     this.atelierNpc = { group: g, player, bubble: null };
     this.atelierGreeted = false;
+    this.buildAtelierMarkers();
     this.markSceneMutation("atelier:add");
+  }
+
+  private atelierMarkers: AtelierMarkers | null = null;
+  private atelierMarkerStyle: AtelierMarkerStyle = Game.readAtelierMarkerStyle();
+  private static readonly ATELIER_MARKER_STYLE_KEY = "nspace.atelierMarkerStyle";
+
+  private static readAtelierMarkerStyle(): AtelierMarkerStyle {
+    try {
+      const v = localStorage.getItem(Game.ATELIER_MARKER_STYLE_KEY);
+      if (v && (ATELIER_MARKER_STYLES as readonly string[]).includes(v)) {
+        return v as AtelierMarkerStyle;
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    return "ring";
+  }
+
+  /** Switch the Atelier's "stand here" markers (kept for this browser while we pick one). */
+  setAtelierMarkerStyle(style: AtelierMarkerStyle): void {
+    if (!ATELIER_MARKER_STYLES.includes(style)) return;
+    this.atelierMarkerStyle = style;
+    try {
+      localStorage.setItem(Game.ATELIER_MARKER_STYLE_KEY, style);
+    } catch {
+      /* storage unavailable */
+    }
+    if (this.atelierWire) this.buildAtelierMarkers();
+    this.requestRender();
+  }
+
+  private buildAtelierMarkers(): void {
+    this.atelierMarkers?.dispose();
+    this.atelierMarkers = null;
+    const wire = this.atelierWire;
+    if (!wire) return;
+    const slotColor = new Map<string, number>(wire.stations.map((st) => [st.kind, st.color]));
+    const spots = this.cosmeticGalleryEntries.map((e) => ({
+      id: e.showcase.id,
+      x: e.showcase.tryOnX ?? e.showcase.x,
+      z: e.showcase.tryOnZ ?? e.showcase.z,
+      color:
+        e.showcase.id === "atelier-featured"
+          ? 0xf9a8d4
+          : slotColor.get(e.showcase.slot) ?? 0xffffff,
+    }));
+    for (const it of wire.interacts) {
+      spots.push({
+        id: `interact:${it.id}`,
+        x: it.x,
+        z: it.z,
+        color: it.kind === "vendor" ? 0xf6ae2d : 0xdbe8ff,
+      });
+    }
+    const markers = buildAtelierMarkers(spots, this.atelierMarkerStyle);
+    this.scene.add(markers.root);
+    this.atelierMarkers = markers;
   }
 
   /** Vendor NPC portrait (hexagon face) instead of an address identicon, a touch larger. */
@@ -22846,6 +22914,8 @@ export class Game {
       this.atelierScene.dispose();
       this.atelierScene = null;
     }
+    this.atelierMarkers?.dispose();
+    this.atelierMarkers = null;
     if (this.atelierWire) {
       this.atelierWire = null;
       this.markSceneMutation("atelier:clear");
@@ -22855,6 +22925,21 @@ export class Game {
   private updateAtelier(now: number): boolean {
     let active = false;
     if (this.atelierScene?.tick(now)) active = true;
+    if (this.atelierMarkers && this.selfMesh) {
+      const activeId =
+        this.galleryNearestShowcase?.id ??
+        (this.atelierNearestInteract ? `interact:${this.atelierNearestInteract.id}` : null);
+      if (
+        this.atelierMarkers.update(
+          now,
+          this.selfMesh.position.x,
+          this.selfMesh.position.z,
+          activeId
+        )
+      ) {
+        active = true;
+      }
+    }
     const npc = this.atelierNpc;
     if (npc) {
       if (updateCosmeticAuraForGroup(npc.group, now)) active = true;

@@ -4,10 +4,13 @@
  * One vendor (Hexley, behind the counter at the back), a station per slot and a walkway from
  * the entry at the front:
  *
- *        Trophy  [ Hexley's counter ]       Nameplate Wall
- *   Aura Circle      Fitting Mirror        Bubble Booth
- *   Trail Runway     Featured pedestal     Usables Workshop
+ *                [ Hexley's counter ]       Nameplates
+ *   Auras            Fitting Mirror        Bubbles
+ *   Trails           Featured pedestal     Usables
  *                         Entry
+ *
+ * Stations are told apart by their floor tint and mannequins, not by signs; every place a
+ * player can stand to act (try-on spots, Hexley's counter, the mirror) gets a floor marker.
  *
  * Everything here is static (re-applied on every welcome, like the Wilds zones): floor tints,
  * No-Walk tiles for the furniture, mannequin positions and interaction spots. The client draws
@@ -16,23 +19,22 @@
 import { listCosmeticPresets, type CosmeticSlot } from "./cosmeticPresets.js";
 import { SHAPER_CATALOG, type ShaperCatalogRow } from "./shaperCatalog.js";
 
-export const ATELIER_BOUNDS = { minX: -11, maxX: 11, minZ: -8, maxZ: 8 } as const;
+export const ATELIER_BOUNDS = { minX: -14, maxX: 14, minZ: -11, maxZ: 11 } as const;
 
 /** Door tile under the entry arch, back to the Hub. */
-export const ATELIER_EXIT_DOOR = { x: 0, z: 8 } as const;
+export const ATELIER_EXIT_DOOR = { x: 0, z: 11 } as const;
 
 /** Players arrive at the entry, facing the counter. */
-export const ATELIER_SPAWN = { x: 0, z: 6 } as const;
+export const ATELIER_SPAWN = { x: 0, z: 9 } as const;
 
 export type AtelierStationKind =
   | "aura"
   | "trail"
   | "nameplate"
   | "chatBubble"
-  | "deployable"
-  | "featured";
+  | "deployable";
 
-export type AtelierInteractKind = "vendor" | "mirror" | "trophy";
+export type AtelierInteractKind = "vendor" | "mirror";
 
 /** Which vendor-menu tab a station / interaction opens. */
 export type AtelierTab =
@@ -52,6 +54,8 @@ export type AtelierShowcaseWire = {
   fakeAddress: string;
   x: number;
   z: number;
+  /** Height the mannequin stands at (the featured one stands on its pedestal). */
+  y?: number;
   kind: "mannequin" | "floor";
   trailPaceTiles?: number;
   tryOnX?: number;
@@ -61,7 +65,7 @@ export type AtelierShowcaseWire = {
 export type AtelierStationWire = {
   kind: AtelierStationKind;
   title: string;
-  /** Centre of the station's floor pad (sign floats above it). */
+  /** Centre of the station's floor pad. */
   x: number;
   z: number;
   /** Half-extents of the pad in tiles. */
@@ -86,9 +90,10 @@ export type AtelierWire = {
   version: 1;
   npc: { name: string; title: string; x: number; z: number; fakeAddress: string };
   counter: { x0: number; x1: number; z: number };
-  trophy: { x0: number; x1: number; z: number };
   mirror: { x: number; z: number };
   pedestal: { x: number; z: number };
+  /** Entry arch over the exit door. */
+  entry: { x: number; z: number };
   stations: AtelierStationWire[];
   interacts: AtelierInteractWire[];
 };
@@ -98,37 +103,40 @@ export const ATELIER_NPC_NAME = "Hexley";
 
 export const ATELIER_NPC_ADDRESS = "NQ07SHAPERMIRAVENDOR0000000000000000";
 
-const COUNTER = { x0: -2, x1: 2, z: -6 } as const;
-const TROPHY = { x0: -5, x1: -4, z: -7 } as const;
-const MIRROR = { x: 0, z: -3 } as const;
-const PEDESTAL = { x: 0, z: 1 } as const;
+const COUNTER = { x0: -2, x1: 2, z: -8 } as const;
+/** Hexley stands right behind the counter top, not a tile back. */
+const NPC_Z = COUNTER.z - 0.7;
+const MIRROR = { x: 0, z: -4 } as const;
+const PEDESTAL = { x: 0, z: 2 } as const;
+/** Top of the pedestal; the featured mannequin stands on it. */
+const PEDESTAL_TOP_Y = 0.3;
 
-const AURA_CENTER = { x: -7, z: -4 } as const;
-const AURA_RADIUS = 2.4;
-const TRAIL_LANES_X = [-10.2, -8.4, -6.6, -4.8, -3] as const;
-const TRAIL_LANE_Z = 1.5;
-const TRAIL_PACE = 4.5;
+const AURA_CENTER = { x: -9, z: -6 } as const;
+const AURA_RADIUS = 2.9;
+const TRAIL_LANES_X = [-12.5, -10.5, -8.5, -6.5, -4.5] as const;
+const TRAIL_LANE_Z = 2.5;
+const TRAIL_PACE = 5.5;
 const NAMEPLATE_SPOTS = [
-  { x: 3.5, z: -7.2 },
-  { x: 6.2, z: -7.2 },
-  { x: 8.9, z: -7.2 },
-  { x: 4.85, z: -5.2 },
-  { x: 7.55, z: -5.2 },
+  { x: 5, z: -10 },
+  { x: 8.5, z: -10 },
+  { x: 12, z: -10 },
+  { x: 6.75, z: -7.4 },
+  { x: 10.25, z: -7.4 },
 ] as const;
 const BUBBLE_SPOTS = [
-  { x: 5.5, z: -1.4 },
-  { x: 8.7, z: -1.4 },
-  { x: 4.2, z: 0.9 },
-  { x: 7.1, z: 0.9 },
-  { x: 10, z: 0.9 },
+  { x: 6, z: -4 },
+  { x: 9.5, z: -4 },
+  { x: 13, z: -4 },
+  { x: 7.75, z: -1.2 },
+  { x: 11.25, z: -1.2 },
 ] as const;
 const USABLE_SPOTS = [
-  { x: 4.5, z: 3.5 },
-  { x: 7, z: 3.5 },
+  { x: 6, z: 3.5 },
   { x: 9.5, z: 3.5 },
-  { x: 4.5, z: 6 },
-  { x: 7, z: 6 },
-  { x: 9.5, z: 6 },
+  { x: 13, z: 3.5 },
+  { x: 6, z: 7 },
+  { x: 9.5, z: 7 },
+  { x: 13, z: 7 },
 ] as const;
 
 /** Featured pedestal shows the collection's legendary aura. */
@@ -209,14 +217,15 @@ export function buildAtelierShowcases(): AtelierShowcaseWire[] {
     out.push({
       id: "atelier-featured",
       presetId: featured.presetId,
-      label: `Featured: ${featured.displayName}`,
+      label: featured.displayName,
       slot: featured.slot,
       fakeAddress: fakeAddress("featured", 99),
       x: PEDESTAL.x,
       z: PEDESTAL.z,
+      y: PEDESTAL_TOP_Y,
       kind: "mannequin",
       tryOnX: PEDESTAL.x,
-      tryOnZ: PEDESTAL.z + 1.3,
+      tryOnZ: PEDESTAL.z + 1.4,
     });
   }
   return out;
@@ -233,38 +242,36 @@ export function buildAtelierWire(): AtelierWire {
       name: ATELIER_NPC_NAME,
       title: "The Shaper",
       x: 0,
-      z: COUNTER.z - 1,
+      z: NPC_Z,
       fakeAddress: ATELIER_NPC_ADDRESS,
     },
     counter: { ...COUNTER },
-    trophy: { ...TROPHY },
     mirror: { ...MIRROR },
     pedestal: { ...PEDESTAL },
+    entry: { ...ATELIER_EXIT_DOOR },
     stations: [
-      { kind: "aura", title: "Aura Circle", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 3.2, hz: 3.2, color: 0xa78bfa, tab: "aura" },
-      { kind: "trail", title: "Trail Runway", x: -6.6, z: 3.9, hx: 4.4, hz: 3, color: 0x38bdf8, tab: "trail" },
-      { kind: "nameplate", title: "Nameplate Wall", x: 6.25, z: -6, hx: 4, hz: 1.9, color: 0xfbbf24, tab: "nameplate" },
-      { kind: "chatBubble", title: "Bubble Booth", x: 7.1, z: 0, hx: 3.8, hz: 2, color: 0xf472b6, tab: "chatBubble" },
-      { kind: "deployable", title: "Usables Workshop", x: 7, z: 5.1, hx: 3.6, hz: 2.4, color: 0x34d399, tab: "deployable" },
-      { kind: "featured", title: "Today's Featured", x: PEDESTAL.x, z: PEDESTAL.z, hx: 1.2, hz: 1.2, color: 0xf9a8d4, tab: "featured" },
+      { kind: "aura", title: "Auras", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 4, hz: 4, color: 0xa78bfa, tab: "aura" },
+      { kind: "trail", title: "Trails", x: -8.5, z: 5.5, hx: 5.4, hz: 4, color: 0x38bdf8, tab: "trail" },
+      { kind: "nameplate", title: "Nameplates", x: 8.5, z: -8.6, hx: 5.4, hz: 2.4, color: 0xfbbf24, tab: "nameplate" },
+      { kind: "chatBubble", title: "Bubbles", x: 9.5, z: -2.4, hx: 4.6, hz: 2.4, color: 0xf472b6, tab: "chatBubble" },
+      { kind: "deployable", title: "Usables", x: 9.5, z: 5.5, hx: 4.6, hz: 3, color: 0x34d399, tab: "deployable" },
     ],
     interacts: [
-      { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: COUNTER.z + 1.2, radius: 2.4, tab: "featured" },
-      { id: "mirror", kind: "mirror", label: "Use the Fitting Mirror", x: MIRROR.x, z: MIRROR.z, radius: 1.2, tab: "aura" },
-      { id: "trophy", kind: "trophy", label: "Trophy Case: earned Looks", x: (TROPHY.x0 + TROPHY.x1) / 2, z: TROPHY.z + 1.3, radius: 1.5, tab: "earned" },
+      { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: COUNTER.z + 1.3, radius: 1.3, tab: "featured" },
+      { id: "mirror", kind: "mirror", label: "Use the Fitting Mirror", x: MIRROR.x, z: MIRROR.z, radius: 1.1, tab: "aura" },
     ],
   };
 }
 
-/** Furniture tiles players walk around (counter + Hexley's back room + trophy case + pedestal). */
+/** Furniture tiles players walk around (counter + Hexley's back room + pedestal). */
 export function atelierBlockedTiles(): Array<{ x: number; z: number }> {
   const out: Array<{ x: number; z: number }> = [];
   for (let x = COUNTER.x0; x <= COUNTER.x1; x++) {
     out.push({ x, z: COUNTER.z });
     out.push({ x, z: COUNTER.z - 1 });
     out.push({ x, z: COUNTER.z - 2 });
+    out.push({ x, z: COUNTER.z - 3 });
   }
-  for (let x = TROPHY.x0; x <= TROPHY.x1; x++) out.push({ x, z: TROPHY.z });
   out.push({ x: PEDESTAL.x, z: PEDESTAL.z });
   return out;
 }
@@ -286,7 +293,6 @@ export function atelierFloorColors(): Array<{ x: number; z: number; colorRgb: nu
   }
   const wire = buildAtelierWire();
   for (const s of wire.stations) {
-    if (s.kind === "featured") continue;
     const tint = mix(FLOOR_BASE, s.color, 0.28);
     const edge = mix(FLOOR_BASE, s.color, 0.55);
     const x0 = Math.ceil(s.x - s.hx);

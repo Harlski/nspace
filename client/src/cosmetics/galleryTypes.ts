@@ -15,6 +15,8 @@ export type CosmeticGalleryShowcaseWire = {
   fakeAddress: string;
   x: number;
   z: number;
+  /** Height the mannequin stands at (the Atelier's featured one is on a pedestal). */
+  y?: number;
   kind: "mannequin" | "floor";
   /** Trail mannequins pace this many tiles along +X and back. */
   trailPaceTiles?: number;
@@ -34,7 +36,7 @@ export type AtelierTab =
   | "earned";
 
 export type AtelierStationWire = {
-  kind: "aura" | "trail" | "nameplate" | "chatBubble" | "deployable" | "featured";
+  kind: "aura" | "trail" | "nameplate" | "chatBubble" | "deployable";
   title: string;
   x: number;
   z: number;
@@ -46,7 +48,7 @@ export type AtelierStationWire = {
 
 export type AtelierInteractWire = {
   id: string;
-  kind: "vendor" | "mirror" | "trophy";
+  kind: "vendor" | "mirror";
   label: string;
   x: number;
   z: number;
@@ -59,9 +61,9 @@ export type AtelierWire = {
   version: 1;
   npc: { name: string; title: string; x: number; z: number; fakeAddress: string };
   counter: { x0: number; x1: number; z: number };
-  trophy: { x0: number; x1: number; z: number };
   mirror: { x: number; z: number };
   pedestal: { x: number; z: number };
+  entry: { x: number; z: number };
   stations: AtelierStationWire[];
   interacts: AtelierInteractWire[];
 };

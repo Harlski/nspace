@@ -611,10 +611,11 @@ Displays may also exist outside The Shaper.
 _Avoid_: preset gallery, SKU gallery.
 
 **Atelier**:
-The Shaper's room layout: Hexley (the vendor NPC) behind a counter, a Fitting Mirror, and one
-station per slot (Aura Circle, Trail Runway, Nameplate Wall, Bubble Booth, Usables Workshop,
-Today's Featured, Trophy Case) with a mannequin per Shaper Look. Talking to Hexley, or any
-station, opens the **Vendor Menu**.
+The Shaper's room layout: Hexley (the vendor NPC) behind a counter, a Fitting Mirror, a featured
+pedestal and one floor-tinted station per slot (no signs) with a mannequin per Shaper Look.
+Every spot a player can act from (each try-on spot, Hexley's counter, the mirror) has a
+**Stand-here Marker**; standing on one shows its action. Talking to Hexley, or "Details & buy"
+at any mannequin, opens the **Vendor Menu**; earned Looks live in its Earned tab.
 _Avoid_: showroom grid, gallery layout.
 
 **Vendor Menu**:

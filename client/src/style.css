@@ -21353,3 +21353,41 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 .shaper-vendor__thumb--lg.shaper-vendor__thumb--ph .wardrobe-swatch {
   transform: scale(3.4);
 }
+
+/* Dev-only: Atelier "stand here" marker style picker. */
+.atelier-marker-picker {
+  position: fixed;
+  left: 50%;
+  top: 116px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  background: rgba(18, 21, 46, 0.88);
+  border: 1px solid rgba(246, 174, 45, 0.5);
+  font: 700 12px "Muli", "Mulish", sans-serif;
+  color: #f6ae2d;
+}
+.atelier-marker-picker[hidden] {
+  display: none;
+}
+.atelier-marker-picker span {
+  margin-right: 4px;
+  opacity: 0.8;
+}
+.atelier-marker-picker button {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: transparent;
+  color: #e6e8f2;
+  font: inherit;
+  cursor: pointer;
+}
+.atelier-marker-picker button.is-on {
+  background: #f6ae2d;
+  color: #1a1530;
+}

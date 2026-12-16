@@ -1061,7 +1061,7 @@ function enterGame(
   });
 
   const game = new Game(canvasHost);
-  // The Shaper's Atelier: Hexley's vendor menu (opened from Hexley, stations, mirror, trophy case).
+  // The Shaper's Atelier: Hexley's vendor menu (opened from Hexley, the mirror and "Details & buy").
   const shaperVendor = createShaperVendorPanel(document.body, {
     tryOn: (slot, presetId, label) => game.tryOnAtelierPreset(slot, presetId, label),
     isTriedOn: (slot, presetId) => game.isAtelierPresetTriedOn(slot, presetId),
@@ -1071,6 +1071,44 @@ function enterGame(
     onLoadoutChanged: () => invalidateWardrobeCache(),
   });
   game.setAtelierInteractHandler((tab, presetId) => shaperVendor.open(tab, presetId));
+  // Dev builds: pick the Atelier's "stand here" marker style while we decide on one.
+  let atelierMarkerPicker: HTMLElement | null = null;
+  if (import.meta.env.DEV) {
+    const picker = document.createElement("div");
+    picker.className = "atelier-marker-picker";
+    picker.hidden = true;
+    const label = document.createElement("span");
+    label.textContent = "Markers";
+    picker.append(label);
+    const styles = [
+      ["ring", "Ring"],
+      ["hex", "Hex"],
+      ["beacon", "Beacon"],
+    ] as const;
+    const current = (): string => {
+      try {
+        return localStorage.getItem("nspace.atelierMarkerStyle") ?? "ring";
+      } catch {
+        return "ring";
+      }
+    };
+    const buttons = styles.map(([id, text]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.dataset.style = id;
+      b.addEventListener("click", () => {
+        game.setAtelierMarkerStyle(id);
+        for (const o of buttons) o.classList.toggle("is-on", o.dataset.style === id);
+      });
+      b.classList.toggle("is-on", current() === id);
+      return b;
+    });
+    picker.append(...buttons);
+    picker.addEventListener("pointerdown", (e) => e.stopPropagation());
+    document.body.appendChild(picker);
+    atelierMarkerPicker = picker;
+  }
 
   if (camJitCapture) {
     game.enableCameraJitterCapture(true);
@@ -1262,6 +1300,8 @@ function enterGame(
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
+      atelierMarkers: (style: Parameters<typeof game.setAtelierMarkerStyle>[0]) =>
+        game.setAtelierMarkerStyle(style),
     };
   }
   // wilds: controller (alpha; reached only through an admin-placed teleporter)
@@ -6350,6 +6390,7 @@ function enterGame(
       game.setWorldcupPortals(msg.worldcupPortals ?? []);
       game.setCosmeticGallery(msg.cosmeticGallery ?? null);
       if (!msg.cosmeticGallery?.atelier) shaperVendor.close();
+      if (atelierMarkerPicker) atelierMarkerPicker.hidden = !msg.cosmeticGallery?.atelier;
       lastPlayers = streamMode || msg.streamObserver
         ? [...msg.others]
         : [msg.self, ...msg.others];

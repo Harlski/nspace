@@ -3,7 +3,7 @@
  * canvas sprites built from the welcome wire; Game owns Hexley (an avatar) and the mannequins.
  */
 import * as THREE from "three";
-import type { AtelierWire, AtelierStationWire } from "./galleryTypes.js";
+import type { AtelierWire } from "./galleryTypes.js";
 import { glyphTexture, makePointsWorldSized } from "./procGlyphs.js";
 
 export type AtelierScene = {
@@ -84,25 +84,6 @@ function ringMesh(r0: number, r1: number, color: number, opacity = 0.85): THREE.
   return m;
 }
 
-function stationPost(st: AtelierStationWire): THREE.Group {
-  const g = new THREE.Group();
-  // Sign on a slim post at the station's back edge.
-  const px = st.x;
-  const pz = st.z - st.hz + 0.2;
-  const post = box(0.08, 2.2, 0.08, stdMat(WOOD_DARK), px, 0, pz);
-  g.add(post);
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.09, 12, 8),
-    stdMat(st.color, { emissive: st.color, emissiveIntensity: 0.8 })
-  );
-  cap.position.set(px, 2.25, pz);
-  g.add(cap);
-  const sign = atelierSignSprite(st.title, st.color, 0.75);
-  sign.position.set(px, 2.75, pz);
-  g.add(sign);
-  return g;
-}
-
 function sparkles(
   count: number,
   cx: number,
@@ -149,8 +130,10 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
   root.add(
     box(cw - 0.4, 0.12, 0.02, stdMat(0xf9a8d4, { emissive: 0xf9a8d4, emissiveIntensity: 0.9 }), cx, 0.3, c.z + 0.41)
   );
+  // Step Hexley stands on (hidden by the counter from the front).
+  root.add(box(cw, 0.45, 0.9, stdMat(WOOD_DARK), cx, 0, c.z - 0.75));
   // Back shelf wall with glowing cubbies.
-  const shelfZ = c.z - 2.2;
+  const shelfZ = c.z - 1.9;
   root.add(box(cw + 1, 2.4, 0.35, stdMat(WOOD_DARK), cx, 0, shelfZ));
   const cubbyColors = [0xa78bfa, 0x38bdf8, 0xfbbf24, 0xf472b6, 0x34d399];
   for (let i = 0; i < 5; i++) {
@@ -172,36 +155,6 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
   const shop = atelierSignSprite("✦ THE SHAPER ✦", GOLD, 0.8);
   shop.position.set(cx, 2.85, shelfZ);
   root.add(shop);
-
-  // --- Trophy case (earned Looks) --------------------------------------------------------
-  const tr = wire.trophy;
-  const tw = tr.x1 - tr.x0 + 1;
-  const tx = (tr.x0 + tr.x1) / 2;
-  root.add(box(tw, 0.5, 0.8, stdMat(WOOD), tx, 0, tr.z));
-  const glass = new THREE.Mesh(
-    new THREE.BoxGeometry(tw - 0.1, 1.1, 0.7),
-    new THREE.MeshStandardMaterial({
-      color: 0xbfe3ff,
-      transparent: true,
-      opacity: 0.22,
-      roughness: 0.05,
-      metalness: 0.2,
-      depthWrite: false,
-    })
-  );
-  glass.position.set(tx, 0.5 + 0.55, tr.z);
-  root.add(glass);
-  for (let i = 0; i < 3; i++) {
-    const cup = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.1, 0.05, 0.22, 12),
-      stdMat(GOLD, { metalness: 0.8, roughness: 0.25, emissive: 0x5a3a00 })
-    );
-    cup.position.set(tr.x0 - 0.2 + i * ((tw + 0.4) / 3) + 0.2, 0.65, tr.z);
-    root.add(cup);
-  }
-  const trophySign = atelierSignSprite("Trophy Case", GOLD, 0.55);
-  trophySign.position.set(tx, 1.95, tr.z);
-  root.add(trophySign);
 
   // --- Fitting Mirror pad ----------------------------------------------------------------
   const mi = wire.mirror;
@@ -228,9 +181,6 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
     mirrorPulse.scale.setScalar(1 + k * 0.5);
     (mirrorPulse.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - k);
   });
-  const mirrorSign = atelierSignSprite("Fitting Mirror", 0xdbe8ff, 0.45);
-  mirrorSign.position.set(mi.x, 0.35, mi.z + 0.9);
-  root.add(mirrorSign);
   const mirrorSparkles = sparkles(24, mi.x, mi.z, 1.1, 0xffffff, 0.1, 1.6);
   root.add(mirrorSparkles);
   animated.push((t) => {
@@ -261,15 +211,8 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
     (spot.material as THREE.MeshBasicMaterial).opacity = 0.25 + Math.sin(t * 0.003) * 0.12;
   });
 
-  // --- Station pads + signs --------------------------------------------------------------
+  // --- Station decor (stations are told apart by floor tint, not signs) -----------------
   for (const st of wire.stations) {
-    if (st.kind === "featured") {
-      const s = atelierSignSprite("Today's Featured", st.color, 0.5);
-      s.position.set(pe.x, 0.3, pe.z + 1.55);
-      root.add(s);
-      continue;
-    }
-    root.add(stationPost(st));
     if (st.kind === "aura") {
       const r = ringMesh(st.hx - 0.4, st.hx - 0.28, st.color, 0.55);
       r.position.set(st.x, 0.03, st.z);
@@ -278,21 +221,16 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
         r.rotation.z = t * 0.0002;
       });
     }
-    if (st.kind === "deployable") {
-      const pad = ringMesh(0.2, 0.32, st.color, 0.7);
-      pad.position.set(st.x, 0.03, st.z);
-      root.add(pad);
-    }
   }
 
   // --- Entry arch ------------------------------------------------------------------------
-  const archZ = 7.6;
+  const archZ = wire.entry.z - 0.4;
   const pillarMat = stdMat(WOOD_DARK);
-  root.add(box(0.3, 2.6, 0.3, pillarMat, -1.9, 0, archZ));
-  root.add(box(0.3, 2.6, 0.3, pillarMat, 1.9, 0, archZ));
-  root.add(box(4.1, 0.25, 0.35, stdMat(GOLD, { metalness: 0.6, roughness: 0.3 }), 0, 2.6, archZ));
+  root.add(box(0.3, 2.6, 0.3, pillarMat, wire.entry.x - 1.9, 0, archZ));
+  root.add(box(0.3, 2.6, 0.3, pillarMat, wire.entry.x + 1.9, 0, archZ));
+  root.add(box(4.1, 0.25, 0.35, stdMat(GOLD, { metalness: 0.6, roughness: 0.3 }), wire.entry.x, 2.6, archZ));
   const archSign = atelierSignSprite("Welcome to the Atelier", 0xf9a8d4, 0.6);
-  archSign.position.set(0, 3.15, archZ);
+  archSign.position.set(wire.entry.x, 3.15, archZ);
   root.add(archSign);
 
   return {
