@@ -6,6 +6,7 @@ import {
   TRAIL_SPARK_COLORS,
 } from "./cosmeticPrefabRegistry.js";
 import type { PassiveSlotId } from "./presetSwatch.js";
+import { SHAPER_AURA_PRESETS, SHAPER_TRAIL_PRESETS } from "./shaperPrefabs.js";
 
 export type StyleVariantDef = {
   presetId: string;
@@ -80,10 +81,34 @@ const SIGIL_LINE: StyleLineDef = {
   })),
 };
 
+function humanizeShaperPreset(presetId: string): string {
+  return presetId
+    .replace(/^(aura|trail)-shaper-/, "")
+    .split("-")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+/** One single-variant Style Line per Shaper aura / trail (the row shows the shop display name). */
+const SHAPER_LINES: readonly StyleLineDef[] = [...SHAPER_AURA_PRESETS, ...SHAPER_TRAIL_PRESETS].map(
+  (def, i) => {
+    const label = humanizeShaperPreset(def.presetId);
+    return {
+      id: def.presetId,
+      label,
+      slot: def.slot,
+      variantPickerTitle: "Choose variant",
+      sortOrder: 10 + i,
+      variants: [{ presetId: def.presetId, variantKey: "default", variantLabel: label }],
+    };
+  }
+);
+
 const STYLE_LINES: readonly StyleLineDef[] = [
   SPARK_PATH_LINE,
   MAGIC_RING_LINE,
   SIGIL_LINE,
+  ...SHAPER_LINES,
 ];
 
 const STYLE_LINE_BY_ID = new Map(STYLE_LINES.map((line) => [line.id, line]));
@@ -96,6 +121,15 @@ for (const line of STYLE_LINES) {
 }
 
 export const WARDROBE_VARIANT_UNLOCK_HINT = "Unlock via Achievements";
+export const WARDROBE_SHOP_UNLOCK_HINT = "Unlock in the Shop";
+
+/** Locked-variant hint: achievement rewards vs shop (NIM) unlocks. */
+export function variantUnlockHint(shopEntry: ShopEntry | undefined): string {
+  if (!shopEntry || shopEntry.collection.toLowerCase() === "achievements") {
+    return WARDROBE_VARIANT_UNLOCK_HINT;
+  }
+  return WARDROBE_SHOP_UNLOCK_HINT;
+}
 
 export function isGroupedStyleSlot(slot: PassiveSlotId): boolean {
   return slot === "trail" || slot === "aura";

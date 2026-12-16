@@ -270,6 +270,7 @@ import {
   getPublicLoadoutForWallet,
   listOwnedDeployables,
   ensureDevWalletAllCosmeticEntitlements,
+  seedShaperCatalog,
 } from "./cosmeticStore.js";
 import { isShopEnvEnabled, isShopPubliclyOpen } from "./shopAccess.js";
 import type { PassiveSlot } from "./cosmeticPresets.js";
@@ -3954,6 +3955,7 @@ const wss = new WebSocketServer({ server, path: "/ws" });
 initCampaignStore();
 initCosmeticStore();
 initAchievementStore();
+seedShaperCatalog();
 initTutorialTemplateStore();
 initCampaignAnalyticsStore();
 const repairedCampaignBalances = repairInflatedCampaignBalances();

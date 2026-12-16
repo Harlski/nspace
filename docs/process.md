@@ -134,6 +134,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `SHOP_ENABLED` | server | Shop + Shaper navigation kill switch. **Open unless `0`**. Combined with `/admin/settings` **Shop** checkbox (`shopEnabled`, default on); both must allow for Shop to be publicly open. |
 | `VITE_SHOP_ENABLED` | client | Build-time Shop force-close. **Open unless `0`**; `=0` forces COMING SOON for that SPA build even if the server Shop is open. |
 | `SHAPER_ENABLED` | server | The Shaper room. **Off unless `1`** (also requires Shop publicly open). |
+| `SHAPER_CATALOG_SEED` | server | Seeds the Shaper Collection at boot: `publish`, `draft` or `off`. Default **`draft` in production**, `publish` otherwise. Only creates missing rows. |
 | `MOSQUITO_TAG_ENABLED` | server | Mosquito Tag in-room mini-game. **On unless `0`/`false`/`off`/`no`**. Distinct from `WORLDCUP_ENABLED`. |
 | `VITE_MOSQUITO_TAG_ENABLED` | client | Build-time Games Wheel Tag + in-world cues. **On unless `0`**. Rebuild the SPA after toggling. |
 | `WILDS_ENABLED` | server | Wilds dev zones (`dev-wilds`, `dev-wilds-2`..`-6`; 5 and 6 are open-world: gathering, cooking, resource-cost building, PvE combat, roguelike runs with hidden levels, a safe camp per zone). **On by default unless `NODE_ENV=production`**; `0`/`false`/`off`/`no` removes it, `1` forces it on in production. |

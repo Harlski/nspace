@@ -26,7 +26,7 @@ import {
   representativePresetForStyleLine,
   resolveStyleLineVariants,
   styleLineById,
-  WARDROBE_VARIANT_UNLOCK_HINT,
+  variantUnlockHint,
   type ResolvedStyleVariant,
   type StyleLineDef,
 } from "./wardrobeStyleLines.js";
@@ -413,10 +413,16 @@ export function mountWardrobePanel(
       variants,
       selectedPreviewPresetId
     );
-    const swatch = createPresetSwatch(repPreset, slot);
+    const single = !isMultiVariantStyleLine(line);
+    const lockedSingle = single && variants[0] !== undefined && !variants[0].owned;
+    const swatch = createPresetSwatch(repPreset, slot, { locked: lockedSingle });
     const text = document.createElement("span");
     text.className = "wardrobe-dropdown__row-text";
-    text.textContent = line.label;
+    text.textContent = single ? (variants[0]?.displayName ?? line.label) : line.label;
+    if (lockedSingle) {
+      rowEl.classList.add("wardrobe-dropdown__row--locked");
+      rowEl.title = variantUnlockHint(variants[0]?.shopEntry);
+    }
     rowEl.append(swatch, text);
     if (isMultiVariantStyleLine(line)) {
       const chevron = document.createElement("span");
@@ -446,7 +452,7 @@ export function mountWardrobePanel(
 
   function variantPickerCaption(variant: ResolvedStyleVariant): string {
     if (variant.owned) return variant.variantLabel;
-    return `${variant.variantLabel} · ${WARDROBE_VARIANT_UNLOCK_HINT}`;
+    return `${variant.variantLabel} · ${variantUnlockHint(variant.shopEntry)}`;
   }
 
   function renderVariantPicker(

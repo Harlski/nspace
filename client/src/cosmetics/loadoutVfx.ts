@@ -17,6 +17,8 @@ import {
   type CosmeticTrailPuff,
 } from "./cosmeticPrefabFactory.js";
 import { cosmeticPrefabTint } from "./cosmeticPrefabRegistry.js";
+import { bubbleLookFor, nameplateLookFor } from "./cosmeticLooks.js";
+import { startDeployableEffect, tickDeployableEffects } from "./deployableFx.js";
 
 export {
   attachCosmeticPrefabSafe,
@@ -41,32 +43,25 @@ export type PersistentDeployableFx = {
   dispose: () => void;
 };
 
-const SKIP = "skipBlockPickAndBounds";
-
-/** Border colors for nameplate Slot presets (not Kenney prefab tints). */
-const NAMEPLATE_COLORS: Record<string, string> = {
-  "nameplate-frame-simple": "#c8d4e4",
-  "nameplate-frame-neon": "#00ffcc",
-};
-
+/** Border colour for the plain (legacy) pill path - Looks with fills use {@link nameplateLookFor}. */
 export function nameplateColorForPreset(presetId: string | null | undefined): string | null {
   if (!presetId) return null;
-  const fromTable = NAMEPLATE_COLORS[presetId];
-  if (fromTable) return fromTable;
+  const look = nameplateLookFor(presetId);
+  if (look) return look.border[1];
   const tint = cosmeticPrefabTint(presetId);
   if (tint === null) return null;
   return `#${tint.toString(16).padStart(6, "0")}`;
 }
 
+/** HUD chat-log class for a chat bubble Look. */
 export function chatBubbleClassForPreset(
   presetId: string | null | undefined
 ): string | null {
-  if (!presetId) return null;
-  if (presetId === "bubble-rounded-pastel") return "chat-bubble--cosmetic-pastel";
-  if (presetId === "bubble-sharp-dark") return "chat-bubble--cosmetic-dark";
-  return null;
+  const look = bubbleLookFor(presetId);
+  return look ? `chat-bubble--cosmetic-${look.key}` : null;
 }
 
+/** One-shot deploy at a tile; ends at its natural length or the server expiry. */
 export function spawnDeployableVfx(
   scene: THREE.Scene,
   presetId: string,
@@ -74,62 +69,17 @@ export function spawnDeployableVfx(
   z: number,
   expiresAt: number
 ): void {
-  const color = presetId === "deployable-confetti-burst" ? 0xff66aa : 0xffffff;
-  const geo = new THREE.RingGeometry(0.2, 0.9, 24);
-  const mat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.7,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(x, 0.06, z);
-  mesh.userData[SKIP] = true;
-  scene.add(mesh);
-  const ttl = Math.max(500, expiresAt - Date.now());
-  window.setTimeout(() => {
-    scene.remove(mesh);
-    geo.dispose();
-    mat.dispose();
-  }, ttl);
+  startDeployableEffect(scene, presetId, x, z, { expiresAtMs: expiresAt });
 }
 
+/** Looping preview (Sale Displays, Shaper try-on, wardrobe) until disposed. */
 export function attachPersistentDeployableVfx(
   scene: THREE.Scene,
   presetId: string,
   x: number,
   z: number
 ): PersistentDeployableFx {
-  const color = presetId === "deployable-confetti-burst" ? 0xff66aa : 0xffffff;
-  const root = new THREE.Group();
-  root.position.set(x, 0, z);
-  root.userData[SKIP] = true;
-
-  const geo = new THREE.RingGeometry(0.2, 0.9, 24);
-  const mat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.7,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.06;
-  mesh.userData[SKIP] = true;
-  root.add(mesh);
-  scene.add(root);
-
-  return {
-    root,
-    dispose: () => {
-      root.removeFromParent();
-      geo.dispose();
-      mat.dispose();
-    },
-  };
+  return startDeployableEffect(scene, presetId, x, z, { loop: true });
 }
 
 export function spawnDeployablePreviewBurst(
@@ -140,3 +90,5 @@ export function spawnDeployablePreviewBurst(
 ): PersistentDeployableFx {
   return attachPersistentDeployableVfx(scene, presetId, x, z);
 }
+
+export { tickDeployableEffects };

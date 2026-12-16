@@ -1,4 +1,5 @@
 /** Code-defined cosmetic presets - v2 prefabs register here after visual quality gate. */
+import { shaperPresets } from "./shaperCatalog.js";
 
 export type CosmeticSlot =
   | "aura"
@@ -8,6 +9,9 @@ export type CosmeticSlot =
   | "deployable";
 
 export type PassiveSlot = Exclude<CosmeticSlot, "deployable">;
+
+/** Display tier for shop merchandising and launch pricing (see `shaperCatalog.ts`). */
+export type CosmeticRarity = "common" | "rare" | "epic" | "legendary";
 
 export type DeployDefaults = {
   cooldownSec: number;
@@ -20,6 +24,7 @@ export type CosmeticPreset = {
   presetId: string;
   label: string;
   slot: CosmeticSlot;
+  rarity?: CosmeticRarity;
   deployDefaults?: DeployDefaults;
 };
 
@@ -95,6 +100,8 @@ const PRODUCTION_PRESETS: ReadonlyArray<CosmeticPreset> = [
     label: "Dark Sharp Bubble",
     slot: "chatBubble",
   },
+  // The Shaper collection (shop-unlockable).
+  ...shaperPresets(),
 ];
 
 function activePresets(): ReadonlyArray<CosmeticPreset> {

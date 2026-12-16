@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  SHAPER_CATALOG,
+  SHAPER_COLLECTION,
+  SHAPER_RARITY_PRICE_NIM,
+  shaperSeedModeFromEnv,
+} from "../src/shaperCatalog.js";
+
+async function withProductionStore(
+  fn: (mod: typeof import("../src/cosmeticStore.js")) => void | Promise<void>
+): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nspace-shaper-"));
+  process.env.CAMPAIGN_STORE_SQLITE_PATH = path.join(dir, "campaigns.sqlite");
+  delete process.env.COSMETIC_STORE_TEST_PRESETS;
+  const mod = await import("../src/cosmeticStore.js");
+  mod._resetCosmeticStoreForTests();
+  mod.initCosmeticStore();
+  try {
+    await fn(mod);
+  } finally {
+    mod._resetCosmeticStoreForTests();
+    fs.rmSync(dir, { recursive: true, force: true });
+    delete process.env.CAMPAIGN_STORE_SQLITE_PATH;
+  }
+}
+
+test("catalog has at least five shop items in every Slot", () => {
+  const bySlot = new Map<string, number>();
+  for (const row of SHAPER_CATALOG) bySlot.set(row.slot, (bySlot.get(row.slot) ?? 0) + 1);
+  for (const slot of ["aura", "trail", "nameplate", "chatBubble", "deployable"]) {
+    assert.ok((bySlot.get(slot) ?? 0) >= 5, `${slot} has ${bySlot.get(slot) ?? 0}`);
+  }
+});
+
+test("SKUs and presets are unique; usables carry deploy rules", () => {
+  assert.equal(new Set(SHAPER_CATALOG.map((r) => r.cosmeticSku)).size, SHAPER_CATALOG.length);
+  assert.equal(new Set(SHAPER_CATALOG.map((r) => r.presetId)).size, SHAPER_CATALOG.length);
+  for (const row of SHAPER_CATALOG) {
+    assert.equal(row.slot === "deployable", Boolean(row.deployDefaults), row.cosmeticSku);
+  }
+});
+
+test("seed mode defaults to draft in production and publish elsewhere", () => {
+  assert.equal(shaperSeedModeFromEnv(undefined, "production"), "draft");
+  assert.equal(shaperSeedModeFromEnv(undefined, "development"), "publish");
+  assert.equal(shaperSeedModeFromEnv("off", "development"), "off");
+  assert.equal(shaperSeedModeFromEnv("PUBLISH", "production"), "publish");
+});
+
+test("seeding publishes every row once at its rarity price and keeps operator edits", async () => {
+  await withProductionStore(({ seedShaperCatalog, listPublishedShop, getCatalogEntry, updateCatalogEntry, archiveCatalogEntry }) => {
+    const created = seedShaperCatalog("publish");
+    assert.equal(created.length, SHAPER_CATALOG.length);
+    const shop = listPublishedShop();
+    for (const row of SHAPER_CATALOG) {
+      const entry = shop.find((e) => e.cosmeticSku === row.cosmeticSku);
+      assert.ok(entry, `${row.cosmeticSku} published`);
+      assert.equal(entry.collection, SHAPER_COLLECTION);
+      assert.equal(entry.slot, row.slot);
+      assert.equal(entry.rarity, row.rarity);
+      assert.equal(entry.priceLuna, String(BigInt(SHAPER_RARITY_PRICE_NIM[row.rarity]) * 100_000n));
+      if (row.deployDefaults) assert.equal(entry.cooldownSec, row.deployDefaults.cooldownSec);
+    }
+
+    const first = SHAPER_CATALOG[0]!;
+    const edited = updateCatalogEntry(first.cosmeticSku, { priceLuna: 1n }, "NQ07 ADMIN");
+    assert.equal(edited.ok, true);
+    archiveCatalogEntry(SHAPER_CATALOG[1]!.cosmeticSku, "NQ07 ADMIN");
+
+    assert.deepEqual(seedShaperCatalog("publish"), []);
+    assert.equal(getCatalogEntry(first.cosmeticSku)?.priceLuna, "1");
+    assert.equal(getCatalogEntry(SHAPER_CATALOG[1]!.cosmeticSku)?.status, "archived");
+  });
+});
+
+test("draft mode creates rows without offering them", async () => {
+  await withProductionStore(({ seedShaperCatalog, listPublishedShop, getCatalogEntry }) => {
+    seedShaperCatalog("draft");
+    assert.equal(listPublishedShop().length, 0);
+    assert.equal(getCatalogEntry(SHAPER_CATALOG[0]!.cosmeticSku)?.status, "draft");
+  });
+});

@@ -9710,6 +9710,53 @@ html.nspace-mobile-play-host .other-player-profile__wardrobe {
   color: #e2e8f0;
 }
 
+/* The Shaper chat bubble Looks - chat log echo of the in-world bubble. */
+.chat-line.chat-bubble--cosmetic-comic .chat-line__body {
+  background: linear-gradient(#fff36b, #ffd21f);
+  color: #111;
+  font-weight: 800;
+  border: 1.5px solid #111;
+  border-radius: 4px;
+  padding: 0 0.25rem;
+}
+
+.chat-line.chat-bubble--cosmetic-terminal .chat-line__body {
+  background: rgba(4, 12, 6, 0.85);
+  color: #5bff8a;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  border: 1px solid rgba(43, 255, 106, 0.6);
+  border-radius: 2px;
+  padding: 0 0.25rem;
+}
+
+.chat-line.chat-bubble--cosmetic-scroll .chat-line__body {
+  background: linear-gradient(#fdf3d6, #ead39c);
+  color: #4a2c05;
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  border: 1px solid #b8862b;
+  border-radius: 3px;
+  padding: 0 0.25rem;
+}
+
+.chat-line.chat-bubble--cosmetic-bubblegum .chat-line__body {
+  background: linear-gradient(#ffb0dc, #ff6fb8);
+  color: #fff;
+  border-radius: 10px;
+  padding: 0 0.35rem;
+}
+
+.chat-line.chat-bubble--cosmetic-starlit .chat-line__body {
+  background: radial-gradient(circle at 20% 30%, rgba(220, 228, 255, 0.6) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 70% 60%, rgba(220, 228, 255, 0.5) 0 1px, transparent 1.5px),
+    linear-gradient(#252a78, #0a0c2e);
+  background-size: 18px 14px, 23px 17px, auto;
+  color: #eef1ff;
+  border: 1px solid rgba(138, 155, 255, 0.7);
+  border-radius: 6px;
+  padding: 0 0.3rem;
+}
+
 .other-player-profile__room-meta-icon-wrap {
   display: inline-flex;
   align-items: center;

@@ -1,10 +1,19 @@
-/** Declarative v2 cosmetic prefab definitions (Kenney sprites + optional custom PNGs). */
+/**
+ * Declarative cosmetic prefab definitions for the aura and trail Slots.
+ *
+ * Sprites are either a procedural glyph (`glyph`, drawn at runtime by `procGlyphs.ts` - the
+ * default for every Shaper design) or a legacy Kenney PNG (`file`, reference presets only).
+ */
+import type { GlyphId } from "./procGlyphs.js";
+import { SHAPER_AURA_PRESETS, SHAPER_TRAIL_PRESETS } from "./shaperPrefabs.js";
 
 export type CosmeticPrefabSlot = "trail" | "aura";
 
 export type KenneySpriteRef = {
-  /** Filename under `/assets/particles/kenney/`. */
-  file: string;
+  /** Legacy: filename under `/assets/particles/kenney/`. */
+  file?: string;
+  /** Procedural glyph (preferred). Wins over `file` when both are set. */
+  glyph?: GlyphId;
   tint?: number;
   opacity?: number;
   size?: number;
@@ -14,10 +23,23 @@ export type KenneySpriteRef = {
 export type TrailGroundDecalDef = {
   /** Gaussian floor splat - overlapping marks smear into a continuous ribbon. */
   splat?: { tint: number; opacity?: number; size?: number };
-  /** Kenney sprite core when `splat` is omitted. */
+  /** Sprite core when `splat` is omitted. */
   sprite?: KenneySpriteRef;
-  /** Optional additive layer (Kenney sparkle, etc.). */
+  /** Optional additive layer (sparkle, etc.). */
   glow?: KenneySpriteRef & { scale?: number };
+  /** Rotate each decal to face the direction of travel instead of a random spin. */
+  orientToMotion?: boolean;
+};
+
+/** A billboard mote that floats up (or sinks) from a trail decal and fades. */
+export type TrailRiseDef = {
+  sprite: KenneySpriteRef;
+  /** Spawn on every Nth decal (1 = every decal). */
+  every: number;
+  /** World units travelled over the decal lifetime. */
+  height: number;
+  /** Random lateral drift (world units). */
+  drift?: number;
 };
 
 export type TrailPrefabDef = {
@@ -32,6 +54,15 @@ export type TrailPrefabDef = {
   groundY: number;
   groundSize: number;
   ground: TrailGroundDecalDef;
+  /** Per-decal tint picked at random from this palette (overrides core tint). */
+  palette?: number[];
+  /** Rainbow: core tint hue walks with time (`hz` full cycles per second). */
+  hueCycle?: { hz: number; saturation: number; lightness: number };
+  /** Alternate decals left/right of the path by `offset` (footsteps). */
+  footprints?: { offset: number };
+  /** Random lateral jitter per decal (world units). */
+  scatter?: number;
+  rise?: TrailRiseDef;
 };
 
 export type AuraRippleDef = {
@@ -72,6 +103,30 @@ export type AuraFootGlowDef = {
   additive?: boolean;
 };
 
+/** Particles that loop vertically inside a cylinder around the avatar (embers, snow, petals). */
+export type AuraRiseDef = {
+  sprite: KenneySpriteRef;
+  count: number;
+  radius: number;
+  height: number;
+  /** Seconds for one particle to travel the full height. */
+  periodSec: number;
+  direction: "up" | "down";
+  /** Horizontal sway amplitude (world units). */
+  sway?: number;
+  /** Swirl around the avatar while travelling (radians per second). */
+  swirl?: number;
+};
+
+/** Soft vertical light column rising from the aura floor disc. */
+export type AuraBeamDef = {
+  tint: number;
+  opacity: number;
+  height: number;
+  radius: number;
+  pulseHz?: number;
+};
+
 export type AuraPrefabDef = {
   slot: "aura";
   presetId: string;
@@ -82,6 +137,12 @@ export type AuraPrefabDef = {
   orbit?: AuraOrbitDef;
   orbits?: AuraOrbitDef[];
   twirl?: AuraTwirlDef;
+  /** Extra floor sigils layered over `twirl` (each spins at its own rate). */
+  sigils?: AuraTwirlDef[];
+  rise?: AuraRiseDef[];
+  beam?: AuraBeamDef;
+  /** Rainbow: glow + sigil tints walk the hue wheel (full cycles per second). */
+  hueCycleHz?: number;
 };
 
 export type CosmeticPrefabDef = TrailPrefabDef | AuraPrefabDef;
@@ -222,7 +283,13 @@ export const AURA_REF_MAGIC_RING: AuraPrefabDef = {
 };
 
 const REGISTRY: Readonly<Record<string, CosmeticPrefabDef>> = Object.fromEntries(
-  [...TRAIL_REF_PRESETS, AURA_REF_MAGIC_RING, ...AURA_REF_SIGIL_PRESETS].map((def) => [
+  [
+    ...TRAIL_REF_PRESETS,
+    AURA_REF_MAGIC_RING,
+    ...AURA_REF_SIGIL_PRESETS,
+    ...SHAPER_AURA_PRESETS,
+    ...SHAPER_TRAIL_PRESETS,
+  ].map((def) => [
     def.presetId,
     def,
   ])
@@ -280,7 +347,7 @@ export function auraOrbitDefs(def: AuraPrefabDef): AuraOrbitDef[] {
 
 const KENNEY_PARTICLE_BASE = "/assets/particles/kenney/";
 
-/** Kenney PNG used in-game for wardrobe / shop swatch thumbnails. */
+/** Legacy Kenney PNG used for wardrobe / shop swatch thumbnails (null for glyph Looks). */
 export function cosmeticPresetPreviewSpriteFile(presetId: string): string | null {
   const def = getCosmeticPrefabDef(presetId);
   if (!def) return null;

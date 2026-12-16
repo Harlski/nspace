@@ -5,6 +5,7 @@ import {
   syncCosmeticLoadoutVfx,
   spawnDeployableVfx,
   attachPersistentDeployableVfx,
+  tickDeployableEffects,
   nameplateColorForPreset,
   tickCosmeticTrailForAvatar,
   tickCosmeticTrailSpawn,
@@ -26,6 +27,14 @@ import {
   isStandingOnSaleDisplayBuyPad,
 } from "../cosmetics/saleDisplayBuyPad.js";
 import type { SaleDisplayWire } from "../cosmetics/saleDisplayTypes.js";
+import {
+  bubbleLookFor,
+  nameplateLookFor,
+  nameplateOrnamentPad,
+  paintBubble,
+  paintNameplateOrnaments,
+  paintNameplatePill,
+} from "../cosmetics/cosmeticLooks.js";
 import type {
   BillboardState,
   MosquitoTagWire,
@@ -791,6 +800,8 @@ function createNameLabelSprite(
   opts?: {
     away?: boolean;
     borderColor?: string;
+    /** Nameplate Slot preset; a Look with a fill/ornament replaces the plain pill. */
+    nameplatePreset?: string | null;
     /** When set, draw a circle badge with this Level to the left of the nameplate pill. */
     playerLevel?: number | null;
     /** Reserve a circle inside the pill, left of the name, for an owner identicon. */
@@ -805,7 +816,8 @@ function createNameLabelSprite(
 } {
   const away = Boolean(opts?.away);
   const level = nameplatePlayerLevel(opts?.playerLevel ?? null);
-  const padX = 10;
+  const look = nameplateLookFor(opts?.nameplatePreset ?? null);
+  const padX = 10 + nameplateOrnamentPad(look);
   const radius = 9;
   const pillH = 32;
   const canvas = document.createElement("canvas");
@@ -848,14 +860,30 @@ function createNameLabelSprite(
   const pillY = (h - pillH) / 2;
   ctx.font = labelFont;
   ctx.textBaseline = "middle";
-  ctx.fillStyle = away ? NAME_LABEL_PILL_AWAY : NAME_LABEL_PILL_ACTIVE;
-  ctx.beginPath();
-  ctx.roundRect(pillX, pillY, pillW, pillH, radius);
-  ctx.fill();
-  if (opts?.borderColor) {
-    ctx.strokeStyle = opts.borderColor;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+  if (look) {
+    ctx.save();
+    if (away) ctx.globalAlpha = 0.78;
+    paintNameplatePill(
+      ctx,
+      look,
+      pillX,
+      pillY,
+      pillW,
+      pillH,
+      radius,
+      away ? NAME_LABEL_PILL_AWAY : NAME_LABEL_PILL_ACTIVE
+    );
+    ctx.restore();
+  } else {
+    ctx.fillStyle = away ? NAME_LABEL_PILL_AWAY : NAME_LABEL_PILL_ACTIVE;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, radius);
+    ctx.fill();
+    if (opts?.borderColor) {
+      ctx.strokeStyle = opts.borderColor;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
   }
 
   if (level !== null) {
@@ -894,11 +922,13 @@ function createNameLabelSprite(
   ctx.font = labelFont;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = away ? NAME_LABEL_TEXT_AWAY : NAME_LABEL_TEXT_ACTIVE;
+  ctx.fillStyle =
+    look?.text && !away ? look.text : away ? NAME_LABEL_TEXT_AWAY : NAME_LABEL_TEXT_ACTIVE;
   const textX = identiconDisc
     ? pillX + iconPad + iconD + iconGap
     : pillX + padX;
   ctx.fillText(text, textX, pillY + pillH / 2 + 0.5);
+  if (look) paintNameplateOrnaments(ctx, look, pillX, pillY, pillW, pillH);
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
@@ -1087,13 +1117,8 @@ function createChatBubbleSprite(
   height: number;
 } {
   const emojiOnly = opts?.emojiOnly ?? false;
-  const bubblePreset = opts?.bubblePreset ?? null;
-  const bubbleStyle =
-    bubblePreset === "bubble-rounded-pastel"
-      ? "pastel"
-      : bubblePreset === "bubble-sharp-dark"
-        ? "dark"
-        : "default";
+  const bubbleLook = bubbleLookFor(opts?.bubblePreset ?? null);
+  const bubbleFont = bubbleLook?.font ?? CHAT_BUBBLE_FONT;
   // Sole flag, or mosquito when this client has no glyph, render as Twemoji.
   const flagCode = opts?.flagCode ?? null;
   const mosquito = opts?.mosquito === true;
@@ -1103,10 +1128,10 @@ function createChatBubbleSprite(
     : CHAT_BUBBLE_RASTER_NORMAL;
   const padX = 5;
   const padY = 4;
-  const radius = bubbleStyle === "dark" ? 4 : bubbleStyle === "pastel" ? 14 : 10;
+  const radius = bubbleLook?.radius ?? 10;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { alpha: true })!;
-  ctx.font = CHAT_BUBBLE_FONT;
+  ctx.font = bubbleFont;
   const lines = glyphImage
     ? [" "]
     : wrapChatLines(ctx, text.trim() || " ", CHAT_MAX_PX);
@@ -1122,7 +1147,7 @@ function createChatBubbleSprite(
   canvas.width = Math.max(1, Math.floor(w * raster));
   canvas.height = Math.max(1, Math.floor(h * raster));
   ctx.setTransform(raster, 0, 0, raster, 0, 0);
-  ctx.font = CHAT_BUBBLE_FONT;
+  ctx.font = bubbleFont;
   ctx.textBaseline = "middle";
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
@@ -1135,39 +1160,32 @@ function createChatBubbleSprite(
   ctx.roundRect(2, 2, w, h, radius);
   ctx.fill();
 
-  const gradient = ctx.createLinearGradient(0, 0, 0, h);
-  if (bubbleStyle === "dark") {
-    gradient.addColorStop(0, "rgba(30, 36, 50, 0.96)");
-    gradient.addColorStop(1, "rgba(15, 18, 28, 0.98)");
-  } else if (bubbleStyle === "pastel") {
-    gradient.addColorStop(0, "rgba(255, 235, 245, 0.98)");
-    gradient.addColorStop(1, "rgba(255, 210, 230, 0.98)");
+  if (bubbleLook) {
+    paintBubble(ctx, bubbleLook, w, h, hair);
+    ctx.font = bubbleFont;
+    ctx.textBaseline = "middle";
   } else {
+    const gradient = ctx.createLinearGradient(0, 0, 0, h);
     gradient.addColorStop(0, "rgba(255, 255, 255, 0.98)");
     gradient.addColorStop(1, "rgba(248, 250, 252, 0.98)");
-  }
-  ctx.fillStyle = gradient;
-  ctx.beginPath();
-  ctx.roundRect(0, 0, w, h, radius);
-  ctx.fill();
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, w, h, radius);
+    ctx.fill();
 
-  ctx.strokeStyle =
-    bubbleStyle === "dark"
-      ? "rgba(71, 85, 105, 0.9)"
-      : bubbleStyle === "pastel"
-        ? "rgba(244, 114, 182, 0.55)"
-        : "rgba(203, 213, 225, 0.8)";
-  ctx.lineWidth = hair;
-  ctx.beginPath();
-  ctx.roundRect(0, 0, w, h, radius);
-  ctx.stroke();
+    ctx.strokeStyle = "rgba(203, 213, 225, 0.8)";
+    ctx.lineWidth = hair;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, w, h, radius);
+    ctx.stroke();
+  }
 
   ctx.textAlign = "center";
   ctx.shadowColor = "rgba(0, 0, 0, 0.12)";
   ctx.shadowBlur = 2 / raster;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 1 / raster;
-  ctx.fillStyle = bubbleStyle === "dark" ? "#e2e8f0" : "#1e293b";
+  ctx.fillStyle = bubbleLook?.text ?? "#1e293b";
   const mixedMosquito =
     !glyphImage && mosquitoNeedsTwemoji() && text.includes(MOSQUITO_EMOJI);
   if (!glyphImage) {
@@ -17931,6 +17949,7 @@ export class Game {
     }
     if (this.updateCosmeticGallery(dt)) visualActive = true;
     if (this.updateSaleDisplays(dt)) visualActive = true;
+    if (tickDeployableEffects()) visualActive = true;
     for (const hook of this.frameHooks) {
       if (hook(dt, renderNow)) visualActive = true;
     }
@@ -19771,6 +19790,7 @@ export class Game {
       {
         away,
         borderColor: nameplateColorForPreset(nameplatePreset) ?? undefined,
+        nameplatePreset,
         playerLevel,
       }
     );

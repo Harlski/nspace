@@ -10,8 +10,24 @@ import {
 
 describe("wardrobeStyleLines", () => {
   it("lists trail and aura style lines in registry order", () => {
-    expect(listStyleLinesForSlot("trail").map((l) => l.id)).toEqual(["spark-path"]);
-    expect(listStyleLinesForSlot("aura").map((l) => l.id)).toEqual(["magic-ring", "sigil"]);
+    expect(listStyleLinesForSlot("trail").map((l) => l.id)).toEqual([
+      "spark-path",
+      "trail-shaper-comet",
+      "trail-shaper-ember-steps",
+      "trail-shaper-prism",
+      "trail-shaper-frost",
+      "trail-shaper-petals",
+    ]);
+    expect(listStyleLinesForSlot("aura").map((l) => l.id)).toEqual([
+      "magic-ring",
+      "sigil",
+      "aura-shaper-emberheart",
+      "aura-shaper-frostbloom",
+      "aura-shaper-hexfield",
+      "aura-shaper-void-rift",
+      "aura-shaper-sakura",
+      "aura-shaper-prismatic",
+    ]);
   });
 
   it("maps presets to their style line", () => {

@@ -736,6 +736,27 @@ A per-room setting (default on) controlled by the room owner in Room settings. W
 Deployables cannot be used in that room; Loadout passives are unaffected.
 _Avoid_: effects ban, no gadgets.
 
+**Look**:
+The data that describes how a Preset renders (layers, colours, glyphs, motion), read by one
+renderer per Slot. The same Look draws the in-world effect, the Wardrobe swatch and the shop
+thumbnail; renderers carry no per-preset code.
+_Avoid_: skin, effect definition, prefab (prefab is the aura/trail Look's code type).
+
+**Glyph**:
+A procedurally drawn white-on-transparent shape (ember, petal, snowflake, hex, sigil, …) that
+Looks tint and place. Replaces texture-pack sprites for new designs.
+_Avoid_: sprite (when meaning the shape itself), texture, icon.
+
+**Rarity**:
+The merchandising tier of a Preset: Common, Rare, Epic or Legendary. Sets the launch price of a
+Shaper Collection entry and its colour in shop UI; operators may reprice afterwards.
+_Avoid_: tier, grade, quality.
+
+**Shaper Collection**:
+The code-defined, shop-unlockable Catalog Entries (collection "The Shaper") seeded at boot.
+Distinct from achievement rewards (collection "Achievements"), which are never purchasable.
+_Avoid_: shop pack, store items.
+
 **Creator Catalog Entry** *(post-v1)*:
 A future Catalog Entry whose Preset is derived from a player-authored prefab, sold by that
 creator through the shop. Explicitly out of v1; operator-created Catalog Entries only at launch.

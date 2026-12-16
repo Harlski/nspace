@@ -1,11 +1,14 @@
 import * as THREE from "three";
+import { glyphTexture, makePointsWorldSized } from "./procGlyphs.js";
 import {
   auraOrbitDefs,
   getCosmeticPrefabDef,
   isAuraPrefabDef,
   isTrailPrefabDef,
   type AuraOrbitDef,
+  type AuraBeamDef,
   type AuraPrefabDef,
+  type AuraRiseDef,
   type AuraRippleDef,
   type AuraTwirlDef,
   type KenneySpriteRef,
@@ -34,7 +37,14 @@ export type CosmeticTrailPuff = {
   bornAt: number;
   ttl: number;
   baseOpacity: number;
-  kind: "ground";
+  kind: "ground" | "rise";
+  /** Rise motes: world-space start height and travel over the lifetime. */
+  riseFromX?: number;
+  riseFromY?: number;
+  riseFromZ?: number;
+  riseHeight?: number;
+  driftX?: number;
+  driftZ?: number;
 };
 
 type AuraSparkSeed = { ang: number; rad: number; ySeed: number; speed: number };
@@ -55,6 +65,12 @@ function markMaterial<M extends THREE.Material>(mat: M, baseOpacity: number): M 
   return mat;
 }
 
+/** Procedural glyph (shared, cached) or legacy Kenney PNG. */
+function resolveSpriteTexture(ref: KenneySpriteRef): THREE.Texture {
+  if (ref.glyph) return glyphTexture(ref.glyph);
+  return resolveKenneyTexture(ref.file ?? "circle_05.png");
+}
+
 function resolveKenneyTexture(file: string): THREE.Texture {
   const key = `${KENNEY_BASE}${file}`;
   let tex = textureCache.get(key);
@@ -72,7 +88,7 @@ function auraBillboardMaterial(ref: KenneySpriteRef): THREE.MeshBasicMaterial {
   const opacity = ref.opacity ?? 0.35;
   return markMaterial(
     new THREE.MeshBasicMaterial({
-      map: resolveKenneyTexture(ref.file),
+      map: resolveSpriteTexture(ref),
       color: ref.tint ?? 0xffffff,
       transparent: true,
       opacity,
@@ -146,7 +162,7 @@ function spriteMaterial(
   const additive = ref.additive === true;
   return markMaterial(
     new THREE.MeshBasicMaterial({
-      map: resolveKenneyTexture(ref.file),
+      map: resolveSpriteTexture(ref),
       color: ref.tint ?? 0xffffff,
       transparent: true,
       opacity,
@@ -169,7 +185,29 @@ function trailPuffs(group: THREE.Group): CosmeticTrailPuff[] {
   return group.userData[TRAIL_PUFFS_KEY] as CosmeticTrailPuff[];
 }
 
-function spawnGroundDecal(
+const hueScratch = new THREE.Color();
+
+/** Core tint for the next decal: hue cycle > palette pick > authored tint. */
+export function trailDecalTint(def: TrailPrefabDef, now: number, rand = Math.random): number | null {
+  if (def.hueCycle) {
+    const h = (((now / 1000) * def.hueCycle.hz) % 1 + 1) % 1;
+    return hueScratch.setHSL(h, def.hueCycle.saturation, def.hueCycle.lightness).getHex();
+  }
+  if (def.palette?.length) {
+    return def.palette[Math.floor(rand() * def.palette.length) % def.palette.length]!;
+  }
+  return null;
+}
+
+type DecalPlacement = {
+  /** Unit direction of travel on the floor (x, z). */
+  dirX: number;
+  dirZ: number;
+  /** Running decal counter (footprint side, rise cadence). */
+  index: number;
+};
+
+function spawnRiseMote(
   scene: THREE.Scene,
   def: TrailPrefabDef,
   x: number,
@@ -178,20 +216,86 @@ function spawnGroundDecal(
   puffList: CosmeticTrailPuff[],
   now: number
 ): void {
+  const rise = def.rise;
+  if (!rise) return;
+  const opacity = rise.sprite.opacity ?? 0.9;
+  const mat = markMaterial(
+    new THREE.SpriteMaterial({
+      map: resolveSpriteTexture(rise.sprite),
+      color: rise.sprite.tint ?? 0xffffff,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      depthTest: true,
+      blending: rise.sprite.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending,
+      toneMapped: false,
+    }),
+    opacity
+  );
+  const mote = new THREE.Sprite(mat);
+  const size = rise.sprite.size ?? 0.18;
+  mote.scale.set(size, size, 1);
+  mote.renderOrder = TRAIL_RENDER_ORDER;
+  mote.userData[SKIP_BLOCK_PICK] = true;
+  mote.raycast = () => {};
+  const fromY = y + def.groundY + 0.08;
+  mote.position.set(x, fromY, z);
+  scene.add(mote);
+  const drift = rise.drift ?? 0;
+  puffList.push({
+    mesh: mote,
+    materials: [mat],
+    bornAt: now,
+    ttl: def.groundTtlMs,
+    baseOpacity: opacity,
+    kind: "rise",
+    riseFromX: x,
+    riseFromY: fromY,
+    riseFromZ: z,
+    riseHeight: rise.height,
+    driftX: (Math.random() - 0.5) * 2 * drift,
+    driftZ: (Math.random() - 0.5) * 2 * drift,
+  });
+}
+
+function spawnGroundDecal(
+  scene: THREE.Scene,
+  def: TrailPrefabDef,
+  x: number,
+  y: number,
+  z: number,
+  puffList: CosmeticTrailPuff[],
+  now: number,
+  placement?: DecalPlacement
+): void {
+  const dirX = placement?.dirX ?? 0;
+  const dirZ = placement?.dirZ ?? 1;
+  const index = placement?.index ?? 0;
+  if (def.footprints) {
+    // Perpendicular to travel; alternate sides.
+    const side = index % 2 === 0 ? 1 : -1;
+    x += -dirZ * def.footprints.offset * side;
+    z += dirX * def.footprints.offset * side;
+  }
+  if (def.scatter) {
+    x += (Math.random() - 0.5) * 2 * def.scatter;
+    z += (Math.random() - 0.5) * 2 * def.scatter;
+  }
   const group = new THREE.Group();
   group.userData[SKIP_BLOCK_PICK] = true;
   group.position.set(x, y + def.groundY, z);
-  group.scale.setScalar(0.9 + Math.random() * 0.2);
+  group.scale.setScalar(def.footprints ? 1 : 0.9 + Math.random() * 0.2);
 
   const materials: THREE.Material[] = [];
   const splat = def.ground.splat;
   const sprite = def.ground.sprite;
   const size = splat?.size ?? sprite?.size ?? def.groundSize;
+  const tintOverride = trailDecalTint(def, now);
   let baseOpacity = 0.5;
 
   if (splat) {
     baseOpacity = splat.opacity ?? 0.42;
-    const coreMat = splatMaterial(splat.tint, baseOpacity, false);
+    const coreMat = splatMaterial(tintOverride ?? splat.tint, baseOpacity, false);
     const core = new THREE.Mesh(new THREE.PlaneGeometry(size, size), coreMat);
     core.rotation.x = -Math.PI / 2;
     core.renderOrder = TRAIL_RENDER_ORDER;
@@ -199,9 +303,13 @@ function spawnGroundDecal(
     group.add(core);
     materials.push(coreMat);
   } else if (sprite) {
-    group.rotation.y = Math.random() * Math.PI * 2;
+    group.rotation.y = def.ground.orientToMotion
+      ? Math.atan2(dirX, dirZ) + Math.PI
+      : Math.random() * Math.PI * 2;
     baseOpacity = sprite.opacity ?? 0.5;
-    const coreMat = spriteMaterial(sprite);
+    const coreMat = spriteMaterial(
+      tintOverride !== null ? { ...sprite, tint: tintOverride } : sprite
+    );
     const core = new THREE.Mesh(new THREE.PlaneGeometry(size, size), coreMat);
     core.rotation.x = -Math.PI / 2;
     core.renderOrder = TRAIL_RENDER_ORDER;
@@ -235,6 +343,17 @@ function spawnGroundDecal(
     baseOpacity,
     kind: "ground",
   });
+  if (def.rise && index % Math.max(1, def.rise.every) === 0) {
+    spawnRiseMote(scene, def, x, y, z, puffList, now);
+  }
+}
+
+const TRAIL_DECAL_INDEX_KEY = "cosmeticTrailDecalIndex";
+
+function nextDecalIndex(group: THREE.Group): number {
+  const i = ((group.userData[TRAIL_DECAL_INDEX_KEY] as number | undefined) ?? 0) + 1;
+  group.userData[TRAIL_DECAL_INDEX_KEY] = i;
+  return i;
 }
 
 function layGroundRibbon(
@@ -253,7 +372,11 @@ function layGroundRibbon(
     | undefined;
   if (!gp) {
     group.userData[TRAIL_GROUND_LAST_POS_KEY] = { x, z };
-    spawnGroundDecal(scene, def, x, y, z, puffList, now);
+    spawnGroundDecal(scene, def, x, y, z, puffList, now, {
+      dirX: 0,
+      dirZ: 1,
+      index: nextDecalIndex(group),
+    });
     return;
   }
   let dx = x - gp.x;
@@ -270,7 +393,11 @@ function layGroundRibbon(
     cz += uz * step;
     dist -= step;
     placed++;
-    spawnGroundDecal(scene, def, cx, y, cz, puffList, now);
+    spawnGroundDecal(scene, def, cx, y, cz, puffList, now, {
+      dirX: ux,
+      dirZ: uz,
+      index: nextDecalIndex(group),
+    });
   }
   group.userData[TRAIL_GROUND_LAST_POS_KEY] = { x: cx, z: cz };
 }
@@ -291,6 +418,7 @@ export function disposeCosmeticTrailPuffs(group: THREE.Group): void {
   delete group.userData[TRAIL_LAST_SPAWN_KEY];
   delete group.userData[TRAIL_GROUND_LAST_POS_KEY];
   delete group.userData[TRAIL_LAST_SAMPLE_KEY];
+  delete group.userData[TRAIL_DECAL_INDEX_KEY];
 }
 
 export function updateCosmeticTrailPuffs(puffList: CosmeticTrailPuff[], now: number): boolean {
@@ -308,6 +436,20 @@ export function updateCosmeticTrailPuffs(puffList: CosmeticTrailPuff[], now: num
       });
       for (const mat of puff.materials) mat.dispose();
       puffList.splice(i, 1);
+      continue;
+    }
+    if (puff.kind === "rise") {
+      // Fade in fast, float, fade out.
+      const fade = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+      for (const mat of puff.materials) {
+        const base = (mat.userData[MAT_BASE_OPACITY_KEY] as number) ?? puff.baseOpacity;
+        mat.opacity = base * Math.max(0, fade);
+      }
+      const ease = 1 - (1 - t) * (1 - t);
+      puff.mesh.position.y = (puff.riseFromY ?? 0) + (puff.riseHeight ?? 0) * ease;
+      puff.mesh.position.x = (puff.riseFromX ?? 0) + (puff.driftX ?? 0) * t;
+      puff.mesh.position.z = (puff.riseFromZ ?? 0) + (puff.driftZ ?? 0) * t;
+      active = true;
       continue;
     }
     const fade = t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45;
@@ -415,7 +557,7 @@ function addRipples(aura: THREE.Group, ripples: AuraRippleDef): void {
 
 function orbitSparkMaterial(orbit: AuraOrbitDef): THREE.PointsMaterial {
   return new THREE.PointsMaterial({
-    map: resolveKenneyTexture(orbit.sprite.file),
+    map: resolveSpriteTexture(orbit.sprite),
     color: orbit.sprite.tint ?? 0xffffff,
     size: orbit.sprite.size ?? 0.22,
     sizeAttenuation: true,
@@ -453,6 +595,7 @@ function addOrbitSparks(aura: THREE.Group, orbit: AuraOrbitDef, layerIndex: numb
   sparks.renderOrder = AURA_RENDER_ORDER;
   sparks.userData[SKIP_BLOCK_PICK] = true;
   sparks.userData.sparkSeeds = seeds;
+  makePointsWorldSized(sparks, orbit.sprite.size ?? 0.22);
   aura.add(sparks);
 }
 
@@ -474,14 +617,122 @@ function addFloorDisc(
   return mesh;
 }
 
-function addTwirlLayer(aura: THREE.Group, twirl: AuraTwirlDef): void {
+function twirlLayerNames(index: number): { spin: string; mesh: string } {
+  return index === 0
+    ? { spin: "auraTwirlSpin", mesh: "auraTwirl" }
+    : { spin: `auraTwirlSpin${index}`, mesh: `auraTwirl${index}` };
+}
+
+function addTwirlLayer(aura: THREE.Group, twirl: AuraTwirlDef, index = 0): void {
   const size = twirl.size ?? 1.3;
+  const names = twirlLayerNames(index);
   const spin = new THREE.Group();
-  spin.name = "auraTwirlSpin";
+  spin.name = names.spin;
   spin.userData[SKIP_BLOCK_PICK] = true;
   spin.userData.spinHz = twirl.spinHz;
-  addFloorDisc(spin, "auraTwirl", size * 0.5, () => auraBillboardMaterial(twirl), 0.018);
+  addFloorDisc(spin, names.mesh, size * 0.5, () => auraBillboardMaterial(twirl), 0.018 + index * 0.004);
   aura.add(spin);
+}
+
+function auraTwirlLayers(def: AuraPrefabDef): AuraTwirlDef[] {
+  return [...(def.twirl ? [def.twirl] : []), ...(def.sigils ?? [])];
+}
+
+type AuraRiseSeed = { ang: number; rad: number; phase: number; sway: number };
+
+function addRiseLayer(aura: THREE.Group, rise: AuraRiseDef, index: number): void {
+  const positions = new Float32Array(rise.count * 3);
+  // RGBA: rgb stays white (material colour tints), alpha fades each mote at the loop ends.
+  const colors = new Float32Array(rise.count * 4).fill(1);
+  const seeds: AuraRiseSeed[] = [];
+  for (let i = 0; i < rise.count; i++) {
+    seeds.push({
+      ang: Math.random() * Math.PI * 2,
+      rad: rise.radius * Math.sqrt(0.15 + Math.random() * 0.85),
+      phase: i / rise.count + Math.random() * (0.6 / rise.count),
+      sway: Math.random() * Math.PI * 2,
+    });
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+  const additive = rise.sprite.additive !== false;
+  const mat = new THREE.PointsMaterial({
+    map: resolveSpriteTexture(rise.sprite),
+    color: rise.sprite.tint ?? 0xffffff,
+    size: rise.sprite.size ?? 0.2,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: rise.sprite.opacity ?? 0.9,
+    vertexColors: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    alphaTest: 0.01,
+    toneMapped: false,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.name = `auraRise${index}`;
+  pts.renderOrder = AURA_RENDER_ORDER;
+  pts.frustumCulled = false;
+  pts.userData[SKIP_BLOCK_PICK] = true;
+  pts.userData.riseSeeds = seeds;
+  pts.userData.riseDef = rise;
+  makePointsWorldSized(pts, rise.sprite.size ?? 0.2);
+  aura.add(pts);
+}
+
+function updateRiseLayers(aura: THREE.Group, t: number): void {
+  for (const child of aura.children) {
+    const seeds = child.userData.riseSeeds as AuraRiseSeed[] | undefined;
+    const rise = child.userData.riseDef as AuraRiseDef | undefined;
+    if (!seeds || !rise || !(child instanceof THREE.Points)) continue;
+    const pos = child.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const col = child.geometry.getAttribute("color") as THREE.BufferAttribute;
+    const sway = rise.sway ?? 0;
+    const swirl = rise.swirl ?? 0;
+    for (let i = 0; i < seeds.length; i++) {
+      const s = seeds[i]!;
+      const p = (((t / rise.periodSec + s.phase) % 1) + 1) % 1;
+      const f = rise.direction === "up" ? p : 1 - p;
+      const a = s.ang + swirl * t;
+      const wob = sway * Math.sin(t * 2.3 + s.sway);
+      pos.setXYZ(
+        i,
+        Math.cos(a) * s.rad + wob,
+        0.05 + f * rise.height,
+        Math.sin(a) * s.rad + wob * 0.6
+      );
+      const alpha = Math.min(1, p / 0.15) * Math.min(1, (1 - p) / 0.3);
+      col.setW(i, alpha);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+  }
+}
+
+function addBeamLayer(aura: THREE.Group, beam: AuraBeamDef): void {
+  const mat = markMaterial(
+    new THREE.MeshBasicMaterial({
+      map: glyphTexture("beam"),
+      color: beam.tint,
+      transparent: true,
+      opacity: beam.opacity,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    }),
+    beam.opacity
+  );
+  const geo = new THREE.CylinderGeometry(beam.radius * 0.8, beam.radius, beam.height, 24, 1, true);
+  geo.translate(0, beam.height / 2, 0);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "auraBeam";
+  mesh.renderOrder = AURA_RENDER_ORDER;
+  mesh.userData[SKIP_BLOCK_PICK] = true;
+  aura.add(mesh);
 }
 
 function ensureAura(group: THREE.Group, presetId: string | null | undefined): void {
@@ -515,9 +766,11 @@ function ensureAura(group: THREE.Group, presetId: string | null | undefined): vo
         });
   addFloorDisc(aura, "auraGlow", glowSize * 0.5, makeGlowMaterial, 0);
 
-  if (def.twirl) addTwirlLayer(aura, def.twirl);
+  auraTwirlLayers(def).forEach((twirl, i) => addTwirlLayer(aura, twirl, i));
   if (def.ripples) addRipples(aura, def.ripples);
   auraOrbitDefs(def).forEach((orbit, i) => addOrbitSparks(aura, orbit, i));
+  (def.rise ?? []).forEach((rise, i) => addRiseLayer(aura, rise, i));
+  if (def.beam) addBeamLayer(aura, def.beam);
 
   group.add(aura);
 }
@@ -552,9 +805,10 @@ function updateAuraOrbitSparks(aura: THREE.Group, t: number): void {
   }
 }
 
-function updateTwirlSigil(aura: THREE.Group, twirl: AuraTwirlDef, t: number): void {
-  const spin = aura.getObjectByName("auraTwirlSpin") as THREE.Group | undefined;
-  const mesh = aura.getObjectByName("auraTwirl") as THREE.Mesh | undefined;
+function updateTwirlSigil(aura: THREE.Group, twirl: AuraTwirlDef, t: number, index = 0): void {
+  const names = twirlLayerNames(index);
+  const spin = aura.getObjectByName(names.spin) as THREE.Group | undefined;
+  const mesh = aura.getObjectByName(names.mesh) as THREE.Mesh | undefined;
   if (!spin || !mesh) return;
   const spinHz = (spin.userData.spinHz as number) ?? twirl.spinHz;
   spin.rotation.y = t * spinHz * Math.PI * 2;
@@ -566,6 +820,25 @@ function updateTwirlSigil(aura: THREE.Group, twirl: AuraTwirlDef, t: number): vo
   const mat = mesh.material as THREE.MeshBasicMaterial;
   const base = (mat.userData[MAT_BASE_OPACITY_KEY] as number) ?? twirl.opacity ?? 0.7;
   mat.opacity = base * (0.84 + 0.16 * breathe);
+}
+
+const auraHue = new THREE.Color();
+
+/** Walk every tinted aura layer around the hue wheel, offset per layer for a prism spread. */
+function applyAuraHueCycle(aura: THREE.Group, def: AuraPrefabDef, t: number): void {
+  const base = (((t * (def.hueCycleHz ?? 0)) % 1) + 1) % 1;
+  let layer = 0;
+  aura.traverse((obj) => {
+    const mesh = obj as THREE.Mesh | THREE.Points;
+    const mat = (mesh as { material?: THREE.Material }).material as
+      | (THREE.Material & { color?: THREE.Color })
+      | undefined;
+    if (!mat?.color) return;
+    if (obj.name.startsWith("auraOrbit")) return; // sparkles stay white
+    const h = (base + layer * 0.17) % 1;
+    mat.color.copy(auraHue.setHSL(h, 0.85, obj.name === "auraGlow" ? 0.55 : 0.7));
+    layer++;
+  });
 }
 
 export function updateCosmeticAuraForGroup(group: THREE.Group, now: number): boolean {
@@ -581,7 +854,18 @@ export function updateCosmeticAuraForGroup(group: THREE.Group, now: number): boo
   const scalePulse = 1 + 0.14 * Math.sin(t * pulseHz);
   pulseFloorDisc(aura, "auraGlow", def.glow.opacity ?? 0.4, pulse, scalePulse);
 
-  if (def.twirl) updateTwirlSigil(aura, def.twirl, t);
+  auraTwirlLayers(def).forEach((twirl, i) => updateTwirlSigil(aura, twirl, t, i));
+  updateRiseLayers(aura, t);
+  if (def.beam) {
+    const beam = aura.getObjectByName("auraBeam") as THREE.Mesh | undefined;
+    if (beam) {
+      const mat = beam.material as THREE.MeshBasicMaterial;
+      const b = 0.5 + 0.5 * Math.sin(t * (def.beam.pulseHz ?? 1) * Math.PI * 2);
+      mat.opacity = def.beam.opacity * (0.65 + 0.35 * b);
+      beam.rotation.y = t * 0.4;
+    }
+  }
+  if (def.hueCycleHz) applyAuraHueCycle(aura, def, t);
 
   if (def.ripples) {
     for (const child of aura.children) {
@@ -664,8 +948,9 @@ export function buildStaticPreviewTrail(
     const taper = 1 - f;
     const dist = 0.3 + i * PREVIEW_TRAIL_STEP;
 
+    const stubTint = trailDecalTint(def, i * 160, () => (i * 0.37) % 1);
     if (splat) {
-      const coreMat = splatMaterial(splat.tint, (splat.opacity ?? 0.42) * taper, false);
+      const coreMat = splatMaterial(stubTint ?? splat.tint, (splat.opacity ?? 0.42) * taper, false);
       const core = new THREE.Mesh(new THREE.PlaneGeometry(size, size), coreMat);
       core.rotation.x = -Math.PI / 2;
       core.position.set(0, def.groundY, -dist);
@@ -677,6 +962,7 @@ export function buildStaticPreviewTrail(
       mark.position.set(0, 0, -dist);
       const coreMat = spriteMaterial({
         ...sprite,
+        ...(stubTint !== null ? { tint: stubTint } : {}),
         opacity: (sprite.opacity ?? 0.5) * taper,
       });
       const core = new THREE.Mesh(new THREE.PlaneGeometry(size, size), coreMat);

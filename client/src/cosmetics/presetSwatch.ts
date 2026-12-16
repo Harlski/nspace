@@ -8,6 +8,7 @@ import {
   isTrailPrefabDef,
 } from "./cosmeticPrefabRegistry.js";
 import { tintedKenneySpriteDataUrl } from "./cosmeticSwatchTint.js";
+import { cosmeticThumbnailDataUrl } from "./cosmeticThumbnail.js";
 import { nimiqHexLoaderSvg } from "../ui/nimiqHexLoader.js";
 
 export function presetSwatchClass(presetId: string, slot?: string): string {
@@ -89,11 +90,27 @@ function bindTintedSprite(
     .catch(() => apply(url));
 }
 
+/** Procedural Look thumbnail (glyph designs, nameplates, bubbles, usables). */
+function appendThumbnailPreview(el: HTMLSpanElement, presetId: string): boolean {
+  const url = cosmeticThumbnailDataUrl(presetId);
+  if (!url) return false;
+  el.classList.add("wardrobe-swatch--sprite", "wardrobe-swatch--thumb");
+  el.dataset.presetId = presetId;
+  const img = document.createElement("img");
+  img.className = "wardrobe-swatch__sprite";
+  img.alt = "";
+  img.decoding = "async";
+  img.src = url;
+  el.appendChild(img);
+  return true;
+}
+
 function appendSpritePreview(
   el: HTMLSpanElement,
   presetId: string,
   slot?: PassiveSlotId | string
 ): void {
+  if (appendThumbnailPreview(el, presetId)) return;
   const url = cosmeticPresetPreviewSpriteUrl(presetId);
   if (!url || !usesSpritePreview(presetId, slot)) return;
 
@@ -183,6 +200,13 @@ export function presetSwatchMarkup(
   extraClass = ""
 ): string {
   const classes = [presetSwatchClass(presetId, slot), extraClass].filter(Boolean).join(" ");
+  const thumb = cosmeticThumbnailDataUrl(presetId);
+  if (thumb) {
+    return (
+      `<span class="${escHtml(classes)} wardrobe-swatch--sprite wardrobe-swatch--thumb" data-preset-id="${escHtml(presetId)}" aria-hidden="true">` +
+      `<img class="wardrobe-swatch__sprite" alt="" decoding="async" src="${escHtml(thumb)}" /></span>`
+    );
+  }
   const url = cosmeticPresetPreviewSpriteUrl(presetId);
   if (url && usesSpritePreview(presetId, slot)) {
     return (

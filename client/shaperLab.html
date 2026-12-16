@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shaper Lab</title>
+    <style>
+      html, body { margin: 0; background: #0b1119; color: #c8d4e4; font: 13px/1.4 system-ui, sans-serif; }
+      #stage { position: relative; width: 100vw; height: 100vh; }
+      #stage canvas { display: block; }
+      .lab-label { position: absolute; transform: translate(-50%, 0); white-space: nowrap; font-weight: 600;
+        text-shadow: 0 1px 2px #000; pointer-events: none; }
+      .lab-rarity { font-weight: 500; opacity: 0.75; font-size: 11px; display: block; text-align: center; }
+      #labels { padding: 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; }
+      .lab-card { background: #2c3a2a; border-radius: 10px; padding: 14px; display: grid; gap: 10px; justify-items: center; }
+      .lab-card h3 { margin: 0; font-size: 13px; color: #e8edf2; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="labels" hidden></div>
+    <script type="module" src="/src/dev/shaperLab.ts"></script>
+  </body>
+</html>

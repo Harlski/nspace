@@ -22,6 +22,8 @@ export type ShopEntry = {
   description: string;
   collection: string;
   priceLuna: string;
+  /** Merchandising tier from the Preset (Shaper collection); null for older presets. */
+  rarity?: "common" | "rare" | "epic" | "legendary" | null;
   owned?: boolean;
 };
 

@@ -7,11 +7,20 @@ import {
   isPassiveSlot,
   listCosmeticPresets,
   resolveDeployRules,
+  type CosmeticRarity,
   type CosmeticSlot,
   type DeployDefaults,
   type PassiveSlot,
 } from "./cosmeticPresets.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
+import {
+  SHAPER_CATALOG,
+  SHAPER_COLLECTION,
+  SHAPER_SEED_ACTOR,
+  shaperPriceLuna,
+  shaperSeedModeFromEnv,
+  type ShaperSeedMode,
+} from "./shaperCatalog.js";
 
 export type CatalogStatus = "draft" | "published" | "archived";
 export type ChangelogAction =
@@ -26,6 +35,8 @@ export type CatalogEntryPublic = {
   cosmeticSku: string;
   presetId: string;
   slot: CosmeticSlot;
+  /** From the Preset; null for presets without a merchandising tier. */
+  rarity: CosmeticRarity | null;
   status: CatalogStatus;
   displayName: string;
   description: string;
@@ -244,6 +255,7 @@ function rowToPublic(row: CatalogRow): CatalogEntryPublic {
     cosmeticSku: row.cosmetic_sku,
     presetId: row.preset_id,
     slot: preset?.slot ?? "aura",
+    rarity: preset?.rarity ?? null,
     status: row.status,
     displayName: row.display_name,
     description: row.description,
@@ -1037,4 +1049,44 @@ export function ensureDevWalletAllCosmeticEntitlements(wallet: string): void {
   for (const entry of listAdminCatalog()) {
     grantEntitlement(wallet, entry.cosmeticSku, DEV_LOGIN_WALLET, "grant");
   }
+}
+
+/**
+ * Create any missing Shaper Catalog Entry (idempotent). Existing rows are left untouched so
+ * operator edits - price, copy, Archived - survive restarts. Returns the SKUs created.
+ */
+export function seedShaperCatalog(mode: ShaperSeedMode = shaperSeedModeFromEnv()): string[] {
+  if (mode === "off") return [];
+  const created: string[] = [];
+  for (const row of SHAPER_CATALOG) {
+    if (getCatalogEntry(row.cosmeticSku)) continue;
+    const result = createCatalogEntry(
+      {
+        cosmeticSku: row.cosmeticSku,
+        presetId: row.presetId,
+        displayName: row.displayName,
+        description: row.description,
+        collection: SHAPER_COLLECTION,
+        sortOrder: row.sortOrder,
+        priceLuna: shaperPriceLuna(row.rarity),
+        cooldownSec: row.deployDefaults?.cooldownSec,
+        durationSec: row.deployDefaults?.durationSec,
+        roomCap: row.deployDefaults?.roomCap,
+        deployRange: row.deployDefaults?.deployRange,
+      },
+      SHAPER_SEED_ACTOR
+    );
+    if (!result.ok) {
+      console.warn(`[cosmetic-store] shaper seed skipped ${row.cosmeticSku}: ${result.error}`);
+      continue;
+    }
+    if (mode === "publish") publishCatalogEntry(row.cosmeticSku, SHAPER_SEED_ACTOR);
+    created.push(row.cosmeticSku);
+  }
+  if (created.length > 0) {
+    console.log(
+      `[cosmetic-store] seeded ${created.length} Shaper catalog entr${created.length === 1 ? "y" : "ies"} (${mode})`
+    );
+  }
+  return created;
 }

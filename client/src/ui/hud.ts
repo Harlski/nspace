@@ -3797,7 +3797,7 @@ export function createHud(
       action: "raise" | "cancel" | "join" | "leave" | "start"
     ) => void;
   } | null = null;
-  let actionWheelDeployables: Array<{ sku: string; label: string }> = [];
+  let actionWheelDeployables: Array<{ sku: string; label: string; glyph: string }> = [];
   let actionWheelArmDeployHandler: ((sku: string) => void) | null = null;
   let deployableArmSku: string | null = null;
   let actionWheelOpenedFloor: FloorTile | null = null;
@@ -4026,7 +4026,7 @@ export function createHud(
     if (actionWheelLevel === "items") {
       const deploySlices: ActionWheelSlice[] = actionWheelDeployables.map(
         (item) => ({
-          glyph: "✨",
+          glyph: item.glyph,
           label: item.label.slice(0, 8),
           ariaLabel: `Deploy ${item.label}`,
           activate: () => {
@@ -4204,13 +4204,18 @@ export function createHud(
         void (async () => {
           try {
             const { fetchWardrobe } = await import("../cosmetics/api.js");
+            const { deployableEmoji } = await import("../cosmetics/cosmeticLooks.js");
             const w = await fetchWardrobe();
             const owned = new Set(w.entitlements.map((e) => e.cosmeticSku));
             actionWheelDeployables = w.shop
               .filter(
                 (s) => s.slot === "deployable" && owned.has(s.cosmeticSku)
               )
-              .map((s) => ({ sku: s.cosmeticSku, label: s.displayName }));
+              .map((s) => ({
+                sku: s.cosmeticSku,
+                label: s.displayName,
+                glyph: deployableEmoji(s.presetId),
+              }));
           } catch {
             actionWheelDeployables = [];
           }

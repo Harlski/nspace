@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- 28 new cosmetics for the Shop: auras, trails, nameplates, chat bubbles and usable items.
