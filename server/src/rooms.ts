@@ -6355,6 +6355,37 @@ function teleporterPlacedProps(
   };
 }
 
+/**
+ * Local dev only (not production, Wilds on): a teleporter beside the spawn in the starting
+ * room that goes straight to the Wilds for anyone. Marked `devSeed`, so it is rebuilt on each
+ * start and never saved with the world.
+ */
+const DEV_WILDS_TELEPORTER_TILES: ReadonlyArray<readonly [number, number]> = [
+  [-3, -2],
+  [-3, 2],
+  [-2, -3],
+  [-2, 3],
+];
+function seedDevWildsTeleporter(): void {
+  if (process.env.NODE_ENV === "production" || !WILDS_ENABLED) return;
+  const placed = placedMap(CHAMBER_ROOM_ID);
+  for (const [k, v] of placed) if (v.devSeed) placed.delete(k);
+  for (const [x, z] of DEV_WILDS_TELEPORTER_TILES) {
+    if (getTopPlacedAtTile(placed, x, z)) continue;
+    const spawn = wildsSpawnFor(WILDS_ROOM_ID);
+    placed.set(blockKey(x, z, 0), {
+      ...teleporterPlacedProps(
+        { targetRoomId: WILDS_ROOM_ID, targetX: spawn.x, targetZ: spawn.z, targetRoomDisplayName: "The Wilds (dev)" },
+        0x21bca5
+      ),
+      devSeed: true,
+    });
+    console.log(`[wilds] dev teleporter to the Wilds at ${CHAMBER_ROOM_ID} (${x}, ${z})`);
+    return;
+  }
+}
+seedDevWildsTeleporter();
+
 function placePendingTeleporterAt(
   conn: ClientConn,
   roomId: string,

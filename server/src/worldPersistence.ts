@@ -531,6 +531,7 @@ function persistWorldStateNow(): void {
     const obstacles: PersistedRoom["obstacles"] = [];
     if (placed) {
       for (const [tile, props] of placed) {
+        if ((props as { devSeed?: boolean }).devSeed) continue;
         obstacles.push({ tile, props: { ...props } });
       }
     }

@@ -258,6 +258,8 @@ export type TerrainProps = {
   /** Legacy persisted palette index (migration). */
   colorId?: number;
   locked?: boolean;
+  /** Seeded at startup for local dev only; never written to the world save. */
+  devSeed?: boolean;
   /**
    * One-way teleporter: `pending` until destination is set; then warps to target tile.
    */

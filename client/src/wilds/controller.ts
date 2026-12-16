@@ -10,6 +10,9 @@
  */
 import * as THREE from "three";
 import type { Game } from "../game/Game.js";
+import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
+import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
+import { GatherFx, type GatherState } from "./gatherFx.js";
 import { WildsHud } from "./hud.js";
 import { WildsScene } from "./scene.js";
 import {
@@ -47,27 +50,36 @@ const LONG_PRESS_MS = 450;
 const COMBAT_SHOW_MS = 6000;
 const LONG_PRESS_SLOP = 12;
 const VERB_ACTION: Record<string, string> = {
-  Chopping: "🪓 Chop",
-  Mining: "⛏️ Mine",
-  Fishing: "🎣 Fish",
-  Cooking: "🍳 Cook",
-  Cutting: "✂️ Cut",
-  Digging: "🪏 Dig",
+  Chopping: "Chop",
+  Mining: "Mine",
+  Fishing: "Fish",
+  Cooking: "Cook",
+  Cutting: "Cut",
+  Digging: "Dig",
 };
 type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone" | "campstone"; id: string };
 
 /** Floating damage number per proc: prefix and colour (own hits; others' are dimmer). */
-const PROC_TEXT: Record<HitProc, { prefix: string; suffix: string; color: string }> = {
-  crit: { prefix: "", suffix: "!", color: "#fb923c" },
-  storm: { prefix: "⚡", suffix: "", color: "#93c5fd" },
-  burn: { prefix: "🔥", suffix: "", color: "#fdba74" },
-  cleave: { prefix: "🌀", suffix: "", color: "#e9d5ff" },
-  echo: { prefix: "", suffix: "", color: "#fde047" },
-  thorns: { prefix: "🌵", suffix: "", color: "#86efac" },
+/** Number colour for your own hits, by proc. */
+const PROC_TONE: Record<HitProc, NumberTone> = {
+  crit: "crit",
+  storm: "storm",
+  burn: "burn",
+  cleave: "cleave",
+  echo: "deal",
+  thorns: "thorns",
 };
+
+/** Hex Pulse flight time from the identicon to the enemy. */
+const PULSE_TRAVEL_MS = 150;
 
 export class WildsController {
   private readonly scene = new WildsScene();
+  private readonly numbers = new DamageNumbers();
+  private readonly avatarFx: AvatarFx;
+  private readonly gather: GatherFx;
+  /** Per attacker: when the blow of their latest swing lands, and where it came from. */
+  private readonly swingImpact = new Map<string, { at: number; x: number; z: number; heavy: boolean }>();
   private readonly hud: WildsHud;
   private active = false;
   private defs: WildsDefs | null = null;
@@ -101,6 +113,17 @@ export class WildsController {
   private waystone: WaystoneWire | null = null;
 
   constructor(private readonly o: WildsControllerOpts) {
+    this.avatarFx = new AvatarFx({
+      sprite: (a) => o.game.getAvatarIdenticonSprite(a),
+      diameter: () => o.game.avatarIdenticonDiameter(),
+      camera: () => o.game.camera,
+    });
+    const canvasRect = () => o.game.renderer.domElement.getBoundingClientRect();
+    this.gather = new GatherFx({
+      shakeNode: (id, now) => this.scene.shakeNode(id, now),
+      camera: () => o.game.camera,
+      canvasRect,
+    });
     this.hud = new WildsHud({
       onArmRecipe: () => this.syncBuildTiles(),
       onToggleRemove: () => this.syncBuildTiles(),
@@ -173,6 +196,9 @@ export class WildsController {
     this.installDebugHook();
     this.o.game.scene.add(this.scene.root);
     this.hud.mount();
+    this.hud.addLayer(this.numbers.layer);
+    this.hud.addLayer(this.gather.layer);
+    this.o.game.scene.add(this.gather.root);
     this.o.game.setWorldTapInterceptor((x, y) => this.onTap(x, y));
     this.o.game.setWorldContextInterceptor((x, y) => this.openMenuAt(x, y));
     this.o.game.setHideSelfNameTag(true);
@@ -182,10 +208,14 @@ export class WildsController {
       const h = this.o.game.renderer.domElement.clientHeight;
       if (cam.isOrthographicCamera && h > 0) this.scene.setWorldPerPx((cam.top - cam.bottom) / cam.zoom / h);
       this.scene.update(dt, now, this.o.game.camera);
+      this.avatarFx.update(now);
+      this.gather.update(now, this.gatherState());
+      this.numbers.update(now, this.o.game.camera, () => this.o.game.renderer.domElement.getBoundingClientRect());
+      this.gather.project();
       this.syncBuildTiles();
       this.syncOverlays(now);
       return true;
-    });
+    }, { afterCamera: true });
   }
 
   /** Pointer type (tap tolerance) and touch long-press -> action menu (iOS has no contextmenu). */
@@ -238,6 +268,10 @@ export class WildsController {
     this.combatHp.clear();
     this.unhookFrame?.();
     this.unhookFrame = null;
+    this.avatarFx.clear();
+    this.gather.clear();
+    this.numbers.clear();
+    this.swingImpact.clear();
     this.scene.clear();
     this.o.game.scene.remove(this.scene.root);
     this.hud.unmount();
@@ -297,11 +331,6 @@ export class WildsController {
     sendWilds(this.o.getSocket(), { type: "wildsEngage", target: { kind: t.kind, id: t.id } });
   }
 
-  private stop(): void {
-    sendWilds(this.o.getSocket(), { type: "wildsEngage", target: null });
-    this.scene.setTarget(null);
-  }
-
   /** Exact ray hit first, then the nearest object within `tolPx` on screen. */
   private pickAt(clientX: number, clientY: number, tolPx: number): Target | null {
     const ray = this.o.game.pickRayAt(clientX, clientY);
@@ -329,25 +358,24 @@ export class WildsController {
     } else if (t.kind === "enemy") {
       const kind = this.enemyKinds.get(t.id) ?? "";
       title = defs?.enemies[kind]?.name ?? "Enemy";
-      go("⚔️ Attack");
+      go("Attack");
     } else if (t.kind === "gate") {
       const g = this.gates.get(t.id);
       title = g?.name ?? "Gate";
-      if (!g || g.kind === "return" || g.unlocked) go("🚶 Cross");
-      else go(`🔓 Open  ${this.costText(g.cost)}`);
+      if (!g || g.kind === "return" || g.unlocked) go("Cross");
+      else go(`Open · ${this.costText(g.cost)}`);
     } else if (t.kind === "waystone") {
       const w = this.waystone;
       title = w?.name ?? "Waystone";
-      if (w && !w.unlocked && Object.keys(w.cost).length > 0) go(`✨ Attune  ${this.costText(w.cost)}`);
-      else go("✨ Travel");
+      if (w && !w.unlocked && Object.keys(w.cost).length > 0) go(`Attune · ${this.costText(w.cost)}`);
+      else go("Travel");
     } else if (t.kind === "campstone") {
       title = "Camp stone";
-      go("🗿 Open");
+      go("Open");
     } else {
       title = "Bag";
-      go("🎒 Pick up");
+      go("Pick up");
     }
-    if (this.self?.engage) items.push({ label: "✋ Stop", run: () => this.stop() });
     this.menuOpenedAt = performance.now();
     this.hud.showMenu(clientX, clientY, title, items);
     return true;
@@ -355,8 +383,8 @@ export class WildsController {
 
   private costText(cost: Inventory): string {
     return Object.entries(cost)
-      .map(([id, n]) => `${n}${this.defs?.items[id]?.icon ?? id}`)
-      .join(" ");
+      .map(([id, n]) => `${n} ${this.defs?.items[id]?.name ?? id}`)
+      .join(", ");
   }
 
   /** Per-frame world overlays: objective bar, enemy hp label, danger marker. */
@@ -367,10 +395,9 @@ export class WildsController {
     let frac = -1;
     let color = 0xfacc15;
     if (e && (e.kind === "node" || e.kind === "enemy" || e.kind === "gate" || e.kind === "waystone" || e.kind === "bag" || e.kind === "campstone")) {
-      bar = this.scene.topOf(e);
-      if (e.kind === "node" && this.action) {
-        frac = (performance.now() - this.action.startedAt) / this.action.durationMs;
-      } else if (e.kind === "enemy") {
+      // Gathering shows the tool swing and gem pips instead of a bar.
+      bar = e.kind === "node" ? null : this.scene.topOf(e);
+      if (e.kind === "enemy") {
         color = 0x60a5fa;
         if (this.swing && this.swing.enemyId === e.id) {
           frac = (nowMs - this.swing.at) / this.swing.cdMs;
@@ -542,7 +569,7 @@ export class WildsController {
         this.hud.setZone(msg.zone);
         if (this.zoneIndex !== msg.zone.index) {
           this.zoneIndex = msg.zone.index;
-          this.hud.toast(msg.zone.blurb);
+          this.hud.showIntro(msg.zone);
         }
         this.applySelf(msg.self);
         if (msg.bags.some((b) => b.mine && b.kind === "grave")) {
@@ -637,19 +664,39 @@ export class WildsController {
       }
       case "wildsSwing":
         if (msg.address === this.o.selfAddress()) this.swing = { at: now, cdMs: msg.cdMs, enemyId: msg.enemyId };
+        this.playSwing(msg.address, msg.enemyId, now);
         return;
       case "wildsHit": {
         if (msg.target === "enemy") {
-          this.scene.setEnemyHp(msg.enemyId, msg.hp, msg.maxHp, now);
-          const p = this.scene.enemyWorldPos(msg.enemyId);
+          // Land the number, HP drop and hit reaction when the attack animation connects.
+          const imp = this.swingImpact.get(msg.by);
+          let delay = imp ? Math.max(0, imp.at - now) : 0;
+          if (msg.proc === "echo") delay += 150;
           const mine = msg.by === this.o.selfAddress();
-          const pt = msg.proc ? PROC_TEXT[msg.proc] : null;
-          const text = pt ? `${pt.prefix}-${msg.dmg}${pt.suffix}` : `-${msg.dmg}`;
-          if (p) game.showFloatingText(p.x, p.z, text, mine ? (pt?.color ?? "#fde047") : "#e5e7eb");
+          const tone: NumberTone = mine ? (msg.proc ? PROC_TONE[msg.proc] : "deal") : "other";
+          const land = () => {
+            if (!this.active) return;
+            const t = performance.now();
+            this.scene.setEnemyHp(msg.enemyId, msg.hp, msg.maxHp, t);
+            const p = this.scene.enemyWorldPos(msg.enemyId);
+            if (!p) return;
+            if (msg.proc !== "burn" && msg.proc !== "thorns") {
+              const src = imp ?? game.getAvatarWorldPosition(msg.by) ?? { x: p.x - 1, z: p.z };
+              this.scene.hitEnemy(msg.enemyId, src.x, src.z, t, msg.proc === "crit" || !!imp?.heavy);
+            }
+            this.numbers.spawn(p.x, this.scene.enemyTopY(msg.enemyId) + 0.12, p.z, msg.dmg, tone);
+            game.requestRenderFor(1200);
+          };
+          if (delay > 0) {
+            this.scene.holdEnemy(msg.enemyId, now + delay + 20);
+            setTimeout(land, delay);
+          } else land();
         } else {
           const isSelf = msg.address === this.o.selfAddress();
-          const pos = game.getAvatarWorldPosition(msg.address) ?? { x: msg.x, z: msg.z };
-          game.showFloatingText(pos.x, pos.z, `-${msg.dmg}`, isSelf ? "#f87171" : "#fca5a5");
+          const pos = game.getAvatarWorldPosition(msg.address) ?? { x: msg.x, y: 0, z: msg.z };
+          const top = (pos.y ?? 0) + game.avatarIdenticonDiameter() + 0.15;
+          this.numbers.spawn(pos.x, top, pos.z, msg.dmg, isSelf ? "taken" : "takenOther");
+          this.avatarFx.play(msg.address, "hurt", now);
           this.combatHp.set(msg.address, { hp: msg.hp, maxHp: msg.maxHp, at: now });
           if (isSelf) {
             this.scene.flashHit(pos.x, pos.z, now);
@@ -661,22 +708,29 @@ export class WildsController {
         return;
       }
       case "wildsGain": {
-        // One floating line per item, staggered so they rise as a stack.
-        const parts = Object.entries(msg.items)
-          .filter(([, n]) => (n ?? 0) > 0)
-          .map(([id, n]) => `+${n} ${this.defs?.items[id]?.icon ?? id}`);
-        if (parts.length === 0) {
-          if (msg.note) game.showFloatingText(msg.x, msg.z, msg.note, "#cbd5e1");
+        const items = Object.entries(msg.items).filter(([, n]) => (n ?? 0) > 0) as Array<[string, number]>;
+        const node = this.self?.engage?.kind === "node" ? this.scene.nodeAnchor(this.self.engage.id) : null;
+        const atNode = node && node.x === msg.x && node.z === msg.z ? node : null;
+        const y = atNode ? Math.min(atNode.top, 1.6) + 0.45 : 0.9;
+        if (items.length === 0) {
+          if (msg.note) this.numbers.note(msg.x, y, msg.z, msg.note);
+          game.requestRenderFor(1200);
           return;
         }
-        if (msg.note) parts.unshift(msg.note);
-        parts.forEach((text, i) => {
-          setTimeout(() => {
-            if (!this.active) return;
-            game.showFloatingText(msg.x, msg.z, text, "#fef08a");
-            game.requestRenderFor(400);
-          }, i * 320);
+        // A catch: the fish leaps out to you first, and the icon pops over your head.
+        const fishing = atNode?.kind === "fishingSpot";
+        const delay = fishing ? this.gather.catchFish(now) : 0;
+        if (!fishing && atNode) this.gather.completed();
+        const me = fishing ? game.getAvatarWorldPosition(this.o.selfAddress()) : null;
+        const at = me
+          ? { x: me.x, y: me.y + game.avatarIdenticonDiameter() + 0.25, z: me.z }
+          : { x: msg.x, y, z: msg.z };
+        items.forEach(([id, n], i) => {
+          const icon = this.defs?.items[id]?.icon ?? id;
+          const dx = (i - (items.length - 1) / 2) * 46;
+          this.numbers.pop(at.x, at.y, at.z, icon, n, delay + i * 120, dx);
         });
+        game.requestRenderFor(1600 + delay);
         return;
       }
       case "wildsNotice":
@@ -691,6 +745,55 @@ export class WildsController {
         this.hud.setRtt(msg.rttMs);
         return;
     }
+  }
+
+  /**
+   * Attack animation for any player's swing: a lean lunge next to the enemy, or a Hex Pulse
+   * (swell, then a gold hexagon flies over) when the swing comes from further away.
+   */
+  private playSwing(address: string, enemyId: string, now: number): void {
+    const game = this.o.game;
+    const a = game.getAvatarWorldPosition(address);
+    const e = this.scene.enemyWorldPos(enemyId);
+    if (!a || !e) return;
+    const from = new THREE.Vector3(a.x, a.y, a.z);
+    const gap = Math.max(Math.abs(Math.round(e.x) - Math.round(a.x)), Math.abs(Math.round(e.z) - Math.round(a.z)));
+    let impact = LUNGE_IMPACT_MS;
+    if (gap > 1) {
+      const d = game.avatarIdenticonDiameter();
+      this.avatarFx.play(address, "pulse", now, from, e);
+      this.scene.hexPulse(
+        new THREE.Vector3(a.x, a.y + d * 0.55, a.z),
+        new THREE.Vector3(e.x, this.scene.enemyTopY(enemyId) * 0.55, e.z),
+        now,
+        PULSE_CHARGE_MS,
+        PULSE_TRAVEL_MS
+      );
+      impact = PULSE_CHARGE_MS + PULSE_TRAVEL_MS;
+    } else {
+      this.avatarFx.play(address, "lunge", now, from, e);
+    }
+    this.swingImpact.set(address, { at: now + impact, x: a.x, z: a.z, heavy: gap > 1 });
+    game.requestRenderFor(800);
+  }
+
+  /** Your own gather cycle, for the tool / rod / pips (null when not gathering). */
+  private gatherState(): GatherState | null {
+    const s = this.self;
+    const a = this.action;
+    if (!s || !a || s.engage?.kind !== "node" || !s.action) return null;
+    const node = this.scene.nodeAnchor(s.engage.id);
+    const avatar = this.o.game.getAvatarWorldPosition(this.o.selfAddress());
+    if (!node || !avatar) return null;
+    return {
+      nodeId: s.engage.id,
+      verb: s.action.verb,
+      startedAt: a.startedAt,
+      durationMs: a.durationMs,
+      node,
+      avatar,
+      diameter: this.o.game.avatarIdenticonDiameter(),
+    };
   }
 
   private applySelf(self: SelfWire): void {

@@ -22,6 +22,23 @@ type EnemyView = {
   stepMs: number;
   flashUntil: number;
   deathAt: number;
+  /** Last landed hit: squash and a small knock-back away from `knock` (unit vector). */
+  hitAt: number;
+  hitHeavy: boolean;
+  knock: THREE.Vector2;
+  /** A killing blow still on its way (attack animation): stay standing until then. */
+  holdUntil: number;
+};
+
+/** Hex Pulse: swells at the attacker, flies to the target, bursts. */
+type PulseView = {
+  ring: THREE.Mesh;
+  glow: THREE.Mesh;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  start: number;
+  chargeMs: number;
+  travelMs: number;
 };
 
 type NodeView = {
@@ -30,6 +47,8 @@ type NodeView = {
   full: THREE.Object3D;
   depleted: THREE.Object3D;
   phase: number;
+  /** Last gather hit (performance.now ms): drives a short shake. */
+  shakeAt: number;
 };
 
 type TelegraphView = { group: THREE.Group; fills: THREE.Mesh[]; start: number; windupMs: number; tiles: Set<string> };
@@ -63,6 +82,8 @@ function jagged(a: THREE.Vector3, b: THREE.Vector3, n: number, j: number): THREE
 const BUILD_TILE_CAP = 64;
 /** Screen height (px) of floating labels; scaled per frame from the camera zoom. */
 const LABEL_PX = 24;
+/** How long a node wobbles after a gather hit. */
+const NODE_SHAKE_MS = 280;
 /** Screen width (px) of the objective progress bar. */
 const BAR_PX = 64;
 
@@ -832,19 +853,60 @@ function makeHpBar(): { bar: THREE.Group; fill: THREE.Mesh } {
   return { bar, fill };
 }
 
+/** Gold cubes rising out of a loot bag's neck. */
+const BAG_SPARKLES = 9;
+
+/**
+ * Loot bag: a faceted sack tied with gold, a soft gold glow on the ground and small gold cubes
+ * drifting up out of the neck (animated in `update`). A grave adds a headstone behind it.
+ */
 function makeBag(kind: "drop" | "grave"): THREE.Group {
   const g = new THREE.Group();
+  const z = kind === "grave" ? 0.08 : 0;
   if (kind === "grave") {
     const stone = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.1), std(0x9ca3af));
-    stone.position.set(0, 0.21, -0.12);
+    stone.position.set(0, 0.21, -0.14);
     g.add(stone);
   }
-  const sack = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), std(0xb08850));
-  sack.scale.set(1, 0.9, 1);
-  sack.position.set(0, 0.16, kind === "grave" ? 0.08 : 0);
-  const tie = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 8), std(0x8a6538));
-  tie.position.set(0, 0.34, sack.position.z);
-  g.add(sack, tie);
+  const sack = new THREE.Group();
+  sack.position.z = z;
+  sack.userData.sack = true;
+  const cloth = std(0xc0904f, { flatShading: true, roughness: 0.85 });
+  const clothDark = std(0x9a6d3a, { flatShading: true, roughness: 0.85 });
+  const gold = std(0xe9b213, { flatShading: true, metalness: 0.55, roughness: 0.35, emissive: 0x3a2800 });
+  const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 1), cloth);
+  body.scale.set(1, 0.88, 1);
+  body.position.y = 0.18;
+  body.castShadow = true;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 0.08, 7), clothDark);
+  neck.position.y = 0.36;
+  const tie = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 5, 10), gold);
+  tie.rotation.x = Math.PI / 2;
+  tie.position.y = 0.37;
+  const frill = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.05, 0.075, 7), cloth);
+  frill.position.y = 0.43;
+  const patch = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.02), clothDark);
+  patch.position.set(0.07, 0.17, 0.18);
+  patch.rotation.z = 0.3;
+  sack.add(body, neck, tie, frill, patch);
+  g.add(sack);
+  const glow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.38, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.22, depthWrite: false })
+  );
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.set(0, 0.015, z);
+  glow.userData.bagGlow = true;
+  g.add(glow);
+  for (let k = 0; k < BAG_SPARKLES; k++) {
+    const c = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.05, 0.05),
+      new THREE.MeshBasicMaterial({ color: 0xffd84a, transparent: true, opacity: 0, depthWrite: false })
+    );
+    c.userData.sparkle = k / BAG_SPARKLES;
+    c.userData.baseZ = z;
+    g.add(c);
+  }
   return g;
 }
 
@@ -858,6 +920,7 @@ export class WildsScene {
   private readonly walls = new THREE.Group();
   private readonly camp = new THREE.Group();
   private readonly fx: FxView[] = [];
+  private readonly pulses: PulseView[] = [];
   private waystone: { wire: WaystoneWire; group: THREE.Group } | null = null;
   private campStone: { id: string; group: THREE.Group } | null = null;
   private readonly pickables: THREE.Object3D[] = [];
@@ -935,6 +998,11 @@ export class WildsScene {
     for (const c of [...this.camp.children]) this.removeObj(c);
     for (const f of this.fx) this.removeObj(f.obj);
     this.fx.length = 0;
+    for (const p of this.pulses) {
+      this.removeObj(p.ring);
+      this.removeObj(p.glow);
+    }
+    this.pulses.length = 0;
     if (this.waystone) this.removeObj(this.waystone.group);
     this.waystone = null;
     if (this.campStone) this.removeObj(this.campStone.group);
@@ -992,7 +1060,7 @@ export class WildsScene {
         hitProxy(0.55, w.kind === "tree" || w.kind === "reedBed" ? 1.4 : 0.8, { kind: "node", id: w.id })
       );
       this.root.add(group);
-      v = { wire: w, group, full: parts.full, depleted: parts.depleted, phase: Math.random() * 6 };
+      v = { wire: w, group, full: parts.full, depleted: parts.depleted, phase: Math.random() * 6, shakeAt: -1e9 };
       this.nodes.set(w.id, v);
     }
     v.wire = w;
@@ -1172,8 +1240,10 @@ export class WildsScene {
       g.position.set(b.x, 0, b.z);
       g.userData.bag = b;
       if (!b.mine) {
+        // Someone else's bag: faded, no sparkle.
         g.traverse((c: THREE.Object3D) => {
-          if (c instanceof THREE.Mesh) {
+          if (c.userData.sparkle !== undefined || c.userData.bagGlow) c.visible = false;
+          else if (c instanceof THREE.Mesh) {
             const m = c.material as THREE.MeshStandardMaterial;
             m.transparent = true;
             m.opacity = 0.35;
@@ -1226,6 +1296,10 @@ export class WildsScene {
         stepMs: 0,
         flashUntil: 0,
         deathAt: 0,
+        hitAt: -Infinity,
+        hitHeavy: false,
+        knock: new THREE.Vector2(),
+        holdUntil: 0,
       };
       group.position.set(w.x, 0, w.z);
       this.enemies.set(w.id, v);
@@ -1243,7 +1317,7 @@ export class WildsScene {
       v.to.set(w.x, w.z);
       v.stepMs = 0;
     }
-    if (wasAlive && !w.alive) v.deathAt = nowMs;
+    if (wasAlive && !w.alive) v.deathAt = Math.max(nowMs, v.holdUntil);
     if (!wasAlive && w.alive) {
       v.group.visible = true;
       v.group.scale.setScalar(1);
@@ -1274,6 +1348,51 @@ export class WildsScene {
       this.enemyLabel.sprite.visible = v.wire.alive;
       this.enemyLabel.set([{ text: `${Math.max(0, Math.round(v.wire.hp))}/${v.wire.maxHp}` }]);
     }
+  }
+
+  /** Keep a dying enemy standing until a blow already on its way lands. */
+  holdEnemy(id: string, untilMs: number): void {
+    const v = this.enemies.get(id);
+    if (!v) return;
+    v.holdUntil = Math.max(v.holdUntil, untilMs);
+    if (!v.wire.alive && v.deathAt < untilMs) v.deathAt = untilMs;
+  }
+
+  /** A blow lands: white flash, squash, and a small knock-back away from (fromX, fromZ). */
+  hitEnemy(id: string, fromX: number, fromZ: number, nowMs: number, heavy = false): void {
+    const v = this.enemies.get(id);
+    if (!v) return;
+    v.flashUntil = nowMs + 140;
+    v.hitAt = nowMs;
+    v.hitHeavy = heavy;
+    v.knock.set(v.group.position.x - fromX, v.group.position.z - fromZ);
+    if (v.knock.lengthSq() > 1e-6) v.knock.normalize();
+  }
+
+  /** Height of the enemy's HP bar (where its damage numbers start). */
+  enemyTopY(id: string): number {
+    return this.enemies.get(id)?.hpBar.position.y ?? 1;
+  }
+
+  /**
+   * Hex Pulse: a gold hexagon swells at `from` for `chargeMs`, then flies to `to` in
+   * `travelMs` and bursts. Heights are where the identicon / enemy body are.
+   */
+  hexPulse(from: THREE.Vector3, to: THREE.Vector3, nowMs: number, chargeMs: number, travelMs: number): void {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.24, 0.33, 6, 1),
+      new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.DoubleSide })
+    );
+    const glow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.42, 6),
+      new THREE.MeshBasicMaterial({ color: 0xe9b213, transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.DoubleSide })
+    );
+    ring.renderOrder = 16;
+    glow.renderOrder = 15;
+    ring.position.copy(from);
+    glow.position.copy(from);
+    this.root.add(glow, ring);
+    this.pulses.push({ ring, glow, from: from.clone(), to: to.clone(), start: nowMs, chargeMs, travelMs });
   }
 
   enemyWorldPos(id: string): THREE.Vector3 | null {
@@ -1463,6 +1582,21 @@ export class WildsScene {
     l.set(parts);
   }
 
+  /** Where a node stands and how tall it is (for gather effects). */
+  nodeAnchor(id: string): { x: number; z: number; top: number; kind: NodeWire["kind"]; yaw: number } | null {
+    const v = this.nodes.get(id);
+    if (!v) return null;
+    const proxy = v.group.children.find((c: THREE.Object3D) => c.userData.wilds);
+    const top = proxy ? proxy.position.y * 2 : 0.8;
+    return { x: v.group.position.x, z: v.group.position.z, top, kind: v.wire.kind, yaw: v.group.rotation.y };
+  }
+
+  /** Short squash-and-wobble on a node when a tool hits it. */
+  shakeNode(id: string, nowMs: number): void {
+    const v = this.nodes.get(id);
+    if (v) v.shakeAt = nowMs;
+  }
+
   /** Wiggle a gate's cost label (tried to open it without enough materials). */
   shakeGate(id: string, nowMs: number): void {
     this.gateShake.set(id, nowMs);
@@ -1584,6 +1718,15 @@ export class WildsScene {
   update(dtSec: number, nowMs: number, camera: THREE.Camera): boolean {
     this.time += dtSec;
     for (const v of this.nodes.values()) {
+      const sk = (nowMs - v.shakeAt) / NODE_SHAKE_MS;
+      if (sk >= 0 && sk < 1) {
+        const e = Math.sin(sk * Math.PI * 3) * (1 - sk);
+        v.full.rotation.set(e * 0.07, 0, e * 0.09);
+        v.full.scale.set(1 + 0.05 * (1 - sk) * Math.sin(sk * Math.PI), 1 - 0.06 * Math.sin(sk * Math.PI), 1 + 0.05 * (1 - sk) * Math.sin(sk * Math.PI));
+      } else if (v.full.scale.y !== 1 || v.full.rotation.z !== 0) {
+        v.full.rotation.set(0, 0, 0);
+        v.full.scale.set(1, 1, 1);
+      }
       if (v.wire.kind === "campfire") {
         for (const c of v.full.children) {
           if (!c.userData.flame) continue;
@@ -1606,7 +1749,7 @@ export class WildsScene {
     for (const v of this.enemies.values()) {
       const w = v.wire;
       if (!w.alive) {
-        const k = v.deathAt ? Math.min(1, (nowMs - v.deathAt) / 350) : 1;
+        const k = v.deathAt ? Math.max(0, Math.min(1, (nowMs - v.deathAt) / 350)) : 1;
         v.group.scale.setScalar(Math.max(0.001, 1 - k));
         v.group.visible = k < 1;
         continue;
@@ -1631,7 +1774,19 @@ export class WildsScene {
       const windup = w.mode === "windup";
       const swell = windup ? 1 + 0.12 * (0.5 + 0.5 * Math.sin(nowMs / 60)) : 1;
       const squash = w.kind === "slime" ? 1 + Math.sin(this.time * 4 + v.from.x) * 0.04 : 1;
-      v.body.scale.set(swell * squash, swell / squash, swell * squash);
+      // Hit reaction: squash flat and get knocked back a little, then spring back.
+      const hk = (nowMs - v.hitAt) / 300;
+      let hitSquash = 1;
+      v.body.position.x = 0;
+      v.body.position.z = 0;
+      if (hk >= 0 && hk < 1) {
+        const p = Math.sin(hk * Math.PI) * (1 - hk * 0.5);
+        hitSquash = 1 + (v.hitHeavy ? 0.24 : 0.16) * p;
+        const kb = (v.hitHeavy ? 0.16 : 0.1) * p;
+        v.body.position.x = v.knock.x * kb;
+        v.body.position.z = v.knock.y * kb;
+      }
+      v.body.scale.set(swell * squash * hitSquash, (swell / squash) / hitSquash, swell * squash * hitSquash);
       const flash = nowMs < v.flashUntil;
       v.bodyMats.forEach((m, i) => {
         if (flash) m.color.setHex(0xffffff);
@@ -1720,6 +1875,44 @@ export class WildsScene {
         }
       });
     }
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const p = this.pulses[i]!;
+      const t = nowMs - p.start;
+      const ringMat = p.ring.material as THREE.MeshBasicMaterial;
+      const glowMat = p.glow.material as THREE.MeshBasicMaterial;
+      const burstMs = 200;
+      if (t >= p.chargeMs + p.travelMs + burstMs) {
+        this.removeObj(p.ring);
+        this.removeObj(p.glow);
+        this.pulses.splice(i, 1);
+        continue;
+      }
+      p.ring.quaternion.copy(camera.quaternion);
+      p.glow.quaternion.copy(camera.quaternion);
+      if (t < p.chargeMs) {
+        // Glow builds behind the identicon.
+        const k = t / p.chargeMs;
+        p.glow.position.copy(p.from);
+        p.glow.scale.setScalar(0.7 + k * 0.5);
+        glowMat.opacity = 0.45 * k;
+        p.ring.position.copy(p.from);
+        p.ring.scale.setScalar(0.6 + k * 0.5);
+        ringMat.opacity = k;
+      } else if (t < p.chargeMs + p.travelMs) {
+        const k = (t - p.chargeMs) / p.travelMs;
+        glowMat.opacity = 0.45 * (1 - k);
+        p.ring.position.lerpVectors(p.from, p.to, k * k);
+        p.ring.scale.setScalar(1.1 + k * 0.5);
+        p.ring.rotateZ((t - p.chargeMs) / 1000 * 9);
+        ringMat.opacity = 1;
+      } else {
+        const k = (t - p.chargeMs - p.travelMs) / burstMs;
+        glowMat.opacity = 0;
+        p.ring.position.copy(p.to);
+        p.ring.scale.setScalar(1.6 + k * 1.6);
+        ringMat.opacity = 1 - k;
+      }
+    }
     for (const c of this.camp.children) {
       for (const l of c.children) {
         if (!l.userData.lamp) continue;
@@ -1728,8 +1921,24 @@ export class WildsScene {
       }
     }
     for (const g of this.bags.values()) {
-      g.rotation.y += dtSec * 0.8;
-      g.position.y = 0.04 + Math.sin(this.time * 2.5 + g.position.x) * 0.03;
+      const t = this.time + g.position.x * 0.7;
+      for (const c of g.children) {
+        if (c.userData.sack) {
+          c.rotation.y = Math.sin(t * 0.9) * 0.25;
+          c.position.y = 0.02 + Math.sin(t * 2.5) * 0.02;
+        } else if (c.userData.bagGlow) {
+          ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.18 + 0.1 * Math.sin(t * 2.5);
+        } else if (c.userData.sparkle !== undefined && c.visible) {
+          // Each cube spirals up out of the neck, fading in then out.
+          const ph = c.userData.sparkle as number;
+          const q = (t * 0.45 + ph) % 1;
+          const a = ph * 40;
+          const r = 0.04 + q * 0.15;
+          c.position.set(Math.sin(a) * r, 0.46 + q * 0.65, (c.userData.baseZ as number) + Math.cos(a) * r);
+          ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(1, q * 4) * (1 - q);
+          c.rotation.set(t * 3, t * 2, 0);
+        }
+      }
     }
     // Target ring follows its target.
     if (this.targetId) {

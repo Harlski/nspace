@@ -1849,6 +1849,8 @@ export class Game {
   private readonly chatBubbleByAddress = new Map<string, ChatBubbleEntry>();
   private readonly typingIndicatorByAddress = new Map<string, TypingIndicatorEntry>();
   private readonly floatingTexts = new Map<string, FloatingTextEntry>();
+  /** Makes `showFloatingText` keys unique when several land on one tile in the same ms. */
+  private floatingTextSeq = 0;
   private readonly targetPos = new Map<string, THREE.Vector3>();
   /** Remote avatar path playback from server `moveOrder` (dual-send tracer). */
   private readonly remoteMoveOrders = new Map<
@@ -1982,6 +1984,8 @@ export class Game {
     null;
   /** Per-frame callbacks for room feature visuals; return true while animating. */
   private readonly frameHooks = new Set<(dtSec: number, nowMs: number) => boolean>();
+  /** Like `frameHooks`, but run after this frame's camera move (for screen-space overlays). */
+  private readonly lateFrameHooks = new Set<(dtSec: number, nowMs: number) => boolean>();
   /**
    * When Movement Watch is active in the room, report client-only clicks
    * (unwalkable / mine) for admin Click Markers.
@@ -3269,12 +3273,17 @@ export class Game {
     this.worldTapInterceptor = fn;
   }
 
-  /** Register a per-frame visual update; returns an unsubscribe function. */
-  addFrameHook(fn: (dtSec: number, nowMs: number) => boolean): () => void {
-    this.frameHooks.add(fn);
+  /**
+   * Register a per-frame visual update; returns an unsubscribe function. With `afterCamera` it
+   * runs once this frame's camera orbit / follow is applied (camera matrices up to date), so
+   * anything projected to the screen or turned toward the camera doesn't lag a frame behind.
+   */
+  addFrameHook(fn: (dtSec: number, nowMs: number) => boolean, opts?: { afterCamera?: boolean }): () => void {
+    const set = opts?.afterCamera ? this.lateFrameHooks : this.frameHooks;
+    set.add(fn);
     this.requestRender(250);
     return () => {
-      this.frameHooks.delete(fn);
+      set.delete(fn);
     };
   }
 
@@ -3296,6 +3305,21 @@ export class Game {
   /** Placed block key (`x,z,y` or legacy `x,z`) under a screen point, if any. */
   pickPlacedBlockKeyAt(clientX: number, clientY: number): string | null {
     return this.pickBlockKey(clientX, clientY);
+  }
+
+  /**
+   * Identicon sprite of an avatar (self or remote), for short combat animations that nudge,
+   * tilt, scale or tint it. Callers restore the rest pose: position (0, d/2, 0), scale (d, d),
+   * material rotation 0 and white colour, where d is {@link avatarIdenticonDiameter}.
+   */
+  getAvatarIdenticonSprite(address: string): THREE.Sprite | null {
+    const g = address && address === this.selfAddress ? this.selfMesh : this.others.get(address);
+    return (g?.userData.identiconMesh as THREE.Sprite | undefined) ?? null;
+  }
+
+  /** World diameter of avatar identicons. */
+  avatarIdenticonDiameter(): number {
+    return this.avatarIdenticonWorldDiameter();
   }
 
   /** Rendered avatar position for self or a remote player. */
@@ -17933,6 +17957,12 @@ export class Game {
     }
     this.updateTypingIndicatorAnimation();
     this.updateFloatingTexts();
+    if (this.lateFrameHooks.size > 0) {
+      this.camera.updateMatrixWorld();
+      for (const hook of this.lateFrameHooks) {
+        if (hook(dt, renderNow)) visualActive = true;
+      }
+    }
     this.syncRoomEntrySpawnMarker(renderNow * 0.001);
     this.syncTutorialMineHighlight(renderNow * 0.001);
     const hasBlockClaimBar = this.syncBlockClaimProgressBar(renderNow * 0.001);
@@ -18391,6 +18421,9 @@ export class Game {
     miningReward?: FloatingTextEntry["miningReward"],
     avatarGroup?: THREE.Group | null
   ): void {
+    // A reused key replaces its slot: drop the old sprite, or it would stay in the scene with
+    // nothing left to fade or remove it (stuck numbers that survive room changes).
+    if (this.floatingTexts.has(mapKey)) this.removeFloatingTextEntry(mapKey);
     const w = canvas.width;
     const h = canvas.height;
     const texture = new THREE.CanvasTexture(canvas);
@@ -18548,7 +18581,7 @@ export class Game {
       plainEmphasis?: boolean;
     }
   ): void {
-    const key = `${x},${z},${Date.now()}`;
+    const key = `${x},${z},${Date.now()},${++this.floatingTextSeq}`;
     const nimLogo = Boolean(opts?.nimLogo);
     const plainEmphasis = Boolean(opts?.plainEmphasis);
     const verticalMotion =
@@ -18620,7 +18653,7 @@ export class Game {
     if (!this.selfMesh) return;
     const trimmed = amount.trim();
     if (!/^\d+\.\d+$/.test(trimmed)) return;
-    const key = `__self_mining_reward__${Date.now()}`;
+    const key = `__self_mining_reward__${Date.now()},${++this.floatingTextSeq}`;
     const { canvas, screenHeightPx } = rasterMiningRewardFloatingCanvas(
       trimmed,
       color

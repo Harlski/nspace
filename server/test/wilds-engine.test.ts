@@ -496,6 +496,7 @@ test("Ember imps attack from range without closing in", () => {
 test("entering a zone offers three abilities once per run; picking applies it", () => {
   const w = makeWorld();
   w.enter("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.advance(100);
   const offer = lastSelf(w, "A")!.run.offer!;
   assert.equal(offer.length, 3);
   assert.equal(new Set(offer).size, 3);
@@ -513,6 +514,7 @@ test("an ability that is not on offer is ignored; Hearty raises max HP filled", 
     snap({ A: profile({}, 100, { reached: 1, offer: { zone: 1, options: ["hearty", "sharp", "quick"] } }) })
   );
   w.enter("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.advance(100);
   w.send("A", { type: "wildsPickAbility", id: "reach" });
   assert.deepEqual(lastSelf(w, "A")!.run.offer, ["hearty", "sharp", "quick"]);
   w.send("A", { type: "wildsPickAbility", id: "hearty" });
@@ -526,7 +528,7 @@ test("Frost Aura stretches enemy wind-ups near you", () => {
   assert.equal(t.windupMs, Math.round(ENEMIES.slime.windupMs * 1.25));
 });
 
-test("Long Reach fights from two tiles away", () => {
+test("Hex Pulse fights from two tiles away", () => {
   const w = makeWorld(snap({ A: profile({}, 100, { reached: 1, picked: [1], abilities: { reach: 1 } }) }));
   w.enter("A", SLIME.x, SLIME.z + 2);
   w.advance(100);
@@ -748,7 +750,8 @@ test("gathering trickles hidden experience", () => {
 
 test("level-up picks queue one at a time, after the zone's own pick", () => {
   const w = makeWorld(snap({ A: profile({}, 100, { reached: 1, picked: [], pendingPicks: 2 }) }));
-  w.enter("A", -6, 6);
+  w.enter("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.advance(100);
   const kinds: string[] = [];
   for (let i = 0; i < 3; i++) {
     const self = lastSelf(w, "A")!;
@@ -760,6 +763,24 @@ test("level-up picks queue one at a time, after the zone's own pick", () => {
   assert.equal(lastSelf(w, "A")!.run.offer, null);
   const total = Object.values(w.world.profile("A").run.abilities).reduce((a, b) => a + (b ?? 0), 0);
   assert.equal(total, 3);
+});
+
+test("abilities can only be picked at a safe camp", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 1, picked: [], pendingPicks: 1 }) }));
+  w.enter("A", -6, 6);
+  w.advance(100);
+  const offer = lastSelf(w, "A")!.run.offer!;
+  assert.equal(offer.length, 3);
+  w.send("A", { type: "wildsPickAbility", id: offer[0] });
+  assert.equal(Object.keys(w.world.profile("A").run.abilities).length, 0);
+  assert.equal(w.world.profile("A").run.offer?.options.length, 3);
+  // Back at camp the same pick goes through.
+  w.eng().onLeave("A");
+  w.enter("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.advance(100);
+  assert.deepEqual(lastSelf(w, "A")!.run.offer, offer);
+  w.send("A", { type: "wildsPickAbility", id: offer[0] });
+  assert.equal(w.world.profile("A").run.abilities[offer[0]!], 1);
 });
 
 // ---------------------------------------------------------------------------- safe camp

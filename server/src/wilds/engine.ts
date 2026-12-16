@@ -654,6 +654,11 @@ export class WildsEngine {
         const id = msg.id;
         const run = p.prof.run;
         if (!isAbilityId(id) || !run.offer || !run.offer.options.includes(id)) return;
+        // Abilities are chosen at a safe camp, never mid-fight.
+        if (!this.playerInCamp(address)) {
+          this.notice(address, "Rest at a safe camp to choose", "warn");
+          return;
+        }
         const hpBefore = maxHpOf(p.prof);
         run.abilities[id] = (run.abilities[id] ?? 0) + 1;
         if (run.offer.zone !== LEVEL_OFFER && !run.picked.includes(run.offer.zone)) {
@@ -904,7 +909,7 @@ export class WildsEngine {
 
   /** Walk to the best free tile next to (tx,tz). Throttled; gives up when unreachable. */
   /**
-   * `radius` > 1 (Long Reach) fights from further out: any free tile within that Chebyshev
+   * `radius` > 1 (Hex Pulse) fights from further out: any free tile within that Chebyshev
    * ring and within `maxDist` of the target, nearest to the player first.
    */
   private approach(

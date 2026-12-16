@@ -98,14 +98,6 @@ const CSS = `
 .wilds-camp{display:none;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(120,83,20,.82);color:#fef3c7;font:600 12px/1.2 system-ui,sans-serif;white-space:nowrap}
 .wilds-camp.on{display:flex}
 .wilds-btn .cd{position:absolute;inset:0;border-radius:18px;background:rgba(0,0,0,.55);transform-origin:bottom;pointer-events:none}
-.wilds-offer{width:min(420px,100%)}
-.wilds-offer-list{display:flex;flex-direction:column;gap:10px;margin-top:4px}
-.wilds-offer-pick{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 12px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:inherit;font:inherit;text-align:left;cursor:pointer;touch-action:manipulation}
-.wilds-offer-pick:active{transform:scale(.98)}
-.wilds-offer-pick b{display:block;font-size:15px}
-.wilds-offer-pick span{display:block;font-size:13px;opacity:.8}
-.wilds-offer-pick .ic{font-size:30px;flex:none;width:40px;text-align:center}
-.wilds-offer-pick .lvl{margin-left:auto;font-size:12px;opacity:.7;flex:none}
 .wilds-kicker{font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
 .wilds-lost{display:flex;flex-wrap:wrap;gap:4px 10px;margin:0 0 14px;font-size:15px;font-variant-numeric:tabular-nums}
 .wilds-card .sub{font-size:13px;opacity:.7;margin:0 0 12px}
@@ -154,7 +146,40 @@ const CSS = `
 .wilds-result{display:flex;align-items:baseline;gap:10px;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35)}
 .wilds-result b{font-size:22px;font-variant-numeric:tabular-nums}
 .wilds-result span{font-size:13px;opacity:.85}
-@media (max-height:500px){.wilds-offer-list{flex-direction:row}.wilds-offer-pick{flex-direction:column;text-align:center;gap:4px;flex:1}.wilds-offer-pick .lvl{margin:0}.wilds-offer{width:min(560px,100%)}}
+.wilds-hud,.wilds-modal,.wilds-menu{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.wilds-top,.wilds-rail{transition:opacity .8s ease}
+.wilds-hud.intro .wilds-top,.wilds-hud.intro .wilds-rail{opacity:0}
+.wilds-intro{position:absolute;inset:0;pointer-events:none;overflow:hidden;display:none}
+.wilds-intro.on{display:block}
+.wilds-mist{position:absolute;inset:-20%;background:radial-gradient(ellipse at center,rgba(223,230,255,.6) 0,rgba(223,230,255,.9) 45%,#fff 80%);opacity:0;transform:scale(1.4);transition:opacity 1.1s ease,transform 1.6s ease}
+.wilds-intro.mist .wilds-mist{opacity:1;transform:none;transition:none}
+.wilds-intro-t{position:absolute;left:0;right:0;top:32%;text-align:center;opacity:0;transform:translateY(8px);transition:opacity .8s ease,transform .8s ease;font-family:Muli,Mulish,system-ui,sans-serif}
+.wilds-intro-t small{display:block;font-size:12px;font-weight:800;letter-spacing:.3em;color:#E9B213;text-shadow:0 1px 6px rgba(0,0,0,.7)}
+.wilds-intro-t b{display:block;font-size:clamp(30px,8vw,46px);font-weight:800;line-height:1.15;color:var(--zc,#fff);text-shadow:0 2px 14px rgba(0,0,0,.7),0 0 22px var(--zg,transparent)}
+.wilds-intro.title .wilds-intro-t{opacity:1;transform:none}
+.wilds-pick{pointer-events:auto;position:absolute;left:0;right:0;bottom:calc(var(--wilds-bottom,10px) + 8px);display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 12px;font-family:Muli,Mulish,system-ui,sans-serif;transition:opacity .3s ease,transform .3s ease}
+.wilds-pick.out{opacity:0;transform:translateY(14px);pointer-events:none}
+.wilds-pick-row{display:flex;gap:14px}
+.wilds-phex{position:relative;width:86px;height:98px;border:0;padding:0;background:none;color:#fff;display:grid;place-items:center;cursor:pointer;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));opacity:0;transform:scale(.4) rotate(-30deg);transition:transform .4s cubic-bezier(.2,1.4,.5,1),opacity .3s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.wilds-pick.in .wilds-phex{opacity:1;transform:none}
+.wilds-pick.in .wilds-phex:nth-child(2){transition-delay:.09s}
+.wilds-pick.in .wilds-phex:nth-child(3){transition-delay:.18s}
+.wilds-phex svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wilds-phex polygon{fill:url(#wilds-g-blue);stroke:url(#wilds-g-blue);stroke-width:16;stroke-linejoin:round}
+.wilds-phex.sel polygon{fill:url(#wilds-g-gold);stroke:url(#wilds-g-gold)}
+.wilds-pick.in .wilds-phex.sel{transform:scale(1.12);transition-delay:0s}
+.wilds-phex .ic{position:relative;font-size:32px;line-height:1}
+.wilds-phex .st{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:11px;font-weight:800}
+.wilds-phex.sel .st{color:#1F2348}
+.wilds-pick-info{min-width:min(260px,100%);max-width:100%;min-height:52px;padding:8px 14px;border-radius:14px;background:rgba(31,35,72,.94);text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.45);opacity:0;transition:opacity .3s .2s}
+.wilds-pick.in .wilds-pick-info{opacity:1}
+.wilds-pick-info b{display:block;font-size:15px;font-weight:800}
+.wilds-pick-info b em{margin-left:5px;font-style:normal;font-size:12px;color:#E9B213}
+.wilds-pick-info span{display:block;font-size:12.5px;opacity:.8}
+.wilds-pick-go{height:42px;padding:0 30px;border:0;border-radius:21px;background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348;font:800 14px Muli,Mulish,system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4);touch-action:manipulation;transition:opacity .25s}
+.wilds-pick-go:disabled{opacity:.35;cursor:default}
+@media (max-width:420px){.wilds-pick-row{gap:8px}.wilds-phex{width:74px;height:84px}.wilds-phex .ic{font-size:28px}.wilds-phex .st{bottom:13px}}
+@media (max-height:500px){.wilds-pick{gap:5px}.wilds-phex{width:62px;height:70px}.wilds-phex .ic{font-size:24px}.wilds-phex .st{bottom:10px;font-size:10px}.wilds-pick-info{min-height:0;padding:5px 12px}.wilds-pick-go{height:36px}}
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -196,8 +221,31 @@ export type WildsHudActions = {
   frameRect(): DOMRect | null;
 };
 
-/** Quiet time after your last hit before a level-up card opens on its own. */
-const LEVEL_CARD_CALM_MS = 6000;
+const INTRO_MS = 3000;
+
+/** Zone title colour (and glow) by zone index: Meadow, Mire, Crystal Hollow, Ember Ridge, Frostfell, Stormcrown. */
+const ZONE_TINT: Record<number, [string, string]> = {
+  1: ["#9BE36D", "rgba(95,191,58,.55)"],
+  2: ["#B5C96A", "rgba(107,122,42,.55)"],
+  3: ["#C9A8FF", "rgba(138,92,255,.55)"],
+  4: ["#FF9548", "rgba(255,90,0,.55)"],
+  5: ["#F2F8FF", "rgba(159,212,255,.65)"],
+  6: ["#FFD84A", "rgba(127,140,255,.55)"],
+};
+
+const HEX_SVG =
+  '<svg viewBox="0 0 86 98" aria-hidden="true"><polygon points="43,9 76,28 76,70 43,89 10,70 10,28"/></svg>';
+const HEX_DEFS =
+  '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
+  '<linearGradient id="wilds-g-blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0582CA"/><stop offset="1" stop-color="#265DD7"/></linearGradient>' +
+  '<linearGradient id="wilds-g-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD24A"/><stop offset="1" stop-color="#E9B213"/></linearGradient>' +
+  "</defs></svg>";
+
+/** No browser context menu on Wilds HUD, cards or menus (the canvas has its own handler). */
+function blockContextMenu(e: MouseEvent): void {
+  const t = e.target;
+  if (t instanceof Element && t.closest(".wilds-hud,.wilds-modal,.wilds-menu")) e.preventDefault();
+}
 
 export class WildsHud {
   private readonly root: HTMLElement;
@@ -222,12 +270,17 @@ export class WildsHud {
   private stoneModal: HTMLElement | null = null;
   private boardModal: HTMLElement | null = null;
   private readonly abilityRow: HTMLElement;
-  private offerModal: HTMLElement | null = null;
-  private offerKey = "";
+  /** Ability picker (hexagons at the bottom), only while standing in a safe camp. */
+  private pick: HTMLElement | null = null;
+  private pickKey = "";
   /** Offer just picked: ignore it if a stale update shows it again before the server's reply. */
   private pickedKey = "";
-  /** Last time you were hit (level-up cards wait until the fight has calmed down). */
-  private lastHurtAt = -Infinity;
+  private inCamp = false;
+  /** Zone title card: shown on arrival; the picker waits until it has faded. */
+  private readonly intro: HTMLElement;
+  private readonly introName: HTMLElement;
+  private introTimers: number[] = [];
+  private introUntil = 0;
   private eatReadyAt = 0;
   private eatCdMs = 4000;
   private readonly sheet: HTMLElement;
@@ -305,7 +358,14 @@ export class WildsHud {
     done.addEventListener("click", () => this.exitBuild());
     this.buildBar.append(done, this.removeBtn, this.blockList);
 
-    this.root.append(this.hurt, top, rail, this.sheet, this.buildBar);
+    this.intro = el("div", "wilds-intro");
+    const introText = el("div", "wilds-intro-t");
+    this.introName = el("b");
+    introText.append(el("small", undefined, "WILDS"), this.introName);
+    this.intro.append(el("div", "wilds-mist"), introText);
+
+    this.root.innerHTML = HEX_DEFS;
+    this.root.append(this.hurt, top, rail, this.sheet, this.buildBar, this.intro);
   }
 
   private railButton(icon: string, label: string, onClick: () => void): HTMLButtonElement {
@@ -321,6 +381,7 @@ export class WildsHud {
     if (this.mounted) return;
     this.mounted = true;
     document.body.appendChild(this.root);
+    document.addEventListener("contextmenu", blockContextMenu, true);
     const loop = () => {
       this.tickActivity();
       this.raf = requestAnimationFrame(loop);
@@ -332,6 +393,7 @@ export class WildsHud {
     if (!this.mounted) return;
     this.mounted = false;
     cancelAnimationFrame(this.raf);
+    document.removeEventListener("contextmenu", blockContextMenu, true);
     this.root.remove();
     this.panel = null;
     this.armed = null;
@@ -342,9 +404,15 @@ export class WildsHud {
     this.buildBar.classList.remove("on");
     this.toasts.replaceChildren();
     this.closeMenu();
-    this.offerModal?.remove();
-    this.offerModal = null;
-    this.offerKey = "";
+    this.pick?.remove();
+    this.pick = null;
+    this.pickKey = "";
+    this.inCamp = false;
+    for (const t of this.introTimers) clearTimeout(t);
+    this.introTimers = [];
+    this.introUntil = 0;
+    this.intro.className = "wilds-intro";
+    this.root.classList.remove("intro");
     this.closeStone();
     this.boardModal?.remove();
     this.boardModal = null;
@@ -352,7 +420,12 @@ export class WildsHud {
     this.rankedChip.classList.remove("on");
   }
 
-  setZone(zone: ZoneWire): void {
+  /** Extra full-frame layer (damage numbers), kept under the HUD controls and zone title. */
+  addLayer(layer: HTMLElement): void {
+    if (layer.parentElement !== this.root) this.root.insertBefore(layer, this.hurt.nextSibling);
+  }
+
+    setZone(zone: ZoneWire): void {
     this.zoneChip.replaceChildren(
       el("i", undefined, `Zone ${zone.index}/${zone.total}`),
       el("b", undefined, zone.name)
@@ -394,27 +467,51 @@ export class WildsHud {
     this.eatReadyAt = performance.now() + self.eatInMs;
     this.rankedSince = self.ranked.active ? performance.now() - self.ranked.elapsedMs : null;
     this.rankedChip.classList.toggle("on", self.ranked.active);
-    this.renderOffer(self);
+    this.syncPick();
     this.renderAbilities(self);
     this.render();
   }
 
   /** Standing in the zone's safe camp (shown as a chip under the zone name). */
   setInCamp(on: boolean): void {
+    if (on === this.inCamp) return;
+    this.inCamp = on;
     this.campChip.classList.toggle("on", on);
+    this.syncPick();
+  }
+
+  /**
+   * Arrival in a zone: mist over the room switch, then the zone name in the zone's colour
+   * while the HUD fades in. Ability picks wait until it is done.
+   */
+  showIntro(zone: ZoneWire): void {
+    for (const t of this.introTimers) clearTimeout(t);
+    const [color, glow] = ZONE_TINT[zone.index] ?? ["#ffffff", "rgba(255,255,255,.4)"];
+    this.intro.style.setProperty("--zc", color);
+    this.intro.style.setProperty("--zg", glow);
+    this.introName.textContent = zone.name;
+    this.intro.className = "wilds-intro on mist";
+    this.root.classList.add("intro");
+    this.introUntil = performance.now() + INTRO_MS;
+    this.syncPick();
+    const at = (ms: number, fn: () => void) => this.introTimers.push(window.setTimeout(fn, ms));
+    // Two frames with the mist fully up, so the fade starts from the new room, not the old one.
+    at(60, () => this.intro.classList.remove("mist"));
+    at(400, () => this.intro.classList.add("title"));
+    at(2400, () => {
+      this.intro.classList.remove("title");
+      this.root.classList.remove("intro");
+    });
+    at(INTRO_MS, () => {
+      this.intro.className = "wilds-intro";
+      this.syncPick();
+    });
   }
 
   private renderAbilities(self: SelfWire): void {
     const defs = this.defs;
     this.abilityRow.replaceChildren();
     if (!defs) return;
-    // A level-up pick waiting for the fight to end: a glowing button opens it right away.
-    if (self.run.offer && self.run.offerKind === "level" && !this.offerModal) {
-      const b = el("button", "wilds-ab new", "✨");
-      b.setAttribute("aria-label", "New ability");
-      b.addEventListener("click", () => this.self && this.renderOffer(this.self, true));
-      this.abilityRow.append(b);
-    }
     for (const [id, n] of Object.entries(self.run.abilities)) {
       if (!n) continue;
       const d = defs.abilities[id];
@@ -428,56 +525,74 @@ export class WildsHud {
   }
 
   /**
-   * Pick-one-of-three card: on entering a zone, and after a hidden level-up. A level-up card
-   * waits while you are fighting (the ✨ button opens it early). A pick is one tap.
+   * Ability picks are made at a safe camp (players walk back themselves): in camp three
+   * hexagons rise from the bottom. Tap one to read it, then Confirm.
    */
-  private renderOffer(self: SelfWire, force = false): void {
-    const offer = self.run.offer;
-    const key = offer ? `${self.run.offerKind}:${self.run.zone}:${offer.join(",")}` : "";
-    if (this.offerModal && key === this.offerKey) return;
-    if (key && key === this.pickedKey) return;
-    this.offerModal?.remove();
-    this.offerModal = null;
-    this.offerKey = "";
-    const defs = this.defs;
-    if (!offer || !defs || !this.mounted) return;
-    const level = self.run.offerKind === "level";
-    if (level && !force && this.fightingNow(self)) return;
-    this.offerKey = key;
-    const wrap = shield(el("div", "wilds-modal"));
-    const card = el("div", "wilds-card wilds-offer");
-    card.append(
-      el("div", "wilds-kicker", level ? "✨ You feel stronger" : `Zone ${self.run.zone}`),
-      el("h3", undefined, "Pick an ability")
-    );
-    const list = el("div", "wilds-offer-list");
+  private syncPick(): void {
+    const self = this.self;
+    const offer = self?.run.offer ?? null;
+    const key = offer && self ? `${self.run.offerKind}:${self.run.zone}:${offer.join(",")}` : "";
+    const show =
+      !!key && key !== this.pickedKey && this.inCamp && this.mounted && !!this.defs && performance.now() >= this.introUntil;
+    if (show && this.pick && this.pickKey === key) return;
+    if (this.pick) this.dropPick();
+    if (show && self && offer) this.buildPick(self, offer, key);
+  }
+
+  private dropPick(): void {
+    const p = this.pick;
+    this.pick = null;
+    this.pickKey = "";
+    if (!p) return;
+    p.classList.add("out");
+    setTimeout(() => p.remove(), 320);
+  }
+
+  private buildPick(self: SelfWire, offer: string[], key: string): void {
+    const defs = this.defs!;
+    const wrap = shield(el("div", "wilds-pick"));
+    const row = el("div", "wilds-pick-row");
+    const info = el("div", "wilds-pick-info");
+    const go = el("button", "wilds-pick-go", "Confirm");
+    go.disabled = true;
+    const hint = () => {
+      info.replaceChildren(el("b", undefined, "Pick an ability"), el("span", undefined, "Tap one to read it"));
+    };
+    hint();
+    let chosen: string | null = null;
+    const hexes: HTMLButtonElement[] = [];
     for (const id of offer) {
       const d = defs.abilities[id];
       if (!d) continue;
       const have = self.run.abilities[id] ?? 0;
-      const b = el("button", "wilds-offer-pick");
-      const text = el("div");
-      text.append(el("b", undefined, d.name), el("span", undefined, d.desc));
-      b.append(el("span", "ic", d.icon), text);
-      if (d.maxStacks > 1) b.append(el("span", "lvl", `${have + 1}/${d.maxStacks}`));
+      const stack = d.maxStacks > 1 ? `${have + 1}/${d.maxStacks}` : "";
+      const b = el("button", "wilds-phex");
+      b.setAttribute("aria-label", d.name);
+      b.innerHTML = HEX_SVG;
+      b.append(el("span", "ic", d.icon));
+      if (stack) b.append(el("span", "st", stack));
       b.addEventListener("click", () => {
-        wrap.remove();
-        this.offerModal = null;
-        this.pickedKey = key;
-        this.actions.onPickAbility(id);
-        if (this.self) this.renderAbilities(this.self);
+        chosen = id;
+        for (const h of hexes) h.classList.toggle("sel", h === b);
+        const name = el("b", undefined, d.name);
+        if (stack) name.append(el("em", undefined, stack));
+        info.replaceChildren(name, el("span", undefined, d.desc));
+        go.disabled = false;
       });
-      list.append(b);
+      hexes.push(b);
+      row.append(b);
     }
-    card.append(list);
-    wrap.append(card);
-    document.body.append(wrap);
-    this.offerModal = wrap;
-  }
-
-  /** Fighting or hit in the last few seconds (mirrors the server's combat lock). */
-  private fightingNow(self: SelfWire): boolean {
-    return self.engage?.kind === "enemy" || performance.now() - this.lastHurtAt < LEVEL_CARD_CALM_MS;
+    go.addEventListener("click", () => {
+      if (!chosen) return;
+      this.pickedKey = key;
+      this.actions.onPickAbility(chosen);
+      this.dropPick();
+    });
+    wrap.append(row, info, go);
+    this.root.append(wrap);
+    this.pick = wrap;
+    this.pickKey = key;
+    requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add("in")));
   }
 
   setRtt(ms: number): void {
@@ -595,12 +710,6 @@ export class WildsHud {
 
   private tickActivity(): void {
     this.syncFrame();
-    // A level-up card held back during a fight opens by itself once things calm down.
-    const s = this.self;
-    if (s?.run.offer && s.run.offerKind === "level" && !this.offerModal && !this.fightingNow(s)) {
-      this.renderOffer(s);
-      if (this.offerModal) this.renderAbilities(s);
-    }
     const left = Math.max(0, this.eatReadyAt - performance.now());
     this.eatCd.style.transform = `scaleY(${Math.min(1, left / this.eatCdMs)})`;
     if (this.rankedSince !== null) {
@@ -611,7 +720,6 @@ export class WildsHud {
 
   /** Red edge flash when you take damage. */
   flashDamage(): void {
-    this.lastHurtAt = performance.now();
     this.hurt.classList.remove("on");
     void this.hurt.offsetWidth;
     this.hurt.classList.add("on");
@@ -624,6 +732,7 @@ export class WildsHud {
     m.append(el("b", undefined, title));
     for (const it of items) {
       const b = el("button", undefined, it.label);
+      b.type = "button";
       b.addEventListener("click", () => {
         this.closeMenu();
         it.run();

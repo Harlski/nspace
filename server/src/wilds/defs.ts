@@ -637,7 +637,7 @@ export type AbilityId =
 export type AbilityDef = { name: string; icon: string; desc: string; maxStacks: number };
 
 export const ABILITIES: Record<AbilityId, AbilityDef> = {
-  reach: { name: "Long Reach", icon: "🗡️", desc: "Hit from one tile further away.", maxStacks: 2 },
+  reach: { name: "Hex Pulse", icon: "💠", desc: "Strike from one tile further away with a hexagon pulse.", maxStacks: 2 },
   frost: {
     name: "Frost Aura",
     icon: "❄️",
