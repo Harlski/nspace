@@ -1269,6 +1269,9 @@ function enterGame(
     (window as unknown as { __nspaceDev?: unknown }).__nspaceDev = {
       joinRoom: (id: string) => ws && sendJoinRoomGuarded(ws, id),
       roomId: () => game.getRoomId(),
+      /** Try on a Look as in The Shaper (e.g. tryOn("chatBubble", "bubble-shaper-…")). */
+      tryOn: (slot: Parameters<typeof game.tryOnAtelierPreset>[0], presetId: string) =>
+        game.tryOnAtelierPreset(slot, presetId, presetId),
       pos: () => game.getSelfPosition(),
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>

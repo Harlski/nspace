@@ -120,6 +120,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `ANALYTIC_PATH_SKIP_STEPPING` | server | Set `1` to skip per-tick `advanceAlongPathHuman` for grid path walkers and resolve pose via `playerPathPose` instead (ball kicks, claim range, achievements, etc.). Also on whenever Path Playback / `MOVE_ORDER_BROADCAST` is enabled (the default). World Cup pitch free-move and NPC fakes stay stepped. Set **`MOVE_ORDER_BROADCAST=0`** (and leave this unset) to restore stepped path advance |
 | `PAYMENT_INTENT_API_SECRET` | payment-intent-service | Required when running the sidecar; `Authorization: Bearer …` on `/v1/*` |
 | `PAYMENT_INTENT_RECIPIENT_ADDRESS` | payment-intent-service | Hot wallet (incoming NIM) user-friendly address |
+| `PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS` | payment-intent-service | Optional. The Shaper wallet: Cosmetic Unlock payments (`nspace.cosmetic.unlock`) go here instead of the hot wallet. Validated on boot (`[payment-intent] nspace.cosmetic.unlock pays to its own recipient`). Set it in the root `.env` or `server/.env` (env_file), not in compose `environment:` |
 | `PAYMENT_INTENT_SQLITE_PATH` | payment-intent-service | SQLite path (default `./data/payment-intents.sqlite`; Docker compose uses `/data/payment-intents.sqlite`) |
 | `PAYMENT_INTENT_TTL_MS` | payment-intent-service | Intent expiry (default 30 minutes; minimum 60 seconds) |
 | `PAYMENT_INTENT_MIN_CONFIRMATIONS` | payment-intent-service | Minimum confirmations before verify succeeds (default `1`) |

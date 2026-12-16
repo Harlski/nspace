@@ -22552,12 +22552,13 @@ export class Game {
       this.refreshGalleryTryOnDeployableFx();
     } else {
       this.galleryTryOnSlots[showcase.slot] = showcase.presetId;
-      if (showcase.slot === "chatBubble" && this.selfAddress) {
-        this.showChatBubble(this.selfAddress, "Hello!");
-      }
     }
     if (this.selfPlayerSnapshot) {
       this.refreshSelfCosmeticsFromState(this.selfPlayerSnapshot);
+    }
+    // After the refresh: the bubble takes its style from the avatar, which now wears the try-on.
+    if (showcase.slot === "chatBubble" && this.selfAddress) {
+      this.showChatBubble(this.selfAddress, "Hello!");
     }
     this.showSelfPlayerActionMessage(`Trying on ${showcase.label}`);
     this.updateGalleryTryOnUi();

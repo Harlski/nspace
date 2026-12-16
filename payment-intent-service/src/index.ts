@@ -8,6 +8,7 @@ import {
   checkIntentPayment,
   createIntent,
   getIntent,
+  validateRecipientAddress,
   verifyIntentTx,
   type CreateIntentBody,
 } from "./intents.js";
@@ -17,6 +18,12 @@ registerBuiltinFeatureHandlers();
 
 const cfg = loadConfig();
 const store = new IntentStore(cfg.sqlitePath);
+for (const [kind, addr] of Object.entries(cfg.recipientByFeature)) {
+  validateRecipientAddress(addr).then(
+    () => console.log(`[payment-intent] ${kind} pays to its own recipient`),
+    (e) => console.error(`[payment-intent] invalid recipient for ${kind}:`, String(e))
+  );
+}
 
 const app = express();
 app.use(cors({ origin: false }));

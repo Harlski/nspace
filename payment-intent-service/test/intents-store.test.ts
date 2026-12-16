@@ -17,6 +17,7 @@ const testCfg: AppConfig = {
   nimNetwork: "testalbatross",
   nimRpcUrl: null,
   nimClientLogLevel: "error",
+  recipientByFeature: {},
   intentTtlMs: 120_000,
   minConfirmations: 1,
 };
@@ -102,4 +103,22 @@ test("a scan that sees another intent's payment keeps waiting instead of failing
   const hard = await verifyIntentTx(store, testCfg, prism.intentId, "tx-frost");
   assert.equal(hard.ok, false);
   assert.equal(getIntent(store, prism.intentId)?.status, "failed");
+});
+
+test("cosmetic unlocks can pay to their own wallet; other features keep the default", async () => {
+  const shaperWallet = "NQ25 0U3G E1Q7 0U3G E1Q7 0U3G E1Q7 0U3G E1Q7"; // bytes 0x07…, test only
+  const store = new IntentStore(":memory:");
+  const cfg = { ...testCfg, recipientByFeature: { "nspace.cosmetic.unlock": shaperWallet } };
+  const cosmetic = await createIntent(store, cfg, {
+    featureKind: "nspace.cosmetic.unlock",
+    payerWallet: testRecipient,
+    featurePayload: { cosmeticSku: "x", amountLuna: "100" },
+  });
+  assert.equal(cosmetic.recipient, shaperWallet.replace(/\s+/g, ""));
+  const pad = await createIntent(store, cfg, {
+    featureKind: "nspace.test.min",
+    payerWallet: testRecipient,
+    featurePayload: {},
+  });
+  assert.equal(pad.recipient, testRecipient.replace(/\s+/g, "").toUpperCase());
 });

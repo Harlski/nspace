@@ -11,6 +11,8 @@ export type AppConfig = {
   apiSecret: string;
   sqlitePath: string;
   recipientAddress: string;
+  /** Per feature kind recipient overrides (else `recipientAddress`). */
+  recipientByFeature: Record<string, string>;
   nimNetwork: string;
   nimRpcUrl: string | null;
   nimClientLogLevel: string;
@@ -35,6 +37,22 @@ function req(name: string, v: string | undefined): string {
   return t;
 }
 
+/** Optional per-feature wallets, e.g. The Shaper's own wallet for cosmetic unlocks. */
+function featureRecipients(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const cosmetic = process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS?.trim();
+  if (cosmetic) out["nspace.cosmetic.unlock"] = cosmetic;
+  return out;
+}
+
+/** Wallet a new intent of this feature kind is paid to. */
+export function recipientForFeature(
+  cfg: Pick<AppConfig, "recipientAddress" | "recipientByFeature">,
+  featureKind: string
+): string {
+  return (cfg.recipientByFeature?.[featureKind] || cfg.recipientAddress).trim();
+}
+
 export function loadConfig(): AppConfig {
   const port = Number(process.env.PORT ?? "3090");
   if (!Number.isFinite(port) || port < 1) throw new Error("Invalid PORT");
@@ -49,6 +67,7 @@ export function loadConfig(): AppConfig {
       "PAYMENT_INTENT_RECIPIENT_ADDRESS",
       process.env.PAYMENT_INTENT_RECIPIENT_ADDRESS
     ),
+    recipientByFeature: featureRecipients(),
     nimNetwork: String(process.env.NIM_NETWORK ?? "testalbatross").toLowerCase(),
     nimRpcUrl:
       process.env.PAYMENT_INTENT_NIM_RPC_URL?.trim() ||

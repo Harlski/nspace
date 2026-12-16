@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AppConfig } from "./config.js";
+import { recipientForFeature, type AppConfig } from "./config.js";
 import { getFeatureHandler } from "./features/registry.js";
 import type { IntentStore, PaymentIntentRow } from "./store.js";
 import { fetchTransactionDetails } from "./nim/client.js";
@@ -107,7 +107,7 @@ export async function createIntent(
     payerWallet,
   });
 
-  const rawRecipient = cfg.recipientAddress.trim();
+  const rawRecipient = recipientForFeature(cfg, featureKind);
   await validateRecipientAddress(rawRecipient);
 
   const intentId = randomUUID();
@@ -289,8 +289,8 @@ export async function checkIntentPayment(
       chainMessage: "Payment auto-check unavailable (RPC not configured)",
     };
   }
-  // The recipient is also the payout hot wallet (a send every ~10 s), so the window must
-  // cover a whole intent TTL of mostly outgoing transactions.
+  // The default recipient is also the payout hot wallet (a send every ~10 s), so the window
+  // must cover a whole intent TTL of mostly outgoing transactions.
   const txs = await fetchRecentTransactionsForAddress(
     rpcUrl,
     live.recipient_address,
