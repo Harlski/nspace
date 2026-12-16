@@ -464,6 +464,147 @@ function heartsRig(palette: number[]): Rig {
 }
 
 /** Fallback for unknown presets (older test fixtures): a fading ring. */
+/** Snow Flurry - snowflakes swirl down in a column around the player and settle. */
+function snowRig(palette: number[]): Rig {
+  const root = new THREE.Group();
+  const disposables: Rig["disposables"] = [];
+  const N = 60;
+  const flakes = rgbaPoints(N, "snowflake", 0.2, THREE.NormalBlending, disposables);
+  const glow = rgbaPoints(1, "soft", 1.6, THREE.AdditiveBlending, disposables);
+  root.add(glow.points, flakes.points);
+  const TOP = 2.6;
+  const seeds = Array.from({ length: N }, () => ({
+    a: Math.random() * TAU,
+    r: 0.25 + Math.random() * 0.75,
+    phase: Math.random(),
+    fall: 1.6 + Math.random() * 1.2,
+    spin: (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.8),
+  }));
+  const DUR = 6.5;
+  return {
+    root,
+    disposables,
+    update: (t) => {
+      const k = Math.min(1, t / 0.5) * (t > DUR - 1 ? Math.max(0, DUR - t) : 1);
+      glow.pos.setXYZ(0, 0, 0.05, 0);
+      setRgb(glow.col, 0, pick(palette, 1), 0.25 * k);
+      for (let i = 0; i < N; i++) {
+        const sd = seeds[i]!;
+        const p = ((t / sd.fall + sd.phase) % 1 + 1) % 1;
+        const a = sd.a + t * sd.spin;
+        flakes.pos.setXYZ(i, Math.cos(a) * sd.r, TOP * (1 - p) + 0.05, Math.sin(a) * sd.r);
+        setRgb(flakes.col, i, pick(palette, i), k * (p > 0.9 ? (1 - p) / 0.1 : 1) * 0.95);
+      }
+      flakes.pos.needsUpdate = true;
+      flakes.col.needsUpdate = true;
+      glow.pos.needsUpdate = true;
+      glow.col.needsUpdate = true;
+      return t < DUR;
+    },
+  };
+}
+
+/** Sky Lanterns - warm lanterns lift off around the player and drift up into the dark. */
+function lanternsRig(palette: number[]): Rig {
+  const root = new THREE.Group();
+  const disposables: Rig["disposables"] = [];
+  const N = 7;
+  const lanterns = rgbaPoints(N, "lantern", 0.42, THREE.NormalBlending, disposables);
+  const halos = rgbaPoints(N, "soft", 0.9, THREE.AdditiveBlending, disposables);
+  root.add(halos.points, lanterns.points);
+  const seeds = Array.from({ length: N }, (_, i) => ({
+    a: (i / N) * TAU + Math.random() * 0.5,
+    r: 0.45 + Math.random() * 0.35,
+    born: i * 0.45,
+    rise: 0.45 + Math.random() * 0.2,
+    drift: (Math.random() - 0.5) * 0.25,
+    sway: Math.random() * TAU,
+  }));
+  const DUR = 7.5;
+  return {
+    root,
+    disposables,
+    update: (t) => {
+      for (let i = 0; i < N; i++) {
+        const sd = seeds[i]!;
+        const lt = t - sd.born;
+        if (lt < 0) {
+          lanterns.col.setW(i, 0);
+          halos.col.setW(i, 0);
+          continue;
+        }
+        const y = 0.35 + lt * sd.rise;
+        const r = sd.r + lt * 0.08;
+        const x = Math.cos(sd.a) * r + Math.sin(lt * 1.3 + sd.sway) * 0.06 + sd.drift * lt;
+        const z = Math.sin(sd.a) * r;
+        const flicker = 0.85 + 0.15 * Math.sin(lt * 9 + i * 2);
+        const a = Math.min(1, lt / 0.6) * (t > DUR - 1.2 ? Math.max(0, (DUR - t) / 1.2) : 1);
+        lanterns.pos.setXYZ(i, x, y, z);
+        halos.pos.setXYZ(i, x, y, z);
+        setRgb(lanterns.col, i, pick(palette, i), a);
+        setRgb(halos.col, i, pick(palette, i + 1), a * 0.45 * flicker);
+      }
+      lanterns.pos.needsUpdate = true;
+      lanterns.col.needsUpdate = true;
+      halos.pos.needsUpdate = true;
+      halos.col.needsUpdate = true;
+      return t < DUR;
+    },
+  };
+}
+
+/** Sparkler Fountain - a ring of sparks sprays up around the player and arcs back down. */
+function sparklerRig(palette: number[]): Rig {
+  const root = new THREE.Group();
+  const disposables: Rig["disposables"] = [];
+  const N = 120;
+  const sparks = rgbaPoints(N, "ember", 0.16, THREE.AdditiveBlending, disposables);
+  root.add(sparks.points);
+  const G = 4.2;
+  const seeds = Array.from({ length: N }, () => ({
+    a: Math.random() * TAU,
+    born: Math.random() * 0.9,
+    out: 0.35 + Math.random() * 0.45,
+    up: 3 + Math.random() * 1.4,
+    life: 0.9 + Math.random() * 0.5,
+  }));
+  const DUR = 5;
+  const EMIT = DUR - 1.2;
+  return {
+    root,
+    disposables,
+    update: (t) => {
+      for (let i = 0; i < N; i++) {
+        const sd = seeds[i]!;
+        // Each spark relaunches every `life` seconds while the fountain is on.
+        const since = t - sd.born;
+        if (since < 0) {
+          sparks.col.setW(i, 0);
+          continue;
+        }
+        const cycle = Math.floor(since / sd.life);
+        const lt = since - cycle * sd.life;
+        const launchedAt = sd.born + cycle * sd.life;
+        if (launchedAt > EMIT) {
+          sparks.col.setW(i, 0);
+          continue;
+        }
+        const a = sd.a + cycle * 2.4;
+        const ring = 0.18;
+        const x = Math.cos(a) * (ring + sd.out * lt);
+        const z = Math.sin(a) * (ring + sd.out * lt);
+        const y = Math.max(0.02, 0.1 + sd.up * lt - 0.5 * G * lt * lt);
+        sparks.pos.setXYZ(i, x, y, z);
+        const f = lt / sd.life;
+        setRgb(sparks.col, i, pick(palette, i), (1 - f) * (0.7 + 0.3 * Math.sin(lt * 40 + i)));
+      }
+      sparks.pos.needsUpdate = true;
+      sparks.col.needsUpdate = true;
+      return t < DUR;
+    },
+  };
+}
+
 function ringRig(): Rig {
   const root = new THREE.Group();
   const geo = new THREE.RingGeometry(0.2, 0.9, 24);
@@ -503,6 +644,12 @@ function buildRig(kind: DeployableKind | null, palette: number[]): Rig {
       return discoRig(palette);
     case "hearts":
       return heartsRig(palette);
+    case "snow":
+      return snowRig(palette);
+    case "lanterns":
+      return lanternsRig(palette);
+    case "sparkler":
+      return sparklerRig(palette);
     default:
       return ringRig();
   }

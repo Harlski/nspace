@@ -7,7 +7,7 @@ import { drawGlyph, type GlyphId } from "./procGlyphs.js";
 
 // ------------------------------------------------------------------ Nameplates
 
-export type NameplateOrnament = "gild" | "circuit" | "frost" | "flame" | "hex";
+export type NameplateOrnament = "gild" | "circuit" | "frost" | "flame" | "hex" | "petal" | "star" | "drop";
 
 export type NameplateLook = {
   presetId: string;
@@ -77,6 +77,36 @@ const NAMEPLATE_LOOKS: readonly NameplateLook[] = [
     innerGlow: "rgba(255,178,26,0.4)",
     ornament: "hex",
     ornamentColor: "#ffc23a",
+  },
+  {
+    presetId: "nameplate-shaper-sakura",
+    fill: ["rgba(255,236,244,0.95)", "rgba(255,196,222,0.95)"],
+    border: ["#ffffff", "#ff8fc0"],
+    borderWidth: 2,
+    text: "#6b1d43",
+    innerGlow: "rgba(255,255,255,0.6)",
+    ornament: "petal",
+    ornamentColor: "#ff6fae",
+  },
+  {
+    presetId: "nameplate-shaper-cosmos",
+    fill: ["rgba(30,16,72,0.94)", "rgba(6,4,24,0.94)"],
+    border: ["#8a5cff", "#ff5cc8"],
+    borderWidth: 2.5,
+    text: "#f1ecff",
+    innerGlow: "rgba(138,92,255,0.5)",
+    ornament: "star",
+    ornamentColor: "#fff3b0",
+  },
+  {
+    presetId: "nameplate-shaper-tidal",
+    fill: ["rgba(10,92,110,0.93)", "rgba(4,40,56,0.93)"],
+    border: ["#9ff6ff", "#1fc8e0"],
+    borderWidth: 2,
+    text: "#e9fdff",
+    innerGlow: "rgba(64,224,255,0.35)",
+    ornament: "drop",
+    ornamentColor: "#8ff3ff",
   },
 ];
 
@@ -194,6 +224,9 @@ const ORNAMENT_GLYPH: Record<NameplateOrnament, GlyphId> = {
   frost: "snowflake",
   flame: "flame",
   hex: "hexRing",
+  petal: "petal",
+  star: "star5",
+  drop: "drop",
 };
 
 /** End-cap ornaments, drawn inside the pill after the text. */
@@ -237,7 +270,7 @@ export function paintNameplateOrnaments(
 
 // ------------------------------------------------------------------ Chat bubbles
 
-export type BubbleDeco = "halftone" | "scanlines" | "scroll" | "shine" | "stars";
+export type BubbleDeco = "halftone" | "scanlines" | "shine" | "stars" | "grid" | "sun" | "frost";
 
 export type BubbleLook = {
   presetId: string;
@@ -295,17 +328,6 @@ const BUBBLE_LOOKS: readonly BubbleLook[] = [
     deco: "scanlines",
   },
   {
-    presetId: "bubble-shaper-royal-scroll",
-    key: "scroll",
-    fill: ["#fdf3d6", "#ead39c"],
-    stroke: "#b8862b",
-    strokeWidth: 2,
-    radius: 5,
-    text: "#4a2c05",
-    font: 'italic 600 17px Georgia, "Times New Roman", serif',
-    deco: "scroll",
-  },
-  {
     presetId: "bubble-shaper-bubblegum",
     key: "bubblegum",
     fill: ["#ffb0dc", "#ff6fb8"],
@@ -324,6 +346,38 @@ const BUBBLE_LOOKS: readonly BubbleLook[] = [
     radius: 10,
     text: "#eef1ff",
     deco: "stars",
+  },
+  {
+    presetId: "bubble-shaper-blueprint",
+    key: "blueprint",
+    fill: ["#1c5fb8", "#123f86"],
+    stroke: "#cfe4ff",
+    strokeWidth: 1.5,
+    radius: 2,
+    text: "#ffffff",
+    font: '600 16px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
+    deco: "grid",
+  },
+  {
+    presetId: "bubble-shaper-sunset",
+    key: "sunset",
+    fill: ["#ffb347", "#ff5e8a"],
+    stroke: "#ffe2b8",
+    strokeWidth: 2,
+    radius: 14,
+    text: "#ffffff",
+    deco: "sun",
+    shadow: "rgba(120,20,60,0.45)",
+  },
+  {
+    presetId: "bubble-shaper-glacier",
+    key: "glacier",
+    fill: ["#f4fdff", "#bfe9fb"],
+    stroke: "#7fd3f5",
+    strokeWidth: 2,
+    radius: 8,
+    text: "#0c3550",
+    deco: "frost",
   },
 ];
 
@@ -417,15 +471,39 @@ export function paintBubble(
       }
       break;
     }
-    case "scroll": {
-      // Rolled paper ends.
-      for (const x of [0, w]) {
-        const g2 = ctx.createLinearGradient(x === 0 ? 0 : w - 6, 0, x === 0 ? 6 : w, 0);
-        g2.addColorStop(x === 0 ? 0 : 1, "rgba(150,100,30,0.45)");
-        g2.addColorStop(x === 0 ? 1 : 0, "rgba(150,100,30,0)");
-        ctx.fillStyle = g2;
-        ctx.fillRect(x === 0 ? 0 : w - 6, 0, 6, h);
+    case "grid": {
+      // Drafting grid: fine lines every 6px, a stronger one every 4th.
+      for (let x = 0, n = 0; x < w; x += 6, n++) {
+        ctx.fillStyle = n % 4 === 0 ? "rgba(207,228,255,0.22)" : "rgba(207,228,255,0.09)";
+        ctx.fillRect(x, 0, 1, h);
       }
+      for (let y = 0, n = 0; y < h; y += 6, n++) {
+        ctx.fillStyle = n % 4 === 0 ? "rgba(207,228,255,0.22)" : "rgba(207,228,255,0.09)";
+        ctx.fillRect(0, y, w, 1);
+      }
+      break;
+    }
+    case "sun": {
+      // A low sun in the corner behind the text, with soft horizon bands under it.
+      const r = Math.min(h * 0.9, 22);
+      const sg = ctx.createRadialGradient(w - r * 0.6, h, 0, w - r * 0.6, h, r);
+      sg.addColorStop(0, "rgba(255,244,190,0.75)");
+      sg.addColorStop(1, "rgba(255,244,190,0)");
+      ctx.fillStyle = sg;
+      ctx.fillRect(w - r * 1.8, h - r, r * 1.8, r);
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      for (let k = 0; k < 3; k++) ctx.fillRect(0, h - 4 - k * 4, w, 1.5);
+      break;
+    }
+    case "frost": {
+      // Frosted corners: a snowflake top-left and bottom-right, light rime along the edges.
+      const rime = ctx.createLinearGradient(0, 0, 0, h);
+      rime.addColorStop(0, "rgba(255,255,255,0.55)");
+      rime.addColorStop(0.25, "rgba(255,255,255,0)");
+      ctx.fillStyle = rime;
+      ctx.fillRect(0, 0, w, h);
+      drawGlyph(ctx, "snowflake", 8, 8, 12, "rgba(110,190,230,0.7)");
+      drawGlyph(ctx, "snowflake", w - 8, h - 7, 10, "rgba(110,190,230,0.6)");
       break;
     }
     default:
@@ -444,7 +522,16 @@ export function paintBubble(
 
 // ------------------------------------------------------------------ Deployables (usable items)
 
-export type DeployableKind = "confetti" | "firework" | "bubbles" | "raincloud" | "disco" | "hearts";
+export type DeployableKind =
+  | "confetti"
+  | "firework"
+  | "bubbles"
+  | "raincloud"
+  | "disco"
+  | "hearts"
+  | "snow"
+  | "lanterns"
+  | "sparkler";
 
 export type DeployableLook = {
   presetId: string;
@@ -476,6 +563,14 @@ const DEPLOYABLE_LOOKS: readonly DeployableLook[] = [
     palette: [0xff2fd6, 0x2ff3ff, 0xffe600, 0x7cff4f, 0xff7a1f, 0x8a5cff],
   },
   { presetId: "usable-shaper-hearts", kind: "hearts", emoji: "💖", palette: [0xff4d8d, 0xff8fb8, 0xff2a5f, 0xffc2d6] },
+  { presetId: "usable-shaper-snow", kind: "snow", emoji: "❄️", palette: [0xffffff, 0xd6f3ff, 0xa9e1ff] },
+  {
+    presetId: "usable-shaper-lanterns",
+    kind: "lanterns",
+    emoji: "🏮",
+    palette: [0xffb347, 0xff8a3d, 0xffd27a, 0xff6a5c],
+  },
+  { presetId: "usable-shaper-sparkler", kind: "sparkler", emoji: "🎇", palette: [0xffe9a8, 0xffc24a, 0xffffff, 0xff9a3d] },
 ];
 
 const DEPLOYABLE_BY_ID = new Map(DEPLOYABLE_LOOKS.map((l) => [l.presetId, l]));

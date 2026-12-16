@@ -30,6 +30,9 @@ export const GLYPH_IDS = [
   "sigilVoid",
   "sigilBloom",
   "sigilStorm",
+  "sigilWave",
+  "sigilStar",
+  "lantern",
   "beam",
 ] as const;
 
@@ -364,6 +367,78 @@ const DRAW: Record<GlyphId, (ctx: Ctx) => void> = {
       ctx.restore();
     }
     softDot(ctx, 64, 64, 16, 0.3);
+  },
+  sigilWave: (ctx) => {
+    // Rolling wave crests around a calm centre.
+    ctx.strokeStyle = "#fff";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(64, 64, 58, 0, TAU);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.translate(64, 64);
+      ctx.rotate((i / 6) * TAU);
+      ctx.beginPath();
+      // One crest: a curl swept clockwise along the ring.
+      ctx.moveTo(-14, -46);
+      ctx.quadraticCurveTo(0, -58, 14, -46);
+      ctx.quadraticCurveTo(18, -38, 10, -36);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(64, 64, 26, 0, TAU);
+    ctx.stroke();
+    softDot(ctx, 64, 64, 14, 0.3);
+  },
+  sigilStar: (ctx) => {
+    // Constellation ring: a five-point star joined to a ring of small stars.
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(64, 64, 58, 0, TAU);
+    ctx.stroke();
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#fff";
+    starPath(ctx, 64, 64, 46, 19, 5);
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * TAU - Math.PI / 2;
+      starPath(ctx, 64 + Math.cos(a) * 58, 64 + Math.sin(a) * 58, i % 2 ? 4 : 7, i % 2 ? 1.6 : 2.8, 4);
+      ctx.fill();
+    }
+    softDot(ctx, 64, 64, 12, 0.3);
+  },
+  lantern: (ctx) => {
+    // Paper sky lantern: glowing body, darker frame ribs, flame at the base.
+    softDot(ctx, 64, 66, 62, 0.05);
+    const body = ctx.createLinearGradient(0, 26, 0, 104);
+    body.addColorStop(0, "rgba(255,255,255,0.75)");
+    body.addColorStop(1, "rgba(255,255,255,1)");
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(46, 28);
+    ctx.lineTo(82, 28);
+    ctx.quadraticCurveTo(92, 66, 80, 100);
+    ctx.lineTo(48, 100);
+    ctx.quadraticCurveTo(36, 66, 46, 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.22)";
+    ctx.lineWidth = 2;
+    for (const x of [56, 72]) {
+      ctx.beginPath();
+      ctx.moveTo(x, 30);
+      ctx.lineTo(x + (x < 64 ? -2 : 2), 98);
+      ctx.stroke();
+    }
+    softDot(ctx, 64, 96, 10, 0.5);
   },
   beam: (ctx) => {
     // Vertical light column: bright at the base, fading upwards and to the sides.

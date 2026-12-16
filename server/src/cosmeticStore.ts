@@ -16,6 +16,7 @@ import {
 import { isShopPubliclyOpen } from "./shopAccess.js";
 import {
   SHAPER_CATALOG,
+  SHAPER_RETIRED_SKUS,
   SHAPER_COLLECTION,
   SHAPER_SEED_ACTOR,
   shaperPriceLuna,
@@ -1084,6 +1085,12 @@ export function seedShaperCatalog(mode: ShaperSeedMode = shaperSeedModeFromEnv()
     }
     if (mode === "publish") publishCatalogEntry(row.cosmeticSku, SHAPER_SEED_ACTOR);
     created.push(row.cosmeticSku);
+  }
+  for (const sku of SHAPER_RETIRED_SKUS) {
+    if (getCatalogEntry(sku)?.status === "published") {
+      const archived = archiveCatalogEntry(sku, SHAPER_SEED_ACTOR);
+      if (archived.ok) console.log(`[cosmetic-store] archived retired Shaper entry ${sku}`);
+    }
   }
   if (created.length > 0) {
     console.log(

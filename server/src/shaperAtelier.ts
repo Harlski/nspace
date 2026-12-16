@@ -112,31 +112,40 @@ const PEDESTAL = { x: 0, z: 2 } as const;
 const PEDESTAL_TOP_Y = 0.3;
 
 const AURA_CENTER = { x: -9, z: -6 } as const;
-const AURA_RADIUS = 3;
-const TRAIL_LANES_X = [-13, -11, -9, -7, -5] as const;
-const TRAIL_LANE_Z = 3;
-const TRAIL_PACE = 5.5;
+const AURA_RADIUS = 3.6;
+/** Two rows of runway lanes; mannequins pace +z from the start of their lane. */
+const TRAIL_LANES_X = [-13, -11, -9, -7] as const;
+const TRAIL_ROWS_Z = [2, 7] as const;
+const TRAIL_PACE = 3.5;
 const NAMEPLATE_SPOTS = [
-  { x: 5, z: -10 },
-  { x: 8.5, z: -10 },
-  { x: 12, z: -10 },
-  { x: 6.75, z: -7.4 },
-  { x: 10.25, z: -7.4 },
+  { x: 4, z: -10 },
+  { x: 7, z: -10 },
+  { x: 10, z: -10 },
+  { x: 13, z: -10 },
+  { x: 4, z: -7 },
+  { x: 7, z: -7 },
+  { x: 10, z: -7 },
+  { x: 13, z: -7 },
 ] as const;
 const BUBBLE_SPOTS = [
-  { x: 6, z: -4 },
-  { x: 9.5, z: -4 },
-  { x: 13, z: -4 },
-  { x: 7.75, z: -1.2 },
-  { x: 11.25, z: -1.2 },
+  { x: 5, z: -4 },
+  { x: 8, z: -4 },
+  { x: 11, z: -4 },
+  { x: 14, z: -4 },
+  { x: 6, z: -1 },
+  { x: 9, z: -1 },
+  { x: 12, z: -1 },
 ] as const;
 const USABLE_SPOTS = [
-  { x: 6, z: 3.5 },
-  { x: 9.5, z: 3.5 },
-  { x: 13, z: 3.5 },
-  { x: 6, z: 7 },
-  { x: 9.5, z: 7 },
-  { x: 13, z: 7 },
+  { x: 6, z: 2 },
+  { x: 9, z: 2 },
+  { x: 12, z: 2 },
+  { x: 6, z: 5 },
+  { x: 9, z: 5 },
+  { x: 12, z: 5 },
+  { x: 6, z: 8 },
+  { x: 9, z: 8 },
+  { x: 12, z: 8 },
 ] as const;
 
 /** Featured pedestal shows the collection's legendary aura. */
@@ -195,8 +204,9 @@ export function buildAtelierShowcases(): AtelierShowcaseWire[] {
 
   rowsFor("trail").forEach((row, i) => {
     const x = TRAIL_LANES_X[i % TRAIL_LANES_X.length]!;
+    const z = TRAIL_ROWS_Z[Math.floor(i / TRAIL_LANES_X.length) % TRAIL_ROWS_Z.length]!;
     // Trail mannequins pace away from you along +z, so you stand at the start of the lane.
-    push(row, x, TRAIL_LANE_Z, { trailPaceTiles: TRAIL_PACE, tryDz: -1 });
+    push(row, x, z, { trailPaceTiles: TRAIL_PACE, tryDz: -1 });
   });
 
   rowsFor("nameplate").forEach((row, i) => {
@@ -248,11 +258,11 @@ export function buildAtelierWire(): AtelierWire {
     pedestal: { ...PEDESTAL },
     entry: { ...ATELIER_EXIT_DOOR },
     stations: [
-      { kind: "aura", title: "Auras", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 4, hz: 4, color: 0xa78bfa, tab: "aura" },
-      { kind: "trail", title: "Trails", x: -8.5, z: 5.5, hx: 5.4, hz: 4, color: 0x38bdf8, tab: "trail" },
-      { kind: "nameplate", title: "Nameplates", x: 8.5, z: -8.6, hx: 5.4, hz: 2.4, color: 0xfbbf24, tab: "nameplate" },
-      { kind: "chatBubble", title: "Bubbles", x: 9.5, z: -2.4, hx: 4.6, hz: 2.4, color: 0xf472b6, tab: "chatBubble" },
-      { kind: "deployable", title: "Usables", x: 9.5, z: 5.5, hx: 4.6, hz: 3, color: 0x34d399, tab: "deployable" },
+      { kind: "aura", title: "Auras", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 4.6, hz: 4.6, color: 0xa78bfa, tab: "aura" },
+      { kind: "trail", title: "Trails", x: -10, z: 5.5, hx: 4, hz: 4.6, color: 0x38bdf8, tab: "trail" },
+      { kind: "nameplate", title: "Nameplates", x: 8.5, z: -8.5, hx: 5.6, hz: 2.6, color: 0xfbbf24, tab: "nameplate" },
+      { kind: "chatBubble", title: "Bubbles", x: 9.5, z: -2.5, hx: 5, hz: 2.6, color: 0xf472b6, tab: "chatBubble" },
+      { kind: "deployable", title: "Usables", x: 9, z: 5, hx: 4.6, hz: 4.2, color: 0x34d399, tab: "deployable" },
     ],
     interacts: [
       { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: NPC_Z + 1, radius: 0.6, tab: "featured" },
@@ -306,10 +316,11 @@ export function atelierFloorColors(): Array<{ x: number; z: number; colorRgb: nu
     }
   }
   // Trail runway: a bright strip under each lane.
-  for (const lx of TRAIL_LANES_X) {
-    const x = Math.round(lx);
-    for (let z = Math.round(TRAIL_LANE_Z); z <= Math.round(TRAIL_LANE_Z + TRAIL_PACE); z++) {
-      set(x, z, mix(FLOOR_BASE, 0x38bdf8, 0.45));
+  for (const lz of TRAIL_ROWS_Z) {
+    for (const lx of TRAIL_LANES_X) {
+      for (let z = lz; z <= Math.round(lz + TRAIL_PACE); z++) {
+        set(lx, z, mix(FLOOR_BASE, 0x38bdf8, 0.45));
+      }
     }
   }
   set(MIRROR.x, MIRROR.z, 0x9fb7d9);

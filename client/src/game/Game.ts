@@ -22818,7 +22818,7 @@ export class Game {
       return;
     }
     const { sprite, texture, width, height } = createChatBubbleSprite(text, {
-      bubblePreset: "bubble-shaper-royal-scroll",
+      bubblePreset: "bubble-shaper-glacier",
     });
     npc.group.add(sprite);
     npc.bubble = {
@@ -22860,7 +22860,7 @@ export class Game {
       vz: 0,
       cosmeticAura: "aura-shaper-hexfield",
       cosmeticNameplate: "nameplate-shaper-gilded",
-      cosmeticChatBubble: "bubble-shaper-royal-scroll",
+      cosmeticChatBubble: "bubble-shaper-glacier",
       cosmeticTrail: null,
     };
     this.replaceAvatarNameLabel(

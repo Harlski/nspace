@@ -7,7 +7,7 @@
 
 _(Draft — not published.)_
 
-- **New cosmetics in the Shop:** 28 new items: six auras (Emberheart, Frostbloom, Hexfield, Void Rift, Sakura Drift, Prismatic), five trails, five nameplates, five chat bubbles and six usable items (confetti, fireworks, bubbles, a raincloud, a disco ball, hearts). Each item has a rarity.
+- **New cosmetics in the Shop:** 41 items: nine auras (Emberheart, Frostbloom, Hexfield, Void Rift, Sakura Drift, Prismatic, Tidecaller, Starfall, Encore), eight trails (including Starlight Steps, Bubble Wake and Hexwalk), eight nameplates (including Sakura, Cosmos and Tidal), seven chat bubbles (including Blueprint, Sunset and Glacier) and nine usable items (confetti, fireworks, bubbles, a raincloud, a disco ball, hearts, snow flurry, sky lanterns and a sparkler fountain). Each item has a rarity. The Royal Scroll chat bubble is gone.
 - **Usable items** play a real effect where you aim them, from Action Wheel → Items.
 - Aura sparkles that were too small to see now show up properly.
 - **The Shaper is now a proper shop.** Meet Hexley at his counter to browse every item, try it on, buy it and wear it in one menu. A new door on the east side of the Hub takes you there. Each station shows the items on mannequins. Stand on the glowing hexagon in front of one to try it on, and find items you earn through Achievements in Hexley's Earned tab.
@@ -15,3 +15,4 @@ _(Draft — not published.)_
 - **Pay with your phone.** At checkout, pick "Pay with Nimiq Pay on your phone", then scan the QR code with Nimiq Pay's scanner and confirm. The item unlocks on your computer once it confirms. Any wallet can pay, so a friend can scan and pay for you too.
 - **Trying on a speech bubble shows that bubble.** The "Hello!" preview now uses the bubble you're trying on, not the one you're wearing.
 - **Usables play around you.** Disco Ball, Raincloud, Confetti and the other usables now go off centred on your character as soon as you pick them from the action wheel, so you're standing inside the effect: the rain and light fall in front of you as well as behind. No more tapping a tile.
+- **Auras wrap around you.** Orbiting sparks, rising particles and light beams now pass in front of your character as well as behind it, so you stand inside your aura.

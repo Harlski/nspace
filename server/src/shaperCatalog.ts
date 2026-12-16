@@ -96,6 +96,33 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     rarity: "legendary",
     sortOrder: 150,
   },
+  {
+    cosmeticSku: "shaper-aura-tidecaller",
+    presetId: "aura-shaper-tidecaller",
+    slot: "aura",
+    displayName: "Tidecaller",
+    description: "A wave sigil, rings rolling outward and bubbles rising past you.",
+    rarity: "rare",
+    sortOrder: 160,
+  },
+  {
+    cosmeticSku: "shaper-aura-starfall",
+    presetId: "aura-shaper-starfall",
+    slot: "aura",
+    displayName: "Starfall",
+    description: "A star sigil under a slow shower of falling stars.",
+    rarity: "epic",
+    sortOrder: 170,
+  },
+  {
+    cosmeticSku: "shaper-aura-encore",
+    presetId: "aura-shaper-encore",
+    slot: "aura",
+    displayName: "Encore",
+    description: "Music notes float up and spin around you.",
+    rarity: "common",
+    sortOrder: 180,
+  },
   // Trails
   {
     cosmeticSku: "shaper-trail-comet",
@@ -141,6 +168,33 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     description: "Pink petals scatter behind you as you walk.",
     rarity: "common",
     sortOrder: 240,
+  },
+  {
+    cosmeticSku: "shaper-trail-starlight",
+    presetId: "trail-shaper-starlight",
+    slot: "trail",
+    displayName: "Starlight Steps",
+    description: "Little stars land where you step and twinkle out.",
+    rarity: "rare",
+    sortOrder: 250,
+  },
+  {
+    cosmeticSku: "shaper-trail-bubble-wake",
+    presetId: "trail-shaper-bubble-wake",
+    slot: "trail",
+    displayName: "Bubble Wake",
+    description: "A fizz of bubbles that pop up behind you.",
+    rarity: "common",
+    sortOrder: 260,
+  },
+  {
+    cosmeticSku: "shaper-trail-hexwalk",
+    presetId: "trail-shaper-hexwalk",
+    slot: "trail",
+    displayName: "Hexwalk",
+    description: "Nimiq-gold hexes light up under every step.",
+    rarity: "legendary",
+    sortOrder: 270,
   },
   // Nameplates
   {
@@ -188,6 +242,33 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     rarity: "legendary",
     sortOrder: 340,
   },
+  {
+    cosmeticSku: "shaper-nameplate-sakura",
+    presetId: "nameplate-shaper-sakura",
+    slot: "nameplate",
+    displayName: "Sakura",
+    description: "Soft pink with cherry blossoms at either end.",
+    rarity: "rare",
+    sortOrder: 350,
+  },
+  {
+    cosmeticSku: "shaper-nameplate-cosmos",
+    presetId: "nameplate-shaper-cosmos",
+    slot: "nameplate",
+    displayName: "Cosmos",
+    description: "Deep space, a nebula edge and a star on each side.",
+    rarity: "epic",
+    sortOrder: 360,
+  },
+  {
+    cosmeticSku: "shaper-nameplate-tidal",
+    presetId: "nameplate-shaper-tidal",
+    slot: "nameplate",
+    displayName: "Tidal",
+    description: "Ocean teal with a drop at each end.",
+    rarity: "common",
+    sortOrder: 370,
+  },
   // Chat bubbles
   {
     cosmeticSku: "shaper-bubble-comic",
@@ -208,15 +289,6 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     sortOrder: 410,
   },
   {
-    cosmeticSku: "shaper-bubble-royal-scroll",
-    presetId: "bubble-shaper-royal-scroll",
-    slot: "chatBubble",
-    displayName: "Royal Scroll",
-    description: "A parchment scroll with a gold edge and serif italics.",
-    rarity: "epic",
-    sortOrder: 420,
-  },
-  {
     cosmeticSku: "shaper-bubble-bubblegum",
     presetId: "bubble-shaper-bubblegum",
     slot: "chatBubble",
@@ -233,6 +305,33 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     description: "A deep-blue night sky with scattered stars.",
     rarity: "epic",
     sortOrder: 440,
+  },
+  {
+    cosmeticSku: "shaper-bubble-blueprint",
+    presetId: "bubble-shaper-blueprint",
+    slot: "chatBubble",
+    displayName: "Blueprint",
+    description: "Drafting-paper blue with a fine grid.",
+    rarity: "rare",
+    sortOrder: 450,
+  },
+  {
+    cosmeticSku: "shaper-bubble-sunset",
+    presetId: "bubble-shaper-sunset",
+    slot: "chatBubble",
+    displayName: "Sunset",
+    description: "Warm orange-to-pink with a setting sun.",
+    rarity: "common",
+    sortOrder: 460,
+  },
+  {
+    cosmeticSku: "shaper-bubble-glacier",
+    presetId: "bubble-shaper-glacier",
+    slot: "chatBubble",
+    displayName: "Glacier",
+    description: "Frosted ice with snowflakes in the corners.",
+    rarity: "epic",
+    sortOrder: 470,
   },
   // Usable items (Deployables) - cosmetic only, used from Action Wheel → Items.
   {
@@ -295,7 +394,43 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     sortOrder: 550,
     deployDefaults: usable(30, 5),
   },
+  {
+    cosmeticSku: "shaper-usable-snow",
+    presetId: "usable-shaper-snow",
+    slot: "deployable",
+    displayName: "Snow Flurry",
+    description: "A swirl of snow falls all around you.",
+    rarity: "rare",
+    sortOrder: 560,
+    deployDefaults: usable(45, 6),
+  },
+  {
+    cosmeticSku: "shaper-usable-lanterns",
+    presetId: "usable-shaper-lanterns",
+    slot: "deployable",
+    displayName: "Sky Lanterns",
+    description: "Glowing lanterns drift up into the night.",
+    rarity: "epic",
+    sortOrder: 570,
+    deployDefaults: usable(60, 7),
+  },
+  {
+    cosmeticSku: "shaper-usable-sparkler",
+    presetId: "usable-shaper-sparkler",
+    slot: "deployable",
+    displayName: "Sparkler Fountain",
+    description: "A fountain of sparks showers down around you.",
+    rarity: "common",
+    sortOrder: 580,
+    deployDefaults: usable(30, 5),
+  },
 ];
+
+/**
+ * Rows removed from the collection. Seeding archives them if a database still has them
+ * published (owners keep the Entitlement; the shop stops selling it).
+ */
+export const SHAPER_RETIRED_SKUS: ReadonlyArray<string> = ["shaper-bubble-royal-scroll"];
 
 /** Shaper rows as code Presets (registered in `cosmeticPresets.ts`). */
 export function shaperPresets(): CosmeticPreset[] {

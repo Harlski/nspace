@@ -7,6 +7,7 @@ import {
   SHAPER_CATALOG,
   SHAPER_COLLECTION,
   SHAPER_RARITY_PRICE_NIM,
+  SHAPER_RETIRED_SKUS,
   shaperSeedModeFromEnv,
 } from "../src/shaperCatalog.js";
 
@@ -82,5 +83,30 @@ test("draft mode creates rows without offering them", async () => {
     seedShaperCatalog("draft");
     assert.equal(listPublishedShop().length, 0);
     assert.equal(getCatalogEntry(SHAPER_CATALOG[0]!.cosmeticSku)?.status, "draft");
+  });
+});
+
+test("retired rows are not in the catalog and seeding archives a published copy", async () => {
+  for (const sku of SHAPER_RETIRED_SKUS) {
+    assert.ok(!SHAPER_CATALOG.some((r) => r.cosmeticSku === sku), sku);
+  }
+  await withProductionStore((mod) => {
+    // A database from before the retirement still sells Royal Scroll.
+    const old = mod.createCatalogEntry(
+      {
+        cosmeticSku: "shaper-bubble-royal-scroll",
+        presetId: "bubble-shaper-starlit",
+        displayName: "Royal Scroll",
+        description: "",
+        collection: SHAPER_COLLECTION,
+        sortOrder: 420,
+        priceLuna: 5_000_000n,
+      },
+      "SYSTEM:SHAPER"
+    );
+    assert.ok(old.ok, JSON.stringify(old));
+    assert.ok(mod.publishCatalogEntry("shaper-bubble-royal-scroll", "SYSTEM:SHAPER").ok);
+    mod.seedShaperCatalog("publish");
+    assert.equal(mod.getCatalogEntry("shaper-bubble-royal-scroll")?.status, "archived");
   });
 });

@@ -9729,16 +9729,6 @@ html.nspace-mobile-play-host .other-player-profile__wardrobe {
   padding: 0 0.25rem;
 }
 
-.chat-line.chat-bubble--cosmetic-scroll .chat-line__body {
-  background: linear-gradient(#fdf3d6, #ead39c);
-  color: #4a2c05;
-  font-family: Georgia, "Times New Roman", serif;
-  font-style: italic;
-  border: 1px solid #b8862b;
-  border-radius: 3px;
-  padding: 0 0.25rem;
-}
-
 .chat-line.chat-bubble--cosmetic-bubblegum .chat-line__body {
   background: linear-gradient(#ffb0dc, #ff6fb8);
   color: #fff;
@@ -9754,6 +9744,33 @@ html.nspace-mobile-play-host .other-player-profile__wardrobe {
   color: #eef1ff;
   border: 1px solid rgba(138, 155, 255, 0.7);
   border-radius: 6px;
+  padding: 0 0.3rem;
+}
+
+.chat-line.chat-bubble--cosmetic-blueprint .chat-line__body {
+  background: linear-gradient(rgba(207, 228, 255, 0.12) 1px, transparent 1px) 0 0 / 6px 6px,
+    linear-gradient(90deg, rgba(207, 228, 255, 0.12) 1px, transparent 1px) 0 0 / 6px 6px,
+    linear-gradient(#1c5fb8, #123f86);
+  color: #fff;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  border: 1px solid #cfe4ff;
+  border-radius: 2px;
+  padding: 0 0.25rem;
+}
+
+.chat-line.chat-bubble--cosmetic-sunset .chat-line__body {
+  background: linear-gradient(#ffb347, #ff5e8a);
+  color: #fff;
+  border: 1px solid #ffe2b8;
+  border-radius: 9px;
+  padding: 0 0.35rem;
+}
+
+.chat-line.chat-bubble--cosmetic-glacier .chat-line__body {
+  background: linear-gradient(#f4fdff, #bfe9fb);
+  color: #0c3550;
+  border: 1px solid #7fd3f5;
+  border-radius: 5px;
   padding: 0 0.3rem;
 }
 

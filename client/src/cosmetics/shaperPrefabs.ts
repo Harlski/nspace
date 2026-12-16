@@ -209,6 +209,113 @@ export const AURA_SHAPER_PRISMATIC: AuraPrefabDef = {
   beam: { tint: 0xffffff, opacity: 0.18, height: 1.8, radius: 0.5, pulseHz: 1.3 },
 };
 
+/** Tidecaller - a wave sigil, rings rolling outward and bubbles rising past you. */
+export const AURA_SHAPER_TIDECALLER: AuraPrefabDef = {
+  slot: "aura",
+  presetId: "aura-shaper-tidecaller",
+  yOffset: 0.04,
+  glow: { softSplat: true, tint: 0x0fb5c9, opacity: 0.52, size: 2.4, pulseHz: 0.9 },
+  twirl: {
+    glyph: "sigilWave",
+    tint: 0x8ff3ff,
+    opacity: 0.85,
+    size: 1.6,
+    additive: true,
+    spinHz: 0.09,
+    pulseHz: 0.45,
+    pulseScale: 0.06,
+  },
+  ripples: { count: 3, periodMs: 2200, minRadius: 0.45, maxRadius: 1.35, color: 0x5ee6ff, opacity: 0.5 },
+  rise: [
+    {
+      sprite: { glyph: "bubble", tint: 0xd8fbff, opacity: 0.95, size: 0.22 },
+      count: 14,
+      radius: 0.7,
+      height: 1.9,
+      periodSec: 3.2,
+      direction: "up",
+      sway: 0.12,
+      swirl: 0.3,
+    },
+  ],
+};
+
+/** Starfall - a constellation sigil under a slow shower of falling stars. */
+export const AURA_SHAPER_STARFALL: AuraPrefabDef = {
+  slot: "aura",
+  presetId: "aura-shaper-starfall",
+  yOffset: 0.04,
+  glow: { softSplat: true, tint: 0x3b3bd6, opacity: 0.6, size: 2.35, pulseHz: 1.1 },
+  twirl: {
+    glyph: "sigilStar",
+    tint: 0xdcd8ff,
+    opacity: 0.88,
+    size: 1.6,
+    additive: true,
+    spinHz: -0.05,
+    pulseHz: 0.6,
+    pulseScale: 0.05,
+  },
+  rise: [
+    {
+      sprite: { glyph: "star5", tint: 0xfff3b0, opacity: 1, size: 0.24 },
+      count: 12,
+      radius: 0.8,
+      height: 2.1,
+      periodSec: 3.6,
+      direction: "down",
+      sway: 0.05,
+      swirl: 0.15,
+    },
+  ],
+  orbits: [
+    {
+      sprite: { glyph: "sparkle", tint: 0xb9c2ff, opacity: 1, size: 0.26 },
+      count: 5,
+      radius: 0.85,
+      speedMul: 0.6,
+    },
+  ],
+};
+
+/** Encore - music notes float up and spin around you. */
+export const AURA_SHAPER_ENCORE: AuraPrefabDef = {
+  slot: "aura",
+  presetId: "aura-shaper-encore",
+  yOffset: 0.04,
+  glow: { softSplat: true, tint: 0xe0359b, opacity: 0.45, size: 2.2, pulseHz: 2.4 },
+  twirl: {
+    glyph: "ring",
+    tint: 0xff9ad5,
+    opacity: 0.7,
+    size: 1.45,
+    additive: true,
+    spinHz: 0,
+    pulseHz: 2.4,
+    pulseScale: 0.14,
+  },
+  rise: [
+    {
+      sprite: { glyph: "note", tint: 0xffd1ec, opacity: 1, size: 0.3 },
+      count: 8,
+      radius: 0.7,
+      height: 1.6,
+      periodSec: 2.6,
+      direction: "up",
+      sway: 0.15,
+      swirl: 0.5,
+    },
+  ],
+  orbits: [
+    {
+      sprite: { glyph: "note", tint: 0x8fe7ff, opacity: 1, size: 0.28 },
+      count: 3,
+      radius: 0.8,
+      speedMul: 1.2,
+    },
+  ],
+};
+
 export const SHAPER_AURA_PRESETS: ReadonlyArray<AuraPrefabDef> = [
   AURA_SHAPER_EMBERHEART,
   AURA_SHAPER_FROSTBLOOM,
@@ -216,6 +323,9 @@ export const SHAPER_AURA_PRESETS: ReadonlyArray<AuraPrefabDef> = [
   AURA_SHAPER_VOID_RIFT,
   AURA_SHAPER_SAKURA,
   AURA_SHAPER_PRISMATIC,
+  AURA_SHAPER_TIDECALLER,
+  AURA_SHAPER_STARFALL,
+  AURA_SHAPER_ENCORE,
 ];
 
 // ---------------------------------------------------------------- Trails
@@ -313,10 +423,70 @@ export const TRAIL_SHAPER_PETALS: TrailPrefabDef = {
   rise: { sprite: { glyph: "petal", tint: 0xffb3d3, opacity: 0.95, size: 0.18 }, every: 4, height: 0.5, drift: 0.3 },
 };
 
+/** Starlight Steps - little stars land where you step and twinkle out. */
+export const TRAIL_SHAPER_STARLIGHT: TrailPrefabDef = {
+  slot: "trail",
+  presetId: "trail-shaper-starlight",
+  movementGated: true,
+  spawnIntervalMs: 120,
+  groundTtlMs: 1300,
+  groundStep: 0.38,
+  groundMaxPerTick: 6,
+  groundY: 0.05,
+  groundSize: 0.38,
+  footprints: { offset: 0.12 },
+  palette: [0xfff3b0, 0xffe066, 0xcfd8ff],
+  ground: {
+    sprite: { glyph: "star5", tint: 0xfff3b0, opacity: 0.95, size: 0.38, additive: true },
+    glow: { glyph: "soft", tint: 0x7d8bff, opacity: 0.35, size: 0.38, scale: 1.8, additive: true },
+  },
+  rise: { sprite: { glyph: "sparkle", tint: 0xffffff, opacity: 1, size: 0.16 }, every: 2, height: 0.5, drift: 0.15 },
+};
+
+/** Bubble Wake - a fizz of bubbles that pop up behind you. */
+export const TRAIL_SHAPER_BUBBLE_WAKE: TrailPrefabDef = {
+  slot: "trail",
+  presetId: "trail-shaper-bubble-wake",
+  movementGated: true,
+  spawnIntervalMs: 90,
+  groundTtlMs: 900,
+  groundStep: 0.2,
+  groundMaxPerTick: 10,
+  groundY: 0.05,
+  groundSize: 0.28,
+  scatter: 0.22,
+  palette: [0xbfefff, 0xffd6f5, 0xd9ffe8],
+  ground: {
+    sprite: { glyph: "bubble", tint: 0xbfefff, opacity: 0.85, size: 0.28 },
+  },
+  rise: { sprite: { glyph: "bubble", tint: 0xe6fbff, opacity: 0.9, size: 0.22 }, every: 1, height: 0.9, drift: 0.18 },
+};
+
+/** Hexwalk - Nimiq-gold hexes light up under every step. */
+export const TRAIL_SHAPER_HEXWALK: TrailPrefabDef = {
+  slot: "trail",
+  presetId: "trail-shaper-hexwalk",
+  movementGated: true,
+  spawnIntervalMs: 110,
+  groundTtlMs: 1700,
+  groundStep: 0.36,
+  groundMaxPerTick: 6,
+  groundY: 0.05,
+  groundSize: 0.55,
+  ground: {
+    sprite: { glyph: "hexRing", tint: 0xffc23a, opacity: 0.95, size: 0.55, additive: true },
+    glow: { glyph: "hexDot", tint: 0xffe08a, opacity: 0.55, size: 0.55, scale: 0.45, additive: true },
+  },
+  rise: { sprite: { glyph: "hexDot", tint: 0xffd36b, opacity: 1, size: 0.14 }, every: 2, height: 0.7, drift: 0.1 },
+};
+
 export const SHAPER_TRAIL_PRESETS: ReadonlyArray<TrailPrefabDef> = [
   TRAIL_SHAPER_COMET,
   TRAIL_SHAPER_EMBER_STEPS,
   TRAIL_SHAPER_PRISM,
   TRAIL_SHAPER_FROST,
   TRAIL_SHAPER_PETALS,
+  TRAIL_SHAPER_STARLIGHT,
+  TRAIL_SHAPER_BUBBLE_WAKE,
+  TRAIL_SHAPER_HEXWALK,
 ];
