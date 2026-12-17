@@ -7,4 +7,4 @@
 
 _(Draft — not published.)_
 
-- 41 new cosmetics for the Shop: auras, trails, nameplates, chat bubbles and usable items.
+- 46 new cosmetics, including a red-and-green Christmas set, for the Shop: auras, trails, nameplates, chat bubbles and usable items.

@@ -33,6 +33,9 @@ export const GLYPH_IDS = [
   "sigilWave",
   "sigilStar",
   "lantern",
+  "bulb",
+  "holly",
+  "sigilWreath",
   "beam",
 ] as const;
 
@@ -439,6 +442,83 @@ const DRAW: Record<GlyphId, (ctx: Ctx) => void> = {
       ctx.stroke();
     }
     softDot(ctx, 64, 96, 10, 0.5);
+  },
+  bulb: (ctx) => {
+    // Christmas light bulb: glow, a rounded teardrop body pointing down, a small socket on top.
+    softDot(ctx, 64, 72, 58, 0.08);
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.moveTo(52, 44);
+    ctx.bezierCurveTo(34, 64, 44, 104, 64, 108);
+    ctx.bezierCurveTo(84, 104, 94, 64, 76, 44);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.fillRect(52, 26, 24, 18);
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.fillRect(52, 32, 24, 3);
+    ctx.fillRect(52, 38, 24, 3);
+  },
+  holly: (ctx) => {
+    // Holly sprig: two spiky leaves fanning out, three berries where they meet.
+    const leaf = (rot: number) => {
+      ctx.save();
+      ctx.translate(64, 70);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      const pts = 4;
+      for (let i = 1; i <= pts; i++) {
+        const x = (i / pts) * 54;
+        ctx.quadraticCurveTo(x - 7, -7, x, -15 + (i === pts ? 13 : 0));
+      }
+      for (let i = pts - 1; i >= 0; i--) {
+        const x = (i / pts) * 54;
+        ctx.quadraticCurveTo(x + 7, 7, x, i === 0 ? 0 : 15);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    leaf(-Math.PI * 0.82);
+    leaf(-Math.PI * 0.18);
+    ctx.fillStyle = "#fff";
+    for (const [x, y] of [
+      [56, 72],
+      [72, 72],
+      [64, 84],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(x, y, 10, 0, TAU);
+      ctx.fill();
+    }
+  },
+  sigilWreath: (ctx) => {
+    // Wreath: a ring of overlapping leaves, berry clusters at the quarters, a bow at the bottom.
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      ctx.save();
+      ctx.translate(64 + Math.cos(a) * 46, 64 + Math.sin(a) * 46);
+      ctx.rotate(a + (i % 2 ? 0.7 : -0.7));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12, 5, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = "#fff";
+    for (let q = 0; q < 4; q++) {
+      const a = (q / 4) * TAU - Math.PI / 4;
+      for (let k = 0; k < 3; k++) {
+        const b = a + (k - 1) * 0.09;
+        ctx.beginPath();
+        ctx.arc(64 + Math.cos(b) * (46 + (k === 1 ? 4 : 0)), 64 + Math.sin(b) * (46 + (k === 1 ? 4 : 0)), 4, 0, TAU);
+        ctx.fill();
+      }
+    }
+    softDot(ctx, 64, 64, 14, 0.3);
   },
   beam: (ctx) => {
     // Vertical light column: bright at the base, fading upwards and to the sides.

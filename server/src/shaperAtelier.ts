@@ -114,7 +114,7 @@ const PEDESTAL_TOP_Y = 0.3;
 const AURA_CENTER = { x: -9, z: -6 } as const;
 const AURA_RADIUS = 3.6;
 /** Two rows of runway lanes; mannequins pace +z from the start of their lane. */
-const TRAIL_LANES_X = [-13, -11, -9, -7] as const;
+const TRAIL_LANES_X = [-13, -11, -9, -7, -5] as const;
 const TRAIL_ROWS_Z = [2, 7] as const;
 const TRAIL_PACE = 3.5;
 const NAMEPLATE_SPOTS = [
@@ -122,30 +122,36 @@ const NAMEPLATE_SPOTS = [
   { x: 7, z: -10 },
   { x: 10, z: -10 },
   { x: 13, z: -10 },
-  { x: 4, z: -7 },
-  { x: 7, z: -7 },
-  { x: 10, z: -7 },
-  { x: 13, z: -7 },
+  // Second row is staggered so the labels don't stack on the row behind.
+  { x: 3, z: -7 },
+  { x: 6, z: -7 },
+  { x: 9, z: -7 },
+  { x: 12, z: -7 },
+  { x: 14, z: -7 },
 ] as const;
 const BUBBLE_SPOTS = [
   { x: 5, z: -4 },
   { x: 8, z: -4 },
   { x: 11, z: -4 },
   { x: 14, z: -4 },
-  { x: 6, z: -1 },
-  { x: 9, z: -1 },
-  { x: 12, z: -1 },
+  { x: 5, z: -1 },
+  { x: 8, z: -1 },
+  { x: 11, z: -1 },
+  { x: 14, z: -1 },
 ] as const;
 const USABLE_SPOTS = [
-  { x: 6, z: 2 },
-  { x: 9, z: 2 },
-  { x: 12, z: 2 },
-  { x: 6, z: 5 },
-  { x: 9, z: 5 },
-  { x: 12, z: 5 },
-  { x: 6, z: 8 },
-  { x: 9, z: 8 },
-  { x: 12, z: 8 },
+  { x: 5, z: 2 },
+  { x: 8, z: 2 },
+  { x: 11, z: 2 },
+  { x: 14, z: 2 },
+  { x: 5, z: 5 },
+  { x: 8, z: 5 },
+  { x: 11, z: 5 },
+  { x: 14, z: 5 },
+  { x: 5, z: 8 },
+  { x: 8, z: 8 },
+  { x: 11, z: 8 },
+  { x: 14, z: 8 },
 ] as const;
 
 /** Featured pedestal shows the collection's legendary aura. */
@@ -259,10 +265,10 @@ export function buildAtelierWire(): AtelierWire {
     entry: { ...ATELIER_EXIT_DOOR },
     stations: [
       { kind: "aura", title: "Auras", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 4.6, hz: 4.6, color: 0xa78bfa, tab: "aura" },
-      { kind: "trail", title: "Trails", x: -10, z: 5.5, hx: 4, hz: 4.6, color: 0x38bdf8, tab: "trail" },
-      { kind: "nameplate", title: "Nameplates", x: 8.5, z: -8.5, hx: 5.6, hz: 2.6, color: 0xfbbf24, tab: "nameplate" },
+      { kind: "trail", title: "Trails", x: -9, z: 5.5, hx: 5, hz: 4.6, color: 0x38bdf8, tab: "trail" },
+      { kind: "nameplate", title: "Nameplates", x: 8.5, z: -8.5, hx: 6.4, hz: 2.6, color: 0xfbbf24, tab: "nameplate" },
       { kind: "chatBubble", title: "Bubbles", x: 9.5, z: -2.5, hx: 5, hz: 2.6, color: 0xf472b6, tab: "chatBubble" },
-      { kind: "deployable", title: "Usables", x: 9, z: 5, hx: 4.6, hz: 4.2, color: 0x34d399, tab: "deployable" },
+      { kind: "deployable", title: "Usables", x: 9.5, z: 5, hx: 5.2, hz: 4.2, color: 0x34d399, tab: "deployable" },
     ],
     interacts: [
       { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: NPC_Z + 1, radius: 0.6, tab: "featured" },

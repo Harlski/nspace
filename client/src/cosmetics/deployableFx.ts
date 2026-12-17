@@ -93,6 +93,13 @@ function setRgb(col: THREE.BufferAttribute, i: number, hex: number, a: number): 
 
 const pick = <T,>(arr: readonly T[], i: number): T => arr[i % arr.length]!;
 
+const tmpColor = new THREE.Color();
+/** Like `setRgb` but colour-managed (sRGB hex → linear), so saturated colours stay saturated. */
+function setSrgb(col: THREE.BufferAttribute, i: number, hex: number, a: number): void {
+  tmpColor.setHex(hex);
+  col.setXYZW(i, tmpColor.r, tmpColor.g, tmpColor.b, a);
+}
+
 // ---------------------------------------------------------------- rigs
 
 function confettiRig(palette: number[]): Rig {
@@ -605,6 +612,82 @@ function sparklerRig(palette: number[]): Rig {
   };
 }
 
+/**
+ * Christmas Lights - a string of bulbs spirals up around the player like a tree, lighting bottom
+ * to top, twinkles in alternating colours, then a gold star pops on top.
+ */
+function xmasLightsRig(palette: number[]): Rig {
+  const root = new THREE.Group();
+  const disposables: Rig["disposables"] = [];
+  const N = 40;
+  const TURNS = 3.6;
+  const H = 2.1;
+  const R0 = 0.78;
+  const bulbs = rgbaPoints(N, "bulb", 0.22, THREE.NormalBlending, disposables);
+  const halos = rgbaPoints(N, "soft", 0.34, THREE.AdditiveBlending, disposables);
+  const star = rgbaPoints(1, "star5", 0.42, THREE.AdditiveBlending, disposables);
+  const starGlow = rgbaPoints(1, "soft", 1.1, THREE.AdditiveBlending, disposables);
+  // The wire: a thin dark-green line through every bulb.
+  const wirePos = new Float32Array(N * 3);
+  const wireGeo = new THREE.BufferGeometry();
+  wireGeo.setAttribute("position", new THREE.BufferAttribute(wirePos, 3));
+  const wireMat = new THREE.LineBasicMaterial({ color: 0x1d6b34, transparent: true, opacity: 0, depthWrite: false });
+  const wire = new THREE.Line(wireGeo, wireMat);
+  wire.frustumCulled = false;
+  wire.userData[SKIP] = true;
+  wire.raycast = () => {};
+  disposables.push(wireGeo, wireMat);
+  root.add(wire, halos.points, bulbs.points, starGlow.points, star.points);
+  const at = (i: number): [number, number, number] => {
+    const f = i / (N - 1);
+    const a = f * TURNS * TAU;
+    const r = R0 * (1 - f * 0.82);
+    return [Math.cos(a) * r, 0.12 + f * H, Math.sin(a) * r];
+  };
+  for (let i = 0; i < N; i++) {
+    const [x, y, z] = at(i);
+    wirePos[i * 3] = x;
+    wirePos[i * 3 + 1] = y;
+    wirePos[i * 3 + 2] = z;
+    bulbs.pos.setXYZ(i, x, y - 0.03, z);
+    halos.pos.setXYZ(i, x, y, z);
+  }
+  star.pos.setXYZ(0, 0, 0.12 + H + 0.2, 0);
+  starGlow.pos.setXYZ(0, 0, 0.12 + H + 0.2, 0);
+  bulbs.pos.needsUpdate = true;
+  halos.pos.needsUpdate = true;
+  star.pos.needsUpdate = true;
+  starGlow.pos.needsUpdate = true;
+  const LIGHT_UP = 1.4;
+  const DUR = 7;
+  return {
+    root,
+    disposables,
+    update: (t) => {
+      const out = t > DUR - 1 ? Math.max(0, DUR - t) : 1;
+      wireMat.opacity = 0.75 * Math.min(1, t / 0.3) * out;
+      // Two alternating sets swap brightness, like a chasing light string.
+      const chase = Math.floor(t * 2.2) % 2;
+      for (let i = 0; i < N; i++) {
+        const on = Math.min(1, Math.max(0, (t - (i / N) * LIGHT_UP) / 0.15));
+        const lit = t > LIGHT_UP + 0.3 && i % 2 === chase ? 0.45 : 1;
+        const c = pick(palette, i);
+        setSrgb(bulbs.col, i, c, on * out * (0.6 + 0.4 * lit));
+        setSrgb(halos.col, i, c, on * out * 0.3 * lit);
+      }
+      const s = Math.min(1, Math.max(0, (t - LIGHT_UP) / 0.25));
+      const tw = 0.85 + 0.15 * Math.sin(t * 6);
+      setSrgb(star.col, 0, 0xffe27a, s * out);
+      setSrgb(starGlow.col, 0, 0xffd54a, s * out * 0.6 * tw);
+      bulbs.col.needsUpdate = true;
+      halos.col.needsUpdate = true;
+      star.col.needsUpdate = true;
+      starGlow.col.needsUpdate = true;
+      return t < DUR;
+    },
+  };
+}
+
 function ringRig(): Rig {
   const root = new THREE.Group();
   const geo = new THREE.RingGeometry(0.2, 0.9, 24);
@@ -650,6 +733,8 @@ function buildRig(kind: DeployableKind | null, palette: number[]): Rig {
       return lanternsRig(palette);
     case "sparkler":
       return sparklerRig(palette);
+    case "xmaslights":
+      return xmasLightsRig(palette);
     default:
       return ringRig();
   }

@@ -7,7 +7,7 @@ import { drawGlyph, type GlyphId } from "./procGlyphs.js";
 
 // ------------------------------------------------------------------ Nameplates
 
-export type NameplateOrnament = "gild" | "circuit" | "frost" | "flame" | "hex" | "petal" | "star" | "drop";
+export type NameplateOrnament = "gild" | "circuit" | "frost" | "flame" | "hex" | "petal" | "star" | "drop" | "holly";
 
 export type NameplateLook = {
   presetId: string;
@@ -107,6 +107,16 @@ const NAMEPLATE_LOOKS: readonly NameplateLook[] = [
     innerGlow: "rgba(64,224,255,0.35)",
     ornament: "drop",
     ornamentColor: "#8ff3ff",
+  },
+  {
+    presetId: "nameplate-shaper-holly",
+    fill: ["rgba(22,104,52,0.95)", "rgba(8,52,26,0.95)"],
+    border: ["#ff3b4e", "#ffd54a"],
+    borderWidth: 2.5,
+    text: "#fff6e0",
+    innerGlow: "rgba(255,59,78,0.4)",
+    ornament: "holly",
+    ornamentColor: "#8dffa8",
   },
 ];
 
@@ -227,6 +237,7 @@ const ORNAMENT_GLYPH: Record<NameplateOrnament, GlyphId> = {
   petal: "petal",
   star: "star5",
   drop: "drop",
+  holly: "holly",
 };
 
 /** End-cap ornaments, drawn inside the pill after the text. */
@@ -266,11 +277,28 @@ export function paintNameplateOrnaments(
   }
   drawGlyph(ctx, ORNAMENT_GLYPH[look.ornament], x + inset, cy, size, color);
   drawGlyph(ctx, ORNAMENT_GLYPH[look.ornament], x + w - inset, cy, size, color);
+  if (look.ornament === "holly") {
+    // Red berries over the tinted sprig (glyphs take one colour).
+    ctx.save();
+    ctx.fillStyle = "#ff2d3f";
+    for (const cx of [x + inset, x + w - inset]) {
+      for (const [dx, dy] of [
+        [-1.3, 0.6],
+        [1.3, 0.6],
+        [0, 2],
+      ] as const) {
+        ctx.beginPath();
+        ctx.arc(cx + dx, cy + dy, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 }
 
 // ------------------------------------------------------------------ Chat bubbles
 
-export type BubbleDeco = "halftone" | "scanlines" | "shine" | "stars" | "grid" | "sun" | "frost";
+export type BubbleDeco = "halftone" | "scanlines" | "shine" | "stars" | "grid" | "sun" | "frost" | "lights";
 
 export type BubbleLook = {
   presetId: string;
@@ -378,6 +406,17 @@ const BUBBLE_LOOKS: readonly BubbleLook[] = [
     radius: 8,
     text: "#0c3550",
     deco: "frost",
+  },
+  {
+    presetId: "bubble-shaper-fairy-lights",
+    key: "fairylights",
+    fill: ["#d7263d", "#8f0f1f"],
+    stroke: "#2fbf5e",
+    strokeWidth: 2,
+    radius: 12,
+    text: "#ffffff",
+    deco: "lights",
+    shadow: "rgba(10,70,30,0.6)",
   },
 ];
 
@@ -506,6 +545,43 @@ export function paintBubble(
       drawGlyph(ctx, "snowflake", w - 8, h - 7, 10, "rgba(110,190,230,0.6)");
       break;
     }
+    case "lights": {
+      // A string of Christmas lights sagging along the top edge, above the text.
+      const span = 16;
+      const n = Math.max(2, Math.round(w / span));
+      const step = w / n;
+      ctx.strokeStyle = "rgba(20,60,30,0.9)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, 1.5);
+      for (let i = 0; i < n; i++) ctx.quadraticCurveTo((i + 0.5) * step, 6, (i + 1) * step, 1.5);
+      ctx.stroke();
+      const colors = ["#3dff6e", "#ffd54a", "#ffffff", "#3dff6e", "#4cc9ff"];
+      for (let i = 0; i < n; i++) {
+        const bx = (i + 0.5) * step;
+        const by = 4.8;
+        const c = colors[i % colors.length]!;
+        const halo = ctx.createRadialGradient(bx, by + 1, 0, bx, by + 1, 5);
+        halo.addColorStop(0, c);
+        halo.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = halo;
+        ctx.fillRect(bx - 5, by - 4, 10, 10);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        ctx.ellipse(bx, by + 1, 1.7, 2.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // A light dusting of snow along the bottom.
+      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      for (let i = 0; i < Math.round(w / 9); i++) {
+        ctx.beginPath();
+        ctx.arc(rand() * w, h - 2 - rand() * 6, 0.6 + rand() * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
     default:
       break;
   }
@@ -531,7 +607,8 @@ export type DeployableKind =
   | "hearts"
   | "snow"
   | "lanterns"
-  | "sparkler";
+  | "sparkler"
+  | "xmaslights";
 
 export type DeployableLook = {
   presetId: string;
@@ -571,6 +648,12 @@ const DEPLOYABLE_LOOKS: readonly DeployableLook[] = [
     palette: [0xffb347, 0xff8a3d, 0xffd27a, 0xff6a5c],
   },
   { presetId: "usable-shaper-sparkler", kind: "sparkler", emoji: "🎇", palette: [0xffe9a8, 0xffc24a, 0xffffff, 0xff9a3d] },
+  {
+    presetId: "usable-shaper-christmas-lights",
+    kind: "xmaslights",
+    emoji: "🎄",
+    palette: [0xff2d3f, 0x2fe06a, 0xffd54a, 0xff2d3f, 0x2fe06a, 0xffffff],
+  },
 ];
 
 const DEPLOYABLE_BY_ID = new Map(DEPLOYABLE_LOOKS.map((l) => [l.presetId, l]));

@@ -9774,6 +9774,19 @@ html.nspace-mobile-play-host .other-player-profile__wardrobe {
   padding: 0 0.3rem;
 }
 
+.chat-line.chat-bubble--cosmetic-fairylights .chat-line__body {
+  background:
+    radial-gradient(circle at 10% 2px, #3dff6e 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 35% 2px, #ffd54a 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 60% 2px, #ffffff 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 85% 2px, #3dff6e 0 1.5px, transparent 2.5px),
+    linear-gradient(#d7263d, #8f0f1f);
+  color: #fff;
+  border: 1px solid #2fbf5e;
+  border-radius: 8px;
+  padding: 0 0.35rem;
+}
+
 .other-player-profile__room-meta-icon-wrap {
   display: inline-flex;
   align-items: center;

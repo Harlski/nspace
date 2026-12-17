@@ -20,6 +20,7 @@ describe("wardrobeStyleLines", () => {
       "trail-shaper-starlight",
       "trail-shaper-bubble-wake",
       "trail-shaper-hexwalk",
+      "trail-shaper-merry",
     ]);
     expect(listStyleLinesForSlot("aura").map((l) => l.id)).toEqual([
       "magic-ring",
@@ -33,6 +34,7 @@ describe("wardrobeStyleLines", () => {
       "aura-shaper-tidecaller",
       "aura-shaper-starfall",
       "aura-shaper-encore",
+      "aura-shaper-yuletide",
     ]);
   });
 

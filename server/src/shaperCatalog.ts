@@ -123,6 +123,15 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     rarity: "common",
     sortOrder: 180,
   },
+  {
+    cosmeticSku: "shaper-aura-yuletide",
+    presetId: "aura-shaper-yuletide",
+    slot: "aura",
+    displayName: "Yuletide",
+    description: "A holly wreath at your feet, red and green lights circling you and snow falling.",
+    rarity: "epic",
+    sortOrder: 190,
+  },
   // Trails
   {
     cosmeticSku: "shaper-trail-comet",
@@ -195,6 +204,15 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     description: "Nimiq-gold hexes light up under every step.",
     rarity: "legendary",
     sortOrder: 270,
+  },
+  {
+    cosmeticSku: "shaper-trail-merry",
+    presetId: "trail-shaper-merry",
+    slot: "trail",
+    displayName: "Merry Steps",
+    description: "Red, green and gold Christmas lights glow where you walk.",
+    rarity: "rare",
+    sortOrder: 280,
   },
   // Nameplates
   {
@@ -269,6 +287,15 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     rarity: "common",
     sortOrder: 370,
   },
+  {
+    cosmeticSku: "shaper-nameplate-holly",
+    presetId: "nameplate-shaper-holly",
+    slot: "nameplate",
+    displayName: "Holly",
+    description: "Evergreen with a red-and-gold trim and holly sprigs at each end.",
+    rarity: "rare",
+    sortOrder: 380,
+  },
   // Chat bubbles
   {
     cosmeticSku: "shaper-bubble-comic",
@@ -332,6 +359,15 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     description: "Frosted ice with snowflakes in the corners.",
     rarity: "epic",
     sortOrder: 470,
+  },
+  {
+    cosmeticSku: "shaper-bubble-fairy-lights",
+    presetId: "bubble-shaper-fairy-lights",
+    slot: "chatBubble",
+    displayName: "Fairy Lights",
+    description: "Festive red with a string of Christmas lights along the top.",
+    rarity: "rare",
+    sortOrder: 480,
   },
   // Usable items (Deployables) - cosmetic only, used from Action Wheel → Items.
   {
@@ -423,6 +459,16 @@ export const SHAPER_CATALOG: ReadonlyArray<ShaperCatalogRow> = [
     rarity: "common",
     sortOrder: 580,
     deployDefaults: usable(30, 5),
+  },
+  {
+    cosmeticSku: "shaper-usable-christmas-lights",
+    presetId: "usable-shaper-christmas-lights",
+    slot: "deployable",
+    displayName: "Christmas Lights",
+    description: "A string of red and green lights spirals up around you like a tree, with a star on top.",
+    rarity: "epic",
+    sortOrder: 590,
+    deployDefaults: usable(60, 7),
   },
 ];
 

@@ -316,6 +316,41 @@ export const AURA_SHAPER_ENCORE: AuraPrefabDef = {
   ],
 };
 
+/** Yuletide - a holly wreath underfoot, red and green lights circling you, snow falling. */
+export const AURA_SHAPER_YULETIDE: AuraPrefabDef = {
+  slot: "aura",
+  presetId: "aura-shaper-yuletide",
+  yOffset: 0.04,
+  glow: { softSplat: true, tint: 0x14a44a, opacity: 0.5, size: 2.3, pulseHz: 0.8 },
+  twirl: {
+    glyph: "sigilWreath",
+    tint: 0x3ddc6a,
+    opacity: 0.9,
+    size: 1.6,
+    additive: true,
+    spinHz: 0.05,
+    pulseHz: 0.5,
+    pulseScale: 0.04,
+  },
+  sigils: [{ glyph: "ring", tint: 0xff3348, opacity: 0.55, size: 1.95, additive: true, spinHz: 0, pulseHz: 1.6, pulseScale: 0.05 }],
+  orbits: [
+    { sprite: { glyph: "bulb", tint: 0xff2d3f, opacity: 1, size: 0.26, additive: true }, count: 5, radius: 0.82, speedMul: 0.55 },
+    { sprite: { glyph: "bulb", tint: 0x3dff6e, opacity: 1, size: 0.26, additive: true }, count: 5, radius: 0.95, speedMul: -0.55 },
+  ],
+  rise: [
+    {
+      sprite: { glyph: "snowflake", tint: 0xffffff, opacity: 0.95, size: 0.16 },
+      count: 12,
+      radius: 0.75,
+      height: 2,
+      periodSec: 4,
+      direction: "down",
+      sway: 0.1,
+      swirl: 0.2,
+    },
+  ],
+};
+
 export const SHAPER_AURA_PRESETS: ReadonlyArray<AuraPrefabDef> = [
   AURA_SHAPER_EMBERHEART,
   AURA_SHAPER_FROSTBLOOM,
@@ -326,6 +361,7 @@ export const SHAPER_AURA_PRESETS: ReadonlyArray<AuraPrefabDef> = [
   AURA_SHAPER_TIDECALLER,
   AURA_SHAPER_STARFALL,
   AURA_SHAPER_ENCORE,
+  AURA_SHAPER_YULETIDE,
 ];
 
 // ---------------------------------------------------------------- Trails
@@ -480,6 +516,26 @@ export const TRAIL_SHAPER_HEXWALK: TrailPrefabDef = {
   rise: { sprite: { glyph: "hexDot", tint: 0xffd36b, opacity: 1, size: 0.14 }, every: 2, height: 0.7, drift: 0.1 },
 };
 
+/** Merry Steps - red, green and gold Christmas bulbs light up where you walk. */
+export const TRAIL_SHAPER_MERRY: TrailPrefabDef = {
+  slot: "trail",
+  presetId: "trail-shaper-merry",
+  movementGated: true,
+  spawnIntervalMs: 110,
+  groundTtlMs: 1500,
+  groundStep: 0.3,
+  groundMaxPerTick: 7,
+  groundY: 0.05,
+  groundSize: 0.36,
+  scatter: 0.16,
+  palette: [0xff2d3f, 0x2fe06a, 0xffd54a, 0xff2d3f, 0x2fe06a],
+  ground: {
+    sprite: { glyph: "bulb", tint: 0xff2d3f, opacity: 1, size: 0.36, additive: true },
+    glow: { glyph: "soft", tint: 0xfff1c4, opacity: 0.3, size: 0.36, scale: 1.6, additive: true },
+  },
+  rise: { sprite: { glyph: "snowflake", tint: 0xffffff, opacity: 0.9, size: 0.14 }, every: 3, height: 0.5, drift: 0.15 },
+};
+
 export const SHAPER_TRAIL_PRESETS: ReadonlyArray<TrailPrefabDef> = [
   TRAIL_SHAPER_COMET,
   TRAIL_SHAPER_EMBER_STEPS,
@@ -489,4 +545,5 @@ export const SHAPER_TRAIL_PRESETS: ReadonlyArray<TrailPrefabDef> = [
   TRAIL_SHAPER_STARLIGHT,
   TRAIL_SHAPER_BUBBLE_WAKE,
   TRAIL_SHAPER_HEXWALK,
+  TRAIL_SHAPER_MERRY,
 ];
