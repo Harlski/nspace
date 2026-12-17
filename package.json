@@ -1,6 +1,6 @@
 {
   "name": "nspace",
-  "version": "0.10.9",
+  "version": "0.10.10",
   "private": true,
   "workspaces": [
     "packages/i18n",

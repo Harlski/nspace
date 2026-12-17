@@ -116,9 +116,20 @@ function toNimiqUserFriendlyForIdenticon(addr: string): string {
   return chunks.join(" ");
 }
 
+/** Identicons depend only on the address; rendering one costs milliseconds, so keep them. */
+const IDENTICON_CACHE_MAX = 20_000;
+const identiconCache = new Map<string, Promise<string>>();
+
 /** SVG as `data:image/svg+xml;base64,...` - matches Nimiq wallet / in-game identicons. */
 export async function nimiqIdenticonDataUrl(address: string): Promise<string> {
   if (process.env.ANALYTICS_IDENTICON_STUB === "1") return stubDataUrl();
-  const IdenticonsClass = await loadIdenticons();
-  return IdenticonsClass.toDataUrl(toNimiqUserFriendlyForIdenticon(address));
+  const hit = identiconCache.get(address);
+  if (hit) return hit;
+  const pending = loadIdenticons().then((IdenticonsClass) =>
+    IdenticonsClass.toDataUrl(toNimiqUserFriendlyForIdenticon(address))
+  );
+  if (identiconCache.size >= IDENTICON_CACHE_MAX) identiconCache.clear();
+  identiconCache.set(address, pending);
+  pending.catch(() => identiconCache.delete(address));
+  return pending;
 }

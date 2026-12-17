@@ -90,7 +90,26 @@ type AnalyticsPayload = {
   playTimeByRoom?: PlayTimeByRoomRow[];
   nimPayouts: PayoutRow[];
   daily: DailyRow[];
+  /** Identicon per wallet, sent once; row `identicon` fields arrive empty. */
+  identicons?: Record<string, string>;
 };
+
+/** Fill each row's empty `identicon` from the snapshot's per-wallet map. */
+function hydrateIdenticons(node: unknown, icons: Record<string, string>): void {
+  if (Array.isArray(node)) {
+    for (const item of node) hydrateIdenticons(item, icons);
+    return;
+  }
+  if (!node || typeof node !== "object") return;
+  const row = node as Record<string, unknown>;
+  if ("identicon" in row && !row.identicon) {
+    const id = String(row.walletId ?? row.address ?? "");
+    if (id && icons[id]) row.identicon = icons[id];
+  }
+  for (const child of Object.values(row)) {
+    if (child && typeof child === "object") hydrateIdenticons(child, icons);
+  }
+}
 
 function parseJwtSub(token: string): string {
   try {
@@ -309,6 +328,7 @@ async function load(): Promise<void> {
   (authGateEl as HTMLElement).className = "auth-gate mono";
   setAuthedVisible(true);
   const data = (await resp.json()) as AnalyticsPayload;
+  if (data.identicons) hydrateIdenticons(data, data.identicons);
   statusEl.textContent = `Generated ${fmtUtc(data.generatedAt)} · last ${data.maxDays} days`;
 
   const maxStarts = Math.max(1, ...data.loginByHourUtc.map((x) => Number(x.starts || 0)));

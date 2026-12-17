@@ -1,5 +1,6 @@
 export type MainSiteHeaderPage =
   | "analytics"
+  | "analyticsV2"
   | "admin"
   | "payouts"
   | "system"
@@ -48,6 +49,7 @@ const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
     items: [
       { page: "admin", href: "/admin", label: "Admin", authKey: "admin" },
       { page: "analytics", href: "/analytics", label: "Analytics", authKey: "analytics" },
+      { page: "analyticsV2", href: "/analytics/v2", label: "Analytics 2.0", authKey: "analytics" },
       { page: "system", href: "/admin/system", label: "System", authKey: "system" },
       { page: "settings", href: "/admin/settings", label: "Settings", authKey: "settings" },
       { page: "header", href: "/admin/header", label: "Header", authKey: "header" },

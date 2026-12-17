@@ -322,6 +322,22 @@ export function analyticsPublicPageHtml(): string {
         if (st) st.textContent = "Copied wallet: " + walletShort(full);
       }).catch(function () {});
     }
+    /** Overview rows arrive with empty identicon fields; fill them from data.identicons. */
+    function hydrateIdenticons(node, icons) {
+      if (Array.isArray(node)) {
+        for (var i = 0; i < node.length; i++) hydrateIdenticons(node[i], icons);
+        return;
+      }
+      if (!node || typeof node !== "object") return;
+      if ("identicon" in node && !node.identicon) {
+        var id = String(node.walletId || node.address || "");
+        if (id && icons[id]) node.identicon = icons[id];
+      }
+      for (var k in node) {
+        if (k !== "identicons" && node[k] && typeof node[k] === "object") hydrateIdenticons(node[k], icons);
+      }
+    }
+
     function walletChip(identicon, walletId) {
       var abbr = walletShort(walletId);
       return "<span class='wallet-chip' title='" + esc(abbr) + "' data-wallet='" + esc(walletId) + "'><img class='ident' src='" + esc(identicon || "") + "' alt='wallet'/></span>";
@@ -1076,6 +1092,7 @@ export function analyticsPublicPageHtml(): string {
       }
       setAuthedVisible(true);
       var data = await resp.json();
+      if (data.identicons) hydrateIdenticons(data, data.identicons);
       var statusParts =
         "Generated " + fmtUtc(data.generatedAt) + " · log window " + data.maxDays + "d";
       if (data.fileDaysScanned && data.fileDaysScanned !== data.maxDays) {

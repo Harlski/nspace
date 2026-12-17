@@ -156,6 +156,19 @@ export async function fetchEventLogAnalyticsSnapshot(
   return { ok: true, value: enrichOverviewSnapshot(r.json) };
 }
 
+/** Analytics 2.0 range stats for UTC days `from`..`to`; player rows get display names. */
+export async function fetchAnalyticsStatsV2(
+  from: string,
+  to: string
+): Promise<AnalyticsServiceReadResult<unknown>> {
+  const qs = new URLSearchParams({ from, to });
+  const r = await analyticsFetch(`/v1/stats?${qs}`, { method: "GET" }, { timeoutMs: 120_000 });
+  if (!r.ok) {
+    return { ok: false, error: r.text || `HTTP ${r.status}`, status: r.status || undefined };
+  }
+  return { ok: true, value: enrichOverviewSnapshot(r.json) };
+}
+
 export type ActivityDigestPlayer = {
   address: string;
   activeMs: number;
