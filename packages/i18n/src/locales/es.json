@@ -606,5 +606,8 @@
   "wilds.zone.5": "Tierra Helada",
   "wilds.zone.6": "Corona de Tormenta",
   "wilds.hud.level": "Nv {level}",
-  "wilds.fx.levelUp": "¡Subes de nivel!"
+  "wilds.fx.levelUp": "¡Subes de nivel!",
+  "serverStatus.checking": "Comprobando servidor…",
+  "serverStatus.online": "Servidor en línea",
+  "serverStatus.offline": "Servidor fuera de línea"
 }

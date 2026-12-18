@@ -606,5 +606,8 @@
   "wilds.zone.5": "Vùng Băng Giá",
   "wilds.zone.6": "Vương Miện Bão",
   "wilds.hud.level": "Cấp {level}",
-  "wilds.fx.levelUp": "Lên cấp!"
+  "wilds.fx.levelUp": "Lên cấp!",
+  "serverStatus.checking": "Đang kiểm tra máy chủ…",
+  "serverStatus.online": "Máy chủ trực tuyến",
+  "serverStatus.offline": "Máy chủ ngoại tuyến"
 }

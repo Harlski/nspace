@@ -606,5 +606,8 @@
   "wilds.zone.5": "Ayazdağ",
   "wilds.zone.6": "Fırtınataç",
   "wilds.hud.level": "Sv {level}",
-  "wilds.fx.levelUp": "Seviye atladın!"
+  "wilds.fx.levelUp": "Seviye atladın!",
+  "serverStatus.checking": "Sunucu kontrol ediliyor…",
+  "serverStatus.online": "Sunucu çevrimiçi",
+  "serverStatus.offline": "Sunucu çevrimdışı"
 }

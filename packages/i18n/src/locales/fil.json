@@ -606,5 +606,8 @@
   "wilds.zone.5": "Lupang Yelo",
   "wilds.zone.6": "Korona ng Bagyo",
   "wilds.hud.level": "Lv {level}",
-  "wilds.fx.levelUp": "Level up!"
+  "wilds.fx.levelUp": "Level up!",
+  "serverStatus.checking": "Sinusuri ang server…",
+  "serverStatus.online": "Online ang server",
+  "serverStatus.offline": "Offline ang server"
 }

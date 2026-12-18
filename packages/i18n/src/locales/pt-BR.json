@@ -606,5 +606,8 @@
   "wilds.zone.5": "Monte Gélido",
   "wilds.zone.6": "Coroa da Tempestade",
   "wilds.hud.level": "Nv {level}",
-  "wilds.fx.levelUp": "Subiu de nível!"
+  "wilds.fx.levelUp": "Subiu de nível!",
+  "serverStatus.checking": "Verificando servidor…",
+  "serverStatus.online": "Servidor online",
+  "serverStatus.offline": "Servidor offline"
 }

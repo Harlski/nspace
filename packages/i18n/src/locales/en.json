@@ -647,5 +647,8 @@
   "wilds.zone.5": "Frostfell",
   "wilds.zone.6": "Stormcrown",
   "wilds.hud.level": "Lv {level}",
-  "wilds.fx.levelUp": "Level up!"
+  "wilds.fx.levelUp": "Level up!",
+  "serverStatus.checking": "Checking server…",
+  "serverStatus.online": "Server online",
+  "serverStatus.offline": "Server offline"
 }
