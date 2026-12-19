@@ -13,18 +13,26 @@ const TILES_Z = bounds.maxZ - bounds.minZ + 1;
 const WIDTH = TILES_X * PIXEL_BOARD_PNG_SCALE;
 const HEIGHT = TILES_Z * PIXEL_BOARD_PNG_SCALE;
 
+/**
+ * Encoding the 1000×1000 PNG blocks the event loop for ~100 ms, so after a
+ * paint the cached image is served for up to this long before re-encoding
+ * (at most one encode per window however many clients poll).
+ */
+export const PIXEL_BOARD_PNG_MIN_RENDER_INTERVAL_MS = 10_000;
+
 let colorSource: ColorSource = () => new Map();
 let cachedPng: Buffer | null = null;
 let cacheVersion = -1;
 let boardVersion = 0;
+let lastRenderAt = 0;
 
 export function setPixelBoardColorSource(source: ColorSource): void {
   colorSource = source;
 }
 
+/** Marks the board changed; the next request past the throttle window re-encodes. */
 export function invalidatePixelBoardPngCache(): void {
   boardVersion++;
-  cachedPng = null;
 }
 
 function setPixelRgba(data: Buffer, px: number, py: number, colorRgb: number): void {
@@ -64,13 +72,20 @@ function renderPixelBoardPng(): Buffer {
   return PNG.sync.write(png);
 }
 
-export function getPixelBoardPngCached(): { body: Buffer; etag: string } {
-  if (cachedPng && cacheVersion === boardVersion) {
-    return { body: cachedPng, etag: `"${boardVersion}"` };
+export function getPixelBoardPngCached(
+  now: number = Date.now()
+): { body: Buffer; etag: string } {
+  if (
+    cachedPng &&
+    (cacheVersion === boardVersion ||
+      now - lastRenderAt < PIXEL_BOARD_PNG_MIN_RENDER_INTERVAL_MS)
+  ) {
+    return { body: cachedPng, etag: `"${cacheVersion}"` };
   }
   cachedPng = renderPixelBoardPng();
   cacheVersion = boardVersion;
-  return { body: cachedPng, etag: `"${boardVersion}"` };
+  lastRenderAt = now;
+  return { body: cachedPng, etag: `"${cacheVersion}"` };
 }
 
 export function getPixelBoardPngDimensions(): { width: number; height: number } {

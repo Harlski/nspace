@@ -19,3 +19,5 @@ _(Draft — not published.)_
 - **Trying on a speech bubble shows that bubble.** The "Hello!" preview now uses the bubble you're trying on, not the one you're wearing.
 - **Usables play around you.** Disco Ball, Raincloud, Confetti and the other usables now go off centred on your character as soon as you pick them from the action wheel, so you're standing inside the effect: the rain and light fall in front of you as well as behind. No more tapping a tile.
 - **Auras wrap around you.** Orbiting sparks, rising particles and light beams now pass in front of your character as well as behind it, so you stand inside your aura.
+- **Pixel minimap.** A map in the top-right corner of Pixel shows the whole board, an outline of what you can see, and a dot for you. Click it to zoom in around you, click again for the whole board. **Map** hides or shows it.
+- **Smoother Pixel.** Walking across Pixel no longer stutters each time new floor loads, and other players painting far away no longer causes hitches.
