@@ -473,13 +473,25 @@ function applyWalkableFloorTileMaterials(
   }
 }
 
-function disposeWalkableFloorMeshMaterials(mesh: THREE.Mesh): void {
-  const m = mesh.material;
-  if (Array.isArray(m)) {
-    for (const mat of m) mat.dispose();
-  } else {
-    (m as THREE.Material).dispose();
-  }
+/**
+ * Data for one walkable floor tile. Tiles are drawn only through the instanced
+ * floor batches, so a tile is a plain record (no per-tile mesh or material).
+ */
+type WalkableFloorTile = {
+  wx: number;
+  wz: number;
+  chunkKey: string;
+  isExtra: boolean;
+  isDoor: boolean;
+  isPortalGlow: boolean;
+  extraColorRgb: number | undefined;
+  coreColorRgb: number | undefined;
+};
+
+function walkableFloorTileVisualColor(t: WalkableFloorTile): number {
+  return t.isExtra
+    ? (t.extraColorRgb ?? TERRAIN_TILE_EXTRA_COLOR)
+    : (t.coreColorRgb ?? TERRAIN_TILE_CORE_COLOR);
 }
 
 /** Void (non-walkable) - water/sky tint; walkable tiles use dark gray palette below. */
@@ -2109,11 +2121,23 @@ export class Game {
     startTime: number;
     duration: number; // milliseconds
   } | null = null;
-  /** One slab mesh per walkable tile (core grid + extra); void shows scene background only. */
-  private readonly walkableFloorMeshes = new Map<string, THREE.Mesh>();
-  private readonly walkableFloorVisualMeshes: THREE.InstancedMesh[] = [];
+  /** One record per live walkable tile (core grid + extra); void shows scene background only. */
+  private readonly walkableFloorTiles = new Map<string, WalkableFloorTile>();
+  private walkableFloorVisualMeshes: THREE.InstancedMesh[] = [];
   /** Tile key → instance index in the unified solid floor InstancedMesh (stream / large rooms). */
   private readonly walkableFloorSolidVisualIndex = new Map<string, number>();
+  /** Instance index → tile key in the unified solid floor batch (for swap-remove). */
+  private walkableFloorSolidVisualKeys: string[] = [];
+  /**
+   * Shared floor materials. Batches are rebuilt often; reusing one material
+   * keeps the compiled shader program alive instead of disposing and
+   * recompiling it on every rebuild.
+   */
+  private readonly walkableFloorSolidMaterial = createWalkableFloorVisualMaterial();
+  private readonly walkableFloorPortalMaterial = createWalkableFloorTileMaterials(
+    true,
+    false
+  );
   /** White marker blocks on door tiles (teleport squares). */
   private readonly doorMarkerMeshes = new Map<string, THREE.Mesh>();
   /** Same pillar effect on player-placed teleporters once a destination is set. */
@@ -2125,15 +2149,6 @@ export class Game {
   private readonly voxelTextSpecs = new Map<string, VoxelTextSpec>();
   private activeVoxelTextId: string | null = null;
   private readonly voxelGlyphCache = new Map<string, readonly string[]>();
-  /**
-   * Shared unit footprint in XZ with fixed thickness in Y; `floorTileQuadSize` scales XZ only.
-   * Top face sits near y=0 after positioning; thickness extends downward.
-   */
-  private readonly walkableFloorTileGeom = new THREE.BoxGeometry(
-    1,
-    WALKABLE_FLOOR_TILE_THICKNESS,
-    1
-  );
   /** Top-only footprint for instanced visuals - avoids vertical box faces at tile seams. */
   private readonly walkableFloorTileTopGeom = new THREE.PlaneGeometry(1, 1);
   private floorTileQuadSize = DEFAULT_FLOOR_TILE_QUAD;
@@ -3336,6 +3351,33 @@ export class Game {
     this.requestRender(ms);
   }
 
+  /**
+   * Ground (floor plane) points under the four screen corners, in world tile
+   * coordinates, clockwise from top-left. The isometric camera sees a rotated
+   * quad on the floor; the Pixel minimap outlines it. Null before layout.
+   */
+  getGroundViewFootprint(): Array<{ x: number; z: number }> | null {
+    const w = this.canvasHost.clientWidth;
+    const h = this.canvasHost.clientHeight;
+    if (w <= 0 || h <= 0) return null;
+    this.camera.updateMatrixWorld();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WALKABLE_FLOOR_TOP_Y);
+    const ray = new THREE.Raycaster();
+    const hit = new THREE.Vector3();
+    const out: Array<{ x: number; z: number }> = [];
+    for (const [nx, ny] of [
+      [-1, 1],
+      [1, 1],
+      [1, -1],
+      [-1, -1],
+    ] as const) {
+      ray.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
+      if (!ray.ray.intersectPlane(plane, hit)) return null;
+      out.push({ x: hit.x, z: hit.z });
+    }
+    return out;
+  }
+
   getSelfPosition(): { x: number; y: number; z: number } | null {
     if (!this.selfMesh) return null;
     return {
@@ -3566,7 +3608,7 @@ export class Game {
       fogOuter: r.outer,
       buildMode: this.buildMode,
       floorExpandMode: this.floorExpandMode,
-      walkableFloorMeshCount: this.walkableFloorMeshes.size,
+      walkableFloorMeshCount: this.walkableFloorTiles.size,
       meshResidentChunkCount: this.meshResidentChunks.size,
       liveBlockMeshCount:
         this.blockMeshes.size + this.plainCubeInstancedTileKeys.size,
@@ -3671,11 +3713,7 @@ export class Game {
     this.disposePlainCubeInstancedMeshes();
     // Floor/door visuals are residency-incremental; clearing chunk residency alone
     // does not mark prior-room tiles as "left", so dispose them explicitly.
-    for (const [, mesh] of this.walkableFloorMeshes) {
-      this.scene.remove(mesh);
-      disposeWalkableFloorMeshMaterials(mesh);
-    }
-    this.walkableFloorMeshes.clear();
+    this.walkableFloorTiles.clear();
     this.disposeWalkableFloorVisualMeshes();
     for (const [, marker] of this.doorMarkerMeshes) {
       this.scene.remove(marker);
@@ -4555,10 +4593,6 @@ export class Game {
   }
 
   private applyFloorTileQuadScale(): void {
-    const s = this.floorTileQuadSize;
-    for (const [, mesh] of this.walkableFloorMeshes) {
-      mesh.scale.set(s, 1, s);
-    }
     this.rebuildWalkableFloorVisualMeshes();
   }
 
@@ -14081,11 +14115,7 @@ export class Game {
     this.meshBuildQueueSet.clear();
     this.extraFloorKeysByChunk.clear();
     this.disposePlainCubeInstancedMeshes();
-    for (const [, mesh] of this.walkableFloorMeshes) {
-      this.scene.remove(mesh);
-      disposeWalkableFloorMeshMaterials(mesh);
-    }
-    this.walkableFloorMeshes.clear();
+    this.walkableFloorTiles.clear();
     this.disposeWalkableFloorVisualMeshes();
     for (const [, marker] of this.doorMarkerMeshes) {
       this.scene.remove(marker);
@@ -14095,8 +14125,9 @@ export class Game {
     this.doorMarkerMeshes.clear();
     this.clearTeleporterMarkers();
     this.clearVoxelWordSign();
-    this.walkableFloorTileGeom.dispose();
     this.walkableFloorTileTopGeom.dispose();
+    this.walkableFloorSolidMaterial.dispose();
+    this.walkableFloorPortalMaterial.dispose();
     this.pathGeom.dispose();
     (this.pathLine.material as THREE.Material).dispose();
     this.trailGeom.dispose();
@@ -14853,12 +14884,7 @@ export class Game {
   }
 
   private removeWalkableFloorMeshAtKey(k: string): void {
-    const mesh = this.walkableFloorMeshes.get(k);
-    if (mesh) {
-      this.scene.remove(mesh);
-      disposeWalkableFloorMeshMaterials(mesh);
-      this.walkableFloorMeshes.delete(k);
-    }
+    this.walkableFloorTiles.delete(k);
     const marker = this.doorMarkerMeshes.get(k);
     if (marker) {
       this.scene.remove(marker);
@@ -14894,57 +14920,25 @@ export class Game {
       ? (this.baseFloorColorByKey.get(k) ??
         this.implicitBaseFloorColorRgb(wx, wz))
       : undefined;
-    let mesh = this.walkableFloorMeshes.get(k);
-    if (!mesh) {
-      mesh = new THREE.Mesh(
-        this.walkableFloorTileGeom,
-        createWalkableFloorTileMaterials(
-          isPortalGlow,
-          isExtra,
-          wantExtraColor,
-          wantCoreColor
-        )
-      );
-      mesh.scale.set(this.floorTileQuadSize, 1, this.floorTileQuadSize);
-      mesh.position.set(
+    const prev = this.walkableFloorTiles.get(k);
+    if (
+      !prev ||
+      prev.isExtra !== isExtra ||
+      prev.isDoor !== isDoor ||
+      prev.isPortalGlow !== isPortalGlow ||
+      prev.extraColorRgb !== wantExtraColor ||
+      prev.coreColorRgb !== wantCoreColor
+    ) {
+      this.walkableFloorTiles.set(k, {
         wx,
-        WALKABLE_FLOOR_TOP_Y - WALKABLE_FLOOR_TILE_THICKNESS / 2,
-        wz
-      );
-      mesh.visible = false;
-      mesh.userData["isExtra"] = isExtra;
-      mesh.userData["isDoor"] = isDoor;
-      mesh.userData["isPortalGlow"] = isPortalGlow;
-      mesh.userData["extraColorRgb"] = wantExtraColor;
-      mesh.userData["coreColorRgb"] = wantCoreColor;
-      this.walkableFloorMeshes.set(k, mesh);
-    } else {
-      const prevExtraColor = mesh.userData["extraColorRgb"] as
-        | number
-        | undefined;
-      const prevCoreColor = mesh.userData["coreColorRgb"] as
-        | number
-        | undefined;
-      if (
-        mesh.userData["isExtra"] !== isExtra ||
-        mesh.userData["isDoor"] !== isDoor ||
-        mesh.userData["isPortalGlow"] !== isPortalGlow ||
-        prevExtraColor !== wantExtraColor ||
-        prevCoreColor !== wantCoreColor
-      ) {
-        applyWalkableFloorTileMaterials(
-          mesh,
-          isPortalGlow,
-          isExtra,
-          wantExtraColor,
-          wantCoreColor
-        );
-        mesh.userData["isExtra"] = isExtra;
-        mesh.userData["isDoor"] = isDoor;
-        mesh.userData["isPortalGlow"] = isPortalGlow;
-        mesh.userData["extraColorRgb"] = wantExtraColor;
-        mesh.userData["coreColorRgb"] = wantCoreColor;
-      }
+        wz,
+        chunkKey: prev?.chunkKey ?? tileChunkKey(wx, wz),
+        isExtra,
+        isDoor,
+        isPortalGlow,
+        extraColorRgb: wantExtraColor,
+        coreColorRgb: wantCoreColor,
+      });
     }
 
     const marker = this.doorMarkerMeshes.get(k);
@@ -14988,39 +14982,65 @@ export class Game {
     return out;
   }
 
-  /** Spatial rooms: build walkable floor for 32×32 chunks only (not the full 500×500 grid). */
+  /**
+   * Spatial rooms: refresh floor for the given 32×32 chunks. Only chunks that
+   * are mesh-resident get floor tiles; the rest stay as data and are meshed
+   * when they enter residency (server chunk loads include an off-screen
+   * padding ring that would otherwise be built and torn down again).
+   */
   private syncWalkableFloorChunkKeys(chunkKeys: Set<string>): void {
+    this.refreshMeshResidency();
+    const resident = this.meshResidentChunks;
+    const keys: string[] = [];
     for (const ck of chunkKeys) {
+      if (!resident.has(ck)) continue;
       for (const { x, z } of this.tilesInFloorChunk(ck, this.roomBounds)) {
-        this.upsertWalkableFloorMeshAtKey(tileKey(x, z));
+        keys.push(tileKey(x, z));
       }
+      const extras = this.extraFloorKeysByChunk.get(ck);
+      if (extras) keys.push(...extras);
     }
-    // New tile meshes are created at the current quad size, so no whole-floor
-    // rescale (which also rebuilt every floor batch a second time) is needed.
-    if (this.floorVisualUseSingleBatch()) {
-      this.rebuildWalkableFloorVisualMeshes();
-    } else {
-      this.rebuildWalkableFloorVisualMeshes(chunkKeys);
-    }
-    this.bringPlacedBlockGroupsToSceneTail();
+    if (keys.length > 0) this.syncWalkableFloorTiles(keys);
     this.markSceneMutation("syncWalkableFloorChunkKeys");
     this.requestRender();
   }
 
   private syncWalkableFloorTiles(keys: Iterable<string>): void {
-    const keyList = [...keys];
-    for (const k of keyList) {
+    const resident = this.meshResidentChunks;
+    const live: string[] = [];
+    const gone: string[] = [];
+    const seen = new Set<string>();
+    for (const k of keys) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (resident.size > 0) {
+        const xz = k.split(",");
+        const ck = tileChunkKey(Number(xz[0]), Number(xz[1]));
+        // Off-screen tiles stay as data; they are meshed when their chunk enters.
+        if (!resident.has(ck)) continue;
+      }
+      const wasPortal = this.walkableFloorTiles.get(k)?.isPortalGlow === true;
       this.upsertWalkableFloorMeshAtKey(k);
+      const t = this.walkableFloorTiles.get(k);
+      if (t) live.push(k);
+      else if (wasPortal) live.push(k); // force the full rebuild path below
+      else gone.push(k);
     }
-    if (keyList.length > 0 && this.updateWalkableFloorSolidVisualTiles(keyList)) {
+    if (live.length === 0 && gone.length === 0) return;
+    if (this.floorVisualUseSingleBatch()) {
+      if (!this.patchWalkableFloorSolidBatch(gone, live)) {
+        this.rebuildWalkableFloorVisualMeshes();
+        this.bringPlacedBlockGroupsToSceneTail();
+      }
       this.requestRender();
       return;
     }
-    const chunkKeys = interestChunksForTileKeys(keyList);
+    const chunkKeys = interestChunksForTileKeys([...live, ...gone]);
     if (chunkKeys.size > 0) {
       this.rebuildWalkableFloorVisualChunks(chunkKeys);
       this.bringPlacedBlockGroupsToSceneTail();
     }
+    this.requestRender();
   }
 
   private rebuildWalkableFloorVisualChunks(chunkKeys: Set<string>): void {
@@ -15279,56 +15299,89 @@ export class Game {
   private disposeWalkableFloorVisualMeshes(): void {
     for (const mesh of this.walkableFloorVisualMeshes) {
       this.scene.remove(mesh);
-      if (mesh.material instanceof THREE.Material) mesh.material.dispose();
+      mesh.dispose();
     }
     this.walkableFloorVisualMeshes.length = 0;
     this.walkableFloorSolidVisualIndex.clear();
+    this.walkableFloorSolidVisualKeys = [];
   }
 
   /**
-   * Patch colors/matrices for existing tiles in the unified solid floor batch (O(changed) not O(all)).
+   * Patch the unified solid floor batch in place (O(changed), not O(all)):
+   * `removed` tiles are swap-removed, `upserted` tiles are rewritten or
+   * appended. Returns false when the batch is missing or full, or a portal
+   * tile is involved; the caller then rebuilds the whole batch.
    */
-  private updateWalkableFloorSolidVisualTiles(keys: readonly string[]): boolean {
+  private patchWalkableFloorSolidBatch(
+    removed: readonly string[],
+    upserted: readonly string[]
+  ): boolean {
     if (!this.floorVisualUseSingleBatch()) return false;
-    if (this.walkableFloorSolidVisualIndex.size === 0) return false;
     const batch = this.walkableFloorVisualMeshes.find(
       (m) =>
         m.userData["floorVisualKind"] === "solid" &&
         m.userData["walkableFloorChunkKey"] === "__all__"
     );
-    if (!batch) return false;
+    if (!batch?.instanceColor) return false;
+    const index = this.walkableFloorSolidVisualIndex;
+    const keys = this.walkableFloorSolidVisualKeys;
+    let appends = 0;
+    for (const k of upserted) {
+      const t = this.walkableFloorTiles.get(k);
+      if (!t) continue;
+      if (t.isPortalGlow) return false;
+      if (!index.has(k)) appends++;
+    }
+    for (const k of removed) {
+      if (this.walkableFloorTiles.get(k)?.isPortalGlow) return false;
+    }
+    const capacity = batch.instanceMatrix.count;
+    if (batch.count - removed.length + appends > capacity) return false;
 
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let n = batch.count;
+    for (const k of removed) {
+      const i = index.get(k);
+      if (i === undefined) continue;
+      const last = n - 1;
+      if (i !== last) {
+        batch.getMatrixAt(last, m);
+        batch.setMatrixAt(i, m);
+        batch.getColorAt(last, c);
+        batch.setColorAt(i, c);
+        const movedKey = keys[last]!;
+        keys[i] = movedKey;
+        index.set(movedKey, i);
+      }
+      keys.length = last;
+      index.delete(k);
+      n = last;
+    }
+    if (n + appends > capacity) return false;
     const dummy = new THREE.Object3D();
-    const tileColor = new THREE.Color();
-    for (const k of keys) {
-      const src = this.walkableFloorMeshes.get(k);
-      if (!src) return false;
-      if (src.userData["isPortalGlow"]) continue;
-      const idx = this.walkableFloorSolidVisualIndex.get(k);
-      if (idx === undefined) return false;
-
-      let color: number;
-      if (src.userData["isExtra"]) {
-        color =
-          (src.userData["extraColorRgb"] as number | undefined) ??
-          TERRAIN_TILE_EXTRA_COLOR;
-      } else {
-        color =
-          (src.userData["coreColorRgb"] as number | undefined) ??
-          TERRAIN_TILE_CORE_COLOR;
+    for (const k of upserted) {
+      const t = this.walkableFloorTiles.get(k);
+      if (!t) continue;
+      let i = index.get(k);
+      if (i === undefined) {
+        i = n++;
+        index.set(k, i);
+        keys[i] = k;
       }
       setWalkableFloorVisualInstanceTransform(
         dummy,
-        src.position.x,
-        src.position.z,
+        t.wx,
+        t.wz,
         this.floorTileQuadSize
       );
-      batch.setMatrixAt(idx, dummy.matrix);
-      tileColor.setHex(color);
-      batch.setColorAt(idx, tileColor);
+      batch.setMatrixAt(i, dummy.matrix);
+      c.setHex(walkableFloorTileVisualColor(t));
+      batch.setColorAt(i, c);
     }
+    batch.count = n;
     batch.instanceMatrix.needsUpdate = true;
-    if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+    batch.instanceColor.needsUpdate = true;
     return true;
   }
 
@@ -15347,7 +15400,7 @@ export class Game {
             | undefined;
           if (!ck || !onlyChunks.has(ck)) return true;
           this.scene.remove(mesh);
-          if (mesh.material instanceof THREE.Material) mesh.material.dispose();
+          mesh.dispose();
           return false;
         }
       );
@@ -15358,12 +15411,12 @@ export class Game {
     >();
     const portalByChunk = new Map<string, { wx: number; wz: number }[]>();
     const solidBatchKey = singleBatch ? "__all__" : null;
-    for (const [, mesh] of this.walkableFloorMeshes) {
-      const wx = mesh.position.x;
-      const wz = mesh.position.z;
-      const chunkKey = solidBatchKey ?? tileChunkKey(wx, wz);
+    for (const [, t] of this.walkableFloorTiles) {
+      const wx = t.wx;
+      const wz = t.wz;
+      const chunkKey = solidBatchKey ?? t.chunkKey;
       if (onlyChunks && !onlyChunks.has(chunkKey)) continue;
-      if (mesh.userData["isPortalGlow"]) {
+      if (t.isPortalGlow) {
         let list = portalByChunk.get(chunkKey);
         if (!list) {
           list = [];
@@ -15372,16 +15425,7 @@ export class Game {
         list.push({ wx, wz });
         continue;
       }
-      let color: number;
-      if (mesh.userData["isExtra"]) {
-        color =
-          (mesh.userData["extraColorRgb"] as number | undefined) ??
-          TERRAIN_TILE_EXTRA_COLOR;
-      } else {
-        color =
-          (mesh.userData["coreColorRgb"] as number | undefined) ??
-          TERRAIN_TILE_CORE_COLOR;
-      }
+      const color = walkableFloorTileVisualColor(t);
       let list = floorByChunk.get(chunkKey);
       if (!list) {
         list = [];
@@ -15393,11 +15437,18 @@ export class Game {
     const tileColor = new THREE.Color();
     for (const [chunkKey, floorTiles] of floorByChunk) {
       if (floorTiles.length === 0) continue;
+      // The unified batch keeps spare slots so chunk loads and paints can be
+      // patched in place (see patchWalkableFloorSolidBatch).
+      const capacity =
+        chunkKey === "__all__"
+          ? Math.max(16384, floorTiles.length + (floorTiles.length >> 1))
+          : floorTiles.length;
       const batch = new THREE.InstancedMesh(
         this.walkableFloorTileTopGeom,
-        createWalkableFloorVisualMaterial(),
-        floorTiles.length
+        this.walkableFloorSolidMaterial,
+        capacity
       );
+      batch.count = floorTiles.length;
       batch.renderOrder = 0;
       for (let i = 0; i < floorTiles.length; i++) {
         const t = floorTiles[i]!;
@@ -15419,9 +15470,12 @@ export class Game {
       batch.userData["walkableFloorChunkKey"] = chunkKey;
       if (chunkKey === "__all__") {
         this.walkableFloorSolidVisualIndex.clear();
+        this.walkableFloorSolidVisualKeys = [];
         for (let i = 0; i < floorTiles.length; i++) {
           const t = floorTiles[i]!;
-          this.walkableFloorSolidVisualIndex.set(tileKey(t.wx, t.wz), i);
+          const k = tileKey(t.wx, t.wz);
+          this.walkableFloorSolidVisualIndex.set(k, i);
+          this.walkableFloorSolidVisualKeys.push(k);
         }
       }
       this.scene.add(batch);
@@ -15431,7 +15485,7 @@ export class Game {
       if (portalTiles.length === 0) continue;
       const batch = new THREE.InstancedMesh(
         this.walkableFloorTileTopGeom,
-        createWalkableFloorTileMaterials(true, false),
+        this.walkableFloorPortalMaterial,
         portalTiles.length
       );
       batch.renderOrder = 0;
@@ -16083,11 +16137,7 @@ export class Game {
 
   private syncResidentWalkableFloors(): void {
     if (this.meshResidentChunks.size === 0) {
-      for (const [, mesh] of this.walkableFloorMeshes) {
-        this.scene.remove(mesh);
-        disposeWalkableFloorMeshMaterials(mesh);
-      }
-      this.walkableFloorMeshes.clear();
+      this.walkableFloorTiles.clear();
       this.disposeWalkableFloorVisualMeshes();
       for (const [, marker] of this.doorMarkerMeshes) {
         this.scene.remove(marker);
@@ -16118,15 +16168,21 @@ export class Game {
     const b = this.roomBounds;
     const resident = this.meshResidentChunks;
 
-    for (const [k, mesh] of [...this.walkableFloorMeshes]) {
-      const parts = k.split(",").map(Number);
-      if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) continue;
-      const ck = tileChunkKey(parts[0]!, parts[1]!);
+    const removedTileKeys: string[] = [];
+    let removedPortal = false;
+    for (const [k, t] of this.walkableFloorTiles) {
+      const ck = t.chunkKey;
       if (!left.has(ck) && resident.has(ck)) continue;
-      this.scene.remove(mesh);
-      disposeWalkableFloorMeshMaterials(mesh);
-      this.walkableFloorMeshes.delete(k);
+      removedTileKeys.push(k);
+      if (t.isPortalGlow) removedPortal = true;
     }
+    // Patch the unified batch before the records go (it reads them).
+    const singleBatch = this.floorVisualUseSingleBatch();
+    const patchedRemovals =
+      singleBatch &&
+      !removedPortal &&
+      this.patchWalkableFloorSolidBatch(removedTileKeys, []);
+    for (const k of removedTileKeys) this.walkableFloorTiles.delete(k);
     for (const [k, marker] of [...this.doorMarkerMeshes]) {
       const parts = k.split(",").map(Number);
       if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) continue;
@@ -16138,20 +16194,30 @@ export class Game {
       this.doorMarkerMeshes.delete(k);
     }
 
+    const enteredTileKeys: string[] = [];
     for (const ck of entered) {
       for (const { x, z } of this.tilesInFloorChunk(ck, b)) {
         const k = tileKey(x, z);
         if (this.removedBaseFloorKeys.has(k)) continue;
         this.upsertWalkableFloorMeshAtKey(k);
+        enteredTileKeys.push(k);
       }
       const extras = this.extraFloorKeysByChunk.get(ck);
       if (extras) {
-        for (const k of extras) this.upsertWalkableFloorMeshAtKey(k);
+        for (const k of extras) {
+          this.upsertWalkableFloorMeshAtKey(k);
+          enteredTileKeys.push(k);
+        }
       }
     }
 
-    if (this.floorVisualUseSingleBatch()) {
-      this.rebuildWalkableFloorVisualMeshes();
+    if (singleBatch) {
+      if (
+        !patchedRemovals ||
+        !this.patchWalkableFloorSolidBatch([], enteredTileKeys)
+      ) {
+        this.rebuildWalkableFloorVisualMeshes();
+      }
     } else {
       // Drop visuals for chunks that left, and for any chunk that is no longer
       // resident (a room change resets residency with `left` empty).
@@ -16162,7 +16228,7 @@ export class Game {
             | undefined;
           if (!ck || (!left.has(ck) && resident.has(ck))) return true;
           this.scene.remove(mesh);
-          if (mesh.material instanceof THREE.Material) mesh.material.dispose();
+          mesh.dispose();
           return false;
         }
       );

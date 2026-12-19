@@ -272,6 +272,7 @@ import {
 } from "./invite/playSpaceLayout.js";
 import { mountJoinGate } from "./invite/joinGate.js";
 import { mountRoomCatalogPreview } from "./ui/roomCatalogPreview.js";
+import { createPixelMinimap } from "./ui/pixelMinimap.js";
 import { showGetWalletPrompt } from "./invite/getWalletPrompt.js";
 import {
   clearGuestInviteCookie,
@@ -1123,6 +1124,18 @@ function enterGame(
     hud.setTelescopeUnlocked(unlocked);
   }
   void syncTelescopeUnlockFromAchievements();
+  // Pixel room minimap: whole board + current view outline (hidden in other rooms).
+  const pixelMinimap = createPixelMinimap(
+    (canvasHost.parentElement?.querySelector(":scope > .hud") as HTMLElement | null) ??
+      hudRoot,
+    () => {
+      const self = game.getSelfPosition();
+      return {
+        footprint: game.getGroundViewFootprint(),
+        self: self ? { x: self.x, z: self.z } : null,
+      };
+    }
+  );
   // worldcup: mount corner-docked worldcup HUD inside the letterbox (the rendered game area)
   // so it stays within game bounds instead of spilling into the black letterbox bars.
   const worldcupHudParent =
@@ -3558,6 +3571,7 @@ function enterGame(
     adminOverlay.destroy();
     saleDisplayPanels.destroy();
     persistLastSessionRoomHint();
+    pixelMinimap.dispose();
     game.dispose();
     uninstallShell();
     roomsCreateModal.remove();
@@ -6124,6 +6138,7 @@ function enterGame(
           ? msg.placeRadiusBlocks
           : 5,
       });
+      pixelMinimap.setRoom(msg.roomId);
       bumpRoomLoadProgress(0.22);
       requestAnimationFrame(() => {
         game.resize();
@@ -7197,6 +7212,7 @@ function enterGame(
     if (msg.type === "baseFloorColorDelta") {
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         game.applyBaseFloorColorDelta(msg.add, msg.remove, msg.loadChunks);
+        pixelMinimap.applyPaint(msg.add);
       }
       syncBuildHud();
     }

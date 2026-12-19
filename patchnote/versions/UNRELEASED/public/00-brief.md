@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- **Pixel** has a minimap: the whole board, what you are looking at, and where you are. Walking around Pixel is also much smoother.
