@@ -6,6 +6,3 @@
 ---
 
 _(Draft — not published.)_
-
-- 46 new cosmetics, including a red-and-green Christmas set, for the Shop: auras, trails, nameplates, chat bubbles and usable items.
-- **Pixel** has a minimap: the whole board, what you are looking at, and where you are. Walking around Pixel is also much smoother.
