@@ -179,6 +179,7 @@ import { adminModerationPageHtml } from "./adminModerationPage.js";
 import { adminUserPageHtml } from "./adminUserPage.js";
 import { adminCampaignPageHtml } from "./adminCampaignPage.js";
 import { adminCosmeticsPageHtml } from "./adminCosmeticsPage.js";
+import { adminPricingPageHtml } from "./adminPricingPage.js";
 import { advertisePageHtml } from "./advertisePage.js";
 import { advertiseGuidePageHtml } from "./advertiseGuidePage.js";
 import {
@@ -275,7 +276,10 @@ import {
   listOwnedDeployables,
   ensureDevWalletAllCosmeticEntitlements,
   seedShaperCatalog,
+  setUsdPricingSettings,
+  usdPricingOverview,
 } from "./cosmeticStore.js";
+import { nimUsdRateLastError, refreshNimUsdRate, startNimUsdRateRefresher } from "./nimUsdRate.js";
 import { isShopEnvEnabled, isShopPubliclyOpen } from "./shopAccess.js";
 import type { PassiveSlot } from "./cosmeticPresets.js";
 import {
@@ -1383,6 +1387,10 @@ app.get("/admin/cosmetics", (_req, res) => {
   res.type("html").send(adminCosmeticsPageHtml());
 });
 
+app.get("/admin/pricing", (_req, res) => {
+  res.type("html").send(adminPricingPageHtml());
+});
+
 app.get("/admin/rooms", (_req, res) => {
   res.type("html").send(adminRoomsPageHtml());
 });
@@ -2076,6 +2084,37 @@ app.get("/api/admin/cosmetics/catalog/:sku", requireSystemAdminWallet, (req, res
     return;
   }
   res.json({ entry, changelog: getCatalogChangelog(entry.cosmeticSku) });
+});
+
+function sendPricingOverview(res: Response): void {
+  res.json({ ...usdPricingOverview(), rateError: nimUsdRateLastError() });
+}
+
+app.get("/api/admin/cosmetics/pricing", requireSystemAdminWallet, (_req, res) => {
+  sendPricingOverview(res);
+});
+
+app.put("/api/admin/cosmetics/pricing", requireSystemAdminWallet, (req, res) => {
+  const actor = jwtAddressFromReq(req);
+  if (!actor) {
+    res.status(401).json({ error: "unauthorized" });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const result = setUsdPricingSettings(actor, {
+    enabled: body.enabled,
+    usdByRarity: body.usdByRarity,
+  });
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  sendPricingOverview(res);
+});
+
+app.post("/api/admin/cosmetics/pricing/refresh-rate", requireSystemAdminWallet, async (_req, res) => {
+  await refreshNimUsdRate();
+  sendPricingOverview(res);
 });
 
 app.put("/api/admin/cosmetics/catalog/:sku", requireSystemAdminWallet, (req, res) => {
@@ -4013,6 +4052,7 @@ initCampaignStore();
 initCosmeticStore();
 initAchievementStore();
 seedShaperCatalog();
+startNimUsdRateRefresher();
 initTutorialTemplateStore();
 initCampaignAnalyticsStore();
 const repairedCampaignBalances = repairInflatedCampaignBalances();

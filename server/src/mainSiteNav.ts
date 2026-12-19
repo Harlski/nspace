@@ -9,6 +9,7 @@ export type MainSiteHeaderPage =
   | "feedback"
   | "campaign"
   | "cosmetics"
+  | "pricing"
   | "rooms"
   | "chat"
   | "moderation"
@@ -56,6 +57,7 @@ const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
       { page: "feedback", href: "/admin/feedback", label: "Feedback", authKey: "feedback" },
       { page: "campaign", href: "/admin/campaign", label: "Campaigns", authKey: "campaign" },
       { page: "cosmetics", href: "/admin/cosmetics", label: "Cosmetics", authKey: "cosmetics" },
+      { page: "pricing", href: "/admin/pricing", label: "Pricing", authKey: "pricing" },
       { page: "rooms", href: "/admin/rooms", label: "Rooms", authKey: "rooms" },
       { page: "chat", href: "/admin/chat", label: "Chat", authKey: "chat" },
       { page: "moderation", href: "/admin/moderation", label: "Moderation", authKey: "moderation" },
@@ -81,7 +83,7 @@ export function isMainSiteNavItemVisible(
   if (authKey === "advertise") return status.signedIn;
   if (authKey === "analytics") return status.analyticsAuthorized;
   if (authKey === "admin") return status.analyticsManager;
-  if (authKey === "system" || authKey === "settings" || authKey === "header" || authKey === "feedback" || authKey === "campaign" || authKey === "cosmetics" || authKey === "rooms" || authKey === "chat" || authKey === "moderation") {
+  if (authKey === "system" || authKey === "settings" || authKey === "header" || authKey === "feedback" || authKey === "campaign" || authKey === "cosmetics" || authKey === "pricing" || authKey === "rooms" || authKey === "chat" || authKey === "moderation") {
     return status.systemAdmin;
   }
   return false;
@@ -168,6 +170,8 @@ export function mainSiteNavDropdownCss(): string {
     #mainSiteNavCurrentLabel {
       overflow: hidden;
       text-overflow: ellipsis;
+      /* Room for descenders (g, p, y) inside the clipped box. */
+      line-height: 1.3;
     }
     .main-site-nav-dropdown__chevron {
       font-size: 0.72rem;
@@ -299,6 +303,7 @@ export function mainSiteNavRuntimeScript(): string {
           (nav === "feedback" && status.systemAdmin) ||
           (nav === "campaign" && status.systemAdmin) ||
           (nav === "cosmetics" && status.systemAdmin) ||
+          (nav === "pricing" && status.systemAdmin) ||
           (nav === "rooms" && status.systemAdmin) ||
           (nav === "chat" && status.systemAdmin) ||
           (nav === "moderation" && status.systemAdmin)

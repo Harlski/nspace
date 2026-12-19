@@ -13,6 +13,7 @@ import {
   type DeployDefaults,
   type PassiveSlot,
 } from "./cosmeticPresets.js";
+import { getNimUsdRate, onNimUsdRate, seedNimUsdRate, type NimUsdRate } from "./nimUsdRate.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
 import {
   SHAPER_CATALOG,
@@ -112,6 +113,7 @@ function normalizeSku(v: string): string {
 }
 
 let cosmeticTablesReady = false;
+let nimUsdRateHooked = false;
 
 const COSMETICS_V2_HARD_RESET_KEY = "cosmetics_v2_hard_reset_v1";
 
@@ -247,11 +249,18 @@ export function initCosmeticStore(): void {
     cosmeticTablesReady = true;
   }
   runCosmeticsV2HardResetIfNeeded();
+  if (!nimUsdRateHooked) {
+    nimUsdRateHooked = true;
+    loadStoredNimUsdRate(database);
+    onNimUsdRate(storeNimUsdRate);
+  }
 }
 
 /** Test-only: reset module singletons so each temp SQLite file is isolated. */
 export function _resetCosmeticStoreForTests(): void {
   cosmeticTablesReady = false;
+  nimUsdRateHooked = false;
+  usdPricingCache = null;
   _resetCampaignStoreForTests();
 }
 
@@ -398,9 +407,12 @@ export function dailyShaperDealFeatured(): { presetId: string; listPriceNim: str
   }
 }
 
-/** The price a player pays for `entry`: dev override first, then the daily deal discount. */
+/**
+ * The price a player pays for `entry`: USD price by Rarity (when on and a rate is known), then the
+ * dev override, then the daily deal discount.
+ */
 function withShopPricing(entry: CatalogEntryPublic, dealSku: string | null): CatalogEntryPublic {
-  const priced = withDevShopPrice(entry);
+  const priced = withDevShopPrice(withUsdPrice(entry));
   if (!dealSku || entry.cosmeticSku !== dealSku) return priced;
   let list: bigint;
   try {
@@ -416,6 +428,189 @@ function withShopPricing(entry: CatalogEntryPublic, dealSku: string | null): Cat
     priceLuna: (sale < 1n ? 1n : sale).toString(),
     listPriceLuna: list.toString(),
     dealPct: SHAPER_DEAL_PCT,
+  };
+}
+
+// ── USD pricing by Rarity ─────────────────────────────────────────────────────
+
+const USD_PRICING_META_KEY = "pricing_usd_v1";
+const NIM_USD_RATE_META_KEY = "nim_usd_rate_v1";
+export const COSMETIC_RARITIES: readonly CosmeticRarity[] = ["common", "rare", "epic", "legendary"];
+/** Launch USD price per Rarity. */
+export const DEFAULT_USD_BY_RARITY: Readonly<Record<CosmeticRarity, number>> = {
+  common: 0.25,
+  rare: 0.5,
+  epic: 0.75,
+  legendary: 1,
+};
+export const USD_PRICE_MIN = 0.01;
+export const USD_PRICE_MAX = 100;
+
+export type UsdPricingSettings = {
+  /** When on, every priced shop item with a Rarity costs its tier's USD in NIM at the live rate. */
+  enabled: boolean;
+  usdByRarity: Record<CosmeticRarity, number>;
+  updatedAt: string | null;
+  updatedBy: string | null;
+};
+
+let usdPricingCache: UsdPricingSettings | null = null;
+
+function defaultUsdPricing(): UsdPricingSettings {
+  return { enabled: true, usdByRarity: { ...DEFAULT_USD_BY_RARITY }, updatedAt: null, updatedBy: null };
+}
+
+function readMeta(database: Database.Database, key: string): unknown {
+  ensureCosmeticMetaTable(database);
+  const row = database.prepare(`SELECT value FROM cosmetic_meta WHERE key = ?`).get(key) as
+    | { value: string }
+    | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.value);
+  } catch {
+    return null;
+  }
+}
+
+function writeMeta(database: Database.Database, key: string, value: unknown): void {
+  ensureCosmeticMetaTable(database);
+  database
+    .prepare(`INSERT INTO cosmetic_meta (key, value) VALUES (?, ?)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    .run(key, JSON.stringify(value));
+}
+
+function loadStoredNimUsdRate(database: Database.Database): void {
+  const v = readMeta(database, NIM_USD_RATE_META_KEY) as { usd?: unknown; atMs?: unknown } | null;
+  if (v && typeof v.usd === "number" && typeof v.atMs === "number") {
+    seedNimUsdRate({ usd: v.usd, atMs: v.atMs });
+  }
+}
+
+function storeNimUsdRate(rate: NimUsdRate): void {
+  try {
+    writeMeta(requireDb(), NIM_USD_RATE_META_KEY, { usd: rate.usd, atMs: rate.atMs });
+  } catch (e) {
+    console.error("[cosmetic-store] store NIM/USD rate", e);
+  }
+}
+
+function validUsd(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n) && n >= USD_PRICE_MIN && n <= USD_PRICE_MAX;
+}
+
+export function getUsdPricingSettings(): UsdPricingSettings {
+  if (usdPricingCache) return usdPricingCache;
+  const out = defaultUsdPricing();
+  const v = readMeta(requireDb(), USD_PRICING_META_KEY) as Partial<UsdPricingSettings> | null;
+  if (v) {
+    if (typeof v.enabled === "boolean") out.enabled = v.enabled;
+    for (const r of COSMETIC_RARITIES) {
+      const usd = v.usdByRarity?.[r];
+      if (validUsd(usd)) out.usdByRarity[r] = usd;
+    }
+    out.updatedAt = typeof v.updatedAt === "string" ? v.updatedAt : null;
+    out.updatedBy = typeof v.updatedBy === "string" ? v.updatedBy : null;
+  }
+  usdPricingCache = out;
+  return out;
+}
+
+export function setUsdPricingSettings(
+  actorWallet: string,
+  patch: { enabled?: unknown; usdByRarity?: unknown }
+): { ok: true; settings: UsdPricingSettings } | { ok: false; error: string } {
+  const next = { ...getUsdPricingSettings(), usdByRarity: { ...getUsdPricingSettings().usdByRarity } };
+  if (patch.enabled !== undefined) {
+    if (typeof patch.enabled !== "boolean") return { ok: false, error: "invalid_enabled" };
+    next.enabled = patch.enabled;
+  }
+  if (patch.usdByRarity !== undefined) {
+    if (!patch.usdByRarity || typeof patch.usdByRarity !== "object") {
+      return { ok: false, error: "invalid_usd" };
+    }
+    const src = patch.usdByRarity as Record<string, unknown>;
+    for (const r of COSMETIC_RARITIES) {
+      if (src[r] === undefined) continue;
+      const n = typeof src[r] === "string" ? Number(src[r]) : src[r];
+      if (!validUsd(n)) return { ok: false, error: "invalid_usd" };
+      next.usdByRarity[r] = Math.round(n * 100) / 100;
+    }
+  }
+  next.updatedAt = new Date().toISOString();
+  next.updatedBy = normalizeWallet(actorWallet);
+  writeMeta(requireDb(), USD_PRICING_META_KEY, next);
+  usdPricingCache = next;
+  console.log(
+    "[cosmetic-store] USD pricing updated",
+    JSON.stringify({ enabled: next.enabled, usdByRarity: next.usdByRarity })
+  );
+  return { ok: true, settings: next };
+}
+
+/**
+ * NIM (in luna) for `usd` at `usdPerNim`, rounded to two significant figures (e.g. 396.8 → 400,
+ * 1587 → 1600) so prices stay tidy and don't change with every small move in the rate.
+ */
+export function usdToNimLuna(usd: number, usdPerNim: number): bigint {
+  const nim = usd / usdPerNim;
+  if (!Number.isFinite(nim) || nim <= 0) return 0n;
+  const step = Math.pow(10, Math.floor(Math.log10(nim)) - 1);
+  const tidy = Math.round(nim / step) * step;
+  const luna = Math.round(tidy * 100_000);
+  return BigInt(luna < 1 ? 1 : luna);
+}
+
+/** The USD-based price for `entry`, or null when USD pricing does not apply to it. */
+export function usdPriceLunaFor(
+  entry: Pick<CatalogEntryPublic, "rarity" | "priceLuna" | "collection">
+): bigint | null {
+  if (!entry.rarity) return null;
+  if (entry.collection.trim().toLowerCase() === "achievements") return null;
+  try {
+    if (BigInt(entry.priceLuna) <= 0n) return null; // free stays free
+  } catch {
+    return null;
+  }
+  const settings = getUsdPricingSettings();
+  if (!settings.enabled) return null;
+  const rate = getNimUsdRate();
+  if (!rate) return null;
+  return usdToNimLuna(settings.usdByRarity[entry.rarity], rate.usd);
+}
+
+function withUsdPrice(entry: CatalogEntryPublic): CatalogEntryPublic {
+  const luna = usdPriceLunaFor(entry);
+  return luna == null ? entry : { ...entry, priceLuna: luna.toString() };
+}
+
+/** Per-Rarity summary for the pricing admin page. */
+export function usdPricingOverview(): {
+  settings: UsdPricingSettings;
+  rate: NimUsdRate | null;
+  dealPct: number;
+  tiers: Array<{ rarity: CosmeticRarity; usd: number; nimLuna: string | null; publishedItems: number }>;
+} {
+  const settings = getUsdPricingSettings();
+  const rate = getNimUsdRate();
+  const counts = new Map<CosmeticRarity, number>();
+  for (const e of listPublishedShopRows()) {
+    if (e.rarity) counts.set(e.rarity, (counts.get(e.rarity) ?? 0) + 1);
+  }
+  return {
+    settings,
+    rate,
+    dealPct: SHAPER_DEAL_PCT,
+    tiers: COSMETIC_RARITIES.map((rarity) => {
+      const usd = settings.usdByRarity[rarity];
+      return {
+        rarity,
+        usd,
+        nimLuna: rate ? usdToNimLuna(usd, rate.usd).toString() : null,
+        publishedItems: counts.get(rarity) ?? 0,
+      };
+    }),
   };
 }
 
