@@ -1276,9 +1276,11 @@ function enterGame(
         if (ws && p) sendDeployCosmetic(ws, sku, Math.round(p.x), Math.round(p.z));
       },
       /** Try on a Look as in The Shaper (e.g. tryOn("chatBubble", "bubble-shaper-…")). */
-      tryOn: (slot: Parameters<typeof game.tryOnAtelierPreset>[0], presetId: string) =>
-        game.tryOnAtelierPreset(slot, presetId, presetId),
+      tryOn: (slot: Parameters<typeof game.tryOnAtelierPreset>[0], presetId: string, label?: string) =>
+        game.tryOnAtelierPreset(slot, presetId, label ?? presetId),
       pos: () => game.getSelfPosition(),
+      /** The three.js scene, for headless capture scripts (hide a label, inspect objects). */
+      scene: () => game.scene,
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
