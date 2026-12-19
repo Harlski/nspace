@@ -22,6 +22,7 @@ import {
   isPaymentIntentClientConfigured,
   type PublicPaymentIntent,
 } from "./paymentIntentClient.js";
+import { notePaymentIntentLabel, reportPaymentFulfilment } from "./paymentMonitor.js";
 import {
   getUnlockIntent,
   listWatchableUnlockIntents,
@@ -104,6 +105,7 @@ export async function createCosmeticUnlockPaymentIntent(
     expiresAtMs: Number.isFinite(parsedExpiry) ? parsedExpiry : Date.now() + DEFAULT_INTENT_TTL_MS,
   });
   if (!bound.ok) return { ok: false, error: bound.error };
+  notePaymentIntentLabel(created.intent.intentId, `Shaper: ${validated.entry.displayName}`);
   watchCosmeticUnlockIntent(created.intent.intentId);
   return { ok: true, entry: validated.entry, intent: created.intent };
 }
@@ -132,6 +134,7 @@ export async function confirmRecordedCosmeticUnlock(
     return { ok: false, error: "sku_mismatch" };
   }
   if (rec.status === "granted") {
+    reportPaymentFulfilment(id, true);
     return { ok: true, granted: false, cosmeticSku: rec.cosmeticSku, txHash: rec.txHash };
   }
   if (rec.status === "failed") {
@@ -161,25 +164,25 @@ export async function confirmRecordedCosmeticUnlock(
   if (intent.status !== "confirmed") {
     return { ok: false, error: "payment_pending", pending: true };
   }
-  if (intent.featureKind !== "nspace.cosmetic.unlock") {
-    return { ok: false, error: "wrong_feature_kind" };
-  }
-  if (normalizeWallet(intent.payerWallet) !== rec.wallet) {
-    return { ok: false, error: "payer_mismatch" };
-  }
+  // Paid on chain from here on: any refusal is a paid-but-not-delivered case for the monitor.
+  const refuse = (error: string): CosmeticUnlockConfirm => {
+    reportPaymentFulfilment(id, false, error);
+    return { ok: false, error };
+  };
+  if (intent.featureKind !== "nspace.cosmetic.unlock") return refuse("wrong_feature_kind");
+  if (normalizeWallet(intent.payerWallet) !== rec.wallet) return refuse("payer_mismatch");
   // The payment must match what was quoted when the intent was made (not today's price).
-  if (intent.amountLuna !== rec.amountLuna) {
-    return { ok: false, error: "amount_mismatch" };
-  }
-  if (!getCatalogEntry(rec.cosmeticSku)) return { ok: false, error: "not_found" };
+  if (intent.amountLuna !== rec.amountLuna) return refuse("amount_mismatch");
+  if (!getCatalogEntry(rec.cosmeticSku)) return refuse("not_found");
 
   const txHash = intent.verifiedTxHash ?? null;
   const granted = grantEntitlementFromPurchase(rec.wallet, rec.cosmeticSku, {
     intentId: id,
     txHash: txHash ?? "",
   });
-  if (!granted.ok) return { ok: false, error: granted.error };
+  if (!granted.ok) return refuse(granted.error);
   markUnlockIntent(id, "granted", { txHash });
+  reportPaymentFulfilment(id, true);
   if (granted.granted) {
     try {
       onGranted?.({ wallet: rec.wallet, cosmeticSku: rec.cosmeticSku, intentId: id });

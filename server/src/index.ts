@@ -282,9 +282,16 @@ import {
   createCosmeticUnlockPaymentIntent,
   confirmCosmeticUnlockPaymentForSku,
   resumeCosmeticUnlockWatchers,
+  confirmRecordedCosmeticUnlock,
   getCosmeticUnlockPayInfo,
   setCosmeticUnlockGrantedHandler,
 } from "./cosmeticFulfill.js";
+import {
+  paymentMonitorSnapshot,
+  registerPaymentFulfilment,
+  sendPaymentMonitorTestAlert,
+  startPaymentMonitor,
+} from "./paymentMonitor.js";
 import { buildNimiqPaymentLink, devShopPriceLuna } from "./cosmeticDevPrice.js";
 import {
   confirmUnlockPadPayment,
@@ -2511,6 +2518,14 @@ app.delete(
   }
 );
 
+app.get("/api/admin/payments/monitor", requireSystemAdminWallet, (_req, res) => {
+  res.json(paymentMonitorSnapshot());
+});
+
+app.post("/api/admin/payments/monitor/test-alert", requireSystemAdminWallet, (_req, res) => {
+  res.json({ queued: sendPaymentMonitorTestAlert() });
+});
+
 app.get("/api/admin/system/snapshot", requireSystemAdminWallet, async (_req, res) => {
   try {
     const snapshot = getAdminSystemSnapshot();
@@ -4227,8 +4242,11 @@ setCosmeticUnlockGrantedHandler(({ wallet, cosmeticSku, intentId }) => {
   recordPaidInStyle(wallet, (unlocks) => deliverAchievementUnlocksForWallet(wallet, unlocks));
 });
 
+registerPaymentFulfilment("nspace.cosmetic.unlock", (intentId) => confirmRecordedCosmeticUnlock(intentId));
+
 server.listen(PORT, HOST, () => {
   listOpenMiningChallengeWallets();
+  startPaymentMonitor();
   {
     const resumed = resumeCosmeticUnlockWatchers();
     if (resumed) console.log(`[cosmetic-unlock] watching ${resumed} pending payment(s)`);

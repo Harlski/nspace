@@ -47,6 +47,8 @@ services:
       PAYOUT_SERVICE_API_SECRET: ${PAYOUT_SERVICE_API_SECRET:-}
       ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics:3092}
       ANALYTICS_SERVICE_API_SECRET: ${ANALYTICS_SERVICE_API_SECRET:-}
+      # Same network as payment-intent / payout: the payment monitor's backup light client uses it.
+      NIM_NETWORK: ${NIM_NETWORK:-testalbatross}
       # Strip hot-wallet key if still present in shared env_file (signer lives on payout only).
       NIM_PAYOUT_PRIVATE_KEY: ""
       # JWT_SECRET should be set in ./.env and/or ./server/.env (not dev-insecure-change-me in prod)

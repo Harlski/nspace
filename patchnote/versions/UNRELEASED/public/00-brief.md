@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- [OPS] Every payment is now watched from start to finish, with a second independent check on chain and instant alerts if anything goes wrong.

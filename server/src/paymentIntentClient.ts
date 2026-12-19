@@ -89,6 +89,45 @@ function parseIntentPayload(json: unknown): PublicPaymentIntent | null {
   };
 }
 
+export type PaymentIntentObserver = {
+  /** Any intent this server got back from the service (create / get / check / verify). */
+  intent(intent: PublicPaymentIntent, via: "create" | "get" | "check" | "verify"): void;
+  /** Creating an intent failed (the player could not start paying). */
+  createFailed(featureKind: string, error: string, status?: number): void;
+  /** A get / check / verify call got no usable answer (network error, 5xx, bad body). */
+  callFailed(op: string, intentId: string | null, error: string, status?: number): void;
+};
+
+let observer: PaymentIntentObserver | null = null;
+
+/** Payment monitor hook (one observer per process). */
+export function setPaymentIntentObserver(next: PaymentIntentObserver | null): void {
+  observer = next;
+}
+
+function observe(fn: (o: PaymentIntentObserver) => void): void {
+  if (!observer) return;
+  try {
+    fn(observer);
+  } catch (e) {
+    console.error("[payment-intent] observer", e);
+  }
+}
+
+function finishCreate(
+  featureKind: string,
+  r: { ok: boolean; status: number; json: unknown; text: string }
+): { ok: true; intent: PublicPaymentIntent } | { ok: false; error: string; status?: number } {
+  const intent = parseIntentPayload(r.json);
+  if (!r.ok || !intent) {
+    const error = parsePiErrorMessage(r.json, r.text || `HTTP ${r.status}`);
+    observe((o) => o.createFailed(featureKind, error, r.status || undefined));
+    return { ok: false, error, status: r.status || undefined };
+  }
+  observe((o) => o.intent(intent, "create"));
+  return { ok: true, intent };
+}
+
 export function isPaymentIntentClientConfigured(): boolean {
   return baseUrl() != null && apiSecret() != null;
 }
@@ -136,15 +175,7 @@ export async function createBillboardSlotIntent(opts: {
       idempotencyKey: opts.idempotencyKey,
     }),
   });
-  const intent = parseIntentPayload(r.json);
-  if (!r.ok || !intent) {
-    return {
-      ok: false,
-      error: parsePiErrorMessage(r.json, r.text || `HTTP ${r.status}`),
-      status: r.status || undefined,
-    };
-  }
-  return { ok: true, intent };
+  return finishCreate("nspace.billboard.slot", r);
 }
 
 export async function createCosmeticUnlockIntent(opts: {
@@ -168,15 +199,7 @@ export async function createCosmeticUnlockIntent(opts: {
       idempotencyKey: opts.idempotencyKey,
     }),
   });
-  const intent = parseIntentPayload(r.json);
-  if (!r.ok || !intent) {
-    return {
-      ok: false,
-      error: parsePiErrorMessage(r.json, r.text || `HTTP ${r.status}`),
-      status: r.status || undefined,
-    };
-  }
-  return { ok: true, intent };
+  return finishCreate("nspace.cosmetic.unlock", r);
 }
 
 export async function createUnlockPadIntent(opts: {
@@ -202,15 +225,7 @@ export async function createUnlockPadIntent(opts: {
       idempotencyKey: opts.idempotencyKey,
     }),
   });
-  const intent = parseIntentPayload(r.json);
-  if (!r.ok || !intent) {
-    return {
-      ok: false,
-      error: parsePiErrorMessage(r.json, r.text || `HTTP ${r.status}`),
-      status: r.status || undefined,
-    };
-  }
-  return { ok: true, intent };
+  return finishCreate("nspace.unlock_pad", r);
 }
 
 export async function getPaymentIntent(
@@ -225,12 +240,15 @@ export async function getPaymentIntent(
   });
   const intent = parseIntentPayload(r.json);
   if (!r.ok || !intent) {
+    const error = r.text || `HTTP ${r.status}`;
+    observe((o) => o.callFailed("get", id, error, r.status || undefined));
     return {
       ok: false,
-      error: r.text || `HTTP ${r.status}`,
+      error,
       status: r.status || undefined,
     };
   }
+  observe((o) => o.intent(intent, "get"));
   return { ok: true, intent };
 }
 
@@ -245,13 +263,18 @@ export async function checkPaymentIntent(
     { method: "POST", body: "{}" }
   );
   if (!r.json || typeof r.json !== "object") {
-    return { ok: false, error: r.text || `HTTP ${r.status}`, status: r.status };
+    const error = r.text || `HTTP ${r.status}`;
+    observe((ob) => ob.callFailed("check", intentId.trim(), error, r.status || undefined));
+    return { ok: false, error, status: r.status };
   }
   const o = r.json as Record<string, unknown>;
   const intent = parseIntentPayload({ intent: o.intent });
   if (!intent) {
-    return { ok: false, error: r.text || "invalid_response", status: r.status };
+    const error = r.text || "invalid_response";
+    observe((ob) => ob.callFailed("check", intentId.trim(), error, r.status || undefined));
+    return { ok: false, error, status: r.status };
   }
+  observe((ob) => ob.intent(intent, "check"));
   if (o.ok === true) {
     return { ok: true, intent };
   }
@@ -278,13 +301,18 @@ export async function verifyPaymentIntentTx(
     }
   );
   if (!r.json || typeof r.json !== "object") {
-    return { ok: false, error: r.text || `HTTP ${r.status}`, status: r.status };
+    const error = r.text || `HTTP ${r.status}`;
+    observe((ob) => ob.callFailed("verify", intentId.trim(), error, r.status || undefined));
+    return { ok: false, error, status: r.status };
   }
   const o = r.json as Record<string, unknown>;
   const intent = parseIntentPayload({ intent: o.intent });
   if (!intent) {
-    return { ok: false, error: r.text || "invalid_response", status: r.status };
+    const error = r.text || "invalid_response";
+    observe((ob) => ob.callFailed("verify", intentId.trim(), error, r.status || undefined));
+    return { ok: false, error, status: r.status };
   }
+  observe((ob) => ob.intent(intent, "verify"));
   const chainOk = o.ok === true;
   if (!chainOk) {
     return {
