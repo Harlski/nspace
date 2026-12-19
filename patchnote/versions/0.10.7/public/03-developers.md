@@ -5,5 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
 - Client: `Game.tryExpandFrustumForRoomGround` pads the other axis after fitting the room ground so the ortho frustum keeps the viewport aspect (uniform scale); before, left/right and top/bottom grew independently.

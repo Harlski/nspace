@@ -99,6 +99,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `DEV_CLIENT_PORT` | server | Vite port used when auto-building share/QR URLs in development (default `5173`) |
 | `EVENT_LOG_DIR` | server | Directory for append-only JSONL replay logs (`events-*.jsonl`); default `server/data/events` |
 | `ANALYTICS_OVERVIEW_CACHE_TTL_MS` | analytics-service | In-memory TTL for overview snapshots (default **120000** = 2 min). Set **`0`** to disable. Concurrent identical requests share one in-flight build. |
+| `ANALYTICS_OVERVIEW_CLOSED_WINDOW_TTL_MS` | analytics-service | TTL for overview snapshots whose window ended before today UTC (default **21600000** = 6 h; never shorter than the live TTL). Older day-files feed first-time detection from an in-memory per-file index (rebuilt when a file changes, warmed at startup), so only the window's own files are read per request. |
 | `ANALYTICS_FIRST_TIME_LOOKBACK_DAYS` | analytics-service | Extra calendar days of Event Logs scanned **before** the selected `/analytics` window so **first-time** / **Pay returning** can see prior `session_start`s. Default: `DAILY_STATS_LOOKBACK_DAYS` if set, else **400**. |
 | `ANALYTICS_SERVICE_URL` | server | Base URL of the Analytics Service sidecar (compose default: `http://analytics:3092`; local: `http://127.0.0.1:3092`). Required for `/analytics` overview and daily-stats scans. |
 | `ANALYTICS_SERVICE_API_SECRET` | server + analytics | Shared Bearer secret for Analytics Service `/v1/*` routes |

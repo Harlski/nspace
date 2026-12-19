@@ -86,6 +86,7 @@ import {
   utcDayKey,
 } from "./ambientCast/snapshot.js";
 import {
+  fetchAnalyticsStatsV2,
   fetchEventLogAnalyticsSnapshot,
   fetchPlayerActivity,
   isAnalyticsServiceClientConfigured,
@@ -167,6 +168,7 @@ import {
 import { pendingPayoutsPublicPageHtml } from "./pendingPayoutsPublicPage.js";
 import { requestTranslator } from "./i18n/requestLocale.js";
 import { analyticsPublicPageHtml } from "./analyticsPublicPage.js";
+import { analyticsV2PageHtml } from "./analyticsV2Page.js";
 import { analyticsAdminPageHtml } from "./analyticsAdminPage.js";
 import { adminSystemPageHtml } from "./adminSystemPage.js";
 import { adminSettingsPageHtml } from "./adminSettingsPage.js";
@@ -1318,6 +1320,32 @@ app.post("/api/analytics/page-view", (req, res) => {
   }
   recordAnalyticsPageViewEvent(wallet, wallet ? null : anonymousReason);
   res.json({ ok: true });
+});
+
+/** Analytics 2.0: range stats from the Analytics Service, with display names. */
+app.get("/api/analytics/v2/stats", requireAnalyticsWallet, async (req, res) => {
+  const from = String(req.query.from ?? "");
+  const to = String(req.query.to ?? "");
+  const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!isDay(from) || !isDay(to) || from > to) {
+    res.status(400).json({ error: "from and to must be YYYY-MM-DD, from <= to" });
+    return;
+  }
+  if (!isAnalyticsServiceClientConfigured()) {
+    res.status(503).json({ error: "analytics_service_unavailable" });
+    return;
+  }
+  const r = await fetchAnalyticsStatsV2(from, to);
+  if (!r.ok) {
+    console.error("[analytics/v2/stats]", r.error);
+    res.status(r.status === 400 ? 400 : 503).json({ error: r.status === 400 ? "bad_range" : "analytics_service_unavailable" });
+    return;
+  }
+  res.json(r.value);
+});
+
+app.get("/analytics/v2", (_req, res) => {
+  res.type("html").send(analyticsV2PageHtml());
 });
 
 /** Visual analytics page (supply `?token=...`). */

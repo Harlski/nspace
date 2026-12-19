@@ -20,6 +20,7 @@ import { apiUrl } from "../net/apiBase.js";
 import { TELEGRAM_URL, X_URL } from "../socialLinks.js";
 import { nimiqLogosHexOutlineMonoPlusMarkup } from "./nimiqIcons.js";
 import { mountAmbientCast } from "../ambientCast/mountAmbientCast.js";
+import { mountServerStatusDot } from "./serverStatusDot.js";
 
 /** Session replay UI only on loopback - not on public deployments (e.g. Vercel). */
 function isReplayMenuHost(): boolean {
@@ -272,6 +273,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
           </footer>
         </div>
       </div>
+      <div class="main-menu__server-status-host" id="main-menu-server-status-host"></div>
     </div>
   `;
   app.appendChild(root);
@@ -684,6 +686,9 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   });
 
   const disposeCachedMenuListeners: Array<() => void> = [];
+  disposeCachedMenuListeners.push(
+    mountServerStatusDot(root.querySelector("#main-menu-server-status-host") as HTMLElement)
+  );
   if (cachedSessions.length > 0) {
     const onDocKeyDown = (ev: KeyboardEvent): void => {
       if (ev.key === "Escape") {

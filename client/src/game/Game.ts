@@ -300,6 +300,7 @@ import {
   normalizeRoomId,
   registerClientRoomBounds,
 } from "./roomLayouts.js";
+import { isWildsRoomId } from "../wilds/types.js";
 import {
   effectiveZoomMax as computeEffectiveZoomMax,
   normalZoomMax as computeNormalZoomMax,
@@ -5262,6 +5263,9 @@ export class Game {
   private roomNeedsFrustumFit(): boolean {
     // Public Rooms keeps a centered window, same as the Hub. Hall length does not resize the projection.
     if (normalizeRoomId(this.roomId) === PUBLIC_DIRECTORY_ROOM_ID) return false;
+    // wilds: zones keep the normal view centered on the player. The 48-tile open zones
+    // (Frostfell, Stormcrown) would otherwise fit the whole map at their usual zoom.
+    if (isWildsRoomId(normalizeRoomId(this.roomId))) return false;
     const b = this.roomBounds;
     const w = b.maxX - b.minX + 1;
     const h = b.maxZ - b.minZ + 1;

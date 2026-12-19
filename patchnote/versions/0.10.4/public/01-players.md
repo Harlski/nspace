@@ -5,7 +5,6 @@
 
 ---
 
-_(Draft — not published.)_
 - **Camp glow:** when a level-up or a new zone gives you an ability to choose, a soft gold curtain of light rises around the safe camp and breathes up and down until you walk in and pick.
 - **New Wilds look:** hex-framed zone and camp chips with a block-style health bar, hexagon ability badges and action buttons, a block-style bag that names the item you tap, a glass action menu, glass camp stone, leaderboard and summit cards, and a block-style knocked-out card.
 - **Shorter notices:** Wilds messages now fit on one line, even on a phone.

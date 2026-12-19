@@ -5,6 +5,4 @@
 
 ---
 
-_(Not published for Nimiq Space yet.)_
-
 - **Mineable blocks** (gold, ready to claim) have a light **glimmer** around them so they’re easier to spot; the white **edit box** still fits the block itself, not the effect.

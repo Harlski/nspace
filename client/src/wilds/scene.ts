@@ -54,7 +54,61 @@ type NodeView = {
 type TelegraphView = { group: THREE.Group; fills: THREE.Mesh[]; start: number; windupMs: number; tiles: Set<string> };
 
 /** Short-lived effect (lightning, level-up glow); faded and removed in update(). */
-type FxView = { obj: THREE.Object3D; start: number; durMs: number; kind: "bolt" | "arc" | "levelUp" };
+/** `tick`, when set, drives the whole animation (k = 0..1) instead of the default fade. */
+type FxView = {
+  obj: THREE.Object3D;
+  start: number;
+  durMs: number;
+  kind: "bolt" | "arc" | "levelUp";
+  tick?: (k: number) => void;
+  /** Front-half copies of the effect's meshes, kept in step with the originals each frame. */
+  twins?: [THREE.Mesh, THREE.Mesh][];
+  /** The cut through the player, re-aimed at the camera every frame. */
+  cut?: { back: THREE.Plane; front: THREE.Plane; at: THREE.Vector3 };
+};
+
+/** Level-up looks (1 = the original pillar). */
+export const LEVEL_UP_FX = [1, 2, 3, 4, 5] as const;
+export type LevelUpFx = (typeof LEVEL_UP_FX)[number];
+
+function glowMat(color: number, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+const easeOut = (k: number) => 1 - (1 - k) * (1 - k);
+
+/** Player identicon sprites draw at renderOrder 2: the back half goes before, the front half after. */
+const FX_BEHIND_ORDER = 1;
+const FX_FRONT_ORDER = 3;
+
+const camDir = new THREE.Vector3();
+
+/** Point the cut plane through `at` at the camera (horizontally): near side = front. */
+function aimCut(cut: NonNullable<FxView["cut"]>, camera: THREE.Camera): void {
+  camera.getWorldDirection(camDir);
+  camDir.y = 0;
+  if (camDir.lengthSq() < 1e-6) camDir.set(-1, 0, -1);
+  camDir.normalize().negate(); // towards the camera
+  cut.front.setFromNormalAndCoplanarPoint(camDir, cut.at);
+  cut.back.setFromNormalAndCoplanarPoint(camDir.negate(), cut.at);
+}
+
+function syncTwins(twins: [THREE.Mesh, THREE.Mesh][]): void {
+  for (const [a, b] of twins) {
+    b.position.copy(a.position);
+    b.quaternion.copy(a.quaternion);
+    b.scale.copy(a.scale);
+    b.visible = a.visible;
+    (b.material as THREE.MeshBasicMaterial).opacity = (a.material as THREE.MeshBasicMaterial).opacity;
+  }
+}
 
 /** Thin glowing cylinder from a to b (lightning segments). */
 function segment(a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material): THREE.Mesh {
@@ -90,7 +144,8 @@ const BAR_PX = 64;
 export type LabelPart = { text: string; color?: string };
 
 /** Billboard text label drawn to a canvas: rounded dark pill, coloured runs of text. */
-function makeLabel(bg = "rgba(15,23,42,0.85)"): { sprite: THREE.Sprite; set(parts: LabelPart[]): void } {
+/** `plain`: no pill, outlined text instead. */
+function makeLabel(bg = "rgba(15,23,42,0.85)"): { sprite: THREE.Sprite; set(parts: LabelPart[], plain?: boolean): void } {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
   const tex = new THREE.CanvasTexture(canvas);
@@ -102,8 +157,8 @@ function makeLabel(bg = "rgba(15,23,42,0.85)"): { sprite: THREE.Sprite; set(part
   let last = "";
   return {
     sprite,
-    set(parts) {
-      const key = JSON.stringify(parts);
+    set(parts, plain = false) {
+      const key = JSON.stringify(parts) + (plain ? "|p" : "");
       if (key === last) return;
       last = key;
       const font = "700 44px system-ui, -apple-system, 'Segoe UI', sans-serif";
@@ -114,13 +169,21 @@ function makeLabel(bg = "rgba(15,23,42,0.85)"): { sprite: THREE.Sprite; set(part
       canvas.width = w;
       canvas.height = h;
       ctx.font = font;
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.roundRect(0, 0, w, h, h / 2);
-      ctx.fill();
+      if (!plain) {
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, w, h, h / 2);
+        ctx.fill();
+      }
       ctx.textBaseline = "middle";
+      ctx.lineJoin = "round";
       let x = 20;
       parts.forEach((p, i) => {
+        if (plain) {
+          ctx.lineWidth = 10;
+          ctx.strokeStyle = "#0b1020";
+          ctx.strokeText(p.text, x, h / 2 + 2);
+        }
         ctx.fillStyle = p.color ?? "#f8fafc";
         ctx.fillText(p.text, x, h / 2 + 2);
         x += widths[i]!;
@@ -955,6 +1018,10 @@ export class WildsScene {
   readonly root = new THREE.Group();
   private readonly nodes = new Map<string, NodeView>();
   private readonly enemies = new Map<string, EnemyView>();
+  private lowXp = false;
+  private lastCamera: THREE.Camera | null = null;
+  /** Number over the fought enemy's bar (see ENEMY_HP_STYLES in fxLab). */
+  private enemyHpStyle = 1;
   private readonly gates = new Map<string, THREE.Group>();
   private readonly bags = new Map<string, THREE.Group>();
   private readonly telegraphs = new Map<string, TelegraphView>();
@@ -1260,23 +1327,177 @@ export class WildsScene {
   }
 
   /** Gold column + rising ring around a player who just levelled up (no number shown). */
-  levelUp(x: number, z: number, nowMs: number): void {
+  /**
+   * Make an effect wrap around the player instead of sitting behind them: every mesh is cut
+   * at the vertical plane through (x, z) facing the camera. The far half draws before the
+   * identicon, a clipped copy of the near half after it.
+   */
+  private wrapAroundPlayer(
+    g: THREE.Group,
+    x: number,
+    z: number
+  ): { twins: [THREE.Mesh, THREE.Mesh][]; cut: NonNullable<FxView["cut"]> } {
+    const cut = { back: new THREE.Plane(), front: new THREE.Plane(), at: new THREE.Vector3(x, 0, z) };
+    if (this.lastCamera) aimCut(cut, this.lastCamera);
+    const { back, front } = cut;
+    const meshes: THREE.Mesh[] = [];
+    g.traverse((o: THREE.Object3D) => {
+      if (o instanceof THREE.Mesh) meshes.push(o);
+    });
+    const twins: [THREE.Mesh, THREE.Mesh][] = [];
+    for (const m of meshes) {
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.clippingPlanes = [back];
+      m.renderOrder = FX_BEHIND_ORDER;
+      const fm = mat.clone();
+      fm.clippingPlanes = [front];
+      const twin = new THREE.Mesh(m.geometry.clone(), fm);
+      twin.renderOrder = FX_FRONT_ORDER;
+      twin.userData = {};
+      m.parent!.add(twin);
+      twins.push([m, twin]);
+    }
+    return { twins, cut };
+  }
+
+  levelUp(x: number, z: number, nowMs: number, variant: LevelUpFx = 1): void {
     const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    this.root.add(g);
+    const push = (durMs: number, tick?: (k: number) => void) => {
+      tick?.(0);
+      const { twins, cut } = this.wrapAroundPlayer(g, x, z);
+      syncTwins(twins);
+      this.fx.push({ obj: g, start: nowMs, durMs, kind: "levelUp", tick, twins, cut });
+    };
+    const flatRing = (r0: number, r1: number, color: number, opacity: number) => {
+      const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 40), glowMat(color, opacity));
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = 0.04;
+      g.add(m);
+      return m;
+    };
+    const fade = (m: THREE.Mesh, o: number) => ((m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, o));
+
+    if (variant === 2) {
+      // Burst: three shockwaves roll out across the ground while sparks shoot up.
+      const rings = [0, 1, 2].map(() => flatRing(0.3, 0.42, 0xfacc15, 0.9));
+      const sparks: { m: THREE.Mesh; a: number; v: number; d: number }[] = [];
+      for (let i = 0; i < 16; i++) {
+        const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), glowMat(i % 3 ? 0xfde047 : 0xffffff, 1));
+        g.add(m);
+        sparks.push({ m, a: (i / 16) * Math.PI * 2 + Math.random() * 0.3, v: 1.6 + Math.random() * 1.4, d: 0.25 + Math.random() * 0.45 });
+      }
+      push(1200, (k) => {
+        rings.forEach((r, i) => {
+          const t = Math.min(1, Math.max(0, (k - i * 0.14) / 0.6));
+          r.visible = t > 0;
+          r.scale.setScalar(1 + easeOut(t) * 3.2);
+          fade(r, 0.9 * (1 - t));
+        });
+        for (const s of sparks) {
+          const t = Math.min(1, k / 0.85);
+          s.m.position.set(Math.cos(s.a) * s.d * (1 + t), s.v * easeOut(t) * 1.3 - t * t * 0.9, Math.sin(s.a) * s.d * (1 + t));
+          s.m.rotation.y += 0.2;
+          fade(s.m, 1 - t);
+        }
+      });
+      return;
+    }
+
+    if (variant === 3) {
+      // Spiral: two gold ribbons of motes wind up around the player.
+      const motes: { m: THREE.Mesh; phase: number; strand: number }[] = [];
+      for (let i = 0; i < 28; i++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), glowMat(i % 2 ? 0xfde047 : 0xfef3c7, 1));
+        g.add(m);
+        motes.push({ m, phase: (i >> 1) / 14, strand: i % 2 });
+      }
+      const base = flatRing(0.0, 0.55, 0xfacc15, 0.35);
+      push(1400, (k) => {
+        for (const o of motes) {
+          const t = k * 1.35 - o.phase * 0.35;
+          const on = t > 0 && t < 1;
+          o.m.visible = on;
+          if (!on) continue;
+          const ang = t * Math.PI * 4 + o.strand * Math.PI;
+          const r = 0.62 - t * 0.12;
+          o.m.position.set(Math.cos(ang) * r, 0.1 + t * 2.1, Math.sin(ang) * r);
+          o.m.scale.setScalar(1 - t * 0.6);
+          fade(o.m, Math.min(1, (1 - t) * 2));
+        }
+        base.scale.setScalar(0.6 + easeOut(k) * 0.6);
+        fade(base, 0.35 * (1 - k));
+      });
+      return;
+    }
+
+    if (variant === 4) {
+      // Nova: a bright flash swells and pops, leaving a fading ground ring.
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), glowMat(0xfff7cc, 0.8));
+      orb.position.y = 0.45;
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), glowMat(0xfacc15, 0.45));
+      shell.position.y = 0.45;
+      g.add(orb, shell);
+      const ring = flatRing(0.45, 0.6, 0xfacc15, 0.9);
+      push(1000, (k) => {
+        const pop = Math.min(1, k / 0.25);
+        orb.scale.setScalar(0.3 + easeOut(pop) * 1.4);
+        fade(orb, 0.8 * (1 - Math.min(1, k / 0.45)));
+        shell.scale.setScalar(0.5 + easeOut(k) * 2.4);
+        fade(shell, 0.45 * (1 - k));
+        ring.scale.setScalar(1 + easeOut(k) * 2.5);
+        fade(ring, 0.9 * (1 - k));
+      });
+      return;
+    }
+
+    if (variant === 5) {
+      // Halo: a crown of light settles over the head and spins, the ground glows beneath.
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.05, 8, 48), glowMat(0xfde047, 1));
+      halo.rotation.x = Math.PI / 2;
+      const glow = flatRing(0, 0.7, 0xfde047, 0.4);
+      const beams: THREE.Mesh[] = [];
+      for (let i = 0; i < 6; i++) {
+        const b = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 1.6), glowMat(0xfef08a, 0.5));
+        const a = (i / 6) * Math.PI * 2;
+        b.position.set(Math.cos(a) * 0.62, 0.8, Math.sin(a) * 0.62);
+        b.rotation.y = -a;
+        g.add(b);
+        beams.push(b);
+      }
+      g.add(halo);
+      push(1500, (k) => {
+        const drop = easeOut(Math.min(1, k / 0.4));
+        // Comes down from above and settles around the middle of the identicon.
+        halo.position.y = 2.6 - drop * 2.15;
+        halo.rotation.z = k * Math.PI * 3;
+        const out = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+        fade(halo, out);
+        glow.scale.setScalar(0.5 + drop * 0.6);
+        fade(glow, 0.4 * out);
+        for (const b of beams) {
+          b.scale.y = Math.max(0.01, drop);
+          fade(b, 0.5 * out * (1 - Math.min(1, k / 0.9)));
+        }
+      });
+      return;
+    }
+
+    // 1 — Pillar (original): soft column with a ring rising through it.
     const col = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, 1.8, 20, 1, true),
+      new THREE.CylinderGeometry(0.58, 0.58, 1.8, 24, 1, true),
       new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })
     );
     col.position.y = 0.9;
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.35, 0.5, 28),
+      new THREE.RingGeometry(0.5, 0.66, 36),
       new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.userData.rise = true;
     g.add(col, ring);
-    g.position.set(x, 0, z);
-    this.root.add(g);
-    this.fx.push({ obj: g, start: nowMs, durMs: 1100, kind: "levelUp" });
+    push(1100);
   }
 
   // ------------------------------------------------------------------ bags
@@ -1400,8 +1621,24 @@ export class WildsScene {
     const engaged = this.targetId?.kind === "enemy" && this.targetId.id === v.wire.id;
     v.hpBar.visible = v.wire.alive && (f < 1 || engaged || v.wire.mode === "chase");
     if (this.enemyLabelId === v.wire.id) {
-      this.enemyLabel.sprite.visible = v.wire.alive;
-      this.enemyLabel.set([{ text: `${Math.max(0, Math.round(v.wire.hp))}/${v.wire.maxHp}` }]);
+      const st = this.enemyHpStyle;
+      this.enemyLabel.sprite.visible = v.wire.alive && st !== 0;
+      const hp = Math.max(0, Math.round(v.wire.hp));
+      const max = v.wire.maxHp;
+      const tone = this.lowXp ? "#9ca3af" : f > 0.5 ? "#86efac" : f > 0.25 ? "#fde047" : "#fca5a5";
+      const white = this.lowXp ? "#9ca3af" : "#f8fafc";
+      const grey = "#94a3b8";
+      const parts: LabelPart[] =
+        st === 2
+          ? [{ text: String(hp), color: tone }]
+          : st === 3
+            ? [{ text: `${Math.ceil(f * 100)}%`, color: tone }]
+            : st === 4
+              ? [{ text: String(hp), color: white }, { text: ` / ${max}`, color: grey }]
+              : st === 5
+                ? [{ text: "\u2665 ", color: this.lowXp ? grey : "#f87171" }, { text: String(hp), color: white }]
+                : [{ text: `${hp}/${max}`, color: white }];
+      this.enemyLabel.set(parts, st === 4);
     }
   }
 
@@ -1609,12 +1846,27 @@ export class WildsScene {
   }
 
   /** "hp/max" over the enemy you are fighting. */
+  /** Grey enemy labels: this zone's enemies give you reduced experience. */
+  setLowXp(on: boolean): void {
+    if (on === this.lowXp) return;
+    this.lowXp = on;
+    const v = this.enemyLabelId ? this.enemies.get(this.enemyLabelId) : undefined;
+    if (v) this.syncHp(v);
+  }
+
+  setEnemyHpStyle(style: number): void {
+    if (style === this.enemyHpStyle) return;
+    this.enemyHpStyle = style;
+    const v = this.enemyLabelId ? this.enemies.get(this.enemyLabelId) : undefined;
+    if (v) this.syncHp(v);
+  }
+
   setEnemyLabel(id: string | null): void {
     if (id === this.enemyLabelId) return;
     this.enemyLabelId = id;
     this.enemyLabel.sprite.removeFromParent();
     const v = id ? this.enemies.get(id) : undefined;
-    this.enemyLabel.sprite.visible = !!v;
+    this.enemyLabel.sprite.visible = !!v && this.enemyHpStyle !== 0;
     if (!v) return;
     v.group.add(this.enemyLabel.sprite);
     this.enemyLabel.sprite.position.set(0, v.hpBar.position.y + 0.3, 0);
@@ -1784,6 +2036,7 @@ export class WildsScene {
 
   /** Returns true while anything is animating (the room is always alive). */
   update(dtSec: number, nowMs: number, camera: THREE.Camera): boolean {
+    this.lastCamera = camera;
     this.time += dtSec;
     for (const v of this.nodes.values()) {
       const sk = (nowMs - v.shakeAt) / NODE_SHAKE_MS;
@@ -1929,6 +2182,12 @@ export class WildsScene {
         this.fx.splice(i, 1);
         continue;
       }
+      if (f.cut) aimCut(f.cut, camera);
+      if (f.tick) {
+        f.tick(k);
+        if (f.twins) syncTwins(f.twins);
+        continue;
+      }
       f.obj.traverse((c: THREE.Object3D) => {
         if (!(c instanceof THREE.Mesh)) return;
         const m = c.material as THREE.MeshBasicMaterial;
@@ -1942,6 +2201,7 @@ export class WildsScene {
           c.scale.setScalar(1 + k * 0.3);
         }
       });
+      if (f.twins) syncTwins(f.twins);
     }
     for (let i = this.pulses.length - 1; i >= 0; i--) {
       const p = this.pulses[i]!;

@@ -5,7 +5,6 @@
 
 ---
 
-_(Draft — not published.)_
 - Wilds: cooked fish now looks like a cooked fish, not a shrimp.
 - Wilds: dodging is easier - step away from an attack and you keep fighting the same enemy without tapping it again.
 - Wilds: a hurt enemy stays hurt for a few seconds after you run, so you can come back and finish it.

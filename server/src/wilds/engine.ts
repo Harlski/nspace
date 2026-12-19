@@ -25,6 +25,9 @@ import {
   EXECUTE_BELOW,
   FURY_MAX_HITS,
   GATHER_XP,
+  MAX_LEVEL,
+  xpMultiplier,
+  xpToNext,
   STORM_ARC_RANGE,
   WILDS_BUILDING_ENABLED,
   DROP_PICKUP_RANGE,
@@ -352,8 +355,15 @@ export type SelfWire = {
     zone: number;
     abilities: Partial<Record<AbilityId, number>>;
     offer: AbilityId[] | null;
-    /** "zone": first visit to this zone; "level": a hidden level-up. */
+    /** "zone": first visit to this zone; "level": a level-up. */
     offerKind: "zone" | "level";
+    level: number;
+    /** Experience toward the next level. */
+    xp: number;
+    /** Experience the next level needs; 0 at the cap. */
+    xpNext: number;
+    /** Share of a kill's experience this zone gives at your level (1 = full). */
+    xpMult: number;
   };
   /** Until the next bite is allowed (0 = now). */
   eatInMs: number;
@@ -376,6 +386,7 @@ export type SelfWire = {
 };
 
 export type WildsOutMsg =
+  | { type: "wildsXp"; amount: number }
   | {
       type: "wildsWelcome";
       roomId: string;
@@ -455,6 +466,8 @@ export type WildsOutMsg =
       x2?: number;
       z2?: number;
       address?: string;
+      /** levelUp: the level just reached. */
+      level?: number;
     }
   | { type: "wildsGateShort"; gateId: string }
   | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string; noteKey?: GainNoteKey }
@@ -1210,13 +1223,19 @@ export class WildsEngine {
     return dealt;
   }
 
-  /** Hidden experience; a level-up queues an ability pick (shown when nothing else is). */
+  /** Experience (shown as the XP bar); a level-up queues an ability pick (shown when nothing else is). */
   private gainXp(address: string, p: PlayerRec, amount: number): void {
     const run = p.prof.run;
-    if (run.reached === 0 || addXp(run, amount) <= 0) return;
+    if (run.reached === 0 || run.level >= MAX_LEVEL || !(amount > 0)) return;
+    const levels = addXp(run, amount);
+    this.host.send(address, { type: "wildsXp", amount });
+    if (levels <= 0) {
+      this.sendSelf(address, p);
+      return;
+    }
     nextOffer(run, this.zone.index, () => this.host.rng());
     const v = this.views.get(address);
-    this.host.broadcast({ type: "wildsFx", fx: "levelUp", address, x: v?.x ?? 0, z: v?.z ?? 0 });
+    this.host.broadcast({ type: "wildsFx", fx: "levelUp", address, level: run.level, x: v?.x ?? 0, z: v?.z ?? 0 });
     this.notice(address, "stronger", "info");
     this.sendSelf(address, p);
     this.host.persist();
@@ -1280,7 +1299,11 @@ export class WildsEngine {
     }
     for (const addr of helpers) {
       const hp = this.players.get(addr);
-      if (hp?.present) this.gainXp(addr, hp, def.xp);
+      // Outgrown zones give less (see xpMultiplier); never less than 1.
+      if (hp?.present) {
+        const mult = xpMultiplier(hp.prof.run.level, this.zone.index);
+        this.gainXp(addr, hp, Math.max(1, Math.round(def.xp * mult)));
+      }
     }
     if (!top) return;
     const items = rollYields(def.drops, () => this.host.rng());
@@ -2270,6 +2293,11 @@ export class WildsEngine {
             ? [...run.offer.options]
             : null,
         offerKind: run.offer?.zone === LEVEL_OFFER ? "level" : "zone",
+        level: run.level,
+        xp: run.xp,
+        // 0 at the cap (the bar stays full; the cap itself is never named).
+        xpNext: run.level >= MAX_LEVEL ? 0 : xpToNext(run.level),
+        xpMult: xpMultiplier(run.level, this.zone.index),
       },
       eatInMs: Math.max(0, p.nextEatAt - now),
       cleared: p.prof.cleared,

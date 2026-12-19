@@ -15,7 +15,9 @@ import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
 import { itemIconNode } from "./itemIcons.js";
 import { DEFAULT_WILDS_ENTRY_STYLE, WILDS_ENTRY_STYLES, WildsHud, type WildsEntryStyle } from "./hud.js";
+import { fxLab, fxLabPanelEnabled, makeFxLabPanel } from "./fxLab.js";
 import { gateName, localizeDefs, noticeText, onWildsLocaleChange, waystoneName, wt } from "./i18n.js";
+import { PlayerFx } from "./playerFx.js";
 import { WildsScene } from "./scene.js";
 import {
   WILDS_ROOM_ID,
@@ -35,6 +37,8 @@ import {
 
 /** Lift the arrival cover anyway if the Wilds content never arrives. */
 const REVEAL_FALLBACK_MS = 5000;
+/** How long the full wind-up bar lingers after the blow (unless the telegraph ends first). */
+const WINDUP_BAR_HOLD_MS = 150;
 const LS_ENTRY_STYLE = "nspace_wilds_entry";
 
 /** `dev-wilds` is zone 1, `dev-wilds-N` zone N. */
@@ -112,6 +116,10 @@ const PULSE_TRAVEL_MS = 150;
 export class WildsController {
   private readonly scene = new WildsScene();
   private readonly numbers = new DamageNumbers();
+  private readonly pfx = new PlayerFx();
+  private labPanel: HTMLElement | null = null;
+  /** FX lab: pretend HP fraction for testing the bar (null = real). */
+  private fakeHp: number | null = null;
   private readonly avatarFx: AvatarFx;
   private readonly gather: GatherFx;
   /** Per attacker: when the blow of their latest swing lands, and where it came from. */
@@ -133,7 +141,8 @@ export class WildsController {
   private press: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
   private menuOpenedAt = 0;
   /** Own attack timing, from `wildsSwing` (for the swing bar over the enemy). */
-  private swing: { at: number; cdMs: number; enemyId: string } | null = null;
+  /** Each enemy's current wind-up (from `wildsTelegraph`), for the bar over its head. */
+  private readonly windups = new Map<string, { telegraphId: string; at: number; windupMs: number }>();
   /** Client-side clock for the gather cycle, re-based on each `wildsSelf`. */
   private action: { startedAt: number; durationMs: number } | null = null;
   private readonly unlisten: Array<() => void> = [];
@@ -243,6 +252,20 @@ export class WildsController {
     this.o.game.scene.add(this.scene.root);
     this.hud.mount();
     this.hud.addLayer(this.numbers.layer);
+    this.hud.addLayer(this.pfx.layer);
+    // Level-up effects are cut in half around the player (material clipping planes).
+    this.o.game.renderer.localClippingEnabled = true;
+    if (fxLabPanelEnabled()) {
+      this.labPanel ??= makeFxLabPanel({
+        previewLevelUp: () => this.previewLevelUp(),
+        cycleHp: () => {
+          const steps = [null, 0.8, 0.45, 0.15];
+          this.fakeHp = steps[(steps.indexOf(this.fakeHp) + 1) % steps.length] ?? null;
+          return this.fakeHp === null ? "real" : `${Math.round(this.fakeHp * 100)}%`;
+        },
+      });
+      this.hud.addLayer(this.labPanel);
+    }
     this.hud.addLayer(this.gather.layer);
     this.o.game.scene.add(this.gather.root);
     this.o.game.setWorldTapInterceptor((x, y) => this.onTap(x, y));
@@ -258,6 +281,7 @@ export class WildsController {
       this.avatarFx.update(now);
       this.gather.update(now, this.gatherState());
       this.numbers.update(now, this.o.game.camera, () => this.o.game.renderer.domElement.getBoundingClientRect());
+      this.pfx.update(now, this.o.game.camera, () => this.o.game.renderer.domElement.getBoundingClientRect());
       this.gather.project();
       this.syncBuildTiles();
       this.syncOverlays(now);
@@ -336,7 +360,7 @@ export class WildsController {
     this.o.game.setHideSelfNameTag(false);
     for (const u of this.unlisten.splice(0)) u();
     this.hud.closeMenu();
-    this.swing = null;
+    this.windups.clear();
     this.action = null;
     this.combatHp.clear();
     this.unhookFrame?.();
@@ -344,6 +368,7 @@ export class WildsController {
     this.avatarFx.clear();
     this.gather.clear();
     this.numbers.clear();
+    this.pfx.clear();
     this.swingImpact.clear();
     this.scene.clear();
     this.o.game.scene.remove(this.scene.root);
@@ -486,14 +511,22 @@ export class WildsController {
       // Gathering shows the tool swing and gem pips instead of a bar.
       bar = e.kind === "node" ? null : this.scene.topOf(e);
       if (e.kind === "enemy") {
-        color = 0x60a5fa;
-        if (this.swing && this.swing.enemyId === e.id) {
-          frac = (nowMs - this.swing.at) / this.swing.cdMs;
+        // The enemy's wind-up: fills on the same clock as the red tiles and is full the moment
+        // the blow lands. Hidden between attacks.
+        const w = this.windups.get(e.id);
+        const k = w ? (nowMs - w.at) / Math.max(1, w.windupMs) : Infinity;
+        if (w && k <= 1 + WINDUP_BAR_HOLD_MS / Math.max(1, w.windupMs)) {
+          frac = Math.min(1, k);
+          color = frac >= 0.8 ? 0xef4444 : 0xf97316;
+          if (bar) bar.y += 0.3;
+        } else {
+          if (w) this.windups.delete(e.id);
+          bar = null;
         }
-        if (bar) bar.y += 0.3;
       }
     }
     this.scene.setProgress(bar, frac, color);
+    this.scene.setEnemyHpStyle(fxLab.enemyHp);
     this.scene.setEnemyLabel(e?.kind === "enemy" ? e.id : null);
     const p = this.o.game.getSelfPosition();
     const danger = p && this.scene.isDangerAt(Math.round(p.x), Math.round(p.z));
@@ -507,6 +540,21 @@ export class WildsController {
     this.syncPlayerHp(nowMs);
   }
 
+  /** Level-up glow on the ground plus the "Level up!" text above the head, in the picked looks. */
+  private showLevelUp(pos: { x: number; y: number; z: number }, level: number, nowMs: number): void {
+    this.scene.levelUp(pos.x, pos.z, nowMs, fxLab.lvFx);
+    const lv = level > 0 ? wt("hud.level", { level }) : "";
+    this.pfx.levelUp(pos.x, pos.y + 2.1, pos.z, wt("fx.levelUp"), lv, fxLab.lvText);
+  }
+
+  /** FX lab: play the picked level-up on yourself (local only). */
+  private previewLevelUp(): void {
+    const pos = this.o.game.getAvatarWorldPosition(this.o.selfAddress());
+    if (!pos) return;
+    this.showLevelUp(pos, this.self?.run.level ?? 1, performance.now());
+    this.o.game.requestRenderFor(1700);
+  }
+
   /**
    * HP over heads in combat: yourself while fighting or recently hit, others while recently
    * hit (their HP is only known from hit / heal events).
@@ -518,10 +566,15 @@ export class WildsController {
       const recent = this.combatHp.get(me);
       const fighting = s.engage?.kind === "enemy" || (!!recent && nowMs - recent.at < COMBAT_SHOW_MS);
       this.combatHp.set(me, { hp: s.hp, maxHp: s.maxHp, at: recent?.at ?? 0 });
-      const p = fighting ? this.o.game.getAvatarWorldPosition(me) : null;
-      // Sits where the (hidden) own name tag would be; the danger "!" goes above it.
-      this.scene.setPlayerHp(me, p ? new THREE.Vector3(p.x, p.y + 1.25, p.z) : null, s.hp, s.maxHp);
-    }
+      const bar = fxLab.hpBar;
+      const hp = this.fakeHp === null ? s.hp : Math.round(s.maxHp * this.fakeHp);
+      // Always-on bar under your feet (hidden behind the arrival cover)...
+      const feet = bar !== 0 && !this.hud.isCovered() ? this.o.game.getAvatarWorldPosition(me) : null;
+      this.pfx.setBar(feet ? new THREE.Vector3(feet.x, feet.y, feet.z) : null, hp, s.maxHp, bar);
+      // ...or, with the bar off, the old "hp/max" tag where the (hidden) own name tag would be.
+      const p = bar === 0 && fighting ? this.o.game.getAvatarWorldPosition(me) : null;
+      this.scene.setPlayerHp(me, p ? new THREE.Vector3(p.x, p.y + 1.25, p.z) : null, hp, s.maxHp);
+    } else this.pfx.setBar(null, 0, 1, 0);
     for (const [addr, v] of this.combatHp) {
       if (addr === me) continue;
       const p = nowMs - v.at < COMBAT_SHOW_MS ? this.o.game.getAvatarWorldPosition(addr) : null;
@@ -623,6 +676,7 @@ export class WildsController {
       case "wildsWelcome": {
         if (!this.active) this.enter();
         this.scene.clear();
+        this.windups.clear();
         this.rawDefs = msg.defs;
         this.defs = localizeDefs(msg.defs);
         this.buildRange = msg.combat.buildRange;
@@ -672,6 +726,9 @@ export class WildsController {
       }
       case "wildsSelf":
         this.applySelf(msg.self);
+        return;
+      case "wildsXp":
+        this.hud.xpGained(msg.amount, (this.self?.run.xpMult ?? 1) < 1);
         return;
       case "wildsNodes":
         for (const n of msg.nodes) this.scene.upsertNode(n);
@@ -741,22 +798,24 @@ export class WildsController {
         return;
       case "wildsTelegraph":
         this.scene.addTelegraph(msg.id, msg.tiles, msg.windupMs, now);
+        this.windups.set(msg.enemyId, { telegraphId: msg.id, at: now, windupMs: msg.windupMs });
         return;
       case "wildsTelegraphEnd":
         this.scene.endTelegraph(msg.id);
+        for (const [enemyId, w] of this.windups) if (w.telegraphId === msg.id) this.windups.delete(enemyId);
         return;
       case "wildsFx": {
         if (msg.fx === "bolt") this.scene.bolt(msg.x, msg.z, now);
         else if (msg.fx === "arc") this.scene.arc(msg.x, msg.z, msg.x2 ?? msg.x, msg.z2 ?? msg.z, now);
         else {
-          const pos = (msg.address && game.getAvatarWorldPosition(msg.address)) || { x: msg.x, z: msg.z };
-          this.scene.levelUp(pos.x, pos.z, now);
+          const pos = (msg.address && game.getAvatarWorldPosition(msg.address)) || { x: msg.x, y: 0, z: msg.z };
+          const level = msg.level ?? (msg.address === this.o.selfAddress() ? (this.self?.run.level ?? 0) + 1 : 0);
+          this.showLevelUp(pos, level, now);
         }
-        game.requestRenderFor(1200);
+        game.requestRenderFor(1700);
         return;
       }
       case "wildsSwing":
-        if (msg.address === this.o.selfAddress()) this.swing = { at: now, cdMs: msg.cdMs, enemyId: msg.enemyId };
         this.playSwing(msg.address, msg.enemyId, now);
         return;
       case "wildsHit": {
@@ -895,8 +954,8 @@ export class WildsController {
     this.action = self.action
       ? { startedAt: performance.now() - self.action.elapsedMs, durationMs: self.action.durationMs }
       : null;
-    if (self.engage?.kind !== "enemy") this.swing = null;
     this.hud.setSelf(self);
+    this.scene.setLowXp(self.run.xpMult <= 0.25);
     if (!self.engage) this.scene.setTarget(null);
     else if (
       self.engage.kind === "enemy" ||

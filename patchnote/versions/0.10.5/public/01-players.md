@@ -5,7 +5,6 @@
 
 ---
 
-_(Draft — not published.)_
 - **Cooked fish icon:** cooked fish shows a grilled fish everywhere it appears (bag, catch pop-up, knocked-out card) instead of a fried shrimp.
 - **Dodge and keep fighting:** tapping the ground or using the joystick mid-fight is now a sidestep. You stay locked on to the enemy, stop swinging while you walk, and start again wherever you stop. If you stop just out of reach while an attack is winding up, you wait for it to land before stepping back in. Walking well clear (or into the safe camp) ends the fight.
 - **Walk behind the enemy you are fighting:** taps on that enemy now walk you to the tile under your finger, so its body and bars no longer block the tiles behind it.

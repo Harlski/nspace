@@ -15057,6 +15057,77 @@ a.main-menu__legal-foot-link:focus-visible {
   border-radius: 2px;
 }
 
+/* Server status pill under the login card (green = /api/health answers, red = not). */
+.main-menu__server-status-host {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.7rem;
+}
+
+.main-menu__server-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.7rem 0.3rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(10, 14, 30, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(6px);
+  font-family: "Fira Mono", ui-monospace, monospace;
+  font-size: 0.66rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.main-menu__server-status:hover,
+.main-menu__server-status:focus-visible {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(10, 14, 30, 0.75);
+}
+
+.main-menu__server-status:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 2px;
+}
+
+.main-menu__server-status-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #8a8fa3;
+  flex: none;
+}
+
+.main-menu__server-status[data-status="online"] .main-menu__server-status-dot {
+  background: #21bca5;
+  box-shadow: 0 0 0 0 rgba(33, 188, 165, 0.6);
+  animation: main-menu-server-status-pulse 2.4s ease-out infinite;
+}
+
+.main-menu__server-status[data-status="offline"] .main-menu__server-status-dot {
+  background: #d94432;
+  box-shadow: 0 0 6px rgba(217, 68, 50, 0.8);
+}
+
+@keyframes main-menu-server-status-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(33, 188, 165, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(33, 188, 165, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(33, 188, 165, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-menu__server-status[data-status="online"] .main-menu__server-status-dot {
+    animation: none;
+  }
+}
+
 .main-menu__version {
   margin: 0;
   font-family: "Fira Mono", ui-monospace, monospace;

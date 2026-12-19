@@ -5,6 +5,4 @@
 
 ---
 
-_(Not published for Nimiq Space yet.)_
-
 - **No WS/protocol change** for mineable visuals — purely client rendering on existing obstacle props (`claimable` + `active`). Pattern for future block VFX: `skipBlockPickAndBounds` + solid-mesh-only selection bounds — see `Game.ts` and [docs/THE-LARGER-SYSTEM.md](../../../../docs/THE-LARGER-SYSTEM.md).

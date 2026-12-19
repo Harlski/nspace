@@ -5,6 +5,4 @@
 
 ---
 
-_(Not published for Nimiq Space yet.)_
-
 - Mineable gold blocks show a subtle **sparkle** in-world (client-only polish).

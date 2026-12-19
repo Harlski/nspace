@@ -5,9 +5,11 @@ import { bearerApiAuth } from "./auth.js";
 import { loadConfig, type AnalyticsServiceConfig } from "./config.js";
 import { getActivityDigest } from "./activityDigest.js";
 import { getPlayerActivity } from "./playerActivity.js";
+import { getStatsV2, isUtcDayString, warmStatsV2 } from "./statsV2.js";
 import {
   getDailyStatsAggregate,
   getEventLogAnalyticsSnapshot,
+  warmLookbackIndex,
   type AnalyticsTimeWindow,
 } from "./eventLogAnalytics.js";
 
@@ -56,6 +58,25 @@ export function createAnalyticsApp(opts: CreateAnalyticsAppOptions = {}) {
       res.json(analytics);
     } catch (err) {
       console.error("[analytics-service] overview", err);
+      res.status(500).json({ error: "internal" });
+    }
+  });
+
+  app.get("/v1/stats", auth, async (req, res) => {
+    const from = req.query.from;
+    const to = req.query.to;
+    if (!isUtcDayString(from) || !isUtcDayString(to) || from > to) {
+      res.status(400).json({ error: "from and to must be YYYY-MM-DD, from <= to" });
+      return;
+    }
+    if (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 400 * 86_400_000) {
+      res.status(400).json({ error: "range must be within 400 days" });
+      return;
+    }
+    try {
+      res.json(await getStatsV2(from, to));
+    } catch (err) {
+      console.error("[analytics-service] stats", err);
       res.status(500).json({ error: "internal" });
     }
   });
@@ -147,6 +168,16 @@ export function startAnalyticsService(
     console.log(
       `[analytics-service] listening on ${cfg.host}:${cfg.port} eventLogDir=${cfg.eventLogDir}`
     );
+    warmLookbackIndex()
+      .then(({ files, ms }) =>
+        console.log(`[analytics-service] lookback index warm: ${files} day-files in ${ms}ms`)
+      )
+      .catch((err) => console.error("[analytics-service] lookback index warm failed", err))
+      .then(() => warmStatsV2())
+      .then((r) => {
+        if (r) console.log(`[analytics-service] stats 2.0 warm: ${r.files} day-files in ${r.ms}ms`);
+      })
+      .catch((err) => console.error("[analytics-service] stats 2.0 warm failed", err));
   });
   return { server, cfg };
 }

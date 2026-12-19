@@ -254,7 +254,18 @@ export type EventLogAnalyticsSnapshot = {
   playTimeByRoom: PlayTimeByRoomRow[];
   nimPayouts: NimTimelineRow[];
   daily: DailyAnalyticsRow[];
+  /**
+   * Identicon data URL per wallet, sent once. Row `identicon` fields are left empty;
+   * pages fill them from this map (an identicon is several KB, and the same wallet
+   * appears in many buckets, so per-row copies made the payload ~15x larger).
+   */
+  identicons: Record<string, string>;
 };
+
+/** Every retained day-file, oldest first. */
+export function listAllEventFiles(): string[] {
+  return listEventFiles(Number.MAX_SAFE_INTEGER);
+}
 
 function listEventFiles(maxDays: number): string[] {
   if (!fs.existsSync(getEventLogDir())) return [];
@@ -321,32 +332,153 @@ function computeAnalyticsFileDays(
   return Math.max(1, Math.min(hardCap, Math.max(windowDays, spanDays)));
 }
 
+export async function streamEventFile(
+  filePath: string,
+  visitor: (rec: EventRecord) => void
+): Promise<void> {
+  if (!fs.existsSync(filePath)) return;
+  const stream = fs.createReadStream(filePath, { encoding: "utf8" });
+  const rl = readline.createInterface({
+    input: stream,
+    crlfDelay: Infinity,
+  });
+  try {
+    for await (const line of rl) {
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        visitor(JSON.parse(t) as EventRecord);
+      } catch {
+        /* skip corrupt */
+      }
+    }
+  } finally {
+    rl.close();
+    stream.close();
+  }
+}
+
 export async function forEachRecentEvent(
   maxDays: number,
   visitor: (rec: EventRecord) => void
 ): Promise<void> {
-  const files = listEventFiles(maxDays);
-  for (const filePath of files) {
-    if (!fs.existsSync(filePath)) continue;
-    const stream = fs.createReadStream(filePath, { encoding: "utf8" });
-    const rl = readline.createInterface({
-      input: stream,
-      crlfDelay: Infinity,
-    });
-    try {
-      for await (const line of rl) {
-        const t = line.trim();
-        if (!t) continue;
-        try {
-          visitor(JSON.parse(t) as EventRecord);
-        } catch {
-          /* skip corrupt */
-        }
-      }
-    } finally {
-      rl.close();
-      stream.close();
+  for (const filePath of listEventFiles(maxDays)) {
+    await streamEventFile(filePath, visitor);
+  }
+}
+
+/**
+ * What a day-file can add to a report whose window starts after every event in it:
+ * only "this wallet signed in before the window". Cached per file, so the long
+ * first-time lookback (hundreds of day-files) is read once, not on every request.
+ */
+type LookbackFileSummary = {
+  size: number;
+  mtimeMs: number;
+  /**
+   * Largest timestamp a report windows on (`ts`, or `payload.sentAt` for payouts).
+   * Infinity when any record lacks a finite one, so the file is always read in full.
+   */
+  maxWindowTs: number;
+  /** Distinct non-empty addresses with a `session_start` in the file. */
+  sessionStartAddresses: string[];
+};
+
+const lookbackSummaryCache = new Map<string, LookbackFileSummary>();
+const lookbackSummaryInflight = new Map<string, Promise<LookbackFileSummary | null>>();
+
+function eventFileDayKey(filePath: string): string {
+  return path.basename(filePath).slice("events-".length, "events-".length + 10);
+}
+
+async function buildLookbackFileSummary(
+  filePath: string,
+  size: number,
+  mtimeMs: number
+): Promise<LookbackFileSummary> {
+  let maxWindowTs = -Infinity;
+  const addresses = new Set<string>();
+  await streamEventFile(filePath, (rec) => {
+    let ts = rec.ts;
+    if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
+      const sentAt = rec.payload?.sentAt;
+      if (typeof sentAt === "number" && Number.isFinite(sentAt)) ts = Math.max(ts, sentAt);
     }
+    maxWindowTs = Number.isFinite(ts) ? Math.max(maxWindowTs, ts) : Infinity;
+    if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart && rec.address) {
+      addresses.add(rec.address);
+    }
+  });
+  return { size, mtimeMs, maxWindowTs, sessionStartAddresses: [...addresses] };
+}
+
+async function getLookbackFileSummary(filePath: string): Promise<LookbackFileSummary | null> {
+  let st: fs.Stats;
+  try {
+    st = await fs.promises.stat(filePath);
+  } catch {
+    return null;
+  }
+  const hit = lookbackSummaryCache.get(filePath);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit;
+  let pending = lookbackSummaryInflight.get(filePath);
+  if (!pending) {
+    pending = buildLookbackFileSummary(filePath, st.size, st.mtimeMs)
+      .then((summary) => {
+        lookbackSummaryCache.set(filePath, summary);
+        return summary;
+      })
+      .finally(() => lookbackSummaryInflight.delete(filePath));
+    lookbackSummaryInflight.set(filePath, pending);
+  }
+  return pending;
+}
+
+/** Test helper: drop the per-file lookback index. */
+export function clearLookbackFileSummaryCache(): void {
+  lookbackSummaryCache.clear();
+  lookbackSummaryInflight.clear();
+}
+
+/**
+ * Index every day-file before today so the first request after a restart is not a full
+ * history scan. Today's file keeps growing and is always read directly.
+ */
+export async function warmLookbackIndex(): Promise<{ files: number; ms: number }> {
+  const t0 = Date.now();
+  const today = utcDayKey(t0);
+  const files = listEventFiles(Number.MAX_SAFE_INTEGER).filter(
+    (f) => eventFileDayKey(f) < today
+  );
+  for (const f of files) await getLookbackFileSummary(f);
+  return { files: files.length, ms: Date.now() - t0 };
+}
+
+/**
+ * Like {@link forEachRecentEvent} for reports that only need "signed in before the
+ * window" from older files. Leading day-files whose every event is before
+ * `windowStartMs` come from the cached index: `onPriorSessionStart` gets each of their
+ * `session_start` addresses and `visitor` never sees them. From the first file that
+ * may hold a window event onward, every record goes to `visitor` as before.
+ */
+async function forEachEventWithLookbackIndex(
+  maxDays: number,
+  windowStartMs: number | null | undefined,
+  onPriorSessionStart: (address: string) => void,
+  visitor: (rec: EventRecord) => void
+): Promise<void> {
+  const windowStartDay = windowStartMs != null ? utcDayKey(windowStartMs) : null;
+  let skipping = windowStartMs != null;
+  for (const filePath of listEventFiles(maxDays)) {
+    if (skipping && windowStartDay != null && eventFileDayKey(filePath) < windowStartDay) {
+      const summary = await getLookbackFileSummary(filePath);
+      if (summary && summary.maxWindowTs < (windowStartMs as number)) {
+        for (const address of summary.sessionStartAddresses) onPriorSessionStart(address);
+        continue;
+      }
+    }
+    skipping = false;
+    await streamEventFile(filePath, visitor);
   }
 }
 
@@ -435,60 +567,65 @@ export async function getDailyStatsAggregate(
   type LiveSession = { lastTs: number; activeMs: number; ended: boolean };
   const liveSessions = new Map<string, LiveSession>();
 
-  await forEachRecentEvent(scanDays, (rec) => {
-    if (rec.sessionId) {
-      const live = liveSessions.get(rec.sessionId);
-      if (live && !live.ended && kindContributesToActivePlay(rec.kind)) {
-        const gap = rec.ts - live.lastTs;
-        if (gap >= 0) {
-          live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+  await forEachEventWithLookbackIndex(
+    scanDays,
+    dayStartMs,
+    (address) => seenBefore.add(address),
+    (rec) => {
+      if (rec.sessionId) {
+        const live = liveSessions.get(rec.sessionId);
+        if (live && !live.ended && kindContributesToActivePlay(rec.kind)) {
+          const gap = rec.ts - live.lastTs;
+          if (gap >= 0) {
+            live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+          }
+          live.lastTs = rec.ts;
         }
-        live.lastTs = rec.ts;
       }
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
-      if (!rec.address) return;
-      if (rec.ts < dayStartMs) {
-        seenBefore.add(rec.address);
+      if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
+        if (!rec.address) return;
+        if (rec.ts < dayStartMs) {
+          seenBefore.add(rec.address);
+          return;
+        }
+        if (rec.ts >= dayEndMs) return;
+        sessionStarts += 1;
+        dayWallets.add(rec.address);
+        const pay = (rec.payload as { nimiqPay?: unknown } | undefined)?.nimiqPay === true;
+        dayWalletPay.set(rec.address, (dayWalletPay.get(rec.address) ?? false) || pay);
+        if (rec.sessionId) {
+          liveSessions.set(rec.sessionId, { lastTs: rec.ts, activeMs: 0, ended: false });
+        }
         return;
       }
-      if (rec.ts >= dayEndMs) return;
-      sessionStarts += 1;
-      dayWallets.add(rec.address);
-      const pay = (rec.payload as { nimiqPay?: unknown } | undefined)?.nimiqPay === true;
-      dayWalletPay.set(rec.address, (dayWalletPay.get(rec.address) ?? false) || pay);
-      if (rec.sessionId) {
-        liveSessions.set(rec.sessionId, { lastTs: rec.ts, activeMs: 0, ended: false });
-      }
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
-      if (!rec.sessionId) return;
-      const live = liveSessions.get(rec.sessionId);
-      if (live && !live.ended) {
-        const gap = rec.ts - live.lastTs;
-        if (gap >= 0) {
-          live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+      if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
+        if (!rec.sessionId) return;
+        const live = liveSessions.get(rec.sessionId);
+        if (live && !live.ended) {
+          const gap = rec.ts - live.lastTs;
+          if (gap >= 0) {
+            live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+          }
+          live.ended = true;
+          activePlayMsTotal += live.activeMs;
+          endedSessionsCounted += 1;
         }
-        live.ended = true;
-        activePlayMsTotal += live.activeMs;
-        endedSessionsCounted += 1;
+        return;
       }
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
-      const payload = rec.payload ?? {};
-      const txHash = typeof payload.txHash === "string" ? payload.txHash : "";
-      if (!txHash) return;
-      const sentAt = typeof payload.sentAt === "number" ? payload.sentAt : rec.ts;
-      if (sentAt < dayStartMs || sentAt >= dayEndMs) return;
-      payoutsSent += 1;
-      if (rec.address) payoutRecipients.add(rec.address);
-      if (typeof payload.amountLuna === "string" && /^\d+$/.test(payload.amountLuna)) {
-        payoutLunaTotal += BigInt(payload.amountLuna);
+      if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
+        const payload = rec.payload ?? {};
+        const txHash = typeof payload.txHash === "string" ? payload.txHash : "";
+        if (!txHash) return;
+        const sentAt = typeof payload.sentAt === "number" ? payload.sentAt : rec.ts;
+        if (sentAt < dayStartMs || sentAt >= dayEndMs) return;
+        payoutsSent += 1;
+        if (rec.address) payoutRecipients.add(rec.address);
+        if (typeof payload.amountLuna === "string" && /^\d+$/.test(payload.amountLuna)) {
+          payoutLunaTotal += BigInt(payload.amountLuna);
+        }
       }
     }
-  });
+  );
 
   let newSignedIn = 0;
   for (const w of dayWallets) {
@@ -532,6 +669,25 @@ function analyticsOverviewCacheTtlMs(): number {
   return 120_000;
 }
 
+/**
+ * A window that ended before today's UTC midnight cannot gain events (the game only appends
+ * to today's file), so its snapshot is kept longer than a live window's.
+ */
+function analyticsOverviewClosedWindowTtlMs(): number {
+  const raw = Number(process.env.ANALYTICS_OVERVIEW_CLOSED_WINDOW_TTL_MS);
+  if (Number.isFinite(raw) && raw >= 0) return Math.floor(raw);
+  return 6 * 60 * 60 * 1000;
+}
+
+function isClosedWindow(timeWindow?: AnalyticsTimeWindow): boolean {
+  const toTs = timeWindow?.toTs;
+  if (toTs == null || !Number.isFinite(toTs)) return false;
+  const now = new Date();
+  return toTs < Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+}
+
+const ANALYTICS_OVERVIEW_CACHE_MAX_ENTRIES = 64;
+
 function analyticsOverviewCacheKey(
   maxDays: number,
   sessionLimit: number,
@@ -557,6 +713,7 @@ function analyticsOverviewCacheKey(
 export function clearAnalyticsOverviewCache(): void {
   analyticsOverviewCache.clear();
   analyticsOverviewInflight.clear();
+  clearLookbackFileSummaryCache();
 }
 
 export async function getEventLogAnalyticsSnapshot(
@@ -578,9 +735,21 @@ export async function getEventLogAnalyticsSnapshot(
 
   let pending = analyticsOverviewInflight.get(key);
   if (!pending) {
+    const entryTtlMs = isClosedWindow(timeWindow)
+      ? Math.max(ttlMs, analyticsOverviewClosedWindowTtlMs())
+      : ttlMs;
     pending = buildEventLogAnalyticsSnapshot(maxDays, sessionLimit, payoutLimit, timeWindow)
       .then((value) => {
-        analyticsOverviewCache.set(key, { expiresAt: Date.now() + ttlMs, value });
+        const now = Date.now();
+        for (const [k, entry] of analyticsOverviewCache) {
+          if (entry.expiresAt <= now) analyticsOverviewCache.delete(k);
+        }
+        while (analyticsOverviewCache.size >= ANALYTICS_OVERVIEW_CACHE_MAX_ENTRIES) {
+          const oldest = analyticsOverviewCache.keys().next().value;
+          if (oldest === undefined) break;
+          analyticsOverviewCache.delete(oldest);
+        }
+        analyticsOverviewCache.set(key, { expiresAt: now + entryTtlMs, value });
         return value;
       })
       .finally(() => {
@@ -743,197 +912,202 @@ async function buildEventLogAnalyticsSnapshot(
     return created;
   }
 
-  await forEachRecentEvent(scanDays, (rec) => {
-    // Single pass: collect pre-window session_starts for first-time detection, then filter.
-    if (
-      filterFromMs != null &&
-      rec.kind === ANALYTICS_EVENT_KINDS.sessionStart &&
-      rec.address &&
-      rec.ts < filterFromMs
-    ) {
-      seenBeforeWindow.add(rec.address);
-    }
-    if (!inTimeWindow(analyticsWindowTs(rec))) return;
-    const day = utcDayKey(rec.ts);
-    const ds = dayState(day);
-    if (rec.address) ds.active.add(rec.address);
-    if (rec.sessionId) {
-      const live = bySession.get(rec.sessionId);
-      if (live && live.endedAt === null && kindContributesToActivePlay(rec.kind)) {
-        const gap = rec.ts - live.lastActivityTs;
-        if (gap >= 0) {
-          live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
-        }
-        live.lastActivityTs = rec.ts;
+  await forEachEventWithLookbackIndex(
+    scanDays,
+    filterFromMs,
+    (address) => seenBeforeWindow.add(address),
+    (rec) => {
+      // Single pass: collect pre-window session_starts for first-time detection, then filter.
+      if (
+        filterFromMs != null &&
+        rec.kind === ANALYTICS_EVENT_KINDS.sessionStart &&
+        rec.address &&
+        rec.ts < filterFromMs
+      ) {
+        seenBeforeWindow.add(rec.address);
       }
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
-      const h = new Date(rec.ts).getUTCHours();
-      let uset = uniqueByDay.get(day);
-      if (!uset) {
-        uset = new Set();
-        uniqueByDay.set(day, uset);
-      }
-      uset.add(rec.address);
-      const isFirstEver =
-        !seenBeforeWindow.has(rec.address) && !firstSeenSessionStart.has(rec.address);
-      const isPay =
-        (rec.payload as { nimiqPay?: unknown } | undefined)?.nimiqPay === true;
-      if (isPay) {
-        paySessionStarts += 1;
-        payVisitors.add(rec.address);
-        let payDay = payUniqueByDay.get(day);
-        if (!payDay) {
-          payDay = new Set();
-          payUniqueByDay.set(day, payDay);
-        }
-        payDay.add(rec.address);
-      }
-      if (useDayCharts) {
-        startsByDay.set(day, (startsByDay.get(day) ?? 0) + 1);
-        const sm = startByDayUser.get(day) ?? new Map<string, number>();
-        sm.set(rec.address, (sm.get(rec.address) ?? 0) + 1);
-        startByDayUser.set(day, sm);
-        if (isFirstEver) {
-          firstStartsByDay.set(day, (firstStartsByDay.get(day) ?? 0) + 1);
-          const fm = firstByDayUser.get(day) ?? new Map<string, number>();
-          fm.set(rec.address, (fm.get(rec.address) ?? 0) + 1);
-          firstByDayUser.set(day, fm);
-        }
-      } else {
-        startsByHour[h] += 1;
-        uniqueByHour[h].add(rec.address);
-        startByHourUser[h].set(rec.address, (startByHourUser[h].get(rec.address) ?? 0) + 1);
-        if (isFirstEver) {
-          firstStartsByHour[h] += 1;
-          firstByHourUser[h].set(rec.address, (firstByHourUser[h].get(rec.address) ?? 0) + 1);
-        }
-      }
-      if (isFirstEver) {
-        firstSeenSessionStart.add(rec.address);
-        if (isPay) {
-          payFirstTime.add(rec.address);
-          let payFirstDay = payFirstByDay.get(day);
-          if (!payFirstDay) {
-            payFirstDay = new Set();
-            payFirstByDay.set(day, payFirstDay);
+      if (!inTimeWindow(analyticsWindowTs(rec))) return;
+      const day = utcDayKey(rec.ts);
+      const ds = dayState(day);
+      if (rec.address) ds.active.add(rec.address);
+      if (rec.sessionId) {
+        const live = bySession.get(rec.sessionId);
+        if (live && live.endedAt === null && kindContributesToActivePlay(rec.kind)) {
+          const gap = rec.ts - live.lastActivityTs;
+          if (gap >= 0) {
+            live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
           }
-          payFirstDay.add(rec.address);
+          live.lastActivityTs = rec.ts;
         }
       }
-      ds.sessionStarts += 1;
-      visitorState(rec.address).sessionStarts += 1;
-      bySession.set(rec.sessionId, {
-        address: rec.address,
-        roomId: rec.roomId,
-        startedAt: rec.ts,
-        endedAt: null,
-        lastActivityTs: rec.ts,
-        activeMs: 0,
-        nimiqPay: isPay,
-      });
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
-      const h = new Date(rec.ts).getUTCHours();
-      if (useDayCharts) {
-        endsByDay.set(day, (endsByDay.get(day) ?? 0) + 1);
-        const em = endByDayUser.get(day) ?? new Map<string, number>();
-        em.set(rec.address, (em.get(rec.address) ?? 0) + 1);
-        endByDayUser.set(day, em);
-      } else {
-        endsByHour[h] += 1;
-        endByHourUser[h].set(rec.address, (endByHourUser[h].get(rec.address) ?? 0) + 1);
-      }
-      ds.sessionEnds += 1;
-      visitorState(rec.address).sessionEnds += 1;
-      const current = bySession.get(rec.sessionId);
-      if (current) {
-        const gapEnd = rec.ts - current.lastActivityTs;
-        if (gapEnd >= 0) {
-          current.activeMs += Math.min(gapEnd, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+      if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
+        const h = new Date(rec.ts).getUTCHours();
+        let uset = uniqueByDay.get(day);
+        if (!uset) {
+          uset = new Set();
+          uniqueByDay.set(day, uset);
         }
-        current.endedAt = rec.ts;
-      } else {
-        const startedAt = rec.ts - (rec.durationMs ?? 0);
-        const wall = Math.max(0, rec.durationMs ?? 0);
+        uset.add(rec.address);
+        const isFirstEver =
+          !seenBeforeWindow.has(rec.address) && !firstSeenSessionStart.has(rec.address);
+        const isPay =
+          (rec.payload as { nimiqPay?: unknown } | undefined)?.nimiqPay === true;
+        if (isPay) {
+          paySessionStarts += 1;
+          payVisitors.add(rec.address);
+          let payDay = payUniqueByDay.get(day);
+          if (!payDay) {
+            payDay = new Set();
+            payUniqueByDay.set(day, payDay);
+          }
+          payDay.add(rec.address);
+        }
+        if (useDayCharts) {
+          startsByDay.set(day, (startsByDay.get(day) ?? 0) + 1);
+          const sm = startByDayUser.get(day) ?? new Map<string, number>();
+          sm.set(rec.address, (sm.get(rec.address) ?? 0) + 1);
+          startByDayUser.set(day, sm);
+          if (isFirstEver) {
+            firstStartsByDay.set(day, (firstStartsByDay.get(day) ?? 0) + 1);
+            const fm = firstByDayUser.get(day) ?? new Map<string, number>();
+            fm.set(rec.address, (fm.get(rec.address) ?? 0) + 1);
+            firstByDayUser.set(day, fm);
+          }
+        } else {
+          startsByHour[h] += 1;
+          uniqueByHour[h].add(rec.address);
+          startByHourUser[h].set(rec.address, (startByHourUser[h].get(rec.address) ?? 0) + 1);
+          if (isFirstEver) {
+            firstStartsByHour[h] += 1;
+            firstByHourUser[h].set(rec.address, (firstByHourUser[h].get(rec.address) ?? 0) + 1);
+          }
+        }
+        if (isFirstEver) {
+          firstSeenSessionStart.add(rec.address);
+          if (isPay) {
+            payFirstTime.add(rec.address);
+            let payFirstDay = payFirstByDay.get(day);
+            if (!payFirstDay) {
+              payFirstDay = new Set();
+              payFirstByDay.set(day, payFirstDay);
+            }
+            payFirstDay.add(rec.address);
+          }
+        }
+        ds.sessionStarts += 1;
+        visitorState(rec.address).sessionStarts += 1;
         bySession.set(rec.sessionId, {
           address: rec.address,
           roomId: rec.roomId,
-          startedAt,
-          endedAt: rec.ts,
-          lastActivityTs: startedAt,
-          activeMs: Math.min(wall, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS),
-          nimiqPay: false,
+          startedAt: rec.ts,
+          endedAt: null,
+          lastActivityTs: rec.ts,
+          activeMs: 0,
+          nimiqPay: isPay,
         });
+        return;
       }
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.claimBlock) {
-      ds.claimBlocks += 1;
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.placeBlock) {
-      ds.placeBlocks += 1;
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.chat) {
-      ds.chats += 1;
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutDeadLetter) {
-      ds.deadLetters += 1;
-      return;
-    }
-    if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
-      const payload = rec.payload ?? {};
-      const txHash = typeof payload.txHash === "string" ? payload.txHash : "";
-      if (!txHash) return;
-      const sentAt = typeof payload.sentAt === "number" ? payload.sentAt : rec.ts;
-      const amountLuna =
-        typeof payload.amountLuna === "string" && /^\d+$/.test(payload.amountLuna)
-          ? payload.amountLuna
-          : null;
-      const payoutHour = new Date(sentAt).getUTCHours();
-      const payoutDayKey = utcDayKey(sentAt);
-      const pb = useDayCharts ? payoutAccForDay(payoutDayKey) : payoutByHour[payoutHour];
-      pb.payouts += 1;
-      payouts.push({
-        sentAt,
-        recipient: rec.address,
-        displayName: walletDisplayName(rec.address),
-        txHash,
-        claimId: typeof payload.claimId === "string" ? payload.claimId : "",
-        amountLuna,
-        amountNim: amountLuna ? formatLunaToNim(amountLuna) : null,
-        enqueuedAt: typeof payload.enqueuedAt === "number" ? payload.enqueuedAt : null,
-        queueToSendMs:
-          typeof payload.queueToSendMs === "number" ? payload.queueToSendMs : null,
-      });
-      ds.payoutsSent += 1;
-      if (amountLuna) {
-        const luna = BigInt(amountLuna);
-        ds.payoutLunaTotal += luna;
-        visitorState(rec.address).totalPayoutLuna += luna;
-        pb.totalLuna += luna;
-        const cur = pb.users.get(rec.address) ?? { payouts: 0, totalLuna: 0n };
-        cur.payouts += 1;
-        cur.totalLuna += luna;
-        pb.users.set(rec.address, cur);
+      if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
+        const h = new Date(rec.ts).getUTCHours();
+        if (useDayCharts) {
+          endsByDay.set(day, (endsByDay.get(day) ?? 0) + 1);
+          const em = endByDayUser.get(day) ?? new Map<string, number>();
+          em.set(rec.address, (em.get(rec.address) ?? 0) + 1);
+          endByDayUser.set(day, em);
+        } else {
+          endsByHour[h] += 1;
+          endByHourUser[h].set(rec.address, (endByHourUser[h].get(rec.address) ?? 0) + 1);
+        }
+        ds.sessionEnds += 1;
+        visitorState(rec.address).sessionEnds += 1;
+        const current = bySession.get(rec.sessionId);
+        if (current) {
+          const gapEnd = rec.ts - current.lastActivityTs;
+          if (gapEnd >= 0) {
+            current.activeMs += Math.min(gapEnd, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+          }
+          current.endedAt = rec.ts;
+        } else {
+          const startedAt = rec.ts - (rec.durationMs ?? 0);
+          const wall = Math.max(0, rec.durationMs ?? 0);
+          bySession.set(rec.sessionId, {
+            address: rec.address,
+            roomId: rec.roomId,
+            startedAt,
+            endedAt: rec.ts,
+            lastActivityTs: startedAt,
+            activeMs: Math.min(wall, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS),
+            nimiqPay: false,
+          });
+        }
+        return;
+      }
+      if (rec.kind === ANALYTICS_EVENT_KINDS.claimBlock) {
+        ds.claimBlocks += 1;
+        return;
+      }
+      if (rec.kind === ANALYTICS_EVENT_KINDS.placeBlock) {
+        ds.placeBlocks += 1;
+        return;
+      }
+      if (rec.kind === ANALYTICS_EVENT_KINDS.chat) {
+        ds.chats += 1;
+        return;
+      }
+      if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutDeadLetter) {
+        ds.deadLetters += 1;
+        return;
+      }
+      if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
+        const payload = rec.payload ?? {};
+        const txHash = typeof payload.txHash === "string" ? payload.txHash : "";
+        if (!txHash) return;
+        const sentAt = typeof payload.sentAt === "number" ? payload.sentAt : rec.ts;
+        const amountLuna =
+          typeof payload.amountLuna === "string" && /^\d+$/.test(payload.amountLuna)
+            ? payload.amountLuna
+            : null;
+        const payoutHour = new Date(sentAt).getUTCHours();
+        const payoutDayKey = utcDayKey(sentAt);
+        const pb = useDayCharts ? payoutAccForDay(payoutDayKey) : payoutByHour[payoutHour];
+        pb.payouts += 1;
+        payouts.push({
+          sentAt,
+          recipient: rec.address,
+          displayName: walletDisplayName(rec.address),
+          txHash,
+          claimId: typeof payload.claimId === "string" ? payload.claimId : "",
+          amountLuna,
+          amountNim: amountLuna ? formatLunaToNim(amountLuna) : null,
+          enqueuedAt: typeof payload.enqueuedAt === "number" ? payload.enqueuedAt : null,
+          queueToSendMs:
+            typeof payload.queueToSendMs === "number" ? payload.queueToSendMs : null,
+        });
+        ds.payoutsSent += 1;
+        if (amountLuna) {
+          const luna = BigInt(amountLuna);
+          ds.payoutLunaTotal += luna;
+          visitorState(rec.address).totalPayoutLuna += luna;
+          pb.totalLuna += luna;
+          const cur = pb.users.get(rec.address) ?? { payouts: 0, totalLuna: 0n };
+          cur.payouts += 1;
+          cur.totalLuna += luna;
+          pb.users.set(rec.address, cur);
+        }
       }
     }
-  });
+  );
 
-  const identiconCache = new Map<string, string>();
+  const identicons: Record<string, string> = {};
+  /** Records the wallet's identicon in `identicons`; rows carry an empty string. */
   async function identiconFor(walletId: string): Promise<string> {
-    const existing = identiconCache.get(walletId);
-    if (existing) return existing;
-    const icon =
-      process.env.ANALYTICS_IDENTICON_STUB === "1"
-        ? ""
-        : await nimiqIdenticonDataUrl(walletId);
-    identiconCache.set(walletId, icon);
-    return icon;
+    if (!(walletId in identicons)) {
+      identicons[walletId] =
+        process.env.ANALYTICS_IDENTICON_STUB === "1"
+          ? ""
+          : await nimiqIdenticonDataUrl(walletId);
+    }
+    return "";
   }
 
   async function mapUserCounts(
@@ -1168,5 +1342,6 @@ async function buildEventLogAnalyticsSnapshot(
     playTimeByRoom,
     nimPayouts,
     daily: dailyRows,
+    identicons,
   };
 }

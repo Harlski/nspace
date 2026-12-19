@@ -5,7 +5,4 @@
 
 ---
 
-_(Not published for Nimiq Space yet.)_
-
-- _Deploy / config deltas vs previous patch-notes version._
-- _Anything that must happen before or after upgrade._
+- No deploy or config changes in this version.

@@ -127,6 +127,13 @@ export type SelfWire = {
     offer: string[] | null;
     /** "zone": first visit to this zone; "level": a hidden level-up. */
     offerKind: "zone" | "level";
+    level: number;
+    /** Experience toward the next level. */
+    xp: number;
+    /** Experience the next level needs; 0 at the (unnamed) cap. */
+    xpNext: number;
+    /** Share of a kill's experience this zone gives at your level (1 = full). */
+    xpMult: number;
   };
   eatInMs: number;
   /** Cleared the summit once: every zone stays open for camp-stone travel. */
@@ -244,9 +251,12 @@ export type WildsServerMsg =
       x2?: number;
       z2?: number;
       address?: string;
+      /** levelUp: the level just reached. */
+      level?: number;
     }
   | { type: "wildsGateShort"; gateId: string }
   | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string; noteKey?: string }
+  | { type: "wildsXp"; amount: number }
   | { type: "wildsNotice"; text: string; tone: "info" | "warn"; key?: string; params?: Record<string, string> }
   | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
   | { type: "wildsPing"; t: number; rttMs: number };

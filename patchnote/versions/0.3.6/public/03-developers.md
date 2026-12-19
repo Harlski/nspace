@@ -5,8 +5,6 @@
 
 ---
 
-_(Draft — not published.)_
-
 - **Client header marquee (`mountHeaderMarquee`):** When `newsMessages` is non-empty, completing one full cycle through all lines triggers a CSS fade on `.hud-header-marquee-host` and `hidden` after transition. Suppress state: `localStorage` key `nspace.headerMarquee.newsSuppress`, JSON `{ until: epochMs, sig }` where `sig` is ordered lines joined with `\x1e`. While `now < until` and payload signature matches `sig`, the host stays hidden (polling unchanged). New or reordered lines change `sig` and clear the effective block. Streak-only payloads skip this path. `marqueeApplyId` invalidates in-flight fade completion if a newer `applyFromPayload` runs.
 
 - **`setNimClaimProgress`** (`client/src/ui/hud.ts`): optional second argument `{ fadeOutMs?: number }` for opacity-dismiss; clears any in-flight fade timer on new state or HUD destroy.

@@ -613,7 +613,7 @@ export function refundFor(cost: Inventory): Inventory {
  * leave for a non-Wilds room. Entering each zone for the first time in a run offers three of
  * these; you keep one. A hidden experience track (kills, a little from gathering) offers one
  * more at every unseen level-up, so grinding a zone makes you stronger before the next one.
- * No level or XP number is ever shown: abilities are the only visible sign of growth.
+ * The level and an XP bar are shown in the HUD; the level cap is not (players find it).
  */
 export type AbilityId =
   | "reach"
@@ -743,12 +743,34 @@ export const BURN_MS = 4000;
 export const EXECUTE_BELOW = 0.3;
 export const FURY_MAX_HITS = 5;
 
-// ---------------------------------------------------------------- hidden experience
+// ---------------------------------------------------------------- experience
 
-/** Level cap of the hidden track (each level-up is one ability pick). */
-export const MAX_LEVEL = 20;
+/**
+ * Level cap (each level-up is one ability pick). Never shown: at the cap the XP bar just stays
+ * full. Reachable by a thorough player: one pass through every zone lands around level 11-12,
+ * a few more sweeps of the last zones reach it.
+ */
+export const MAX_LEVEL = 15;
 /** Gathering gives a trickle so a gatherer still grows a little. */
 export const GATHER_XP = 1;
+
+/**
+ * The level each zone is meant for, roughly what you have on arriving there. Enemies of a zone
+ * you have outgrown give less experience (see {@link xpMultiplier}).
+ */
+export const ZONE_XP_LEVEL: Readonly<Record<number, number>> = { 1: 1, 2: 3, 3: 5, 4: 6, 5: 9, 6: 11 };
+
+/**
+ * Share of an enemy's experience you get: full up to 2 levels above its zone's level, then
+ * 50% / 25% / 10%. Gathering is not affected.
+ */
+export function xpMultiplier(playerLevel: number, zoneIndex: number): number {
+  const over = playerLevel - (ZONE_XP_LEVEL[zoneIndex] ?? 1);
+  if (over <= 2) return 1;
+  if (over === 3) return 0.5;
+  if (over === 4) return 0.25;
+  return 0.1;
+}
 
 /** Experience needed to go from `level` to `level + 1`. */
 export function xpToNext(level: number): number {

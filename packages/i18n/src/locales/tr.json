@@ -586,6 +586,9 @@
   "wilds.summit.first": "Wilds tamamlandı. Artık her bölge kamp taşlarından açık. Keşfetmeye ve güçlenmeye devam et.",
   "wilds.summit.keepExploring": "Keşfetmeye devam",
   "wilds.summit.kicker": "Wilds",
+  "wilds.summit.telegram": "Fikirlerini Telegram'da paylaş",
+  "wilds.summit.thanksBody": "Wilds'ın sonuna ulaştın. Wilds ya da Nimiq Space'in herhangi bir yeri için fikirlerini ve önerilerini duymak isteriz.",
+  "wilds.summit.thanksTitle": "Oynadığın için teşekkürler!",
   "wilds.summit.title": "Zirveye ulaşıldı",
   "wilds.toast.bagHere": "Çantan burada",
   "wilds.toast.notEnough": "Yeterli malzeme yok",
@@ -601,5 +604,10 @@
   "wilds.zone.3": "Kristal Oyuk",
   "wilds.zone.4": "Kor Sırtı",
   "wilds.zone.5": "Ayazdağ",
-  "wilds.zone.6": "Fırtınataç"
+  "wilds.zone.6": "Fırtınataç",
+  "wilds.hud.level": "Sv {level}",
+  "wilds.fx.levelUp": "Seviye atladın!",
+  "serverStatus.checking": "Sunucu kontrol ediliyor…",
+  "serverStatus.online": "Sunucu çevrimiçi",
+  "serverStatus.offline": "Sunucu çevrimdışı"
 }

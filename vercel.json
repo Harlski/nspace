@@ -13,6 +13,10 @@
       "destination": "https://api.nimiq.space/analytics"
     },
     {
+      "source": "/analytics/v2",
+      "destination": "https://api.nimiq.space/analytics/v2"
+    },
+    {
       "source": "/admin",
       "destination": "https://api.nimiq.space/admin"
     },

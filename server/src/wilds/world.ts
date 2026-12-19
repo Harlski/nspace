@@ -110,15 +110,20 @@ export class WildsWorld implements WildsWorldLink {
   }
 
   /**
-   * Knockout or leaving the Wilds: abilities and unlocks reset, and a ranked run in progress
-   * is recorded. Returns the ranked result, if there was one.
+   * Knockout or leaving the Wilds. A knockout always resets the run (back to level 1, no
+   * abilities). Leaving resets it too, until you have cleared the summit: from then on your
+   * levels and abilities stay with you as a lasting buff, and only a knockout takes them.
+   * A ranked run in progress is recorded and the main run it set aside comes back (a ranked
+   * knockout costs the ranked run only). Returns the ranked result, if there was one.
    */
   endRun(address: string, why: "knockout" | "left", now: number): RankedOutcomeWire | null {
     const p = this.profiles.get(address);
     if (!p) return null;
+    const wasRanked = !!p.ranked;
     const outcome = this.finishRanked(address, p, why, now);
-    p.run = freshRun();
-    p.hp = Math.min(p.hp, PLAYER_COMBAT.maxHp);
+    const keep = wasRanked ? why === "knockout" || p.cleared : why === "left" && p.cleared;
+    if (!keep) p.run = freshRun();
+    p.hp = Math.min(p.hp, maxHpOf(p));
     return outcome;
   }
 
@@ -200,7 +205,7 @@ export class WildsWorld implements WildsWorldLink {
     if (p.ranked) return "rankedAlreadyOn";
     const day = utcDay(now);
     if (p.rankedDay === day) return "rankedTomorrow";
-    p.ranked = { day, startedAt: now, reachedAt: { "1": 0 }, stash: { ...p.inv } };
+    p.ranked = { day, startedAt: now, reachedAt: { "1": 0 }, stash: { ...p.inv }, runStash: p.run };
     p.rankedDay = day;
     p.inv = {};
     p.run = freshRun();
@@ -226,6 +231,9 @@ export class WildsWorld implements WildsWorldLink {
     const r = p.ranked;
     if (!r) return null;
     p.ranked = null;
+    // The main run (levels, abilities) set aside for the ranked run comes back.
+    p.run = r.runStash ?? freshRun();
+    p.hp = Math.min(p.hp, maxHpOf(p));
     // What the run gathered joins the main bag again (after a knockout it lies in the grave).
     const bag = { ...r.stash };
     addItems(bag, p.inv);
@@ -261,7 +269,7 @@ export class WildsWorld implements WildsWorldLink {
       if (!p.ranked || now - p.ranked.startedAt < RANKED_ABANDON_MS) continue;
       if ([...this.engines.values()].some((e) => e.isPresent(address))) continue;
       this.finishRanked(address, p, "abandoned", now);
-      p.run = freshRun();
+      if (!p.cleared) p.run = freshRun();
       changed = true;
     }
     return changed;
