@@ -179,7 +179,7 @@ import {
   isTakeALookEligibleProfileView,
 } from "./socialPlaySpaceAchievementEvaluator.js";
 import { achievementCelebrationCount } from "./achievementCelebration.js";
-import { getPublicLoadoutForWallet } from "./cosmeticStore.js";
+import { dailyShaperDealFeatured, getPublicLoadoutForWallet } from "./cosmeticStore.js";
 import {
   COSMETIC_GALLERY_DEFAULT_SPAWN,
   cosmeticGalleryWelcomeExtras,
@@ -8251,7 +8251,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       worldcupPortals: WORLDCUP_ENABLED
         ? worldcupPortalsForRoom(targetRoomId)
         : undefined,
-      ...cosmeticGalleryWelcomeExtras(targetRoomId),
+      ...cosmeticGalleryWelcomeExtras(targetRoomId, dailyShaperDealFeatured()),
       unlockedPadInstanceIds: listUnlockPadInstanceIdsForWallet(
         address,
         targetRoomId
@@ -10567,7 +10567,7 @@ export function addClient(
       worldcupPortals: WORLDCUP_ENABLED
         ? worldcupPortalsForRoom(roomId)
         : undefined,
-      ...cosmeticGalleryWelcomeExtras(roomId),
+      ...cosmeticGalleryWelcomeExtras(roomId, dailyShaperDealFeatured()),
       tutorialEnabled: isTutorialFeatureEnabled(),
       ...shopAccessWire(),
       ...(tutorialWelcome ? { tutorial: tutorialWelcome } : {}),

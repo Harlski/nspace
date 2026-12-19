@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { withDevShopPrice } from "./cosmeticDevPrice.js";
+import { lunaToNimDecimal, withDevShopPrice } from "./cosmeticDevPrice.js";
 import type Database from "better-sqlite3";
 import { initCampaignStore, getCampaignDatabase, _resetCampaignStoreForTests } from "./campaignStore.js";
 import {
@@ -45,6 +45,10 @@ export type CatalogEntryPublic = {
   collection: string;
   sortOrder: number;
   priceLuna: string;
+  /** Set on today's Shaper deal: the normal price before the discount. */
+  listPriceLuna?: string;
+  /** Set on today's Shaper deal: percent off `listPriceLuna`. */
+  dealPct?: number;
   cooldownSec: number | null;
   durationSec: number | null;
   roomCap: number | null;
@@ -338,7 +342,7 @@ export function listAdminCatalog(): CatalogEntryPublic[] {
   return rows.map(rowToPublic);
 }
 
-export function listPublishedShop(): CatalogEntryPublic[] {
+function listPublishedShopRows(): CatalogEntryPublic[] {
   const rows = requireDb()
     .prepare(
       `SELECT * FROM cosmetic_catalog WHERE status = 'published'
@@ -346,7 +350,73 @@ export function listPublishedShop(): CatalogEntryPublic[] {
        ORDER BY collection COLLATE NOCASE, sort_order, display_name`
     )
     .all() as CatalogRow[];
-  return rows.map(rowToPublic).map(withDevShopPrice);
+  return rows.map(rowToPublic);
+}
+
+/** Published, shop-purchasable entries at the price a player pays today (dev price, daily deal). */
+export function listPublishedShop(dayKey: string = utcDayKey()): CatalogEntryPublic[] {
+  const rows = listPublishedShopRows();
+  const dealSku = pickShaperDealSku(rows, dayKey);
+  return rows.map((e) => withShopPricing(e, dealSku));
+}
+
+/** Percent off the Shaper Daily Deal. */
+export const SHAPER_DEAL_PCT = 50;
+
+function pickShaperDealSku(rows: readonly CatalogEntryPublic[], dayKey: string): string | null {
+  const pool = rows.filter((e) => {
+    if (e.collection !== SHAPER_COLLECTION) return false;
+    try {
+      return BigInt(e.priceLuna) > 0n;
+    } catch {
+      return false;
+    }
+  });
+  return selectDailyFeatured(pool, `deal:${dayKey}`, 1)[0]?.cosmeticSku ?? null;
+}
+
+/**
+ * The Shaper Daily Deal: one Published Shaper item per UTC day, the same for everyone, sold at
+ * {@link SHAPER_DEAL_PCT}% off. Null when nothing in The Shaper is published.
+ */
+export function dailyShaperDealSku(dayKey: string = utcDayKey()): string | null {
+  return pickShaperDealSku(listPublishedShopRows(), dayKey);
+}
+
+/** Today's Daily Deal as the Atelier pedestal wants it; null when there is none or the store is down. */
+export function dailyShaperDealFeatured(): { presetId: string; listPriceNim: string; priceNim: string } | null {
+  try {
+    const deal = listPublishedShop().find((e) => e.dealPct && e.listPriceLuna);
+    if (!deal) return null;
+    return {
+      presetId: deal.presetId,
+      listPriceNim: lunaToNimDecimal(BigInt(deal.listPriceLuna!)),
+      priceNim: lunaToNimDecimal(BigInt(deal.priceLuna)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The price a player pays for `entry`: dev override first, then the daily deal discount. */
+function withShopPricing(entry: CatalogEntryPublic, dealSku: string | null): CatalogEntryPublic {
+  const priced = withDevShopPrice(entry);
+  if (!dealSku || entry.cosmeticSku !== dealSku) return priced;
+  let list: bigint;
+  try {
+    list = BigInt(priced.priceLuna);
+  } catch {
+    return priced;
+  }
+  if (list <= 0n) return priced;
+  const pct = BigInt(SHAPER_DEAL_PCT);
+  const sale = (list * (100n - pct)) / 100n;
+  return {
+    ...priced,
+    priceLuna: (sale < 1n ? 1n : sale).toString(),
+    listPriceLuna: list.toString(),
+    dealPct: SHAPER_DEAL_PCT,
+  };
 }
 
 /** Published achievement reward catalog — always visible in Wardrobe, never purchasable. */
@@ -409,7 +479,15 @@ export function listDailyFeaturedShop(
   count = 5,
   dayKey: string = utcDayKey()
 ): Array<CatalogEntryPublic & { owned: boolean }> {
-  const featured = selectDailyFeatured(listPublishedShop(), dayKey, count);
+  const shop = listPublishedShop(dayKey);
+  // Today's Shaper deal always leads the shelf.
+  const deal = shop.find((e) => e.dealPct);
+  const rest = selectDailyFeatured(
+    shop.filter((e) => e !== deal),
+    dayKey,
+    deal ? count - 1 : count
+  );
+  const featured = deal && count > 0 ? [deal, ...rest] : rest;
   const ownedSkus = new Set(listEntitlements(wallet).map((e) => e.cosmeticSku));
   return featured.map((entry) => ({
     ...entry,
@@ -869,7 +947,7 @@ export function validateUnlockIntent(
   if (hasEntitlement(wallet, entry.cosmeticSku)) {
     return { ok: false, error: "already_owned" };
   }
-  const priced = withDevShopPrice(entry);
+  const priced = withShopPricing(entry, dailyShaperDealSku());
   let amountLuna: bigint;
   try {
     amountLuna = BigInt(priced.priceLuna);

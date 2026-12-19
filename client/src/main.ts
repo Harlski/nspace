@@ -15,6 +15,7 @@ import {
 import { CHAMBER_DEFAULT_SPAWN, ROOM_ID, VIEW_FRUSTUM_SIZE } from "./game/constants.js";
 import {
   COSMETIC_SHOP_JOIN_CODE,
+  SHAPER_ENTRY_ZOOM_FRUSTUM,
   isCosmeticShopRoomId,
 } from "./cosmetics/galleryTypes.js";
 import { applySessionShopAccess, isShopPubliclyOpen } from "./cosmetics/shopAccess.js";
@@ -6304,7 +6305,11 @@ function enterGame(
         game.setZoomLocked(true, zoomMin);
       } else {
         game.setZoomLocked(false);
-        game.setZoomFrustumSize(game.getZoomBounds().max);
+        const maxZoom = game.getZoomBounds().max;
+        // The Shaper is big: start close enough to read the stations; scroll out for the overview.
+        game.setZoomFrustumSize(
+          isCosmeticShopRoomId(msg.roomId) ? Math.min(maxZoom, SHAPER_ENTRY_ZOOM_FRUSTUM) : maxZoom
+        );
       }
       portalEnterVisible = false;
       portalAction = null;

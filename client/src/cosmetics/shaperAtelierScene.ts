@@ -150,9 +150,6 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
       });
     }
   }
-  const shop = atelierSignSprite("✦ THE SHAPER ✦", GOLD, 0.8);
-  shop.position.set(cx, 2.85, shelfZ);
-  root.add(shop);
 
   // --- Fitting Mirror pad ----------------------------------------------------------------
   const mi = wire.mirror;
@@ -227,9 +224,6 @@ export function buildAtelierScene(wire: AtelierWire): AtelierScene {
   root.add(box(0.3, 2.6, 0.3, pillarMat, wire.entry.x - 1.9, 0, archZ));
   root.add(box(0.3, 2.6, 0.3, pillarMat, wire.entry.x + 1.9, 0, archZ));
   root.add(box(4.1, 0.25, 0.35, stdMat(GOLD, { metalness: 0.6, roughness: 0.3 }), wire.entry.x, 2.6, archZ));
-  const archSign = atelierSignSprite("Welcome to The Shaper", 0xf9a8d4, 0.6);
-  archSign.position.set(wire.entry.x, 3.15, archZ);
-  root.add(archSign);
 
   return {
     root,

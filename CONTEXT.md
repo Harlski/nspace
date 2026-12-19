@@ -629,6 +629,13 @@ Hexley's panel in the Atelier: tabs per slot plus Featured and Earned; Try on (l
 Buy (Cosmetic Unlock checkout) and Equip in one place.
 _Avoid_: shop modal, store popup.
 
+**Shaper Daily Deal**:
+One Published Shaper item per UTC day, the same for every player, sold at 50% off. It stands on
+the Atelier's featured pedestal and leads the Vendor Menu's Featured tab. The discount is part of
+the price the server quotes, so the checkout and the bound Cosmetic Unlock intent charge the deal
+price; an intent opened before midnight keeps its quoted price until it expires.
+_Avoid_: sale item, discount of the day.
+
 **Sale Display**:
 An admin-placed in-world fixture that starts unbound and, once configured, binds to one
 **Catalog Entry**. Players interact with a bound Sale Display to try and buy that entry; admins

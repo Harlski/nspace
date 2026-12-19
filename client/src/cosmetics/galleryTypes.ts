@@ -79,6 +79,9 @@ export const COSMETIC_SHOP_JOIN_CODE = "SPACER";
 /** Resolved room id of The Shaper (server `cosmetic-gallery`); used to detect arrival. */
 export const COSMETIC_SHOP_ROOM_ID = "cosmetic-gallery";
 
+/** Camera zoom (ortho half-height) on entering The Shaper: about a third of the room in view. */
+export const SHAPER_ENTRY_ZOOM_FRUSTUM = 16;
+
 /** True when a resolved room id is The Shaper. */
 export function isCosmeticShopRoomId(roomId: string): boolean {
   return roomId.trim().toLowerCase() === COSMETIC_SHOP_ROOM_ID;

@@ -19,13 +19,13 @@
 import { listCosmeticPresets, type CosmeticSlot } from "./cosmeticPresets.js";
 import { SHAPER_CATALOG, type ShaperCatalogRow } from "./shaperCatalog.js";
 
-export const ATELIER_BOUNDS = { minX: -14, maxX: 14, minZ: -11, maxZ: 11 } as const;
+export const ATELIER_BOUNDS = { minX: -22, maxX: 22, minZ: -17, maxZ: 17 } as const;
 
 /** Door tile under the entry arch, back to the Hub. */
-export const ATELIER_EXIT_DOOR = { x: 0, z: 11 } as const;
+export const ATELIER_EXIT_DOOR = { x: 0, z: 17 } as const;
 
 /** Players arrive at the entry, facing the counter. */
-export const ATELIER_SPAWN = { x: 0, z: 9 } as const;
+export const ATELIER_SPAWN = { x: 0, z: 15 } as const;
 
 export type AtelierStationKind =
   | "aura"
@@ -103,59 +103,67 @@ export const ATELIER_NPC_NAME = "Hexley";
 
 export const ATELIER_NPC_ADDRESS = "NQ07SHAPERMIRAVENDOR0000000000000000";
 
-const COUNTER = { x0: -2, x1: 2, z: -9 } as const;
+const COUNTER = { x0: -2, x1: 2, z: -15 } as const;
 /** Hexley stands in front of his counter, facing the room (on a tile centre). */
 const NPC_Z = COUNTER.z + 1;
-const MIRROR = { x: 0, z: -4 } as const;
+const MIRROR = { x: 0, z: -9 } as const;
 const PEDESTAL = { x: 0, z: 2 } as const;
 /** Top of the pedestal; the featured mannequin stands on it. */
 const PEDESTAL_TOP_Y = 0.3;
 
-const AURA_CENTER = { x: -9, z: -6 } as const;
-const AURA_RADIUS = 3.6;
+const AURA_CENTER = { x: -12, z: -9 } as const;
+const AURA_RADIUS = 5.5;
 /** Two rows of runway lanes; mannequins pace +z from the start of their lane. */
-const TRAIL_LANES_X = [-13, -11, -9, -7, -5] as const;
-const TRAIL_ROWS_Z = [2, 7] as const;
-const TRAIL_PACE = 3.5;
+const TRAIL_LANES_X = [-19, -16, -13, -10, -7] as const;
+const TRAIL_ROWS_Z = [3, 10] as const;
+const TRAIL_PACE = 4.5;
 const NAMEPLATE_SPOTS = [
-  { x: 4, z: -10 },
-  { x: 7, z: -10 },
-  { x: 10, z: -10 },
-  { x: 13, z: -10 },
+  { x: 6, z: -14 },
+  { x: 10, z: -14 },
+  { x: 14, z: -14 },
+  { x: 18, z: -14 },
   // Second row is staggered so the labels don't stack on the row behind.
-  { x: 3, z: -7 },
-  { x: 6, z: -7 },
-  { x: 9, z: -7 },
-  { x: 12, z: -7 },
-  { x: 14, z: -7 },
+  { x: 4, z: -10 },
+  { x: 8, z: -10 },
+  { x: 12, z: -10 },
+  { x: 16, z: -10 },
+  { x: 20, z: -10 },
 ] as const;
 const BUBBLE_SPOTS = [
-  { x: 5, z: -4 },
-  { x: 8, z: -4 },
-  { x: 11, z: -4 },
-  { x: 14, z: -4 },
-  { x: 5, z: -1 },
-  { x: 8, z: -1 },
+  { x: 5, z: -5 },
+  { x: 9, z: -5 },
+  { x: 13, z: -5 },
+  { x: 17, z: -5 },
+  { x: 7, z: -1 },
   { x: 11, z: -1 },
-  { x: 14, z: -1 },
+  { x: 15, z: -1 },
+  { x: 19, z: -1 },
 ] as const;
 const USABLE_SPOTS = [
-  { x: 5, z: 2 },
-  { x: 8, z: 2 },
-  { x: 11, z: 2 },
-  { x: 14, z: 2 },
-  { x: 5, z: 5 },
-  { x: 8, z: 5 },
-  { x: 11, z: 5 },
-  { x: 14, z: 5 },
-  { x: 5, z: 8 },
-  { x: 8, z: 8 },
-  { x: 11, z: 8 },
+  { x: 6, z: 4 },
+  { x: 10, z: 4 },
+  { x: 14, z: 4 },
+  { x: 18, z: 4 },
+  { x: 6, z: 8 },
+  { x: 10, z: 8 },
   { x: 14, z: 8 },
+  { x: 18, z: 8 },
+  { x: 6, z: 12 },
+  { x: 10, z: 12 },
+  { x: 14, z: 12 },
+  { x: 18, z: 12 },
 ] as const;
 
-/** Featured pedestal shows the collection's legendary aura. */
-const FEATURED_PRESET = "aura-shaper-prismatic";
+/** What the pedestal shows when there is no Daily Deal (nothing published yet). */
+const FEATURED_FALLBACK_PRESET = "aura-shaper-prismatic";
+
+/** The pedestal's item: today's Shaper Daily Deal, labelled with its old and new price (NIM). */
+export type AtelierFeatured = { presetId: string; listPriceNim?: string; priceNim?: string };
+
+/** Canvas labels have no strikethrough style: overlay U+0336 on each character. */
+function struck(text: string): string {
+  return [...text].map((c) => `${c}\u0336`).join("");
+}
 
 function fakeAddress(tag: string, index: number): string {
   const slug = (tag.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() + "XXXXXXXX").slice(0, 8);
@@ -170,7 +178,7 @@ function rowsFor(slot: CosmeticSlot): ShaperCatalogRow[] {
 }
 
 /** Mannequins (and usable floor demos) for every Shaper Look, placed at its station. */
-export function buildAtelierShowcases(): AtelierShowcaseWire[] {
+export function buildAtelierShowcases(featuredPick?: AtelierFeatured | null): AtelierShowcaseWire[] {
   const out: AtelierShowcaseWire[] = [];
   let index = 0;
   /**
@@ -230,18 +238,21 @@ export function buildAtelierShowcases(): AtelierShowcaseWire[] {
     push(row, s.x, s.z);
   });
 
-  const featured = SHAPER_CATALOG.find((r) => r.presetId === FEATURED_PRESET);
+  const featuredId = featuredPick?.presetId ?? FEATURED_FALLBACK_PRESET;
+  const featured = SHAPER_CATALOG.find((r) => r.presetId === featuredId);
   if (featured) {
+    const list = featuredPick?.listPriceNim;
+    const now = featuredPick?.priceNim;
     out.push({
       id: "atelier-featured",
       presetId: featured.presetId,
-      label: featured.displayName,
+      label: list && now ? `${featured.displayName} · ${struck(list)} ${now} NIM` : featured.displayName,
       slot: featured.slot,
       fakeAddress: fakeAddress("featured", 99),
       x: PEDESTAL.x,
       z: PEDESTAL.z,
       y: PEDESTAL_TOP_Y,
-      kind: "mannequin",
+      kind: featured.slot === "deployable" ? "floor" : "mannequin",
       tryOnX: PEDESTAL.x,
       tryOnZ: PEDESTAL.z + 1,
     });
@@ -264,11 +275,11 @@ export function buildAtelierWire(): AtelierWire {
     pedestal: { ...PEDESTAL },
     entry: { ...ATELIER_EXIT_DOOR },
     stations: [
-      { kind: "aura", title: "Auras", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 4.6, hz: 4.6, color: 0xa78bfa, tab: "aura" },
-      { kind: "trail", title: "Trails", x: -9, z: 5.5, hx: 5, hz: 4.6, color: 0x38bdf8, tab: "trail" },
-      { kind: "nameplate", title: "Nameplates", x: 8.5, z: -8.5, hx: 6.4, hz: 2.6, color: 0xfbbf24, tab: "nameplate" },
-      { kind: "chatBubble", title: "Bubbles", x: 9.5, z: -2.5, hx: 5, hz: 2.6, color: 0xf472b6, tab: "chatBubble" },
-      { kind: "deployable", title: "Usables", x: 9.5, z: 5, hx: 5.2, hz: 4.2, color: 0x34d399, tab: "deployable" },
+      { kind: "aura", title: "Auras", x: AURA_CENTER.x, z: AURA_CENTER.z, hx: 7, hz: 7, color: 0xa78bfa, tab: "aura" },
+      { kind: "trail", title: "Trails", x: -13, z: 8.5, hx: 7.5, hz: 6.5, color: 0x38bdf8, tab: "trail" },
+      { kind: "nameplate", title: "Nameplates", x: 12, z: -12, hx: 9.6, hz: 3.4, color: 0xfbbf24, tab: "nameplate" },
+      { kind: "chatBubble", title: "Bubbles", x: 12, z: -3, hx: 8.6, hz: 3.4, color: 0xf472b6, tab: "chatBubble" },
+      { kind: "deployable", title: "Usables", x: 12, z: 8, hx: 7.6, hz: 5.6, color: 0x34d399, tab: "deployable" },
     ],
     interacts: [
       { id: "vendor", kind: "vendor", label: `Talk to ${ATELIER_NPC_NAME}`, x: 0, z: NPC_Z + 1, radius: 0.6, tab: "featured" },

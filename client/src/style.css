@@ -21293,6 +21293,27 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   border-color: #b07a00;
   box-shadow: inset 0 0 18px rgba(233, 162, 19, 0.25);
 }
+.shaper-vendor__item--deal {
+  position: relative;
+  border-color: #e9a213;
+  box-shadow: inset 0 0 18px rgba(233, 162, 19, 0.3);
+}
+.shaper-vendor__was {
+  opacity: 0.6;
+}
+.shaper-vendor__deal {
+  color: #ffd36b;
+  font-weight: 800;
+  font-size: 0.82rem;
+  margin: 0.15rem 0 0.35rem;
+}
+.shaper-vendor__deal s {
+  color: #aab0d8;
+  font-weight: 600;
+}
+.shaper-co-reveal__was {
+  opacity: 0.6;
+}
 .shaper-vendor__item[aria-pressed="true"] {
   outline: 3px solid #fff;
   outline-offset: 1px;

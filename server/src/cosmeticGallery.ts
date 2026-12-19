@@ -15,6 +15,7 @@ import {
   ATELIER_SPAWN,
   buildAtelierShowcases,
   buildAtelierWire,
+  type AtelierFeatured,
   type AtelierWire,
 } from "./shaperAtelier.js";
 
@@ -158,12 +159,14 @@ export function buildCosmeticGalleryPayload(): CosmeticGalleryWire {
 }
 
 export function cosmeticGalleryWelcomeExtras(
-  roomId: string
+  roomId: string,
+  /** Today's Daily Deal for the pedestal (`dailyShaperDealFeatured()`); static fallback when absent. */
+  featured?: AtelierFeatured | null
 ): { cosmeticGallery?: CosmeticGalleryWire } {
   // The Atelier: code-defined mannequins per Shaper Look plus the vendor (Hexley). Curated Sale
   // Displays (ADR 0015) still work on top of it.
   if (!isCosmeticGalleryRoom(roomId)) return {};
   return {
-    cosmeticGallery: { showcases: buildAtelierShowcases(), atelier: buildAtelierWire() },
+    cosmeticGallery: { showcases: buildAtelierShowcases(featured), atelier: buildAtelierWire() },
   };
 }

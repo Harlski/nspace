@@ -22,6 +22,10 @@ export type ShopEntry = {
   description: string;
   collection: string;
   priceLuna: string;
+  /** Today's Shaper Daily Deal only: the normal price before the discount. */
+  listPriceLuna?: string;
+  /** Today's Shaper Daily Deal only: percent off. */
+  dealPct?: number;
   /** Merchandising tier from the Preset (Shaper collection); null for older presets. */
   rarity?: "common" | "rare" | "epic" | "legendary" | null;
   owned?: boolean;

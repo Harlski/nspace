@@ -44,7 +44,7 @@ const TABS: ReadonlyArray<{ id: AtelierTab; label: string }> = [
 ];
 
 const LINES: Record<AtelierTab, string> = {
-  featured: "Welcome in! Today's featured pieces are up front. Pick a tab to see the rest.",
+  featured: "Welcome in! Today's deal is up front at half price. It changes every day.",
   aura: "Auras glow at your feet wherever you go.",
   trail: "Trails only show while you're moving. Take a lap!",
   nameplate: "Your name, framed. Everyone sees it above you.",
@@ -213,16 +213,19 @@ export function createShaperVendorPanel(
           const b = el("button", `shaper-vendor__item shaper-vendor__item--${r.rarity ?? "common"}`);
           b.type = "button";
           b.setAttribute("aria-pressed", String(r.presetId === selected));
+          if (r.dealPct) b.classList.add("shaper-vendor__item--deal");
           b.append(thumb(r, "sm"), el("b", "", r.displayName));
           const own = owned.has(r.cosmeticSku);
           const price = formatLunaAsNimLabel(r.priceLuna);
-          b.append(
-            el(
-              "small",
-              own ? "shaper-vendor__owned" : "",
-              own ? "Owned" : isEarnedEntry(r) ? "Achievement" : price ? `${price} NIM` : "Free"
-            )
+          const small = el(
+            "small",
+            own ? "shaper-vendor__owned" : "",
+            own ? "Owned" : isEarnedEntry(r) ? "Achievement" : price ? `${price} NIM` : "Free"
           );
+          if (!own && r.dealPct && r.listPriceLuna) {
+            small.prepend(el("s", "shaper-vendor__was", formatLunaAsNimLabel(r.listPriceLuna)), " ");
+          }
+          b.append(small);
           b.addEventListener("click", () => {
             selected = r.presetId;
             render();
@@ -248,6 +251,11 @@ export function createShaperVendorPanel(
       el("span", "", ` · ${SLOT_LABEL[it.slot] ?? it.slot}`)
     );
     detailEl.append(thumb(it, "lg"), el("h3", "", it.displayName), meta);
+    if (it.dealPct && it.listPriceLuna && !own) {
+      const deal = el("div", "shaper-vendor__deal");
+      deal.append(el("s", "", formatLunaAsNimLabel(it.listPriceLuna)), ` ${price} NIM`);
+      detailEl.append(deal);
+    }
     if (it.description) detailEl.append(el("p", "shaper-vendor__desc", it.description));
 
     const triedOn = api.isTriedOn(slot, it.presetId);
@@ -328,6 +336,9 @@ export function createShaperVendorPanel(
         displayName: it.displayName,
         rarity: it.rarity ?? "common",
         priceLabel: formatLunaAsNimLabel(it.priceLuna),
+        ...(it.dealPct && it.listPriceLuna
+          ? { listPriceLabel: formatLunaAsNimLabel(it.listPriceLuna), dealPct: it.dealPct }
+          : {}),
         thumb: () => thumb(it, "lg"),
         equippable: slot !== "deployable",
       },

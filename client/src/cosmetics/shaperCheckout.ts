@@ -29,6 +29,9 @@ export type CheckoutItem = {
   displayName: string;
   rarity: string;
   priceLabel: string;
+  /** Daily Deal: the normal price, shown struck through next to `priceLabel`. */
+  listPriceLabel?: string;
+  dealPct?: number;
   /** Builds a fresh thumbnail element (image, swatch or emoji). */
   thumb: () => HTMLElement;
   /** False for usables (they live in Items, nothing to equip). */
@@ -212,6 +215,14 @@ function renderReveal(s: State, a: Actions): HTMLElement {
             ? "Added to your Wardrobe"
             : s.failure?.message ?? ""
   );
+  if (s.phase === "review" && s.item.dealPct && s.item.listPriceLabel) {
+    // Deal: "<slot> · <s>list</s> price NIM".
+    sub.replaceChildren(
+      `${s.item.slotLabel} · `,
+      el("s", "shaper-co-reveal__was", s.item.listPriceLabel),
+      ` ${s.item.priceLabel} NIM`
+    );
+  }
   if (s.phase === "confirming") sub.append(" · ", elapsed(s));
   let note: HTMLElement | null = null;
   if (s.phase === "qr") {
