@@ -5427,6 +5427,10 @@ export function createHud(
     oppAchievements.hidden = tab !== "achievements";
     const showSelfWardrobe = isSelf && (tab === "wardrobe" || tab === "shop");
     const showOtherWardrobe = !isSelf && otherProfileWardrobeMounted;
+    // Self Wardrobe / Shop: the dialog is capped to the play area (below the top HUD) and scrolls
+    // inside; the Wardrobe tab also widens to fit the character + Bag side by side.
+    otherPlayerProfile.classList.toggle("is-self-wardrobe", showSelfWardrobe);
+    otherPlayerProfile.classList.toggle("is-wardrobe-split", isSelf && tab === "wardrobe");
     oppProfileWardrobe.hidden = !(showSelfWardrobe || showOtherWardrobe);
     if (showSelfWardrobe && wardrobeSetView) {
       wardrobeSetView(tab === "shop" ? "shop" : "wardrobe");

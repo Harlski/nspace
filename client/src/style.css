@@ -23323,3 +23323,161 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+/* ============================================================================================
+   Self Wardrobe / Shop: the profile dialog fits inside the play area (below the top HUD strip,
+   above the hanging tab bar) and scrolls inside instead of growing over the top menu. The
+   Wardrobe tab is a split: character + slots on the left, the Bag (owned items for the selected
+   slot) on the right. Narrow containers (portrait phones, Nimiq Pay) stack the Bag underneath.
+   ============================================================================================ */
+.other-player-profile.is-self-wardrobe {
+  padding-top: calc(var(--hud-below-top-wrap, 0px) + 12px);
+}
+
+/* Desktop: leave room for the tab bar that hangs 54px below the dialog. */
+.other-player-profile.is-self-wardrobe:not(.is-sheet) {
+  padding-bottom: calc(max(20px, env(safe-area-inset-bottom, 0px)) + 54px);
+}
+
+.other-player-profile.is-self-wardrobe .other-player-profile__dialog {
+  max-height: 100%;
+}
+
+.other-player-profile.is-self-wardrobe:not(.is-sheet) .other-player-profile__card {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.other-player-profile.is-self-wardrobe:not(.is-sheet) .other-player-profile__wardrobe {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* The tab hangs off the dialog; keep the scrollbar off the slot tooltips' anchor row. */
+  padding-top: 6px;
+}
+
+.other-player-profile.is-wardrobe-split:not(.is-sheet) .other-player-profile__dialog {
+  width: min(720px, 100%);
+}
+
+/* Sheet (phones / Nimiq Pay): same top inset as desktop. The sheet keeps a steady height because
+   the character and the fixed-floor Bag don't change size between slots. */
+.other-player-profile.is-sheet.is-self-wardrobe:not(.sign-read-overlay) {
+  padding-top: max(calc(var(--hud-below-top-wrap, 0px) + 8px), 24px, env(safe-area-inset-top, 0px));
+}
+
+.other-player-profile__wardrobe {
+  container-type: inline-size;
+  container-name: wardrobe;
+}
+
+.wardrobe-layout--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 0.85rem;
+  align-items: stretch;
+}
+
+.wardrobe-character {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+/* The Bag never sizes the row: its contents are absolutely filled into a fixed-floor box, so the
+   dialog stays the same size whichever slot is open; long lists scroll inside. */
+.wardrobe-bag {
+  position: relative;
+  min-width: 0;
+  min-height: 17rem;
+}
+
+.wardrobe-bag--skeleton {
+  border: 1px solid rgba(71, 85, 105, 0.35);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.wardrobe-dropdown.wardrobe-bag__inner {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wardrobe-bag__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.1rem 0.2rem 0.4rem;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.45);
+  margin-bottom: 0.3rem;
+}
+
+.wardrobe-bag__title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.wardrobe-bag__slot {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.wardrobe-bag__inner > .wardrobe-dropdown__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.wardrobe-dropdown__actions.wardrobe-bag__actions {
+  justify-content: flex-end;
+  margin: 0.4rem 0 0;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(51, 65, 85, 0.45);
+}
+
+.wardrobe-bag__empty {
+  margin: 0.6rem 0.3rem;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+/* Narrow: stack the Bag under the character. */
+@container wardrobe (max-width: 520px) {
+  .wardrobe-layout--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wardrobe-bag {
+    min-height: 15rem;
+  }
+  /* The player-menu button floats over the sheet's bottom-right corner on phones (it stays above
+     the self profile on purpose); keep Equip / Cancel clear of it. */
+  .wardrobe-dropdown__actions.wardrobe-bag__actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .wardrobe-layout--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+html.nspace-mobile-play-host .wardrobe-layout--split {
+  grid-template-columns: minmax(0, 1fr);
+}

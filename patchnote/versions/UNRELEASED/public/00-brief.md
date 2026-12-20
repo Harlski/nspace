@@ -5,4 +5,4 @@
 
 ---
 
-- Wardrobe now lists only the cosmetics you own.
+- Wardrobe now lists only the cosmetics you own, in a new Bag next to your character.

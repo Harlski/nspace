@@ -138,7 +138,7 @@ function appendWardrobeSkeletonSlot(host: HTMLElement, label: string): void {
 
 function buildWardrobeLayoutSkeleton(): HTMLElement {
   const layout = document.createElement("div");
-  layout.className = "wardrobe-layout wardrobe-layout--skeleton";
+  layout.className = "wardrobe-layout wardrobe-layout--split wardrobe-layout--skeleton";
 
   const grid = document.createElement("div");
   grid.className = "wardrobe-doll__grid";
@@ -163,12 +163,20 @@ function buildWardrobeLayoutSkeleton(): HTMLElement {
   appendWardrobeSkeletonSlot(colRight, SLOT_LABELS.chatBubble);
   appendWardrobeSkeletonSlot(colRight, SLOT_LABELS.trail);
   grid.append(colLeft, center, colRight);
-  layout.appendChild(grid);
+
+  const character = document.createElement("div");
+  character.className = "wardrobe-character";
+  character.appendChild(grid);
 
   const deployableRow = document.createElement("div");
   deployableRow.className = "wardrobe-doll__deployable-row";
   appendWardrobeSkeletonSlot(deployableRow, "Deployable");
-  layout.appendChild(deployableRow);
+  character.appendChild(deployableRow);
+
+  const bag = document.createElement("div");
+  bag.className = "wardrobe-bag wardrobe-bag--skeleton";
+  bag.setAttribute("aria-hidden", "true");
+  layout.append(character, bag);
   return layout;
 }
 
@@ -216,7 +224,10 @@ export function mountWardrobePanel(
 
   let data: WardrobeResponse | null = null;
   let view: "wardrobe" | "shop" = "wardrobe";
+  /** Slot whose owned items fill the Bag. Null only between renders; the Bag always shows one. */
   let openSlot: PassiveSlotId | null = null;
+  /** Bag slot to restore after equip / cancel / tab switch. */
+  let bagSlot: PassiveSlotId = "nameplate";
   /** Per-slot preview override; missing key = use saved loadout. */
   const slotPreview = new Map<PassiveSlotId, string | null>();
   /** Preset highlighted in the open slot dropdown (owned or locked preview). */
@@ -590,7 +601,7 @@ export function mountWardrobePanel(
       refreshSlotDropdownBody(dropdown, slot);
     };
     pager.append(prevBtn, label, nextBtn);
-    dropdown.appendChild(pager);
+    dropdown.insertBefore(pager, dropdown.querySelector(".wardrobe-dropdown__actions"));
   }
 
   function refreshSlotDropdownBody(dropdown: HTMLElement, slot: PassiveSlotId): void {
@@ -598,7 +609,7 @@ export function mountWardrobePanel(
     dropdown.querySelector(".wardrobe-dropdown__pager")?.remove();
 
     const bodyHost = document.createElement("div");
-    dropdown.appendChild(bodyHost);
+    dropdown.insertBefore(bodyHost, dropdown.querySelector(".wardrobe-dropdown__actions"));
 
     if (isGroupedStyleSlot(slot)) {
       const line = openStyleLineId ? styleLineById(openStyleLineId) : null;
@@ -747,6 +758,7 @@ export function mountWardrobePanel(
     btn.setAttribute("aria-label", slotAriaLabel(SLOT_LABELS[slot], ariaStatus));
     if (equippedSku) btn.classList.add("wardrobe-slot--equipped");
     if (openSlot === slot) btn.classList.add("wardrobe-slot--open");
+    btn.setAttribute("aria-pressed", openSlot === slot ? "true" : "false");
     const swatch = wardrobeSlotShowsEmptyIcon(statusInput)
       ? createUnavailableSwatch()
       : createPresetSwatch(preset, slot);
@@ -754,14 +766,11 @@ export function mountWardrobePanel(
     tipHost.append(btn, createWardrobeSlotTooltip(SLOT_LABELS[slot]));
     bindWardrobeSlotTooltip(tipHost, btn, { editable: true });
     btn.onclick = () => {
-      if (openSlot === slot) {
-        closeDropdown(true);
-        render();
-        return;
-      }
+      if (openSlot === slot) return;
       const prev = openSlot;
       if (prev) revertSlotPreview(prev);
       openSlot = slot;
+      bagSlot = slot;
       openStyleLineId = null;
       selectedPreviewPresetId = effectivePreset(slot);
       slotDropdownPage = pageIndexForSelectedOwnedRow(slot);
@@ -808,14 +817,33 @@ export function mountWardrobePanel(
     host.appendChild(cell);
   }
 
-  function renderSlotDropdown(slot: PassiveSlotId, anchorHost: HTMLElement): void {
-    body.querySelector(".wardrobe-dropdown")?.remove();
+  function bagOwnedCount(slot: PassiveSlotId): number {
+    return ownedRowsForSlot(slot).length;
+  }
+
+  /** Right-hand Bag: owned items for the selected slot, with Equip / Cancel pinned underneath. */
+  function renderBag(slot: PassiveSlotId, anchorHost: HTMLElement): void {
+    const bag = document.createElement("section");
+    bag.className = "wardrobe-bag";
+    bag.setAttribute("aria-label", `Bag: ${SLOT_LABELS[slot]}`);
     const dropdown = document.createElement("div");
-    dropdown.className = "wardrobe-dropdown";
+    dropdown.className = "wardrobe-dropdown wardrobe-bag__inner";
     dropdown.dataset.slot = slot;
 
+    const header = document.createElement("div");
+    header.className = "wardrobe-bag__header";
+    const title = document.createElement("span");
+    title.className = "wardrobe-bag__title";
+    title.textContent = "Bag";
+    const slotName = document.createElement("span");
+    slotName.className = "wardrobe-bag__slot";
+    const count = bagOwnedCount(slot);
+    slotName.textContent = `${SLOT_LABELS[slot]} · ${count} owned`;
+    header.append(title, slotName);
+    dropdown.appendChild(header);
+
     const actions = document.createElement("div");
-    actions.className = "wardrobe-dropdown__actions";
+    actions.className = "wardrobe-dropdown__actions wardrobe-bag__actions";
     const equipBtn = document.createElement("button");
     equipBtn.type = "button";
     equipBtn.className = "wardrobe-panel__btn wardrobe-panel__btn--accent";
@@ -832,17 +860,24 @@ export function mountWardrobePanel(
     equipBtn.onclick = () => {
       const sku = skuForPreview(slot, selectedPreviewPresetId);
       void equipSku(slot, sku).then(() => {
-        selectedPreviewPresetId = sku ? selectedPreviewPresetId : null;
-        openStyleLineId = null;
+        closeDropdown(false);
         render();
       });
     };
     actions.append(equipBtn, cancelBtn);
+    // Actions sit after the list (and pager) so they stay pinned at the bottom of the Bag.
     dropdown.appendChild(actions);
 
     refreshSlotDropdownBody(dropdown, slot);
+    if (count === 0) {
+      const empty = document.createElement("p");
+      empty.className = "wardrobe-bag__empty";
+      empty.textContent = `No ${SLOT_LABELS[slot].toLowerCase()} items yet. Earn them in Achievements or buy them in the Shop.`;
+      dropdown.querySelector(".wardrobe-dropdown__body")?.appendChild(empty);
+    }
 
-    anchorHost.appendChild(dropdown);
+    bag.appendChild(dropdown);
+    anchorHost.appendChild(bag);
   }
 
   function renderWardrobeSkeleton(): void {
@@ -869,8 +904,17 @@ export function mountWardrobePanel(
     // NB: do NOT dispose the preview canvas here - `renderDollPreview` reuses it so re-renders
     // (slot dropdown open/close, equip refresh) don't tear down and rebuild the WebGL avatar.
     body.replaceChildren();
+    if (!openSlot) {
+      openSlot = bagSlot;
+      openStyleLineId = null;
+      selectedPreviewPresetId = effectivePreset(bagSlot);
+      slotDropdownPage = pageIndexForSelectedOwnedRow(bagSlot);
+    }
     const layout = document.createElement("div");
-    layout.className = "wardrobe-layout";
+    layout.className = "wardrobe-layout wardrobe-layout--split";
+
+    const character = document.createElement("div");
+    character.className = "wardrobe-character";
 
     const grid = document.createElement("div");
     grid.className = "wardrobe-doll__grid";
@@ -887,15 +931,16 @@ export function mountWardrobePanel(
     renderSlotButton("chatBubble", colRight);
     renderSlotButton("trail", colRight);
     grid.append(colLeft, center, colRight);
-    layout.appendChild(grid);
+    character.appendChild(grid);
 
     const deployableRow = document.createElement("div");
     deployableRow.className = "wardrobe-doll__deployable-row";
     renderDeployableSlot(deployableRow);
-    layout.appendChild(deployableRow);
+    character.appendChild(deployableRow);
+    layout.appendChild(character);
 
     body.appendChild(layout);
-    if (openSlot) renderSlotDropdown(openSlot, layout);
+    renderBag(openSlot, layout);
   }
 
   async function buyEntry(entry: ShopEntry, btn: HTMLButtonElement): Promise<void> {
