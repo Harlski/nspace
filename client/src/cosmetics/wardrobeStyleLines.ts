@@ -173,6 +173,11 @@ export function resolveStyleLineVariants(
   });
 }
 
+/** Wardrobe shows only what the wallet owns: owned variants of a line (empty → hide the line). */
+export function ownedStyleLineVariants(variants: ResolvedStyleVariant[]): ResolvedStyleVariant[] {
+  return variants.filter((v) => v.owned);
+}
+
 /** Swatch preset for a style-line row - equipped/preview variant, else first owned, else first. */
 export function representativePresetForStyleLine(
   line: StyleLineDef,

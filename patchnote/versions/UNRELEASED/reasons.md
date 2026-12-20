@@ -8,7 +8,7 @@
 
 ## Summary
 
-_Add a one-line roll-up here when the buffer gets long._
+Wardrobe trail/aura dropdowns hide style lines and variants the wallet does not own.
 
 ---
 
@@ -20,7 +20,9 @@ _Add a one-line roll-up here when the buffer gets long._
 
 ### Client
 
-- _(none in this change set)_
+- `client/src/cosmetics/wardrobeStyleLines.ts`: `ownedStyleLineVariants()` keeps only owned variants of a style line.
+- `client/src/cosmetics/wardrobePanel.ts`: the trail/aura list skips style lines with no owned variant, the colour picker shows owned variants only, and a line with one owned colour acts as a single row (no picker). Locked rows and tiles are gone from the Wardrobe; buying stays in the Shop tab. Nameplate and chat bubble already listed owned items only.
+- `client/src/cosmetics/wardrobeStyleLines.test.ts`: covers the owned filter.
 
 ### Server
 

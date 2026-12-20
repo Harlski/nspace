@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isMultiVariantStyleLine,
   listStyleLinesForSlot,
+  ownedStyleLineVariants,
   representativePresetForStyleLine,
   resolveStyleLineVariants,
   styleLineForPreset,
@@ -75,6 +76,10 @@ describe("wardrobeStyleLines", () => {
     expect(rose?.owned).toBe(true);
     expect(cyan?.owned).toBe(false);
     expect(cyan?.cosmeticSku).toBeNull();
+    expect(ownedStyleLineVariants(variants).map((v) => v.presetId)).toEqual([
+      "trail-ref-spark-rose",
+    ]);
+    expect(ownedStyleLineVariants(resolveStyleLineVariants(spark, [], new Set()))).toEqual([]);
   });
 
   it("picks a representative swatch preset for the style-line row", () => {

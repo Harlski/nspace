@@ -21,8 +21,8 @@ import {
 } from "./wardrobeSlotTip.js";
 import {
   isGroupedStyleSlot,
-  isMultiVariantStyleLine,
   listStyleLinesForSlot,
+  ownedStyleLineVariants,
   representativePresetForStyleLine,
   resolveStyleLineVariants,
   styleLineById,
@@ -403,7 +403,9 @@ export function mountWardrobePanel(
     const rowEl = document.createElement("button");
     rowEl.type = "button";
     rowEl.className = "wardrobe-dropdown__row wardrobe-dropdown__row--style-line";
-    if (isMultiVariantStyleLine(line)) rowEl.classList.add("wardrobe-dropdown__row--has-picker");
+    // `variants` are owned-only; a line with one owned colour acts like a single item.
+    const multi = variants.length > 1;
+    if (multi) rowEl.classList.add("wardrobe-dropdown__row--has-picker");
     const activeInLine =
       selectedPreviewPresetId !== null &&
       line.variants.some((v) => v.presetId === selectedPreviewPresetId);
@@ -413,18 +415,13 @@ export function mountWardrobePanel(
       variants,
       selectedPreviewPresetId
     );
-    const single = !isMultiVariantStyleLine(line);
-    const lockedSingle = single && variants[0] !== undefined && !variants[0].owned;
-    const swatch = createPresetSwatch(repPreset, slot, { locked: lockedSingle });
+    const single = !multi;
+    const swatch = createPresetSwatch(repPreset, slot);
     const text = document.createElement("span");
     text.className = "wardrobe-dropdown__row-text";
     text.textContent = single ? (variants[0]?.displayName ?? line.label) : line.label;
-    if (lockedSingle) {
-      rowEl.classList.add("wardrobe-dropdown__row--locked");
-      rowEl.title = variantUnlockHint(variants[0]?.shopEntry);
-    }
     rowEl.append(swatch, text);
-    if (isMultiVariantStyleLine(line)) {
+    if (multi) {
       const chevron = document.createElement("span");
       chevron.className = "wardrobe-dropdown__row-chevron";
       chevron.setAttribute("aria-hidden", "true");
@@ -432,7 +429,7 @@ export function mountWardrobePanel(
       rowEl.appendChild(chevron);
     }
     rowEl.onclick = () => {
-      if (isMultiVariantStyleLine(line)) {
+      if (multi) {
         openStyleLineId = line.id;
         refreshSlotDropdownBody(dropdown, slot);
         return;
@@ -538,12 +535,9 @@ export function mountWardrobePanel(
     const ownedSkus = ownedSkuSet();
     const shop = shopEntriesForSlot(slot);
     for (const line of listStyleLinesForSlot(slot)) {
-      appendStyleLineRow(
-        dropdown,
-        slot,
-        line,
-        resolveStyleLineVariants(line, shop, ownedSkus)
-      );
+      const owned = ownedStyleLineVariants(resolveStyleLineVariants(line, shop, ownedSkus));
+      if (owned.length === 0) continue;
+      appendStyleLineRow(dropdown, slot, line, owned);
     }
   }
 
@@ -614,7 +608,9 @@ export function mountWardrobePanel(
           dropdown,
           slot,
           line,
-          resolveStyleLineVariants(line, shopEntriesForSlot(slot), ownedSkuSet())
+          ownedStyleLineVariants(
+            resolveStyleLineVariants(line, shopEntriesForSlot(slot), ownedSkuSet())
+          )
         );
       } else {
         renderStyleLineList(bodyHost, dropdown, slot);

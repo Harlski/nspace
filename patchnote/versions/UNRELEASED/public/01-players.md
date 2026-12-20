@@ -5,4 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
+- [FIX] **The Wardrobe only shows what you own.** Trail and aura lists no longer include locked styles; buy or earn them in the Shop and Achievements tabs and they appear here.

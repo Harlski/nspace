@@ -5,4 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
+- Wardrobe now lists only the cosmetics you own.
