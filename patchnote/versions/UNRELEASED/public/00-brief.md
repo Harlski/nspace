@@ -6,5 +6,3 @@
 ---
 
 _(Draft — not published.)_
-
-- [CHANGE] The Shaper's deal pedestal shows its price in its own tag above the item, so long names no longer cut the price off.
