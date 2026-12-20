@@ -15,6 +15,7 @@ import {
 } from "./cosmeticPresets.js";
 import { getNimUsdRate, onNimUsdRate, seedNimUsdRate, type NimUsdRate } from "./nimUsdRate.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
+import { canEnterShaper } from "./cosmeticGallery.js";
 import {
   SHAPER_CATALOG,
   SHAPER_RETIRED_SKUS,
@@ -1125,14 +1126,17 @@ export function validateUnlockIntent(
 ):
   | { ok: true; entry: CatalogEntryPublic; amountLuna: bigint }
   | { ok: false; error: string } {
-  if (!isShopPubliclyOpen()) {
-    return { ok: false, error: "shop_closed" };
-  }
   const skuNorm = normalizeSku(cosmeticSku);
   if (skuNorm.startsWith("ach-")) {
     return { ok: false, error: "achievement_only" };
   }
   const entry = getCatalogEntry(cosmeticSku);
+  // Shaper items sell only to wallets allowed in The Shaper: everyone when it is public and
+  // the Shop is open, admins alone in admin-only mode (even with the Shop closed, for testing).
+  const isShaperItem = entry?.collection === SHAPER_COLLECTION;
+  if (isShaperItem ? !canEnterShaper(wallet) : !isShopPubliclyOpen()) {
+    return { ok: false, error: "shop_closed" };
+  }
   if (!entry || entry.status !== "published") {
     return { ok: false, error: "not_published" };
   }

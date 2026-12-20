@@ -14,6 +14,9 @@ async function withStore(
   delete process.env.COSMETIC_STORE_TEST_PRESETS;
   delete process.env.COSMETIC_DEV_PRICE_NIM;
   delete process.env.NIM_USD_RATE_OVERRIDE;
+  // Checkout of Shaper items needs The Shaper open (and an isolated settings file).
+  process.env.ADMIN_RUNTIME_SETTINGS_FILE = path.join(dir, "admin-runtime.json");
+  process.env.SHAPER_ENABLED = "1";
   _resetNimUsdRateForTests();
   const mod = await import("../src/cosmeticStore.js");
   mod._resetCosmeticStoreForTests();
@@ -26,6 +29,8 @@ async function withStore(
     delete process.env.NIM_USD_RATE_OVERRIDE;
     fs.rmSync(dir, { recursive: true, force: true });
     delete process.env.CAMPAIGN_STORE_SQLITE_PATH;
+    delete process.env.ADMIN_RUNTIME_SETTINGS_FILE;
+    delete process.env.SHAPER_ENABLED;
   }
 }
 
@@ -143,5 +148,28 @@ test("the last fetched rate is reloaded at boot", async () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+test("admin-only Shaper: only admins can check out Shaper items, even with the Shop closed", async () => {
+  await withStore(async (mod) => {
+    const { ADMIN_ADDRESSES } = await import("../src/config.js");
+    const { patchAdminRuntimeSettings } = await import("../src/adminRuntimeSettingsStore.js");
+    const admin = [...ADMIN_ADDRESSES][0]!;
+    mod.seedShaperCatalog("publish");
+    const sku = SHAPER_CATALOG[0]!.cosmeticSku;
+
+    patchAdminRuntimeSettings({ shaperMode: "admin" });
+    assert.deepEqual(mod.validateUnlockIntent("NQ07 BUYER", sku), { ok: false, error: "shop_closed" });
+    assert.ok(mod.validateUnlockIntent(admin, sku).ok);
+
+    patchAdminRuntimeSettings({ shaperMode: "admin", shopEnabled: false });
+    assert.ok(mod.validateUnlockIntent(admin, sku).ok);
+
+    patchAdminRuntimeSettings({ shaperMode: "off", shopEnabled: true });
+    assert.equal(mod.validateUnlockIntent(admin, sku).ok, false);
+
+    patchAdminRuntimeSettings({ shaperMode: "on" });
+    assert.ok(mod.validateUnlockIntent("NQ07 BUYER", sku).ok);
   });
 });

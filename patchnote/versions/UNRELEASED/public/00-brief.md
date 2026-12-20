@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- [OPS] Admins can now switch The Shaper between Off, Admin only and On at any time, to test in production before launch.

@@ -182,9 +182,11 @@ import { achievementCelebrationCount } from "./achievementCelebration.js";
 import { dailyShaperDealFeatured, getPublicLoadoutForWallet } from "./cosmeticStore.js";
 import {
   COSMETIC_GALLERY_DEFAULT_SPAWN,
+  COSMETIC_GALLERY_ROOM_ID,
   cosmeticGalleryWelcomeExtras,
   isCosmeticGalleryRoom,
   isShaperReachable,
+  canEnterShaper,
   resolveCosmeticGalleryJoinCode,
 } from "./cosmeticGallery.js";
 import { atelierBlockedTiles, atelierFloorColors } from "./shaperAtelier.js";
@@ -5164,16 +5166,58 @@ export function broadcastRestartPendingNotice(
   } satisfies OutMsg);
 }
 
-function shopAccessWire(): { shopOpen: boolean; shaperReachable: boolean } {
+/**
+ * Per viewer: in admin-only mode (`SHAPER_ENABLED=admin`) admins see the Shop and The Shaper
+ * as open so they can test the whole flow; everyone else sees the real public state.
+ */
+/** Return a player from The Shaper to where they came from (Chamber fallback). */
+function sendOutOfShaper(conn: ClientConn): void {
+  const address = conn.player.address;
+  const stored = consumeShaperReturnOrigin(address);
+  let returnRoomId = CHAMBER_ROOM_ID;
+  let hintX: number = CHAMBER_DEFAULT_SPAWN.x;
+  let hintZ: number = CHAMBER_DEFAULT_SPAWN.z;
+  if (stored && isValidShaperReturnRoom(stored.roomId)) {
+    returnRoomId = stored.roomId;
+    hintX = stored.x;
+    hintZ = stored.z;
+  }
+  const spawn = resolveReturnSpawn(returnRoomId, address, hintX, hintZ);
+  teleportPlayer(conn, returnRoomId, spawn.x, spawn.z);
+}
+
+/**
+ * After The Shaper is switched to admin-only or off (`/admin/settings`): send everyone who
+ * may no longer be there back out. Admins stay in admin-only mode. Returns how many moved.
+ */
+export function evictShaperVisitorsWithoutAccess(): number {
+  const room = rooms.get(COSMETIC_GALLERY_ROOM_ID);
+  if (!room) return 0;
+  let moved = 0;
+  for (const conn of [...room.values()]) {
+    if (canEnterShaper(conn.player.address)) continue;
+    sendOutOfShaper(conn);
+    moved += 1;
+  }
+  return moved;
+}
+
+function shopAccessWire(address?: string | null): { shopOpen: boolean; shaperReachable: boolean } {
+  const reachable = isShaperReachable();
+  const adminPreview = !reachable && canEnterShaper(address);
   return {
-    shopOpen: isShopPubliclyOpen(),
-    shaperReachable: isShaperReachable(),
+    shopOpen: adminPreview || isShopPubliclyOpen(),
+    shaperReachable: reachable || adminPreview,
   };
 }
 
 /** Live Shop / The Shaper flags after an admin runtime toggle (no reconnect). */
 export function broadcastShopAccessState(): void {
-  broadcastAll({ type: "shopAccess", ...shopAccessWire() } satisfies OutMsg);
+  for (const room of rooms.values()) {
+    for (const c of room.values()) {
+      wsSafeSend(c.ws, { type: "shopAccess", ...shopAccessWire(c.player.address) } satisfies OutMsg);
+    }
+  }
 }
 
 function countRealPlayersInRoom(roomId: string): number {
@@ -5201,10 +5245,10 @@ function normalizeJoinRoomId(raw: string): string {
 }
 
 /** Resolve join target; legacy 8-char Play Space slugs stay case-sensitive. */
-function resolveJoinRoomTarget(raw: string): string {
+function resolveJoinRoomTarget(raw: string, address: string): string {
   const trimmed = String(raw).trim().replace(/\s+/g, "");
   if (!trimmed) return "";
-  const galleryTarget = resolveCosmeticGalleryJoinCode(trimmed);
+  const galleryTarget = resolveCosmeticGalleryJoinCode(trimmed, address);
   if (galleryTarget) return galleryTarget;
   const normalized = normalizeRoomId(trimmed);
   if (isInviteLobbyRoomId(normalized)) return normalized;
@@ -8019,6 +8063,16 @@ export function getWildsLeaderboardJson(): WildsBoardWire | null {
 
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
   const address = conn.player.address;
+  // Backstop for every path in (doors, teleporters, return-to): The Shaper admits only
+  // wallets `canEnterShaper` allows (players are kept out while it is admin-only or closed).
+  if (isCosmeticGalleryRoom(normalizeRoomId(targetRoomId)) && !canEnterShaper(address)) {
+    wsSafeSend(conn.ws, {
+      type: "joinRoomFailed",
+      roomId: normalizeRoomId(targetRoomId),
+      reason: "not_found",
+    } satisfies OutMsg);
+    return;
+  }
   if (normalizeRoomId(targetRoomId) === PUBLIC_DIRECTORY_ROOM_ID) {
     syncPublicDirectoryRoom();
   }
@@ -8257,7 +8311,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
         targetRoomId
       ),
       tutorialEnabled: isTutorialFeatureEnabled(),
-      ...shopAccessWire(),
+      ...shopAccessWire(address),
       ...(tutorialWelcome ? { tutorial: tutorialWelcome } : {}),
     } satisfies OutMsg);
   logChatBacklogDelivered(conn.sessionId, address, targetRoomId, chatBacklog);
@@ -10121,6 +10175,7 @@ export function resolveResumeLogin(address: string): {
   }
   const roomId = normalizeRoomId(last.roomId);
   if (!hasRoom(roomId)) return fallback;
+  if (isCosmeticGalleryRoom(roomId) && !canEnterShaper(address)) return fallback;
   const t = snapToTile(last.x, last.z);
   if (!isWalkableForRoom(roomId, t.x, t.z)) return fallback;
   return {
@@ -10569,7 +10624,7 @@ export function addClient(
         : undefined,
       ...cosmeticGalleryWelcomeExtras(roomId, dailyShaperDealFeatured()),
       tutorialEnabled: isTutorialFeatureEnabled(),
-      ...shopAccessWire(),
+      ...shopAccessWire(address),
       ...(tutorialWelcome ? { tutorial: tutorialWelcome } : {}),
       unlockedPadInstanceIds: listUnlockPadInstanceIdsForWallet(address, roomId),
     } satisfies OutMsg);
@@ -11826,7 +11881,16 @@ export function addClient(
         } satisfies OutMsg);
         return;
       }
-      const targetRoomId = resolveJoinRoomTarget(String(msg.roomId ?? ""));
+      const targetRoomId = resolveJoinRoomTarget(String(msg.roomId ?? ""), address);
+      // The Shaper: closed rooms look missing; admin-only mode (`SHAPER_ENABLED=admin`) lets admins in.
+      if (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) {
+        wsSafeSend(ws, {
+          type: "joinRoomFailed",
+          roomId: targetRoomId,
+          reason: "not_found",
+        } satisfies OutMsg);
+        return;
+      }
       // wilds: reached through an admin-placed teleporter (players) and later zones through
       // their waystone; admins may still join zone 1 directly for testing.
       if (
@@ -11974,18 +12038,7 @@ export function addClient(
         conn.matchId = null;
       }
       conn.spectatingMatchId = null;
-
-      const stored = consumeShaperReturnOrigin(address);
-      let returnRoomId = CHAMBER_ROOM_ID;
-      let hintX: number = CHAMBER_DEFAULT_SPAWN.x;
-      let hintZ: number = CHAMBER_DEFAULT_SPAWN.z;
-      if (stored && isValidShaperReturnRoom(stored.roomId)) {
-        returnRoomId = stored.roomId;
-        hintX = stored.x;
-        hintZ = stored.z;
-      }
-      const spawn = resolveReturnSpawn(returnRoomId, address, hintX, hintZ);
-      teleportPlayer(conn, returnRoomId, spawn.x, spawn.z);
+      sendOutOfShaper(conn);
       return;
     }
 

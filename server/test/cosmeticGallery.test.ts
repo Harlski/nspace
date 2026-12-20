@@ -11,9 +11,12 @@ import {
   galleryFakeAddress,
   isCosmeticGalleryEnabled,
   isCosmeticGalleryRoom,
+  canEnterShaper,
   isShaperReachable,
   resolveCosmeticGalleryJoinCode,
+  shaperMode,
 } from "../src/cosmeticGallery.js";
+import { ADMIN_ADDRESSES } from "../src/config.js";
 import { isShopPubliclyOpen } from "../src/shopAccess.js";
 import { patchAdminRuntimeSettings } from "../src/adminRuntimeSettingsStore.js";
 import { listCosmeticPresets } from "../src/cosmeticPresets.js";
@@ -31,7 +34,7 @@ describe("cosmeticGallery", () => {
     process.env.ADMIN_RUNTIME_SETTINGS_FILE = path.join(adminDir, "settings.json");
     delete process.env.SHAPER_ENABLED;
     process.env.SHOP_ENABLED = "1";
-    patchAdminRuntimeSettings({ shopEnabled: true });
+    patchAdminRuntimeSettings({ shopEnabled: true, shaperMode: null });
   });
 
   afterEach(() => {
@@ -77,6 +80,46 @@ describe("cosmeticGallery", () => {
     assert.equal(resolveCosmeticGalleryJoinCode("spacer"), COSMETIC_GALLERY_ROOM_ID);
     assert.equal(resolveCosmeticGalleryJoinCode("SPACER"), COSMETIC_GALLERY_ROOM_ID);
     assert.equal(resolveCosmeticGalleryJoinCode("hub"), null);
+  });
+
+  const ADMIN = [...ADMIN_ADDRESSES][0]!;
+  const PLAYER = "NQ00 TEST TEST TEST TEST TEST TEST TEST TEST";
+
+  it("SHAPER_ENABLED=admin lets admins in (even with the Shop closed) and keeps players out", () => {
+    process.env.SHAPER_ENABLED = "admin";
+    assert.equal(shaperMode(), "admin");
+    assert.equal(isCosmeticGalleryRoom(COSMETIC_GALLERY_ROOM_ID), true);
+    assert.equal(isShaperReachable(), false);
+    assert.deepEqual(
+      getDoorsForRoom("chamber").filter((d) => d.targetRoomId === COSMETIC_GALLERY_ROOM_ID),
+      []
+    );
+    assert.equal(canEnterShaper(ADMIN), true);
+    assert.equal(canEnterShaper(PLAYER), false);
+    assert.equal(canEnterShaper(null), false);
+    assert.equal(resolveCosmeticGalleryJoinCode("SPACER", ADMIN), COSMETIC_GALLERY_ROOM_ID);
+    assert.equal(resolveCosmeticGalleryJoinCode("SPACER", PLAYER), null);
+    patchAdminRuntimeSettings({ shopEnabled: false });
+    assert.equal(canEnterShaper(ADMIN), true);
+    assert.equal(canEnterShaper(PLAYER), false);
+  });
+
+  it("the /admin/settings mode overrides SHAPER_ENABLED and applies at once", () => {
+    process.env.SHAPER_ENABLED = "1";
+    patchAdminRuntimeSettings({ shaperMode: "admin" });
+    assert.equal(shaperMode(), "admin");
+    assert.equal(canEnterShaper(PLAYER), false);
+    assert.equal(canEnterShaper(ADMIN), true);
+    patchAdminRuntimeSettings({ shaperMode: "off" });
+    assert.equal(shaperMode(), "off");
+    assert.equal(canEnterShaper(ADMIN), false);
+    assert.equal(isCosmeticGalleryRoom(COSMETIC_GALLERY_ROOM_ID), false);
+    delete process.env.SHAPER_ENABLED;
+    patchAdminRuntimeSettings({ shaperMode: "on" });
+    assert.equal(shaperMode(), "public");
+    assert.equal(canEnterShaper(PLAYER), true);
+    patchAdminRuntimeSettings({ shaperMode: null });
+    assert.equal(shaperMode(), "off");
   });
 
   it("sends the Atelier (mannequins + Hexley) in welcome only when The Shaper is on", () => {

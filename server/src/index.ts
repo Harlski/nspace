@@ -53,6 +53,7 @@ import {
   broadcastHeaderAnnouncement,
   broadcastRoomCatalogRefresh,
   broadcastShopAccessState,
+  evictShaperVisitorsWithoutAccess,
   deliverAchievementUnlocksForWallet,
   notifyCosmeticUnlockGranted,
   canTeleporterDestinationRoom,
@@ -345,7 +346,17 @@ import {
 import {
   getAdminRuntimeSettings,
   patchAdminRuntimeSettings,
+  parseShaperModeSetting,
+  type ShaperModeSetting,
 } from "./adminRuntimeSettingsStore.js";
+import {
+  canEnterShaper,
+  isCosmeticGalleryRoom,
+  isShaperReachable,
+  shaperMode,
+  shaperModeFromEnv,
+  type ShaperMode,
+} from "./cosmeticGallery.js";
 import {
   getHeaderMarqueeSettings,
   patchHeaderMarqueeSettings,
@@ -2617,9 +2628,23 @@ app.post("/api/admin/system/daily-stats/send", requireSystemAdminWallet, async (
   }
 });
 
+/** The Shaper's live state for `/admin/settings`: effective mode, env default, Shop gate. */
+function shaperSettingsWire(): {
+  shaperModeEffective: ShaperMode;
+  shaperModeEnv: ShaperMode;
+  shaperPublicReachable: boolean;
+} {
+  return {
+    shaperModeEffective: shaperMode(),
+    shaperModeEnv: shaperModeFromEnv(),
+    shaperPublicReachable: isShaperReachable(),
+  };
+}
+
 app.get("/api/admin/settings", requireSystemAdminWallet, (_req, res) => {
   res.json({
     ...getAdminRuntimeSettings(),
+    ...shaperSettingsWire(),
     streamObserverEnvConfigured: streamObserverEnvConfigured(),
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
     tutorialEnvEnabled: isTutorialEnvEnabled(),
@@ -2636,6 +2661,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     shopEnabled?: boolean;
     miningChallengeEnabled?: boolean;
     miningChallengeAdminSelfCheck?: boolean;
+    shaperMode?: ShaperModeSetting | null;
   } = {};
   if (
     body &&
@@ -2669,15 +2695,30 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
   ) {
     patch.miningChallengeAdminSelfCheck = body.miningChallengeAdminSelfCheck === true;
   }
+  if (body && Object.prototype.hasOwnProperty.call(body, "shaperMode")) {
+    const mode = parseShaperModeSetting(body.shaperMode);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_shaper_mode" });
+      return;
+    }
+    patch.shaperMode = mode;
+  }
   const next =
     Object.keys(patch).length > 0
       ? patchAdminRuntimeSettings(patch)
       : getAdminRuntimeSettings();
-  if (Object.prototype.hasOwnProperty.call(patch, "shopEnabled")) {
+  let shaperMoved = 0;
+  if (
+    Object.prototype.hasOwnProperty.call(patch, "shopEnabled") ||
+    Object.prototype.hasOwnProperty.call(patch, "shaperMode")
+  ) {
+    shaperMoved = evictShaperVisitorsWithoutAccess();
     broadcastShopAccessState();
   }
   res.json({
     ...next,
+    ...shaperSettingsWire(),
+    shaperMoved,
     streamObserverEnvConfigured: streamObserverEnvConfigured(),
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
     tutorialEnvEnabled: isTutorialEnvEnabled(),
@@ -4190,6 +4231,12 @@ wss.on("connection", (ws, req) => {
   if (guestId === undefined && !streamRequested && walletRequiresUsername(address)) {
     ws.close(4009, "username_required");
     return;
+  }
+  // The Shaper (link or reload into `cosmetic-gallery`): only wallets allowed in right now.
+  if (isCosmeticGalleryRoom(normalizeRoomId(roomId)) && !canEnterShaper(address)) {
+    roomId = CHAMBER_ROOM_ID;
+    spawnHint = undefined;
+    explorationDoorSpawn = false;
   }
   addClient(roomId, ws, address, spawnHint, {
     nimiqPay: sessionNimiqPay,

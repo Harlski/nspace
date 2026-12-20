@@ -8,6 +8,8 @@ import {
   type CosmeticPreset,
   type CosmeticSlot,
 } from "./cosmeticPresets.js";
+import { getShaperModeSetting } from "./adminRuntimeSettingsStore.js";
+import { isAdmin } from "./config.js";
 import { normalizeJoinCode } from "./joinCode.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
 import {
@@ -64,18 +66,48 @@ export type CosmeticGalleryWire = {
 };
 
 /**
- * The Shaper (room id `cosmetic-gallery`, join code `SPACER`) is the player-facing in-world
- * cosmetic showroom. Opt-in: set `SHAPER_ENABLED=1` to make it joinable (still requires Shop
- * open). It is not listed in the public room browser. While off, shaper-dependent achievements
- * show Temporarily unavailable.
+ * Who can use The Shaper. `public` = everyone (still requires Shop open); `admin` = system
+ * admins only, for testing in production (players see it exactly as if it were off, admins can
+ * enter and buy even while the Shop is closed); `off`.
+ *
+ * Set live in `/admin/settings`. Until it has been set there, deploy env `SHAPER_ENABLED`
+ * decides: `1` = public, `admin` = admin, anything else = off.
  */
-export function isCosmeticGalleryEnabled(): boolean {
-  return process.env.SHAPER_ENABLED === "1";
+export type ShaperMode = "public" | "admin" | "off";
+
+export function shaperModeFromEnv(): ShaperMode {
+  const v = String(process.env.SHAPER_ENABLED ?? "").trim().toLowerCase();
+  if (v === "1" || v === "on") return "public";
+  if (v === "admin") return "admin";
+  return "off";
 }
 
-/** The Shaper join is reachable only when the room is not env-hidden and Shop is open. */
+export function shaperMode(): ShaperMode {
+  const setting = getShaperModeSetting();
+  if (setting === "on") return "public";
+  if (setting === "admin" || setting === "off") return setting;
+  return shaperModeFromEnv();
+}
+
+/**
+ * The Shaper (room id `cosmetic-gallery`, join code `SPACER`) is the player-facing in-world
+ * cosmetic showroom. True when the room exists at all (public or admin-only); who may enter
+ * is `canEnterShaper`. It is not listed in the public room browser. While not publicly
+ * reachable, shaper-dependent achievements show Temporarily unavailable.
+ */
+export function isCosmeticGalleryEnabled(): boolean {
+  return shaperMode() !== "off";
+}
+
+/** Open to players: public mode and Shop open. Drives the Chamber door and achievements. */
 export function isShaperReachable(): boolean {
-  return isCosmeticGalleryEnabled() && isShopPubliclyOpen();
+  return shaperMode() === "public" && isShopPubliclyOpen();
+}
+
+/** Whether this wallet may enter The Shaper / buy from it right now. */
+export function canEnterShaper(address: string | null | undefined): boolean {
+  if (isShaperReachable()) return true;
+  return shaperMode() === "admin" && Boolean(address) && isAdmin(String(address));
 }
 
 export function isCosmeticGalleryRoom(roomId: string): boolean {
@@ -83,8 +115,9 @@ export function isCosmeticGalleryRoom(roomId: string): boolean {
   return roomId.trim().toLowerCase() === COSMETIC_GALLERY_ROOM_ID;
 }
 
-export function resolveCosmeticGalleryJoinCode(raw: string): string | null {
-  if (!isCosmeticGalleryEnabled() || !isShopPubliclyOpen()) return null;
+/** Join code `SPACER` → room id, for wallets allowed in (`canEnterShaper`). */
+export function resolveCosmeticGalleryJoinCode(raw: string, address?: string | null): string | null {
+  if (!canEnterShaper(address)) return null;
   if (normalizeJoinCode(raw) !== COSMETIC_GALLERY_JOIN_CODE) return null;
   return COSMETIC_GALLERY_ROOM_ID;
 }

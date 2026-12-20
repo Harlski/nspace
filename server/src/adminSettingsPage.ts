@@ -134,6 +134,19 @@ export function adminSettingsPageHtml(): string {
         var shopActive = shopOn && shopEnvOn;
         var miningOn = j.miningChallengeEnabled === true;
         var selfCheckOn = j.miningChallengeAdminSelfCheck !== false;
+        var shaperEff = String(j.shaperModeEffective || "off");
+        var shaperEnv = String(j.shaperModeEnv || "off");
+        var shaperFromEnv = !j.shaperMode;
+        var shaperLabel = { off: "Off", admin: "Admin only", public: "On" };
+        function shaperRadio(value, effValue, label, desc) {
+          return (
+            "<div class='set-row'>" +
+            "<input type='radio' name='shaper-mode' id='shaper-mode-" + value + "' value='" + value + "' " +
+            (shaperEff === effValue ? "checked " : "") + "/>" +
+            "<label for='shaper-mode-" + value + "'><strong>" + label + "</strong> - " + desc + "</label>" +
+            "</div>"
+          );
+        }
         panel.innerHTML =
           "<div class='set-panel'>" +
           "<h2>Usernames</h2>" +
@@ -201,7 +214,7 @@ export function adminSettingsPageHtml(): string {
           "<label for='shop-enabled'>Open Shop (featured shelf, Cosmetic Unlock, The Shaper joins).</label>" +
           "</div>" +
           (shopEnvOn
-            ? "<p class='set-hint'>When off, the Shop tab shows COMING SOON and purchases / The Shaper joins are blocked. Set deploy env <code>SHOP_ENABLED=0</code> to hard-close regardless of this checkbox. <code>SHAPER_ENABLED=1</code> is required to make The Shaper joinable while Shop is open.</p>"
+            ? "<p class='set-hint'>When off, the Shop tab shows COMING SOON and purchases / The Shaper joins are blocked for players (admins can still test with The Shaper set to Admin only). Set deploy env <code>SHOP_ENABLED=0</code> to hard-close regardless of this checkbox. The Shaper has its own setting below.</p>"
             : "<p class='set-hint'>Hard-closed by deploy env <code>SHOP_ENABLED=0</code>. Unset that (or set to anything but <code>0</code>) to allow this toggle.</p>") +
           "<p class='set-hint'>" +
           (shopActive
@@ -215,6 +228,27 @@ export function adminSettingsPageHtml(): string {
           (shopEnvOn ? "" : " disabled") +
           ">Save</button>" +
           "<span id='save-shop-msg' class='ok' hidden></span>" +
+          "</div></div>" +
+          "<div class='set-panel'>" +
+          "<h2>The Shaper</h2>" +
+          shaperRadio("off", "off", "Off", "closed to everyone.") +
+          shaperRadio("admin", "admin", "Admin only", "system admins can enter (room code <code>SPACER</code>) and buy, even with the Shop closed. Players see it as closed.") +
+          shaperRadio("on", "public", "On", "open to everyone while the Shop is open.") +
+          "<p class='set-hint'>Takes effect immediately. Switching to Off or Admin only sends anyone who is no longer allowed back out of the room." +
+          (shaperFromEnv
+            ? " Not set here yet: following deploy env <code>SHAPER_ENABLED</code> (" + shaperLabel[shaperEnv] + ")."
+            : " Overrides deploy env <code>SHAPER_ENABLED</code> (" + shaperLabel[shaperEnv] + ").") +
+          "</p>" +
+          "<p class='set-hint' id='shaper-status'>" +
+          (shaperEff === "public"
+            ? (j.shaperPublicReachable ? "The Shaper is <strong>open to everyone</strong>." : "The Shaper is <strong>on</strong> but the Shop is closed, so players can't enter.")
+            : shaperEff === "admin"
+              ? "The Shaper is <strong>admin only</strong>."
+              : "The Shaper is <strong>off</strong>.") +
+          "</p>" +
+          "<div class='set-actions'>" +
+          "<button type='button' id='save-shaper-btn'>Save</button>" +
+          "<span id='save-shaper-msg' class='ok' hidden></span>" +
           "</div></div>" +
           "<div class='set-panel'>" +
           "<h2>Mining Challenge</h2>" +
@@ -292,6 +326,23 @@ export function adminSettingsPageHtml(): string {
               { shopEnabled: shopCb.checked },
               shopMsg
             );
+          });
+        }
+        var saveShaperBtn = document.getElementById("save-shaper-btn");
+        var shaperMsg = document.getElementById("save-shaper-msg");
+        if (saveShaperBtn && shaperMsg) {
+          saveShaperBtn.addEventListener("click", async function () {
+            var picked = document.querySelector("input[name='shaper-mode']:checked");
+            if (!picked) return;
+            var ok = await saveSettings(token, { shaperMode: picked.value }, shaperMsg);
+            if (!ok) return;
+            await load();
+            var m = document.getElementById("save-shaper-msg");
+            if (m) {
+              m.textContent = "Saved.";
+              m.className = "ok";
+              m.hidden = false;
+            }
           });
         }
         var saveMiningBtn = document.getElementById("save-mining-btn");

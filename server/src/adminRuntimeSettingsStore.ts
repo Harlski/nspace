@@ -38,7 +38,18 @@ export type AdminRuntimeSettings = {
    * the in-game Admin menu. Does not challenge other players.
    */
   miningChallengeAdminSelfCheck: boolean;
+  /**
+   * The Shaper: `off`, `admin` (system admins only, for testing) or `on` (everyone, while the
+   * Shop is open). `null` = never set here: follow deploy env `SHAPER_ENABLED`.
+   */
+  shaperMode: ShaperModeSetting | null;
 };
+
+export type ShaperModeSetting = "off" | "admin" | "on";
+
+export function parseShaperModeSetting(v: unknown): ShaperModeSetting | null {
+  return v === "off" || v === "admin" || v === "on" ? v : null;
+}
 
 const DEFAULTS: AdminRuntimeSettings = {
   playerUsernameSelfServiceEnabled: true,
@@ -47,6 +58,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   shopEnabled: true,
   miningChallengeEnabled: false,
   miningChallengeAdminSelfCheck: true,
+  shaperMode: null,
 };
 
 type StoreFile = { settings: AdminRuntimeSettings };
@@ -89,6 +101,7 @@ function readStore(): StoreFile {
       (s as AdminRuntimeSettings).miningChallengeAdminSelfCheck ??
         DEFAULTS.miningChallengeAdminSelfCheck
     );
+    merged.shaperMode = parseShaperModeSetting((s as AdminRuntimeSettings).shaperMode);
     return { settings: merged };
   } catch {
     return { settings: { ...DEFAULTS } };
@@ -101,6 +114,24 @@ function writeStore(data: StoreFile): void {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 0), "utf8");
   fs.renameSync(tmp, file);
+  shaperModeCache = null;
+}
+
+/**
+ * Cached read of `shaperMode` for hot paths (room checks run per message / tick); the file
+ * is re-read at most every 5 s and immediately after a save through this module.
+ */
+let shaperModeCache: { file: string; at: number; value: ShaperModeSetting | null } | null = null;
+
+export function getShaperModeSetting(): ShaperModeSetting | null {
+  const file = storeFilePath();
+  const now = Date.now();
+  if (shaperModeCache && shaperModeCache.file === file && now - shaperModeCache.at < 5000) {
+    return shaperModeCache.value;
+  }
+  const value = readStore().settings.shaperMode;
+  shaperModeCache = { file, at: now, value };
+  return value;
 }
 
 export function getAdminRuntimeSettings(): AdminRuntimeSettings {
@@ -132,6 +163,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.miningChallengeAdminSelfCheck !== undefined) {
     next.miningChallengeAdminSelfCheck = Boolean(patch.miningChallengeAdminSelfCheck);
+  }
+  if (patch.shaperMode !== undefined) {
+    next.shaperMode = parseShaperModeSetting(patch.shaperMode);
   }
   writeStore({ settings: next });
   if (patch.streamObserverAddresses !== undefined) {
