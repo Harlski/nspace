@@ -6,5 +6,3 @@
 ---
 
 _(Draft — not published.)_
-
-- _(No player-facing change.)_
