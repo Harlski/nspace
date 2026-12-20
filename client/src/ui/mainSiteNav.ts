@@ -3,7 +3,7 @@ import { t } from "@nspace/i18n";
 export type MainSiteNavPage =
   | "analytics"
   | "admin"
-  | "payouts"
+  | "stats"
   | "system"
   | "settings"
   | "header"
@@ -45,7 +45,7 @@ const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
     label: "Site",
     labelKey: "nav.site",
     items: [
-      { page: "payouts", href: "/payouts", label: "Payouts", labelKey: "nav.payouts" },
+      { page: "stats", href: "/stats", label: "My Stats", labelKey: "nav.stats" },
       {
         page: "advertise",
         href: "/advertise",

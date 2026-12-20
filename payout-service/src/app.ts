@@ -12,6 +12,7 @@ import {
   getGlobalSnapshot,
   getPendingQueueTotals,
   getPublicSummary,
+  getWalletEarnings,
   getWalletSnapshot,
   initPayoutQueue,
   manualBulkPayoutPendingForRecipient,
@@ -112,6 +113,15 @@ export function createPayoutApp(opts: CreatePayoutAppOptions = {}) {
       return;
     }
     res.json(getGlobalSnapshot());
+  });
+
+  app.get("/v1/wallet/earnings", auth, (req, res) => {
+    const walletRaw = String(req.query.wallet ?? "").trim();
+    if (!walletRaw) {
+      res.status(400).json({ error: "missing_wallet" });
+      return;
+    }
+    res.json(getWalletEarnings(walletRaw));
   });
 
   app.post("/v1/manual-bulk-payout", auth, async (req, res) => {

@@ -1,6 +1,6 @@
 # Main-site design system
 
-This document describes **main-site** pages: HTML served from the game API host (e.g. `/analytics`, `/admin`, `/pending-payouts`) and related routes implemented in the server.
+This document describes **main-site** pages: HTML served from the game API host (e.g. `/analytics`, `/admin`, `/stats`) and related routes implemented in the server.
 
 **Main-game** is the Nimiq Space SPA at **https://nimiq.space** (Vite bundle, HUD, WebSocket play). It does **not** use this shell; only reuse tokens informally if a screen should “feel related.”
 
@@ -110,7 +110,7 @@ Use one **canonical user string** (exact copy) whenever the JWT is valid but the
 
 ## Wallet sign-in UX
 
-- All routes sign via **`window.__nsMainSiteSignLoginPayload(nonce, message)`**: inside Nimiq Pay it uses the injected provider (`window.nimiq.sign`, empty `signer`, `nimiqPayClient: true`); everywhere else it opens Nimiq Hub. This matches the main-game SPA (`client/src/auth/nimiq.ts`), so a player inside Nimiq Pay gets the Pay sign-in intent on `/`, `/payouts`, `/analytics`, and the admin pages alike.
+- All routes sign via **`window.__nsMainSiteSignLoginPayload(nonce, message)`**: inside Nimiq Pay it uses the injected provider (`window.nimiq.sign`, empty `signer`, `nimiqPayClient: true`); everywhere else it opens Nimiq Hub. This matches the main-game SPA (`client/src/auth/nimiq.ts`), so a player inside Nimiq Pay gets the Pay sign-in intent on `/`, `/stats`, `/analytics`, and the admin pages alike.
 - While the Hub (or Pay) prompt is open, show **`walletSigningMarkup()`** (client) or the same HTML in inline scripts: spinner + **“Signing in”** + live dots (`.` → `..` → `…` → `.`).
 - **Hub cancel / closed connection:** do not show raw hub errors. Show **`You must be signed in.`** in a **standalone** `ms-auth-gate` (or reload to unsigned layout).
 - **Other failures:** short copy such as **“Sign-in could not be completed.”** without a `Login failed:` prefix.
@@ -153,7 +153,7 @@ Defined in `mainSiteShellCss()` / `mainSiteClient.css`:
 
 Tooltips or small CTAs that point to main-site pages should:
 
-- Use **relative paths** (`/pending-payouts`) when the game is served from the same host as the API; otherwise configure the public base URL in the client build.
+- Use **relative paths** (`/stats`) when the game is served from the same host as the API; otherwise configure the public base URL in the client build.
 - Keep **copy on one line** with the link (e.g. “… by **playing Nimiq Space →**”) so the affordance reads as continuation, not a separate “modal section.”
 
 ---

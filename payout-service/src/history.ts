@@ -3,6 +3,7 @@ import path from "node:path";
 import type { AppConfig } from "./config.js";
 import { LUNA_PER_NIM } from "./config.js";
 import { isMiningPayoutHeldForBannedWallet } from "./miningBanGate.js";
+import { loadEarningsIndex, recordSentForEarnings } from "./earningsIndex.js";
 
 type SnapshotJob = {
   claimId: string;
@@ -119,6 +120,7 @@ export function initHistoryPaths(cfg: AppConfig): void {
   sentHistoryFile = path.join(cfg.dataDir, "nim-payout-sent.jsonl");
   manualBulkLogFile = path.join(cfg.dataDir, "nim-payout-manual-bulk.jsonl");
   recipientSentDir = path.join(cfg.dataDir, "nim-payout-recipient-sent");
+  void loadEarningsIndex(sentHistoryFile);
 }
 
 function ensureDataDir(): void {
@@ -267,6 +269,7 @@ export function appendSentHistoryLine(
       bulkTotalLuna: extras?.bulkTotalLuna,
     };
     fs.appendFileSync(sentHistoryFile, `${JSON.stringify(line)}\n`, "utf8");
+    recordSentForEarnings(line);
     appendRecipientSentHistoryLine(
       normalizeNimWalletId(job.recipientAddress),
       line

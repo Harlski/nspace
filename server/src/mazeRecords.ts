@@ -84,3 +84,15 @@ export function getTopMazeRecords(limit: number): MazeRecord[] {
     .slice(0, n)
     .map((r) => ({ ...r }));
 }
+
+/** Personal best for one wallet (any spacing/case), or null. */
+export function getMazeBestMsForWallet(address: string): number | null {
+  const want = String(address || "").replace(/\s+/g, "").toUpperCase();
+  if (!want) return null;
+  let best: number | null = null;
+  for (const r of records.values()) {
+    if (r.address.replace(/\s+/g, "").toUpperCase() !== want) continue;
+    if (best == null || r.bestMs < best) best = r.bestMs;
+  }
+  return best;
+}

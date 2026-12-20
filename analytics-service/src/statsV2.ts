@@ -391,6 +391,45 @@ export type StatsPlayerRow = {
   firstSeen: string | null;
   isNew: boolean;
   pay: boolean;
+  /** 0–100, see `shortStayScore`. */
+  shortStay: number;
+};
+
+/**
+ * How long players stay. A "short stay" is a player who signed in on one day only, spent
+ * under `SHORT_STAY_ACTIVE_MS` active, and has not been back for `SHORT_STAY_SETTLE_DAYS`.
+ */
+export type StatsLifespan = {
+  /** New players in the range whose first day is at least `settleDays` old. */
+  cohort: number;
+  shortStays: number;
+  oneDay: number;
+  upToWeek: number;
+  longer: number;
+  shortStayBlocksMined: number;
+  /** NIM paid, all time, to the range's short stays. */
+  shortStayPayoutNim: string;
+  settleDays: number;
+};
+
+export type PlayerLifespan = {
+  walletId: string;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  daysActive: number;
+  sessions: number;
+  activeMs: number;
+  blocksMined: number;
+  buildActions: number;
+  chats: number;
+  payoutNim: string;
+  /** 0–100: higher means the player looks like a brief, one-off visit. */
+  shortStay: number;
+  /** True once the player has had `settleDays` to come back. */
+  settled: boolean;
+  isShortStay: boolean;
+  dataStart: string | null;
+  settleDays: number;
 };
 
 export type StatsV2 = {
@@ -414,6 +453,7 @@ export type StatsV2 = {
     nextDay: { cohort: number; returned: number };
     within7Days: { cohort: number; returned: number };
   };
+  lifespan: StatsLifespan;
   /** Oldest retained day-file; first-seen dates cannot reach further back. */
   dataStart: string | null;
 };
@@ -428,6 +468,99 @@ function buildFirstSeen(all: Map<string, DaySummary>): FirstSeen {
     }
   }
   return first;
+}
+
+export const SHORT_STAY_ACTIVE_MS = 15 * 60 * 1000;
+export const SHORT_STAY_SETTLE_DAYS = 3;
+
+type Lifetime = WalletDay & { daysActive: number; firstSeen: string | null; lastSeen: string | null };
+
+/** All-time totals for the given wallets (or every signed-in wallet when `keys` is omitted). */
+function lifetimesFor(all: Map<string, DaySummary>, keys?: Set<string>): Map<string, Lifetime> {
+  const out = new Map<string, Lifetime>();
+  for (const [day, s] of all) {
+    for (const [key, row] of s.wallets) {
+      if (isGuest(key) || (keys && !keys.has(key))) continue;
+      let acc = out.get(key);
+      if (!acc) {
+        acc = { ...emptyWalletDay(), daysActive: 0, firstSeen: null, lastSeen: null };
+        out.set(key, acc);
+      }
+      acc.activeMs += row.activeMs;
+      acc.sessions += row.sessions;
+      acc.payouts += row.payouts;
+      acc.payoutLuna += row.payoutLuna;
+      acc.mined += row.mined;
+      acc.built += row.built;
+      acc.chats += row.chats;
+      if (row.signedIn) {
+        acc.signedIn = true;
+        acc.daysActive += 1;
+        if (!acc.firstSeen) acc.firstSeen = day;
+        acc.lastSeen = day;
+      }
+    }
+  }
+  return out;
+}
+
+function daysAgo(day: string | null, today: string): number {
+  return day ? Math.round((dayMs(today) - dayMs(day)) / DAY_MS) : 0;
+}
+
+/**
+ * 0–100 blend of: few days signed in, little active time, nothing besides mining (no chat,
+ * no building), and not back since. Each part is coarse on purpose so the number stays easy
+ * to read: established players sit near 0, a single brief visit near 100.
+ */
+export function shortStayScore(a: Lifetime, today: string): number {
+  const days = a.daysActive <= 1 ? 1 : a.daysActive === 2 ? 0.6 : a.daysActive <= 4 ? 0.3 : 0;
+  const min = a.activeMs / 60_000;
+  const time = min <= 5 ? 1 : min <= 15 ? 0.7 : min <= 60 ? 0.35 : 0;
+  const breadth = a.chats > 0 && a.built > 0 ? 0 : a.chats > 0 || a.built > 0 ? 0.4 : 1;
+  const away = daysAgo(a.lastSeen, today);
+  const gone = away >= SHORT_STAY_SETTLE_DAYS ? 1 : away >= 1 ? 0.6 : 0.3;
+  return Math.round((days * 0.35 + time * 0.3 + breadth * 0.2 + gone * 0.15) * 100);
+}
+
+function isShortStay(a: Lifetime, today: string): boolean {
+  return (
+    a.daysActive <= 1 &&
+    a.activeMs < SHORT_STAY_ACTIVE_MS &&
+    daysAgo(a.lastSeen, today) >= SHORT_STAY_SETTLE_DAYS
+  );
+}
+
+function isSettled(a: Lifetime, today: string): boolean {
+  return daysAgo(a.firstSeen, today) >= SHORT_STAY_SETTLE_DAYS;
+}
+
+/** All-time lifespan for one wallet across the retained Event Log. */
+export async function getPlayerLifespan(address: string): Promise<PlayerLifespan> {
+  const key = walletKey(address);
+  const all = await allDaySummaries();
+  const today = utcDay(Date.now());
+  const a =
+    lifetimesFor(all, new Set([key])).get(key) ??
+    ({ ...emptyWalletDay(), daysActive: 0, firstSeen: null, lastSeen: null } as Lifetime);
+  const settled = isSettled(a, today);
+  return {
+    walletId: key,
+    firstSeen: a.firstSeen,
+    lastSeen: a.lastSeen,
+    daysActive: a.daysActive,
+    sessions: a.sessions,
+    activeMs: a.activeMs,
+    blocksMined: a.mined,
+    buildActions: a.built,
+    chats: a.chats,
+    payoutNim: lunaToNim(a.payoutLuna),
+    shortStay: a.daysActive ? shortStayScore(a, today) : 0,
+    settled,
+    isShortStay: settled && a.daysActive > 0 && isShortStay(a, today),
+    dataStart: all.keys().next().value ?? null,
+    settleDays: SHORT_STAY_SETTLE_DAYS,
+  };
 }
 
 function totalsFor(
@@ -621,12 +754,17 @@ async function buildStatsV2(requestedFrom: string, to: string): Promise<StatsV2>
     .slice(0, 15);
 
   const rangeSet = new Set(dayList);
-  const players: StatsPlayerRow[] = [...cur.perWallet.entries()]
+  const topRows = [...cur.perWallet.entries()]
     .filter(([, a]) => a.signedIn)
     .sort((a, b) => b[1].activeMs - a[1].activeMs)
-    .slice(0, 100)
-    .map(([walletId, a]) => {
+    .slice(0, 100);
+  const cohortKeys = new Set<string>();
+  for (const [key, f] of firstSeen) if (rangeSet.has(f)) cohortKeys.add(key);
+  for (const [key] of topRows) cohortKeys.add(key);
+  const lifetimes = lifetimesFor(all, cohortKeys);
+  const players: StatsPlayerRow[] = topRows.map(([walletId, a]) => {
       const f = firstSeen.get(walletId) ?? null;
+      const life = lifetimes.get(walletId);
       return {
         walletId,
         displayName: walletId,
@@ -640,8 +778,36 @@ async function buildStatsV2(requestedFrom: string, to: string): Promise<StatsV2>
         firstSeen: f,
         isNew: f != null && rangeSet.has(f),
         pay: a.pay,
+        shortStay: life ? shortStayScore(life, today) : 0,
       };
     });
+
+  const lifespan: StatsLifespan = {
+    cohort: 0,
+    shortStays: 0,
+    oneDay: 0,
+    upToWeek: 0,
+    longer: 0,
+    shortStayBlocksMined: 0,
+    shortStayPayoutNim: "0.00000",
+    settleDays: SHORT_STAY_SETTLE_DAYS,
+  };
+  let shortStayLuna = 0n;
+  for (const key of cohortKeys) {
+    const f = firstSeen.get(key);
+    const life = lifetimes.get(key);
+    if (!f || !rangeSet.has(f) || !life || !isSettled(life, today)) continue;
+    lifespan.cohort += 1;
+    const span = daysAgo(life.firstSeen, life.lastSeen ?? today) + 1;
+    if (isShortStay(life, today)) {
+      lifespan.shortStays += 1;
+      lifespan.shortStayBlocksMined += life.mined;
+      shortStayLuna += life.payoutLuna;
+    } else if (life.daysActive <= 1) lifespan.oneDay += 1;
+    else if (span <= 7) lifespan.upToWeek += 1;
+    else lifespan.longer += 1;
+  }
+  lifespan.shortStayPayoutNim = lunaToNim(shortStayLuna);
 
   const retention = {
     nextDay: { cohort: 0, returned: 0 },
@@ -686,6 +852,7 @@ async function buildStatsV2(requestedFrom: string, to: string): Promise<StatsV2>
     rooms,
     players,
     retention,
+    lifespan,
     dataStart: dataStart ?? null,
   };
 }

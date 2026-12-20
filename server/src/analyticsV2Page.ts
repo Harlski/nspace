@@ -207,6 +207,13 @@ export function analyticsV2PageHtml(): string {
       </div>
 
       <section class="panel section">
+        <h2>How long new players stay</h2>
+        <p class="sub" id="lifeSub">New players in this range, by how long they kept playing.</p>
+        <div id="lifespan" class="hbars"></div>
+        <p class="sub" id="lifeNote" style="margin:0.8rem 0 0"></p>
+      </section>
+
+      <section class="panel section">
         <h2>Players</h2>
         <p class="sub">Top 100 by active time in the range. Click a column to sort.</p>
         <div class="table-wrap"><table id="ptable"></table></div>
@@ -569,6 +576,7 @@ export function analyticsV2PageHtml(): string {
       { k: "buildActions", l: "Built", f: function (r) { return fmtInt(r.buildActions); } },
       { k: "chats", l: "Chats", f: function (r) { return fmtInt(r.chats); } },
       { k: "firstSeen", l: "First seen", cls: "l" },
+      { k: "shortStay", l: "Short stay", f: function (r) { return r.shortStay == null ? "–" : r.shortStay + "%"; } },
     ];
     var identCache = {};
     function renderPlayers() {
@@ -716,6 +724,24 @@ export function analyticsV2PageHtml(): string {
       if (t.players) eng.push({ name: "Signed in with Pay", v: payShare, label: payShare + "%", label2: t.payPlayers + "/" + t.players });
       hbars(document.getElementById("engage"), eng.map(function (e) { e.v = e.v || 0; return e; }));
 
+      var L = d.lifespan;
+      var lifeEl = document.getElementById("lifespan");
+      if (!L || !L.cohort) {
+        lifeEl.innerHTML = "<span class='name'>No new players old enough yet</span>";
+        document.getElementById("lifeNote").textContent = L ? "A new player counts once their first day is " + L.settleDays + " days old." : "";
+      } else {
+        hbars(lifeEl, [
+          { name: "Short stay", v: L.shortStays, label: pct(L.shortStays, L.cohort) + "%", label2: fmtInt(L.shortStays) },
+          { name: "One day", v: L.oneDay, label: pct(L.oneDay, L.cohort) + "%", label2: fmtInt(L.oneDay) },
+          { name: "Up to a week", v: L.upToWeek, label: pct(L.upToWeek, L.cohort) + "%", label2: fmtInt(L.upToWeek) },
+          { name: "Longer", v: L.longer, label: pct(L.longer, L.cohort) + "%", label2: fmtInt(L.longer) },
+        ]);
+        document.getElementById("lifeNote").textContent =
+          "Short stay: one day, under 15 minutes active, not back for " + L.settleDays + "+ days. " +
+          "Those players mined " + fmtInt(L.shortStayBlocksMined) + " blocks and were sent " + fmtInt(Number(L.shortStayPayoutNim)) + " NIM. " +
+          "Out of " + fmtInt(L.cohort) + " new players whose first day is at least " + L.settleDays + " days old.";
+      }
+
       renderPlayers();
 
       var dh = "<thead><tr><th class='l'>Day</th><th>Players</th><th>New</th><th>Sessions</th><th>Hours</th><th>NIM paid</th><th>Mined</th><th>Built</th><th>Chats</th><th>Peak</th></tr></thead><tbody>";
@@ -734,7 +760,8 @@ export function analyticsV2PageHtml(): string {
         "Hours played add up time between actions, with gaps capped at 5 minutes so idle time does not count. " +
         "Most online at once is the most distinct players active within one 5-minute window. " +
         "Things built counts placing, painting, moving and removing world pieces. " +
-        "Return rates only include new players whose next day (or 7 days) has already ended.";
+        "Return rates only include new players whose next day (or 7 days) has already ended. " +
+        "Short stay (players table) is 0–100%: higher for fewer days signed in, less active time, nothing besides mining, and no visit since.";
     }
 
     document.getElementById("copyText").addEventListener("click", function () {

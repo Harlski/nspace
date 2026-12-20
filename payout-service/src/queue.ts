@@ -10,6 +10,7 @@ import {
   appendManualBulkPayoutLogEntry,
   appendSentHistoryLine,
   canonicalizeNimAddress,
+  filterPayablePendingJobs,
   getPendingPayoutQueueTotals as computePendingQueueTotals,
   getPendingPayoutSnapshotForWallet,
   getPublicPendingPayoutAdminPanelSnapshot,
@@ -22,6 +23,11 @@ import {
   type PublicPendingPayoutSummary,
   type WalletPendingPayoutDetail,
 } from "./history.js";
+import {
+  getWalletEarningsSummary,
+  isEarningsIndexReady,
+  type WalletEarningsSummary,
+} from "./earningsIndex.js";
 import {
   notifyPayoutDeadLetterAnalytics,
   notifyPayoutSentAnalytics,
@@ -743,6 +749,41 @@ export function getGlobalSnapshot(): PublicPendingPayoutSnapshot {
 export function getWalletSnapshot(walletRaw: string): WalletPendingPayoutDetail {
   return getPendingPayoutSnapshotForWallet(jobs, walletRaw);
 }
+
+/**
+ * Player stats page: lifetime/30-day earnings from the in-memory index plus this
+ * wallet's queued rewards. No disk reads.
+ */
+export function getWalletEarnings(walletRaw: string): WalletEarningsApi {
+  const target = normalizeNimWalletId(walletRaw);
+  const mine = jobs.filter(
+    (j) =>
+      (j.status === "pending" || j.status === "processing") &&
+      normalizeNimWalletId(j.recipientAddress) === target
+  );
+  const payable = filterPayablePendingJobs(mine);
+  let pendingLuna = 0n;
+  let oldestPendingAt: number | null = null;
+  for (const j of payable) {
+    pendingLuna += j.amountLuna;
+    if (oldestPendingAt == null || j.createdAt < oldestPendingAt) oldestPendingAt = j.createdAt;
+  }
+  return {
+    ready: isEarningsIndexReady(),
+    ...getWalletEarningsSummary(target),
+    pending: {
+      count: payable.length,
+      luna: pendingLuna.toString(),
+      oldestAt: oldestPendingAt,
+      heldCount: mine.length - payable.length,
+    },
+  };
+}
+
+export type WalletEarningsApi = WalletEarningsSummary & {
+  ready: boolean;
+  pending: { count: number; luna: string; oldestAt: number | null; heldCount: number };
+};
 
 export async function manualBulkPayoutPendingForRecipient(
   walletRaw: string,

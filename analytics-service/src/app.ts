@@ -5,7 +5,7 @@ import { bearerApiAuth } from "./auth.js";
 import { loadConfig, type AnalyticsServiceConfig } from "./config.js";
 import { getActivityDigest } from "./activityDigest.js";
 import { getPlayerActivity } from "./playerActivity.js";
-import { getStatsV2, isUtcDayString, warmStatsV2 } from "./statsV2.js";
+import { getPlayerLifespan, getStatsV2, isUtcDayString, warmStatsV2 } from "./statsV2.js";
 import {
   getDailyStatsAggregate,
   getEventLogAnalyticsSnapshot,
@@ -77,6 +77,20 @@ export function createAnalyticsApp(opts: CreateAnalyticsAppOptions = {}) {
       res.json(await getStatsV2(from, to));
     } catch (err) {
       console.error("[analytics-service] stats", err);
+      res.status(500).json({ error: "internal" });
+    }
+  });
+
+  app.get("/v1/player-lifespan", auth, async (req, res) => {
+    const address = String(req.query.address ?? "").trim();
+    if (!address || address.length > 120) {
+      res.status(400).json({ error: "address required" });
+      return;
+    }
+    try {
+      res.json(await getPlayerLifespan(address));
+    } catch (err) {
+      console.error("[analytics-service] player-lifespan", err);
       res.status(500).json({ error: "internal" });
     }
   });

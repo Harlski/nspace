@@ -202,7 +202,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
-        payouts: resolve(__dirname, "payouts.html"),
         analytics: resolve(__dirname, "analytics.html"),
         admin: resolve(__dirname, "admin.html"),
         roomPreview: resolve(__dirname, "roomPreview.html"),
@@ -241,12 +240,18 @@ export default defineConfig({
         configure: attachDevProxyHandlers,
       },
       /** Public HTML from Express (`server/src/index.ts`); without this, SPA serves `index.html`. */
+      "/stats": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+        configure: attachDevProxyHandlers,
+      },
+      /** Legacy path; server responds with 301 → `/stats`. */
       "/payouts": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
         configure: attachDevProxyHandlers,
       },
-      /** Legacy path; server responds with 301 → `/payouts`. */
+      /** Legacy path; server responds with 301 → `/stats`. */
       "/pending-payouts": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
-import { clearStatsV2Cache, getStatsV2, isBuildKind } from "../src/statsV2.js";
+import { clearStatsV2Cache, getPlayerLifespan, getStatsV2, isBuildKind } from "../src/statsV2.js";
 
 const DAY = 86_400_000;
 const D0 = Date.parse("2026-03-02T00:00:00Z"); // a Monday
@@ -108,6 +108,30 @@ describe("stats 2.0", () => {
     const s = await getStatsV2(day(0), day(0));
     assert.deepEqual(s.retention.nextDay, { cohort: 2, returned: 1 });
     assert.deepEqual(s.retention.within7Days, { cohort: 2, returned: 2 });
+  });
+
+  it("lifespan: C's single brief mining visit is a short stay, A and B are not", async () => {
+    const s = await getStatsV2(day(0), day(2));
+    assert.equal(s.lifespan.cohort, 3);
+    assert.equal(s.lifespan.shortStays, 1);
+    assert.equal(s.lifespan.upToWeek, 2);
+    assert.equal(s.lifespan.shortStayBlocksMined, 1);
+    const byId = new Map(s.players.map((p) => [p.walletId, p.shortStay]));
+    assert.ok(byId.get("NQ33CCCC")! >= 80, `C scored ${byId.get("NQ33CCCC")}`);
+    // A came back and chatted and built: clearly lower, though short sessions keep it mid-range.
+    assert.ok(byId.get("NQ11AAAA")! <= byId.get("NQ33CCCC")! - 25, `A scored ${byId.get("NQ11AAAA")}`);
+
+    const c = await getPlayerLifespan("NQ33 CCCC");
+    assert.equal(c.isShortStay, true);
+    assert.equal(c.daysActive, 1);
+    assert.equal(c.firstSeen, day(1));
+    const a = await getPlayerLifespan("nq11 aaaa");
+    assert.equal(a.isShortStay, false);
+    assert.equal(a.daysActive, 2);
+    assert.equal(a.payoutNim, "2.50000");
+    const none = await getPlayerLifespan("NQ99 ZZZZ");
+    assert.equal(none.daysActive, 0);
+    assert.equal(none.shortStay, 0);
   });
 
   it("starts an over-long range at the oldest log", async () => {

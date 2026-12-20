@@ -90,6 +90,7 @@ import {
   fetchAnalyticsStatsV2,
   fetchEventLogAnalyticsSnapshot,
   fetchPlayerActivity,
+  fetchPlayerLifespan,
   isAnalyticsServiceClientConfigured,
   type AnalyticsTimeWindow,
 } from "./analyticsServiceClient.js";
@@ -166,7 +167,8 @@ import {
   requirePayoutServiceBearer,
   startPayoutAnalyticsBackfillSync,
 } from "./payoutAnalyticsBridge.js";
-import { pendingPayoutsPublicPageHtml } from "./pendingPayoutsPublicPage.js";
+import { playerStatsPageHtml } from "./playerStatsPage.js";
+import { getPlayerStats } from "./playerStats.js";
 import { requestTranslator } from "./i18n/requestLocale.js";
 import { analyticsPublicPageHtml } from "./analyticsPublicPage.js";
 import { analyticsV2PageHtml } from "./analyticsV2Page.js";
@@ -1124,14 +1126,33 @@ app.post(
   }
 );
 
-/** Human-readable table; data from `GET /api/nim/payouts`. */
-app.get("/payouts", (req, res) => {
-  res.type("html").send(pendingPayoutsPublicPageHtml(requestTranslator(req)));
+/**
+ * The signed-in player's own stats (earnings, activity, achievements, share card).
+ * Built from existing stores; cached per wallet (see `playerStats.ts`).
+ */
+app.get("/api/me/stats", requireJwt, async (req, res) => {
+  const wallet = jwtAddressFromReq(req);
+  if (!wallet) {
+    res.status(401).json({ error: "unauthorized" });
+    return;
+  }
+  try {
+    res.set("Cache-Control", "private, max-age=30");
+    res.json(await getPlayerStats(wallet));
+  } catch (err) {
+    console.error("[me/stats]", err);
+    res.status(500).json({ error: "internal" });
+  }
 });
 
-/** @deprecated Use `GET /payouts`. */
-app.get("/pending-payouts", (_req, res) => {
-  res.redirect(301, "/payouts");
+/** Player stats page; data from `GET /api/me/stats` (signed out: queue summary from `/api/nim/payouts`). */
+app.get("/stats", (req, res) => {
+  res.type("html").send(playerStatsPageHtml(requestTranslator(req)));
+});
+
+/** @deprecated Renamed to `GET /stats` (was the pending-payouts table). */
+app.get(["/payouts", "/pending-payouts"], (_req, res) => {
+  res.redirect(301, "/stats");
 });
 
 /**
@@ -3820,6 +3841,48 @@ app.get("/api/admin/player", requireSystemAdminWallet, (req, res) => {
     return;
   }
   res.json({ ok: true, player: out.player });
+});
+
+/**
+ * Same stats a player sees on `/stats`, for any player (admin player page).
+ * Shares the 30 s per-wallet cache with `GET /api/me/stats`.
+ */
+app.get("/api/admin/player/stats", requireSystemAdminWallet, async (req, res) => {
+  const q = String(req.query.q ?? req.query.target ?? "").trim();
+  const resolved = resolveAdminPlayerTarget(q);
+  if (!resolved.ok) {
+    res.status(resolved.error === "not_found" ? 404 : 400).json({ error: resolved.error });
+    return;
+  }
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, stats: await getPlayerStats(resolved.wallet) });
+  } catch (err) {
+    console.error("[admin/player/stats]", err);
+    res.status(500).json({ error: "internal" });
+  }
+});
+
+/** All-time lifespan for one player (days active, time, short-stay score). */
+app.get("/api/admin/player/lifespan", requireSystemAdminWallet, async (req, res) => {
+  const q = String(req.query.q ?? req.query.target ?? "").trim();
+  const resolved = resolveAdminPlayerTarget(q);
+  if (!resolved.ok) {
+    res.status(resolved.error === "not_found" ? 404 : 400).json({ error: resolved.error });
+    return;
+  }
+  if (!isAnalyticsServiceClientConfigured()) {
+    res.status(503).json({ error: "analytics_service_unavailable" });
+    return;
+  }
+  const r = await fetchPlayerLifespan(resolved.wallet);
+  if (!r.ok) {
+    console.error("[admin/player/lifespan]", r.error);
+    res.status(503).json({ error: "analytics_service_unavailable" });
+    return;
+  }
+  res.set("Cache-Control", "no-store");
+  res.json({ ok: true, lifespan: r.value });
 });
 
 /**

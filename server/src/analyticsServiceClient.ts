@@ -303,6 +303,39 @@ export async function fetchPlayerActivity(input: {
   return { ok: true, value: r.json as PlayerActivity };
 }
 
+/** All-time lifespan for one wallet (Analytics 2.0 day summaries). */
+export type PlayerLifespan = {
+  walletId: string;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  daysActive: number;
+  sessions: number;
+  activeMs: number;
+  blocksMined: number;
+  buildActions: number;
+  chats: number;
+  payoutNim: string;
+  shortStay: number;
+  settled: boolean;
+  isShortStay: boolean;
+  dataStart: string | null;
+  settleDays: number;
+};
+
+export async function fetchPlayerLifespan(
+  address: string
+): Promise<AnalyticsServiceReadResult<PlayerLifespan>> {
+  const qs = new URLSearchParams({ address });
+  const r = await analyticsFetch(`/v1/player-lifespan?${qs}`, { method: "GET" }, { timeoutMs: 30_000 });
+  if (!r.ok) {
+    return { ok: false, error: r.text || `HTTP ${r.status}`, status: r.status || undefined };
+  }
+  if (!r.json || typeof r.json !== "object") {
+    return { ok: false, error: "invalid_response", status: r.status };
+  }
+  return { ok: true, value: r.json as PlayerLifespan };
+}
+
 export async function fetchDailyStatsAggregate(
   dayStartMs: number,
   dayEndMs: number,

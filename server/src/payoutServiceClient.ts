@@ -496,3 +496,91 @@ export async function fetchSentHistoryFromService(opts?: {
   });
   return parseServiceJson(r, parseSentHistoryRows);
 }
+
+export type WalletEarningsFromService = {
+  ready: boolean;
+  totalLuna: string;
+  rewardCount: number;
+  firstSentAt: number | null;
+  lastSentAt: number | null;
+  bySource: Array<{ source: string; luna: string }>;
+  daily: Array<{ day: string; luna: string }>;
+  recent: Array<{ sentAt: number; amountLuna: string; txHash: string; source: string }>;
+  pending: { count: number; luna: string; oldestAt: number | null; heldCount: number };
+};
+
+const LUNA_RE = /^\d+$/;
+
+function parseWalletEarnings(json: unknown): WalletEarningsFromService | null {
+  if (!json || typeof json !== "object") return null;
+  const o = json as Record<string, unknown>;
+  const pending = o.pending as Record<string, unknown> | undefined;
+  if (
+    typeof o.totalLuna !== "string" ||
+    !LUNA_RE.test(o.totalLuna) ||
+    typeof o.rewardCount !== "number" ||
+    !Array.isArray(o.daily) ||
+    !pending ||
+    typeof pending.count !== "number" ||
+    typeof pending.luna !== "string" ||
+    !LUNA_RE.test(pending.luna)
+  ) {
+    return null;
+  }
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const daily: WalletEarningsFromService["daily"] = [];
+  for (const d of o.daily as unknown[]) {
+    const r = d as Record<string, unknown>;
+    if (typeof r?.day === "string" && typeof r.luna === "string" && LUNA_RE.test(r.luna)) {
+      daily.push({ day: r.day, luna: r.luna });
+    }
+  }
+  const bySource: WalletEarningsFromService["bySource"] = [];
+  for (const d of Array.isArray(o.bySource) ? (o.bySource as unknown[]) : []) {
+    const r = d as Record<string, unknown>;
+    if (typeof r?.source === "string" && typeof r.luna === "string" && LUNA_RE.test(r.luna)) {
+      bySource.push({ source: r.source, luna: r.luna });
+    }
+  }
+  const recent: WalletEarningsFromService["recent"] = [];
+  for (const d of Array.isArray(o.recent) ? (o.recent as unknown[]) : []) {
+    const r = d as Record<string, unknown>;
+    if (
+      typeof r?.sentAt === "number" &&
+      typeof r.amountLuna === "string" &&
+      LUNA_RE.test(r.amountLuna) &&
+      typeof r.txHash === "string"
+    ) {
+      recent.push({
+        sentAt: r.sentAt,
+        amountLuna: r.amountLuna,
+        txHash: r.txHash,
+        source: typeof r.source === "string" ? r.source : "other",
+      });
+    }
+  }
+  return {
+    ready: o.ready !== false,
+    totalLuna: o.totalLuna,
+    rewardCount: o.rewardCount,
+    firstSentAt: num(o.firstSentAt),
+    lastSentAt: num(o.lastSentAt),
+    bySource,
+    daily,
+    recent,
+    pending: {
+      count: pending.count,
+      luna: pending.luna,
+      oldestAt: num(pending.oldestAt),
+      heldCount: num(pending.heldCount) ?? 0,
+    },
+  };
+}
+
+export async function fetchWalletEarningsFromService(
+  wallet: string
+): Promise<ServiceResult<WalletEarningsFromService>> {
+  const params = new URLSearchParams({ wallet });
+  const r = await payoutFetch(`/v1/wallet/earnings?${params.toString()}`, { method: "GET" });
+  return parseServiceJson(r, parseWalletEarnings);
+}

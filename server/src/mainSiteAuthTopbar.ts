@@ -1,7 +1,7 @@
 import type { MainSiteHeaderPage } from "./mainSiteNav.js";
 
 export function mainSiteHubAppNameForPage(page: MainSiteHeaderPage): string {
-  if (page === "payouts") return "Nimiq Space payouts";
+  if (page === "stats") return "Nimiq Space stats";
   if (page === "advertise") return "Nimiq Space advertise";
   if (page === "system") return "nspace system";
   if (page === "settings") return "nspace admin settings";

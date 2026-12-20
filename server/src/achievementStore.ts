@@ -2107,3 +2107,56 @@ export function getPublicAchievementSummary(
     recentHighlights,
   };
 }
+
+export type PlayerActivitySnapshot = {
+  counters: Partial<Record<AchievementCounterKey, number>>;
+  completedCount: number;
+  totalAchievements: number;
+  roomsVisited: number;
+  tilesExplored: number;
+  /** Earliest recorded activity (first seen key or completion), ms. */
+  firstActivityAt: number | null;
+};
+
+/**
+ * Lifetime activity numbers for the player stats page: one indexed query per table,
+ * no evaluation side effects (unlike {@link getAchievementsForWallet}).
+ */
+export function getPlayerActivitySnapshot(wallet: string): PlayerActivitySnapshot {
+  const w = normalizeWallet(wallet);
+  const empty: PlayerActivitySnapshot = {
+    counters: {},
+    completedCount: 0,
+    totalAchievements: ACHIEVEMENT_DEFINITIONS.length,
+    roomsVisited: 0,
+    tilesExplored: 0,
+    firstActivityAt: null,
+  };
+  if (!w) return empty;
+  const db = requireDb();
+  const counterRows = db
+    .prepare(`SELECT counter_key, value FROM achievement_counters WHERE wallet = ?`)
+    .all(w) as Array<{ counter_key: AchievementCounterKey; value: number }>;
+  const counters: PlayerActivitySnapshot["counters"] = {};
+  for (const r of counterRows) counters[r.counter_key] = r.value;
+  const completion = db
+    .prepare(
+      `SELECT COUNT(*) AS n, MIN(completed_at_ms) AS first
+       FROM achievement_completions WHERE wallet = ?`
+    )
+    .get(w) as { n: number; first: number | null };
+  const seenFirst = db
+    .prepare(`SELECT MIN(first_seen_ms) AS first FROM achievement_seen WHERE wallet = ?`)
+    .get(w) as { first: number | null };
+  const firsts = [completion?.first, seenFirst?.first].filter(
+    (v): v is number => typeof v === "number" && v > 0
+  );
+  return {
+    counters,
+    completedCount: completion?.n ?? 0,
+    totalAchievements: ACHIEVEMENT_DEFINITIONS.length,
+    roomsVisited: countSeenKeysWithPrefix(w, EXPLORATION_ROOM_SEEN_PREFIX),
+    tilesExplored: countSeenKeysWithPrefix(w, MARATHON_TILE_SEEN_PREFIX),
+    firstActivityAt: firsts.length ? Math.min(...firsts) : null,
+  };
+}

@@ -2,7 +2,7 @@ export type MainSiteHeaderPage =
   | "analytics"
   | "analyticsV2"
   | "admin"
-  | "payouts"
+  | "stats"
   | "system"
   | "settings"
   | "header"
@@ -40,7 +40,7 @@ const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
     id: "site",
     label: "Site",
     items: [
-      { page: "payouts", href: "/payouts", label: "Payouts" },
+      { page: "stats", href: "/stats", label: "My Stats" },
       { page: "advertise", href: "/advertise", label: "Advertise", authKey: "advertise" },
     ],
   },

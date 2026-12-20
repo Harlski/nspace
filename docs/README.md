@@ -51,7 +51,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 
 | Document | Contents |
 |----------|----------|
-| [main-site-design.md](main-site-design.md) | Shell, tokens, and layout for server-rendered routes (`/analytics`, `/admin`, `/payouts`, …) |
+| [main-site-design.md](main-site-design.md) | Shell, tokens, and layout for server-rendered routes (`/analytics`, `/admin`, `/stats`, …) |
 
 ## Localization
 

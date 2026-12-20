@@ -174,7 +174,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 
 ## Local development
 
-- From repo root: `npm install`, then `npm run dev` — runs Vite (default [http://127.0.0.1:5173](http://127.0.0.1:5173)), the game server with `tsx watch`, the **payout service** on `127.0.0.1:3091`, and the **Analytics Service** on `127.0.0.1:3092`. Client + server only: `npm run dev:game`. Vite proxies `/api`, `/ws`, and server-rendered main-site HTML (`/analytics`, `/advertise`, `/advertise/how-it-works`, `/admin`, `/payouts`, …) to `3001`.
+- From repo root: `npm install`, then `npm run dev` — runs Vite (default [http://127.0.0.1:5173](http://127.0.0.1:5173)), the game server with `tsx watch`, the **payout service** on `127.0.0.1:3091`, and the **Analytics Service** on `127.0.0.1:3092`. Client + server only: `npm run dev:game`. Vite proxies `/api`, `/ws`, and server-rendered main-site HTML (`/analytics`, `/advertise`, `/advertise/how-it-works`, `/admin`, `/stats`, …) to `3001`.
 - **Local payout sidecar:** `npm run dev` starts it automatically. Ensure `PAYOUT_SERVICE_API_SECRET` in `server/.env` matches `payout-service/.env`. `NIM_PAYOUT_DEV_FAKE_BALANCE=1` is set by default so the HUD works even before Nimiq consensus; for real on-chain sends set `NIM_PAYOUT_PRIVATE_KEY` to a funded testnet wallet (see [getting-started.md](getting-started.md)).
 - Optional payment intent sidecar: `npm run dev:payment-intent` (requires `PAYMENT_INTENT_*` and `NIM_NETWORK`; see [docker-deployment.md](docker-deployment.md)).
 - [client/.env.development](../client/.env.development) can enable dev login and admin UI; match `DEV_AUTH_BYPASS` on the server for dev login.

@@ -33,12 +33,16 @@
       "destination": "https://api.nimiq.space/advertise"
     },
     {
+      "source": "/stats",
+      "destination": "https://api.nimiq.space/stats"
+    },
+    {
       "source": "/payouts",
-      "destination": "https://api.nimiq.space/payouts"
+      "destination": "https://api.nimiq.space/stats"
     },
     {
       "source": "/pending-payouts",
-      "destination": "https://api.nimiq.space/payouts"
+      "destination": "https://api.nimiq.space/stats"
     },
     {
       "source": "/nim-chart-api/:path*",
