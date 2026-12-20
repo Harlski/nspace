@@ -153,46 +153,55 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
   }
 
   const overlay = document.createElement("div");
-  overlay.className = "signpost-overlay prefab-picker-overlay";
+  overlay.className = "signpost-overlay prefab-picker-overlay prefab-lib";
   overlay.hidden = true;
   overlay.setAttribute("role", "presentation");
 
   const dialog = document.createElement("div");
-  dialog.className = "prefab-picker-overlay__dialog";
+  dialog.className = "prefab-picker-overlay__dialog prefab-lib__card";
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-labelledby", "prefab-picker-title");
 
   dialog.innerHTML = `
-    <div class="signpost-overlay__header prefab-picker-overlay__header">
-      <div class="prefab-picker-overlay__heading">
-        <span class="signpost-overlay__title" id="prefab-picker-title">Prefab library</span>
-        <p class="prefab-picker-overlay__subtitle">Choose prefabs for your build menu. Tap to toggle. Right-click your prefabs to manage.</p>
+    <div class="prefab-lib__head">
+      <span class="prefab-lib__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+      </span>
+      <div class="prefab-lib__heading">
+        <span class="prefab-lib__title" id="prefab-picker-title">Prefab library</span>
+        <span class="prefab-lib__subtitle">Pick which prefabs appear in your build bar.</span>
       </div>
-      <div class="signpost-overlay__header-actions">
-        <button type="button" class="signpost-overlay__btn signpost-overlay__btn--create" data-prefab-picker-done>Done</button>
-      </div>
+      <button type="button" class="prefab-lib__close" data-prefab-picker-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
     </div>
-    <div class="prefab-picker-overlay__body">
-      <div class="prefab-picker-overlay__toolbar" data-prefab-picker-toolbar hidden>
-        <div class="prefab-picker-overlay__scope" role="group" aria-label="Show prefabs">
-          <button type="button" class="prefab-picker-scope__btn prefab-picker-scope__btn--active" data-prefab-scope-all>All</button>
-          <button type="button" class="prefab-picker-scope__btn" data-prefab-scope-mine>Mine</button>
-        </div>
-        <label class="prefab-picker-overlay__filter-label" for="prefab-picker-size-filter">Size</label>
-        <select
-          id="prefab-picker-size-filter"
-          class="prefab-picker-overlay__filter-select"
-          data-prefab-picker-size-filter
-          aria-label="Filter by footprint size"
-        >
-          <option value="all">All</option>
-        </select>
+    <div class="prefab-picker-overlay__toolbar prefab-lib__toolbar" data-prefab-picker-toolbar hidden>
+      <div class="prefab-lib__seg" role="group" aria-label="Show prefabs">
+        <button type="button" class="prefab-picker-scope__btn prefab-lib__chip prefab-picker-scope__btn--active" data-prefab-scope-all>All</button>
+        <button type="button" class="prefab-picker-scope__btn prefab-lib__chip" data-prefab-scope-mine>Mine</button>
       </div>
-      <p class="prefab-picker-overlay__empty" data-prefab-picker-empty hidden>No placeable prefabs yet.</p>
-      <div class="prefab-picker-overlay__grid" data-prefab-picker-grid></div>
+      <div class="prefab-lib__sizes" role="group" aria-label="Filter by footprint size" data-prefab-picker-size-chips></div>
+      <select
+        id="prefab-picker-size-filter"
+        class="prefab-picker-overlay__filter-select"
+        data-prefab-picker-size-filter
+        aria-hidden="true"
+        tabindex="-1"
+        hidden
+      >
+        <option value="all">All</option>
+      </select>
+    </div>
+    <p class="prefab-picker-overlay__empty prefab-lib__empty" data-prefab-picker-empty hidden>No placeable prefabs yet.</p>
+    <div class="prefab-picker-overlay__grid prefab-lib__grid" data-prefab-picker-grid></div>
+    <div class="prefab-lib__foot">
+      <span class="prefab-lib__count" data-prefab-picker-count></span>
+      <span class="prefab-lib__hint">Right-click your own prefabs to manage them</span>
+      <button type="button" class="prefab-lib__done" data-prefab-picker-done>Done</button>
     </div>
   `;
+
 
   overlay.appendChild(dialog);
 
@@ -219,6 +228,47 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
   const scopeMineBtn = dialog.querySelector(
     "[data-prefab-scope-mine]"
   ) as HTMLButtonElement;
+  const sizeChipsEl = dialog.querySelector(
+    "[data-prefab-picker-size-chips]"
+  ) as HTMLDivElement;
+  const countEl = dialog.querySelector(
+    "[data-prefab-picker-count]"
+  ) as HTMLSpanElement;
+  dialog
+    .querySelector("[data-prefab-picker-close]")
+    ?.addEventListener("click", (e) => {
+      e.preventDefault();
+      persistAndClose();
+    });
+
+  function syncCount(): void {
+    const n = workingIds.size;
+    countEl.textContent =
+      catalogDesigns.length === 0 ? "" : `${n} in build bar`;
+  }
+
+  /** Size filter as chips (the hidden <select> stays the state holder). */
+  function renderSizeChips(): void {
+    sizeChipsEl.replaceChildren();
+    const opts = Array.from(sizeFilterEl.options);
+    sizeChipsEl.hidden = opts.length <= 2;
+    for (const o of opts) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "prefab-lib__chip";
+      const on = o.value === sizeFilterKey;
+      chip.classList.toggle("prefab-lib__chip--on", on);
+      chip.setAttribute("aria-pressed", on ? "true" : "false");
+      chip.textContent = o.value === "all" ? "Any size" : o.textContent ?? o.value;
+      chip.addEventListener("click", (e) => {
+        e.preventDefault();
+        sizeFilterEl.value = o.value;
+        sizeFilterEl.dispatchEvent(new Event("change"));
+        renderSizeChips();
+      });
+      sizeChipsEl.appendChild(chip);
+    }
+  }
 
   function syncScopeButtons(): void {
     scopeAllBtn.classList.toggle(
@@ -259,6 +309,8 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
       sizeFilterKey = "all";
     }
     sizeFilterEl.value = sizeFilterKey;
+    renderSizeChips();
+    sizeFilterEl.value = sizeFilterKey;
   }
 
   function designsForCurrentFilter(): DesignWire[] {
@@ -277,7 +329,8 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
     const scoped = designsForScope();
     const filtered = designsForCurrentFilter();
     if (catalogDesigns.length === 0) {
-      emptyEl.textContent = "No placeable prefabs yet.";
+      emptyEl.textContent =
+        "No placeable prefabs yet. Use + in the Prefabs bar to capture one from blocks in your room.";
       emptyEl.hidden = false;
     } else if (scopeFilter === "mine" && scoped.length === 0) {
       emptyEl.textContent = "You have not published any prefabs yet.";
@@ -294,6 +347,7 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
       emptyEl.hidden = true;
     }
     renderGrid(filtered);
+    syncCount();
   }
 
   function persistAndClose(): void {
@@ -330,7 +384,8 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
       const check = document.createElement("span");
       check.className = "prefab-picker-card__check";
       check.setAttribute("aria-hidden", "true");
-      check.textContent = "✓";
+      check.innerHTML =
+        '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
       check.hidden = !selected;
       card.appendChild(check);
 
@@ -393,6 +448,7 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
           workingIds.add(d.id);
         }
         syncCardSelected(card, workingIds.has(d.id));
+        syncCount();
       });
 
       if (isOwnDesign(d, wallet)) {

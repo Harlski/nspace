@@ -34,7 +34,7 @@ Concise description of how nspace is put together today.
 
 ## Build mode HUD (client)
 
-- **Bottom build dock** ([client/src/ui/hud.ts](../client/src/ui/hud.ts), reference [build_menu.md](build_menu.md)): **Terrain / Props / Buildings** (Objects scope) or **Floor / Room settings** (Room scope); tool cards (**PNG thumbnails** via `Game` bakes), **two-column context** (modifiers + hue ring; **room background** swatch on Room settings), **live WebGL previews**. **Objects / Room** (`#hud-build-edit-kind` or mobile `#hud-build-edit-kind-popover`) on the **right** of the tab row; **reopening build** defaults to **Objects**. See **Authoring HUD: bottom build dock** in [THE-LARGER-SYSTEM.md](THE-LARGER-SYSTEM.md).
+- **Build hotbar** ([client/src/ui/hud.ts](../client/src/ui/hud.ts), reference [build_menu.md](build_menu.md)): one compact bottom strip — category switcher (**Blocks / Interactive / Display / Prefabs**, **Floor / Room settings**), icon tool slots (**PNG thumbnails** via `Game` bakes), recent slots, color dot and an **options popover** (the former context column: params, hue ring / floor SV picker, room background). Object actions sit on a **selection toolbar** anchored above the selected object; **reopening build** defaults to **Objects**. See **Authoring HUD: bottom build dock** in [THE-LARGER-SYSTEM.md](THE-LARGER-SYSTEM.md).
 - **Compact strip**: **Build** toggle (and related mode chrome) lives in the narrow **build mode strip**; avoid duplicating the Objects/Room choice there when the dock is active.
 
 ## Message flow (high level)

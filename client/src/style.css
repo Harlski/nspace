@@ -21978,3 +21978,1348 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 .pixel-minimap--zoomed .pixel-minimap__canvas {
   cursor: zoom-out;
 }
+
+/* ==========================================================================
+   Build hotbar (bhb): one compact strip for build mode on desktop and touch.
+   Category switcher · tool slots · recent slots · color dot · options.
+   Options open as a popover above the bar; object actions float on a toolbar
+   next to the selected object. Wrapper classes are new (bhb-*) so the older
+   full-width dock layout rules no longer apply; inner controls keep theirs.
+   ========================================================================== */
+.hud .hud-build-bottom-dock.bhb {
+  left: 0;
+  right: var(--hud-mode-sidebar-width, 0px);
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 max(8px, env(safe-area-inset-left, 0px))
+    calc(10px + env(safe-area-inset-bottom, 0px))
+    max(8px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+
+.hud .hud-build-bottom-dock.bhb[hidden] {
+  display: none !important;
+}
+
+.bhb-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.bhb-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--hud-build-chrome-bg);
+  border: 1px solid var(--hud-build-chrome-border);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+  backdrop-filter: var(--hud-build-chrome-blur);
+  -webkit-backdrop-filter: var(--hud-build-chrome-blur);
+  pointer-events: auto;
+}
+
+.bhb-legacy-tabs {
+  display: none !important;
+}
+
+.bhb-row {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.bhb-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.bhb-tools::-webkit-scrollbar {
+  display: none;
+}
+
+.bhb-tools[hidden],
+.bhb-recent[hidden],
+.bhb-sep[hidden],
+.bhb-color[hidden],
+.bhb-more[hidden] {
+  display: none !important;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__terrain-preview-host {
+  display: none !important;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__prefab-actions {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__prefab-actions .hud-build-bottom-dock__tool-card-icon {
+  display: grid;
+  place-items: center;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tools-empty {
+  align-self: center;
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--hud-build-chrome-text-muted);
+}
+
+/* Slots (tool cards, terrain shapes, floor tools, prefabs, recents). */
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card,
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--hud-build-chrome-surface);
+  box-shadow: none;
+  color: var(--hud-build-chrome-text);
+  cursor: pointer;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card:hover:not(:disabled),
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card:hover {
+  background: var(--hud-build-chrome-surface-hover);
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card--active,
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card--active:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.16);
+  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.6);
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card:disabled,
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card--disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card--disabled::before {
+  content: "🔒";
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-size: 9px;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card-label,
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card-sublabel,
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card-label {
+  display: none !important;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card-preview-wrap,
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card-preview-wrap {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: none;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card-thumb,
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card[data-slot]::after {
+  content: attr(data-slot);
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  min-width: 11px;
+  padding: 1px 2px;
+  border-radius: 4px;
+  background: rgba(15, 17, 23, 0.78);
+  text-align: center;
+  font: 600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--hud-build-chrome-text-muted);
+  pointer-events: none;
+}
+
+.bhb-recent {
+  display: flex;
+  gap: 4px;
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--hud-build-chrome-border);
+}
+
+.bhb-recent {
+  position: relative;
+}
+
+/* "Recent" caption sits on the bar's top edge, above the recent slots. */
+.bhb-recent-cap {
+  position: absolute;
+  top: -17px;
+  left: 6px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 17, 23, 0.82);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 9px;
+  line-height: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--hud-build-chrome-text-muted);
+  pointer-events: none;
+}
+
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card {
+  opacity: 0.85;
+}
+
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card--active,
+.bhb .bhb-recent .hud-build-bottom-dock__tool-card--active:hover {
+  opacity: 1;
+  background: rgba(245, 158, 11, 0.16);
+  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.6);
+}
+
+.bhb-recent-letter {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--hud-build-chrome-text-muted);
+}
+
+/* Category switcher */
+.bhb-cat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 10px 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--hud-build-chrome-surface);
+  color: var(--hud-build-chrome-text);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bhb-cat:hover,
+.bhb-cat--open {
+  background: var(--hud-build-chrome-surface-hover);
+}
+
+.bhb-cat-icon {
+  display: inline-flex;
+  color: var(--hud-build-accent);
+}
+
+.bhb-cat-caret {
+  display: inline-flex;
+  color: var(--hud-build-chrome-text-muted);
+}
+
+.bhb-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 26px;
+  margin: 0 2px;
+  background: var(--hud-build-chrome-border);
+}
+
+/* Color dot + options */
+.bhb-color,
+.bhb-more {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--hud-build-chrome-text-muted);
+  cursor: pointer;
+}
+
+.bhb-color {
+  width: 42px;
+}
+
+.bhb-more {
+  width: 38px;
+}
+
+.bhb-color:hover,
+.bhb-more:hover {
+  background: var(--hud-build-chrome-surface);
+  color: var(--hud-build-chrome-text);
+}
+
+.bhb-more--on,
+.bhb-more--on:hover {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--hud-build-accent-text);
+}
+
+.bhb-color-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  background: #3d5a4a;
+}
+
+.bhb-bar > .hud-build-bottom-dock__deselect {
+  position: static;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  margin-left: 2px;
+}
+
+@media (pointer: fine) {
+  .bhb-bar > .hud-build-bottom-dock__deselect {
+    display: none !important;
+  }
+}
+
+/* Category menu */
+.bhb-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  min-width: 220px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(15, 17, 23, 0.96);
+  border: 1px solid var(--hud-build-chrome-border);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.bhb-menu[hidden] {
+  display: none !important;
+}
+
+.bhb-menu-head {
+  padding: 8px 10px 4px;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hud-build-chrome-text-dim);
+}
+
+.bhb-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--hud-build-chrome-text);
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bhb-menu-item:hover:not(:disabled) {
+  background: var(--hud-build-chrome-surface);
+}
+
+.bhb-menu-item--on,
+.bhb-menu-item--on:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--hud-build-accent-text);
+}
+
+.bhb-cat--single {
+  cursor: default;
+}
+
+.bhb-cat--single .bhb-cat-caret {
+  display: none;
+}
+
+.bhb-menu-hint {
+  font: 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--hud-build-chrome-text-dim);
+}
+
+/* Options popover (the old context column, shown on demand) */
+.bhb-options {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  display: none;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(60vh, 480px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(15, 17, 23, 0.94);
+  border: 1px solid var(--hud-build-chrome-border);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: var(--hud-build-chrome-blur);
+  -webkit-backdrop-filter: var(--hud-build-chrome-blur);
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.bhb-options.bhb-options--open {
+  display: block;
+}
+
+.bhb-options:has(> .bhb-context[hidden]) {
+  display: none !important;
+}
+
+.bhb-context[hidden],
+.bhb-context-mods[hidden],
+.bhb-context-top[hidden],
+.bhb-context-color[hidden] {
+  display: none !important;
+}
+
+.bhb-context-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bhb-context-mods {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bhb-context-top {
+  padding: 0 4px 8px;
+  border-bottom: 1px solid var(--hud-build-chrome-border-subtle);
+}
+
+.bhb-place {
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.2;
+  color: var(--hud-build-chrome-text);
+}
+
+.bhb-context-color {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.bhb-context .tile-inspector__tool-row {
+  display: none !important;
+}
+
+.bhb-context .tile-inspector__param {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  padding: 2px 4px;
+}
+
+.bhb-context .tile-inspector__param[hidden] {
+  display: none !important;
+}
+
+.bhb-context .tile-inspector__param-label {
+  font-size: 12px;
+  color: var(--hud-build-chrome-text-muted);
+}
+
+.bhb-context .tile-inspector__param-stepper {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--hud-build-chrome-border);
+}
+
+/* DOM order is [−][+][value]; show it as [−][value][+]. */
+.bhb-context .tile-inspector__param-stepper > .tile-inspector__param-step-value {
+  order: 1;
+  min-width: 56px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-build-chrome-text);
+}
+
+.bhb-context .tile-inspector__param-stepper > button:nth-of-type(2) {
+  order: 2;
+}
+
+.bhb-context .hud-build-bottom-dock__step,
+.bhb-options .hud-build-bottom-dock__step {
+  width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--hud-build-chrome-text);
+  font-size: 15px;
+}
+
+.bhb-context .hud-build-bottom-dock__step--text {
+  width: auto;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.bhb-context .hud-build-bottom-dock__step:hover:not(:disabled) {
+  background: var(--hud-build-chrome-surface);
+}
+
+.bhb-context .hud-build-bottom-dock__cube-rot-trigger {
+  width: auto;
+  min-width: 96px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--hud-build-chrome-border);
+  color: var(--hud-build-chrome-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bhb-context .hud-build-bottom-dock__cube-rot-trigger:hover {
+  background: var(--hud-build-chrome-surface);
+}
+
+/* Preview satellite: only for prefabs (capture / placement preview). */
+.bhb-satellite {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  pointer-events: auto;
+}
+
+.bhb-satellite[hidden],
+.hud:not(.hud--bhb-prefab) .bhb-satellite {
+  display: none !important;
+}
+
+/* Selection / action toolbar */
+.bhb-pill {
+  position: absolute;
+  left: calc((100% - var(--hud-mode-sidebar-width, 0px)) / 2);
+  bottom: calc(var(--hud-build-dock-height, 56px) + 22px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(15, 17, 23, 0.92);
+  border: 1px solid var(--hud-build-chrome-border, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(226, 232, 240, 0.92);
+  pointer-events: auto;
+  transition: opacity 0.18s ease;
+}
+
+.bhb-pill[hidden],
+.hud--bhb-options-open .bhb-pill:not(.bhb-pill--anchored),
+.hud--bhb-menu-open .bhb-pill:not(.bhb-pill--anchored) {
+  display: none !important;
+}
+
+.bhb-pill--anchored {
+  bottom: auto;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate-scope[hidden],
+.bhb-pill .hud-build-bottom-dock__rotate[hidden] {
+  display: none !important;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate--delete {
+  color: #f87171;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate--walk-through-active {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate--claim,
+.bhb-pill .hud-build-bottom-dock__rotate--prefab-place,
+.bhb-pill .hud-build-bottom-dock__rotate--prefab-cancel {
+  width: auto;
+  padding: 0 12px;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate--claim-active {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate--prefab-place:not(:disabled) {
+  background: rgba(16, 185, 129, 0.24);
+  color: #a7f3d0;
+}
+
+.bhb-pill .hud-build-bottom-dock__rotate--prefab-cancel {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.bhb-pill > .hud-build-bottom-dock__deselect {
+  position: static;
+  width: 30px;
+  height: 30px;
+  margin-left: 4px;
+}
+
+/* Fade while working in the world (drag, paint, pan, zoom). */
+.hud.hud--bhb-working .bhb-stack,
+.hud.hud--bhb-working .bhb-pill {
+  opacity: 0.22;
+}
+
+/* Touch: bigger targets, no number badges, icon-only category on narrow screens. */
+@media (pointer: coarse) {
+  .bhb .bhb-tools .hud-build-bottom-dock__tool-card,
+  .bhb .bhb-recent .hud-build-bottom-dock__tool-card {
+    width: 50px;
+    height: 50px;
+  }
+
+  .bhb .bhb-tools .hud-build-bottom-dock__tool-card-preview-wrap,
+  .bhb .bhb-recent .hud-build-bottom-dock__tool-card-preview-wrap {
+    width: 38px;
+    height: 38px;
+  }
+
+  .bhb .bhb-tools .hud-build-bottom-dock__tool-card[data-slot]::after {
+    display: none;
+  }
+
+  .bhb-cat,
+  .bhb-color,
+  .bhb-more {
+    height: 50px;
+  }
+
+  .bhb-color {
+    width: 46px;
+  }
+
+  .bhb-menu-item {
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  .bhb-menu-hint {
+    display: none;
+  }
+
+  .bhb-pill .hud-build-bottom-dock__rotate {
+    width: 44px;
+    height: 44px;
+  }
+
+  .bhb-pill > .hud-build-bottom-dock__deselect {
+    width: 40px;
+    height: 40px;
+  }
+
+  .bhb-context .hud-build-bottom-dock__step,
+  .bhb-options .hud-build-bottom-dock__step {
+    width: 40px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 560px) {
+  .bhb-cat {
+    padding: 0 12px;
+  }
+
+  .bhb-cat-label,
+  .bhb-cat-caret {
+    display: none;
+  }
+
+  .bhb-options {
+    width: calc(100vw - 16px);
+    max-height: 52vh;
+  }
+}
+
+/* Hotbar options: roomy floor color picker on every layout (overrides the old portrait squeeze). */
+html .hud.hud--build-bottom-dock-visible .bhb-options .hud-build-bottom-dock__floor-color-picker {
+  max-height: none;
+}
+
+html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker {
+  height: 128px;
+}
+
+html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__sv {
+  flex: 0 0 auto;
+  width: 128px;
+  height: 128px;
+}
+
+html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
+  flex: 0 0 auto;
+  width: 16px;
+}
+
+.bhb-options .hud-mode-sidebar__shape-color-row--floor:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.bhb-context .hud-build-bottom-dock__cube-rot-trigger {
+  flex: 0 0 auto;
+}
+
+/* ================= Signpost compose card =================
+   Compact card, same on desktop and mobile. Top-anchored so a phone keyboard
+   never covers the actions. Feedback reuses .signpost-overlay, so everything here
+   is scoped to .signpost-compose. */
+.signpost-overlay.signpost-compose {
+  align-items: flex-start;
+  justify-content: center;
+  padding: max(72px, calc(env(safe-area-inset-top, 0px) + 16px)) 12px 12px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.signpost-compose .signpost-compose__card {
+  width: min(400px, 100%);
+  height: auto;
+  max-height: none;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(12, 15, 22, 0.96);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+.signpost-compose__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.signpost-compose__icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  flex: 0 0 auto;
+}
+
+.signpost-compose__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f1f5ff;
+}
+
+.signpost-compose__close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.6);
+  cursor: pointer;
+}
+
+.signpost-compose__close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8eaef;
+}
+
+.signpost-compose .signpost-compose__input {
+  flex: 0 0 auto;
+  min-height: 84px;
+  max-height: 40vh;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 15px;
+  resize: vertical;
+}
+
+.signpost-compose .signpost-compose__input:focus {
+  border-color: rgba(245, 158, 11, 0.7);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
+}
+
+.signpost-compose__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.signpost-compose .signpost-compose__count {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.signpost-compose__hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signpost-compose .signpost-compose__btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.signpost-compose .signpost-overlay__btn--create {
+  background: #f59e0b;
+  color: #1a1206;
+}
+
+.signpost-compose .signpost-overlay__btn--create:hover:not(:disabled) {
+  background: #fbbf24;
+}
+
+.signpost-compose .signpost-overlay__btn--create:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse) {
+  .signpost-overlay.signpost-compose {
+    padding-top: max(24px, calc(env(safe-area-inset-top, 0px) + 12px));
+  }
+  .signpost-compose__hint {
+    visibility: hidden;
+  }
+  .signpost-compose .signpost-compose__btn {
+    min-height: 42px;
+  }
+  .signpost-compose .signpost-compose__input {
+    font-size: 16px; /* stops iOS zooming into the field */
+  }
+}
+
+/* ================= Sign speech bubble =================
+   Anchored just above the sign (main loop → hud.setSignBubbleAnchor).
+   Hover shows it with a mouse; a tap shows it on touch. */
+.hud .sign-bubble {
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  top: 0;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(280px, calc(100% - 16px));
+  padding: 9px 12px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(12, 15, 22, 0.94);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #eef1f6;
+  pointer-events: none;
+  animation: sign-bubble-in 0.14s ease-out;
+}
+
+.hud .sign-bubble[hidden] {
+  display: none !important;
+}
+
+/* Tail pointing at the sign. */
+.hud .sign-bubble::after {
+  content: "";
+  position: absolute;
+  left: var(--sign-bubble-tail-x, 50%);
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: inherit;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  transform: rotate(45deg);
+}
+
+.hud .sign-bubble--below::after {
+  top: -6px;
+  bottom: auto;
+  transform: rotate(225deg);
+}
+
+.hud .sign-bubble__text {
+  max-height: 9.6em;
+  overflow-y: auto;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hud .sign-bubble__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.55);
+}
+
+.hud .sign-bubble__face {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.hud .sign-bubble__author {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud .sign-bubble__open {
+  display: none;
+  margin: 0;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Touch: the bubble stays after a tap, so it can open the full sign card. */
+@media (pointer: coarse) {
+  .hud .sign-bubble {
+    pointer-events: auto;
+  }
+  .hud .sign-bubble__open {
+    display: inline-block;
+  }
+}
+
+@keyframes sign-bubble-in {
+  from {
+    opacity: 0;
+    margin-top: 4px;
+  }
+  to {
+    opacity: 1;
+    margin-top: 0;
+  }
+}
+
+/* ================= Prefab library (matches hotbar + signpost card) ================= */
+.signpost-overlay.prefab-lib {
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top, 0px)) 12px
+    max(16px, env(safe-area-inset-bottom, 0px));
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.prefab-lib .prefab-lib__card {
+  width: min(560px, 100%);
+  max-height: min(78vh, 640px);
+  height: auto;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(12, 15, 22, 0.96);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+.prefab-lib__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prefab-lib__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.prefab-lib__heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.prefab-lib__title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f1f5ff;
+}
+
+.prefab-lib__subtitle {
+  font-size: 11.5px;
+  color: rgba(226, 232, 240, 0.5);
+}
+
+.prefab-lib__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.6);
+  cursor: pointer;
+}
+
+.prefab-lib__close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8eaef;
+}
+
+.prefab-lib .prefab-lib__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.prefab-lib__seg,
+.prefab-lib__sizes {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.prefab-lib__sizes {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.prefab-lib__sizes[hidden] {
+  display: none;
+}
+
+.prefab-lib .prefab-lib__chip {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.65);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.prefab-lib .prefab-lib__chip:hover {
+  color: #e8eaef;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.prefab-lib .prefab-lib__chip.prefab-picker-scope__btn--active,
+.prefab-lib .prefab-lib__chip--on {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.prefab-lib .prefab-lib__empty {
+  margin: 0;
+  padding: 22px 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(226, 232, 240, 0.6);
+}
+
+.prefab-lib .prefab-lib__grid {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  padding: 2px;
+}
+
+.prefab-lib .prefab-lib__grid:empty {
+  display: none;
+}
+
+.prefab-lib .prefab-picker-card {
+  gap: 6px;
+  padding: 5px;
+  border: 0;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.prefab-lib .prefab-picker-card:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.prefab-lib .prefab-picker-card--selected,
+.prefab-lib .prefab-picker-card--selected:hover {
+  background: rgba(245, 158, 11, 0.14);
+  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.65);
+}
+
+.prefab-lib .prefab-picker-card__preview {
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.prefab-lib .prefab-picker-card__check {
+  top: 8px;
+  right: 8px;
+  width: 18px;
+  height: 18px;
+}
+
+.prefab-lib .prefab-picker-card__meta {
+  padding: 0 2px 2px;
+}
+
+.prefab-lib .prefab-picker-card__name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.prefab-lib .prefab-picker-card__vis {
+  font-size: 10.5px;
+}
+
+.prefab-lib__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prefab-lib__count {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.75);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.prefab-lib__hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prefab-lib__done {
+  min-height: 34px;
+  margin: 0;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 9px;
+  background: #f59e0b;
+  color: #1a1206;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.prefab-lib__done:hover {
+  background: #fbbf24;
+}
+
+@media (pointer: coarse) {
+  .prefab-lib__hint {
+    visibility: hidden;
+  }
+  .prefab-lib__done {
+    min-height: 42px;
+  }
+  .prefab-lib .prefab-lib__chip {
+    padding: 8px 13px;
+  }
+}
+
+@media (max-width: 560px) {
+  .signpost-overlay.prefab-lib {
+    align-items: flex-end;
+    padding: 12px 8px max(8px, env(safe-area-inset-bottom, 0px));
+  }
+  .prefab-lib .prefab-lib__card {
+    max-height: 82vh;
+  }
+  .prefab-lib .prefab-lib__grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

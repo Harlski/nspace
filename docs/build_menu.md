@@ -1,6 +1,47 @@
-# Build menu (bottom dock)
+# Build menu (build hotbar)
 
 Reference for the **in-game build palette** shown along the bottom of the screen when **Build** is on (objects or room edit). Use the names below when describing UI changes so they map cleanly to code and CSS.
+
+## Build hotbar (current layout)
+
+Build mode shows a single compact **hotbar** centered at the bottom (desktop and touch share it). Wrapper classes are `bhb-*` ([`client/src/style.css`](../client/src/style.css), “Build hotbar (bhb)”); inner controls keep the `hud-build-bottom-dock__*` / `tile-inspector__*` names documented further below.
+
+```
+            ┌─ .bhb-options (popover, on demand) ─┐   ┌─ .bhb-pill (selection toolbar) ─┐
+            │  .bhb-context: header, params,      │   │ ↺ ↻ ◌ 🗑 ✕  (anchored above the  │
+            │  color (hue ring / floor SV picker) │   │ selected object; above the bar   │
+            └─────────────────────────────────────┘   │ while placing rotatable blocks)  │
+┌─ .bhb-bar ─────────────────────────────────────────────────────────────────────────┐
+│ [▦ Blocks ▴] │ [1][2][3][4][5] (tool slots) │ [recent][recent] │ (●) color │ [⚙]   │
+└────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Reference ID | Element | Role |
+|---|---|---|
+| `bhb-bar` | `.bhb-bar` (`buildBottomDockPanel`) | The hotbar strip; height drives `--hud-build-dock-height` |
+| `bhb-cat` / `bhb-menu` | `.bhb-cat`, `.bhb-menu` | Category switcher: **Objects** (Blocks, Interactive, Display, Prefabs) and **Room** (Floor, Room settings). Entries the player can't use in this room are **not shown** (Objects need `allowPlaceBlocks`, Floor needs `allowExtraFloor`, Room settings needs background-hue or deployables rights). With one entry left the switcher becomes a plain label |
+| `bhb-tools` | `.bhb-tools` (`buildBottomDockTools`) | Icon slots (tool cards restyled); number badge = hotkey |
+| `bhb-recent` | `.bhb-recent` | Up to two recently used tools/shapes from other categories, under a **Recent** caption. Picking one keeps the current category open (`bhbPinnedCategory`); the recent slot shows as active |
+| `bhb-color` | `.bhb-color` | Current block or floor color; opens options |
+| `bhb-more` / `bhb-options` | `.bhb-more`, `.bhb-options` | Options popover holding `.bhb-context` (the former context column). Closes when you click the world; stays open for **Room settings** and **prefab capture** |
+| `bhb-pill` | `.bhb-pill` | Rotate, walk-through, gate permissions, delete, prefab Place/Cancel, admin Gold, Deselect. Anchored via `hud.setBuildSelectionAnchor` (main loop, `game.getTileViewportPosition`) |
+| `bhb-satellite` | `.bhb-satellite` | Live GL preview; shown only for **Prefabs** |
+
+**Categories** (`BUILD_DOCK_CATEGORY_LABEL` in `hud.ts`; internal ids unchanged): Blocks = `terrain` (Cube, Hex, Pyramid, Sphere, Ramp) · Interactive = `buildings` (Teleporter, Gate, Unlock Pad, Attention Marker) · Display = `props` (Signpost, Billboard, Sale Display, seasonal Ball) · Prefabs = `prefab` (**+** Create and **Library** are always offered; Library shows an empty state until prefabs exist). Admin-only tools are unchanged.
+
+**Floor tools** (Floor tab): Floor paint always; **No-walk** only when `welcome.allowNoWalkFloorPaint` (same ACL as `setNoWalkFloor`); **Spawn** only when the player may set Join Spawn. Hidden tools are left out of the strip, not shown disabled. `main.ts` `syncHudRoomBuildPerms` → `hud.setRoomBuildPerms({ noWalk, joinSpawn, roomSettings })`.
+
+**Signpost:** drawn client-side as a rough wooden sign, one of three variants (pointed plank pair, notched marker with stones, thick slab) picked from a hash of the signboard id so every player sees the same one ([`client/src/game/signpostModel.ts`](../client/src/game/signpostModel.ts), used by `Game.makeSignpostModelGroup`); the post stands behind the planks. The server still stores a passable half block. The hover ghost and slot icon use the same look; color and options are hidden for this tool. Text is entered in the **New signpost** card (`.signpost-compose`), a compact top-anchored card on desktop and mobile.
+
+**Reading signs:** placed signposts have no floating note icon; the board breathes a warm glow and a soft ring pulses at the post's foot (`updateSignpostHintSprites`, `userData.signpostGlowMat` / `signpostGlowRing`), both brighter on hover. Hovering (mouse) or tapping (touch) shows a speech bubble just above the sign (`.sign-bubble`, positioned each frame by `main.ts` `syncSignBubbleAnchor` → `hud.setSignBubbleAnchor`). On touch the bubble has **Open** for the full sign card (author, edit); the world context menu's **Read sign** still opens it too.
+
+**Prefab library** (`prefabDockPicker.ts`, `.prefab-lib`): same card style as the signpost card: icon header + close, **All / Mine** and size chips, tile grid with amber selected state, footer count (“N in build bar”) and **Done**. Bottom sheet on narrow screens.
+
+**Keys (build or floor mode):** `1`–`9` pick a hotbar slot · `Shift+1`–`6` pick a category menu entry · `Tab` toggles options · `Esc` closes the menu/options, then deselects, then leaves build · `Alt`+click a plain block copies its shape, size, rotation and color into the next placement.
+
+**Fade while working:** dragging, painting, panning or zooming on the world canvas adds `.hud--bhb-working` (hotbar + toolbar at low opacity until the pointer is released).
+
+The sections below describe the inner controls (tool cards, context params, color pickers, popovers), which keep their names inside the hotbar. Layout notes about the old full-width dock (tab row, two-column context, portrait “spread” layout) are historical.
 
 **Primary implementation:** [`client/src/ui/hud.ts`](../client/src/ui/hud.ts) (dock DOM, tool strip, placement context) and [`client/src/style.css`](../client/src/style.css) (`.hud-build-bottom-dock*`).
 

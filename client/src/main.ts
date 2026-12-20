@@ -3329,6 +3329,7 @@ function enterGame(
   /** From server welcome; who may set wallet-room guest join tile (`joinSpawn`). */
   let welcomeAllowRoomJoinSpawnEdit = false;
   let welcomeAllowRoomDeployablesEdit = false;
+  let welcomeAllowNoWalkFloorPaint = false;
   let welcomeRoomDeployablesAllowed = true;
   let welcomeAllowPublishDesign = false;
   /** Last welcome `roomBackgroundHueDeg` (undefined = built-in / omitted). */
@@ -3875,7 +3876,50 @@ function enterGame(
     }, ROOM_BG_HUE_THROTTLE_MS);
   }
 
+  /**
+   * Which room-edit tools this player can use here, independent of the current
+   * build sub-mode. The build hotbar hides anything that is false.
+   */
+  function syncHudRoomBuildPerms(): void {
+    const rid = normalizeRoomId(game.getRoomId());
+    const row = knownRooms.find((r) => normalizeRoomId(r.id) === rid);
+    const isCanvas = rid === CANVAS_ROOM_ID;
+    const isPixel = rid === PIXEL_ROOM_ID;
+    const isDirectory = rid === PUBLIC_DIRECTORY_ROOM_ID;
+    const isBuiltInPlaySpace =
+      rid === HUB_ROOM_ID || rid === CHAMBER_ROOM_ID || rid === CANVAS_ROOM_ID;
+    const dynamicRoom = !isBuiltInPlaySpace;
+    const actor = selfAddress.trim() !== "" ? selfAddress : address;
+    const isAdminViewer = isAdmin(actor);
+    const wsOpen = ws?.readyState === WebSocket.OPEN;
+    const backgroundHue =
+      canEditCurrentRoomBackgroundHue(row) &&
+      ((isCanvas && isAdminViewer) ||
+        (isPixel && isAdminViewer) ||
+        (roomAllowExtraFloor &&
+          !isCanvas &&
+          !isPixel &&
+          (dynamicRoom ||
+            rid === HUB_ROOM_ID ||
+            rid === CHAMBER_ROOM_ID ||
+            isDirectory)));
+    const deployables = welcomeAllowRoomDeployablesEdit && wsOpen && dynamicRoom;
+    const joinSpawn =
+      welcomeAllowRoomJoinSpawnEdit &&
+      wsOpen &&
+      ((isCanvas && isAdminViewer) ||
+        (roomAllowExtraFloor &&
+          !isCanvas &&
+          (dynamicRoom || rid === HUB_ROOM_ID || rid === CHAMBER_ROOM_ID)));
+    hud.setRoomBuildPerms({
+      noWalk: roomAllowExtraFloor && welcomeAllowNoWalkFloorPaint,
+      joinSpawn,
+      roomSettings: backgroundHue || deployables,
+    });
+  }
+
   function syncRoomBackgroundHuePanel(): void {
+    syncHudRoomBuildPerms();
     const rid = normalizeRoomId(game.getRoomId());
     const row = knownRooms.find((r) => normalizeRoomId(r.id) === rid);
     const isCanvas = rid === CANVAS_ROOM_ID;
@@ -5274,6 +5318,7 @@ function enterGame(
       }
     });
     function handleObstacleSelect(x: number, z: number, y: number): void {
+      if (buildPointerAltHeld && copyBlockStyleFromTile(x, z, y)) return;
       const selectedBb = game.getSelectedBillboardId();
       if (selectedBb) {
         const spec = game.getBillboardState(selectedBb);
@@ -5704,6 +5749,83 @@ function enterGame(
     const short =
       name.length > maxName ? `${name.slice(0, maxName - 1)}…` : name;
     return `Enter ${short}`;
+  }
+
+  /** Alt held on the last pointerdown: Alt-click a block in build mode copies its style. */
+  let buildPointerAltHeld = false;
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      buildPointerAltHeld = e.altKey;
+    },
+    true
+  );
+
+  /**
+   * Build hotbar "copy style": Alt-click (eyedropper) a plain block to make its shape,
+   * size, rotation and color the next block to place. Special objects are left alone.
+   */
+  function copyBlockStyleFromTile(x: number, z: number, y: number): boolean {
+    if (!game.getBuildMode() || hud.isObjectPrefabToolActive()) return false;
+    const meta = game.getPlacedAt(x, z, y);
+    if (
+      !meta ||
+      meta.teleporter ||
+      meta.gate ||
+      meta.unlockPad ||
+      meta.signboardId ||
+      meta.saleDisplayId ||
+      game.getSelectedBillboardId()
+    ) {
+      return false;
+    }
+    game.clearSelectedBlock();
+    editingTile = null;
+    hud.hideObjectEditPanel();
+    hud.selectBuildDockCategory("terrain");
+    game.setPlacementBlockStyle({
+      half: meta.half,
+      quarter: meta.quarter,
+      hex: meta.hex,
+      pyramid: meta.pyramid,
+      sphere: meta.sphere,
+      ramp: meta.ramp,
+      rampDir: meta.rampDir,
+      ...(meta.pyramidBaseScale !== undefined
+        ? { pyramidBaseScale: meta.pyramidBaseScale }
+        : {}),
+      ...(meta.hexRadiusScale !== undefined
+        ? { hexRadiusScale: meta.hexRadiusScale }
+        : {}),
+      ...(meta.sphereRadiusScale !== undefined
+        ? { sphereRadiusScale: meta.sphereRadiusScale }
+        : {}),
+      cubeRotX: meta.cubeRotX ?? 0,
+      cubeRotY: meta.cubeRotY ?? 0,
+      cubeRotZ: meta.cubeRotZ ?? 0,
+      colorRgb: meta.colorRgb,
+    });
+    syncBuildHud();
+    hud.refreshBuildDockToolStrip();
+    return true;
+  }
+
+  /** Anchors the build hotbar's selection toolbar above the selected object. */
+  /** Keeps the sign speech bubble just above its sign while the camera or player moves. */
+  function syncSignBubbleAnchor(): void {
+    const tile = hud.getSignBubbleTile();
+    if (!tile) return;
+    hud.setSignBubbleAnchor(game.getTileViewportPosition(tile.x, tile.z, 0.42));
+  }
+
+  function syncBuildSelectionAnchor(): void {
+    if (!game.getBuildMode() || !editingTile || !hud.isObjectSelectionActive()) {
+      hud.setBuildSelectionAnchor(null);
+      return;
+    }
+    hud.setBuildSelectionAnchor(
+      game.getTileViewportPosition(editingTile.x, editingTile.z)
+    );
   }
 
   function syncTeleporterSetButton(): void {
@@ -6338,6 +6460,10 @@ function enterGame(
         msg.allowRoomBackgroundHueEdit === true;
       welcomeAllowRoomJoinSpawnEdit = msg.allowRoomJoinSpawnEdit === true;
       welcomeAllowRoomDeployablesEdit = msg.allowRoomDeployablesEdit === true;
+      welcomeAllowNoWalkFloorPaint =
+        msg.allowNoWalkFloorPaint === undefined
+          ? roomAllowExtraFloor
+          : msg.allowNoWalkFloorPaint === true;
       welcomeRoomDeployablesAllowed = msg.roomDeployablesAllowed !== false;
       welcomeAllowPublishDesign = msg.allowPublishDesign === true;
       prefabUi.setAllowPublish(welcomeAllowPublishDesign);
@@ -6376,6 +6502,7 @@ function enterGame(
         allowPlaceBlocks: roomAllowPlaceBlocks,
         allowExtraFloor: roomAllowExtraFloor,
       });
+      syncHudRoomBuildPerms();
       game.setRoomJoinSpawnFromWelcome(msg.roomJoinSpawn ?? null);
       game.setRoomDeployablesAllowed(msg.roomDeployablesAllowed !== false);
 
@@ -8315,6 +8442,11 @@ function enterGame(
       }
       if (e.key === "Escape") {
         if (document.activeElement === chatInput) return;
+        // Build hotbar: Escape steps back one level (menu / options, then selection) before leaving build.
+        if (hud.dismissBuildTransient()) {
+          e.preventDefault();
+          return;
+        }
         if (saleDisplayPathPick) {
           cancelSaleDisplayPathPick();
           syncBuildHud();
@@ -8342,6 +8474,12 @@ function enterGame(
         if (editingTile) {
           editingTile = null;
           hud.hideObjectEditPanel();
+          if (game.getBuildMode()) {
+            game.clearSelectedBlock();
+            syncBuildHud();
+            e.preventDefault();
+            return;
+          }
         }
         if (game.isPrefabPlacePreviewArmed()) {
           game.cancelPrefabPlacePreview();
@@ -8399,21 +8537,34 @@ function enterGame(
         }
         syncBuildHud();
       }
+      // Build hotbar: 1–9 pick a slot, Shift+1–6 switch category, Tab toggles options.
       if (
         (game.getBuildMode() || game.getFloorExpandMode()) &&
         !inFormField &&
         !e.altKey &&
         !e.ctrlKey &&
         !e.metaKey &&
-        (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4")
+        /^Digit[1-9]$/.test(e.code)
       ) {
-        const byKey = {
-          "1": "terrain",
-          "2": "props",
-          "3": "buildings",
-          "4": "prefab",
-        } as const;
-        if (hud.selectBuildDockCategory(byKey[e.key])) {
+        const n = Number(e.code.slice(5));
+        const handled = e.shiftKey
+          ? hud.selectBuildDockMenuEntry(n)
+          : hud.selectBuildDockSlot(n);
+        if (handled) {
+          e.preventDefault();
+        }
+        return;
+      }
+      if (
+        (game.getBuildMode() || game.getFloorExpandMode()) &&
+        !inFormField &&
+        e.key === "Tab" &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey
+      ) {
+        if (hud.toggleBuildOptions()) {
           e.preventDefault();
         }
         return;
@@ -8491,6 +8642,8 @@ function enterGame(
     game.tick(dt);
     syncPortalEnterButton();
     syncTeleporterSetButton();
+    syncBuildSelectionAnchor();
+    syncSignBubbleAnchor();
     const tagHud = hud.isActionWheelOpen() ? null : game.getTagCallHudLayout();
     hud.setTagJoinHitRect(tagHud?.join ?? null);
     hud.setTagCallerControlRects(tagHud?.start ?? null, tagHud?.cancel ?? null);

@@ -1686,6 +1686,8 @@ type OutMsg =
       unlockedPadInstanceIds?: string[];
       /** Dynamic rooms: owner may toggle deployables via `updateRoom`. */
       allowRoomDeployablesEdit?: boolean;
+      /** This player may paint No-Walk Floor here (same ACL as `setNoWalkFloor`). */
+      allowNoWalkFloorPaint?: boolean;
       /** Recent room chat (non-bubble); same order as live `chat` messages. */
       chatBacklog: ChatBacklogLine[];
       // worldcup: current balls in this room (seasonal soccer)
@@ -8290,6 +8292,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       roomBackgroundHueDeg: welcomeBgState.hueDeg,
       roomBackgroundNeutral: welcomeBgState.neutral,
       ...joinSpawnWelcomeExtras(targetRoomId, address),
+      allowNoWalkFloorPaint: canPaintNoWalkFloorInRoom(targetRoomId, address),
       saleDisplays: listSaleDisplaysWire(targetRoomId, {
         isAdmin: isAdmin(address),
       }),
@@ -10607,6 +10610,7 @@ export function addClient(
       roomBackgroundHueDeg: joinWelcomeBgState.hueDeg,
       roomBackgroundNeutral: joinWelcomeBgState.neutral,
       ...joinSpawnWelcomeExtras(roomId, address),
+      allowNoWalkFloorPaint: canPaintNoWalkFloorInRoom(roomId, address),
       saleDisplays: listSaleDisplaysWire(roomId, {
         isAdmin: isAdmin(address),
       }),

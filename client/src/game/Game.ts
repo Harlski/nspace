@@ -102,6 +102,7 @@ import {
 } from "./noWalkFloorCue.js";
 import { FogOfWarPass } from "./fogOfWar.js";
 import { forEachPaddedTileOnSegment } from "./signpostHintOcclusion.js";
+import { buildSignpostModel, signpostVariantForId } from "./signpostModel.js";
 // worldcup: seasonal soccer rendering (feature-flagged, deletable)
 import type { BallWire, WorldcupPortalWire } from "../net/ws.js";
 import {
@@ -4859,12 +4860,18 @@ export class Game {
 
   /** Local Y of the sprite center: world-unit offsets so every signpost uses the same on-screen icon size. */
   private computeSignpostHintBaseYLocal(
-    _meta: BlockStyleProps,
+    meta: BlockStyleProps,
     worldIconH: number
   ): number {
     const clearance = this.pixelToWorldY(28);
     const extraLift = this.pixelToWorldY(16);
-    return clearance + extraLift + worldIconH * 0.52;
+    /* The signpost model stands taller than the half block it replaces. */
+    const vis = this.blockVisualScale;
+    const modelLift = Math.max(
+      0,
+      BLOCK_SIZE * vis * 0.78 - this.obstacleHeight(meta) * vis
+    );
+    return clearance + extraLift + modelLift + worldIconH * 0.52;
   }
 
   private floorTileKeyFromBlockMeshKey(blockMeshKey: string): string | null {
@@ -11203,7 +11210,26 @@ export class Game {
       },
       meta
     );
-    return `${meta.half}|${meta.quarter}|${meta.hex}|${meta.pyramid}|${meta.pyramidBaseScale ?? 1}|${meta.hexRadiusScale ?? 1}|${meta.sphere}|${meta.sphereRadiusScale ?? 1}|${meta.ramp}|${meta.rampDir}|${rot.cubeRotX}|${rot.cubeRotY}|${rot.cubeRotZ}|${meta.colorRgb}|${Boolean(meta.claimable)}|${this.blockVisualScale}`;
+    return `${meta.half}|${meta.quarter}|${meta.hex}|${meta.pyramid}|${meta.pyramidBaseScale ?? 1}|${meta.hexRadiusScale ?? 1}|${meta.sphere}|${meta.sphereRadiusScale ?? 1}|${meta.ramp}|${meta.rampDir}|${rot.cubeRotX}|${rot.cubeRotY}|${rot.cubeRotZ}|${meta.colorRgb}|${Boolean(meta.claimable)}|${meta.signboardId ? "sign" : ""}|${this.blockVisualScale}`;
+  }
+
+  /** Same shape the server stores for a signpost (passable half block), drawn as the signpost model. */
+  private signpostPlacementPreviewMeta(): BlockStyleProps {
+    return {
+      passable: true,
+      half: true,
+      quarter: false,
+      hex: false,
+      pyramid: false,
+      pyramidBaseScale: 1,
+      hexRadiusScale: 1,
+      sphere: false,
+      sphereRadiusScale: 1,
+      ramp: false,
+      rampDir: 0,
+      colorRgb: 0xff9800,
+      signboardId: "__preview__",
+    };
   }
 
   /**
@@ -11735,7 +11761,10 @@ export class Game {
       return;
     }
     this.clearTeleporterPlacementPreview();
-    const meta = this.placementPreviewMetaForNewBlock();
+    const meta =
+      this.inspectorPlacementPreviewKind === "signpost"
+        ? this.signpostPlacementPreviewMeta()
+        : this.placementPreviewMetaForNewBlock();
     const sig = this.placementPreviewStyleSignature(meta);
     const h = this.obstacleHeight(meta);
     const vis = this.blockVisualScale;
@@ -16417,6 +16446,60 @@ export class Game {
     return geom;
   }
 
+  /**
+   * Signposts render as a rough wooden sign (variant picked from the signboard id,
+   * see signpostModel.ts) instead of the passable half block the server stores.
+   * Group origin = block center, so the model's feet sit at -hVis/2 like every
+   * other placed object. Previews and thumbnails use the "pair" variant.
+   */
+  private makeSignpostModelGroup(
+    meta: BlockStyleProps,
+    ghost: boolean,
+    interactive = false
+  ): THREE.Group {
+    const vis = this.blockVisualScale;
+    const hVis = this.obstacleHeight(meta) * vis;
+    const u = BLOCK_SIZE * vis;
+    const g = new THREE.Group();
+    const id = meta.signboardId ?? "";
+    const variant =
+      interactive && id ? signpostVariantForId(id) : ("pair" as const);
+    const { group: sign, plankMats } = buildSignpostModel(u, variant, { ghost });
+    const foot = -hVis / 2;
+    sign.position.y = foot;
+    /* Face the default isometric camera (+X/+Z). */
+    sign.rotation.y = Math.PI / 4;
+    g.add(sign);
+    if (interactive) {
+      /* Readable-sign cue: planks breathe a warm glow (stronger on hover). */
+      for (const m of plankMats) {
+        m.emissive.setHex(0xffb347);
+        m.emissiveIntensity = 0.12;
+      }
+      g.userData.signpostGlowMats = plankMats;
+      /* Soft pulsing ring at the post's foot: "you can hover / tap this". */
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffb347,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(u * 0.2, u * 0.27, 40),
+        ringMat
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = foot + u * 0.012;
+      ring.renderOrder = 3;
+      ring.userData[SKIP_BLOCK_PICK_AND_BOUNDS] = true;
+      ring.raycast = () => {};
+      g.add(ring);
+      g.userData.signpostGlowRing = ring;
+    }
+    return g;
+  }
+
   private makeBlockMesh(
     meta: BlockStyleProps,
     opts?: {
@@ -16429,6 +16512,18 @@ export class Game {
     }
   ): THREE.Group {
     const ghost = Boolean(opts?.ghost);
+    if (meta.signboardId && !meta.claimable && !meta.gate) {
+      const interactive =
+        !ghost &&
+        !opts?.inspectorPreview &&
+        meta.signboardId !== "__preview__" &&
+        meta.signboardId !== "__hud_thumb__";
+      const sg = this.makeSignpostModelGroup(meta, ghost, interactive);
+      const floorLayerSp = Math.max(0, Math.min(2, Math.floor(opts?.floorLayer ?? 0)));
+      sg.renderOrder = placedBlockStackRenderOrder(floorLayerSp);
+      if (interactive) this.signpostHintGroupsDirty = true;
+      return sg;
+    }
     if (meta.gate) {
       const tx = opts?.tileX;
       const tz = opts?.tileZ;
@@ -17854,12 +17949,46 @@ export class Game {
       const hintGroups = this.signpostHintGroupsBuf;
       hintGroups.length = 0;
       for (const g of this.blockMeshes.values()) {
-        if (g.userData.signpostHintSprite) hintGroups.push(g);
+        if (g.userData.signpostHintSprite || g.userData.signpostGlowMats) {
+          hintGroups.push(g);
+        }
       }
       this.signpostHintGroupsDirty = false;
     }
     const hintGroups = this.signpostHintGroupsBuf;
     if (hintGroups.length === 0) return false;
+
+    /* Signpost models: board glow + foot ring instead of the floating note icon. */
+    for (const g of hintGroups) {
+      const glowMats = g.userData.signpostGlowMats as
+        | THREE.MeshStandardMaterial[]
+        | undefined;
+      if (!glowMats) continue;
+      const setGlow = (v: number): void => {
+        for (const m of glowMats) m.emissiveIntensity = v;
+      };
+      const ring = g.userData.signpostGlowRing as THREE.Mesh | undefined;
+      const meshKey = g.userData.tileKey as string | undefined;
+      const floorK = meshKey ? this.floorTileKeyFromBlockMeshKey(meshKey) : null;
+      const hovered =
+        hoverFloor !== null && floorK !== null && floorK === hoverFloor;
+      const dist = Math.hypot(g.position.x - px, g.position.z - pz);
+      const near = Math.max(0, Math.min(1, (12 - dist) / 8));
+      const wave = 0.5 + 0.5 * Math.sin(t * 2.2 + g.position.x * 0.7);
+      if (build) {
+        setGlow(hovered ? 0.3 : 0);
+        if (ring) ring.visible = false;
+        continue;
+      }
+      setGlow(hovered ? 0.55 : (0.06 + 0.14 * wave) * (0.4 + 0.6 * near));
+      if (ring) {
+        ring.visible = floorK !== null;
+        const rm = ring.material as THREE.MeshBasicMaterial;
+        rm.opacity = hovered ? 0.75 : (0.12 + 0.28 * wave) * (0.35 + 0.65 * near);
+        const sc = hovered ? 1.08 : 0.94 + 0.1 * wave;
+        ring.scale.set(sc, sc, sc);
+      }
+    }
 
     const needOccl = docLoaded && !build;
     let recomputeOccl = false;
@@ -20829,22 +20958,15 @@ export class Game {
       );
       return;
     }
-    void this.ensureSignpostHintDocTexture();
-    const base = this.placementPreviewMetaForNewBlock();
     const meta: BlockStyleProps = {
-      ...base,
+      ...this.signpostPlacementPreviewMeta(),
       signboardId: "__hud_thumb__",
     };
     const h = this.obstacleHeight(meta);
     const vis = this.blockVisualScale;
     port.blockSlot.position.set(0, (h * vis) / 2, 0);
-    const g = this.makeBlockMesh(meta, {
-      ghost: false,
-      tileX: 0,
-      tileZ: 0,
-      inspectorPreview: true,
-    });
-    this.attachSignpostHintToBlockGroup(g, meta);
+    /* Model only: the floating hint icon would shrink the post in a small thumbnail. */
+    const g = this.makeSignpostModelGroup(meta, false);
     port.blockSlot.add(g);
   }
 

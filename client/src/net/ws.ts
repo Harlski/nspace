@@ -352,6 +352,8 @@ export type ServerMessage =
       allowRoomJoinSpawnEdit?: boolean;
       roomDeployablesAllowed?: boolean;
       allowRoomDeployablesEdit?: boolean;
+      /** This player may paint No-Walk Floor in this room; omit on older servers. */
+      allowNoWalkFloorPaint?: boolean;
       /** Recent room chat for reconnect / room switch; omit on older servers. */
       chatBacklog?: Array<{
         from: string;
