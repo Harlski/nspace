@@ -2199,6 +2199,38 @@ app.put("/api/admin/cosmetics/catalog/:sku", requireSystemAdminWallet, (req, res
   res.json({ entry: result.entry });
 });
 
+/**
+ * Publish or archive many entries at once (`/admin/cosmetics` bulk bar). Same rules as the
+ * single routes: publish takes drafts, archive takes published entries; anything else is
+ * reported back in `skipped` instead of failing the batch.
+ */
+app.post("/api/admin/cosmetics/catalog/bulk", requireSystemAdminWallet, (req, res) => {
+  const actor = jwtAddressFromReq(req);
+  if (!actor) {
+    res.status(401).json({ error: "unauthorized" });
+    return;
+  }
+  const body = (req.body ?? {}) as { action?: unknown; skus?: unknown };
+  const action = body.action;
+  if (action !== "publish" && action !== "archive") {
+    res.status(400).json({ error: "invalid_action" });
+    return;
+  }
+  if (!Array.isArray(body.skus) || body.skus.length === 0 || body.skus.length > 500) {
+    res.status(400).json({ error: "invalid_skus" });
+    return;
+  }
+  const done: string[] = [];
+  const skipped: Array<{ sku: string; error: string }> = [];
+  for (const raw of body.skus) {
+    const sku = String(raw ?? "");
+    const r = action === "publish" ? publishCatalogEntry(sku, actor) : archiveCatalogEntry(sku, actor);
+    if (r.ok) done.push(r.entry.cosmeticSku);
+    else skipped.push({ sku, error: r.error });
+  }
+  res.json({ action, done, skipped });
+});
+
 app.post(
   "/api/admin/cosmetics/catalog/:sku/publish",
   requireSystemAdminWallet,

@@ -17,6 +17,9 @@ async function withProductionStore(
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nspace-shaper-"));
   process.env.CAMPAIGN_STORE_SQLITE_PATH = path.join(dir, "campaigns.sqlite");
   delete process.env.COSMETIC_STORE_TEST_PRESETS;
+  // Shaper checkout needs The Shaper open (and an isolated runtime settings file).
+  process.env.ADMIN_RUNTIME_SETTINGS_FILE = path.join(dir, "admin-runtime.json");
+  process.env.SHAPER_ENABLED = "1";
   const mod = await import("../src/cosmeticStore.js");
   mod._resetCosmeticStoreForTests();
   mod.initCosmeticStore();
@@ -26,6 +29,8 @@ async function withProductionStore(
     mod._resetCosmeticStoreForTests();
     fs.rmSync(dir, { recursive: true, force: true });
     delete process.env.CAMPAIGN_STORE_SQLITE_PATH;
+    delete process.env.ADMIN_RUNTIME_SETTINGS_FILE;
+    delete process.env.SHAPER_ENABLED;
   }
 }
 

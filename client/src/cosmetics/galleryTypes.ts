@@ -23,6 +23,8 @@ export type CosmeticGalleryShowcaseWire = {
   /** Stand here (south of the mannequin) to try on - gallery room only. */
   tryOnX?: number;
   tryOnZ?: number;
+  /** Pedestal only: today's deal price in NIM (decimal strings), drawn as a tag above the head. */
+  price?: { was: string; now: string };
 };
 
 /** Vendor-menu tab a station / interaction opens. */

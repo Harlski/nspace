@@ -1566,6 +1566,15 @@ const FLOATING_REWARD_PLAIN_SCREEN_HEIGHT_PX = 28;
 /** Slightly larger plain floaters (e.g. inactive mineable block feedback). */
 const FLOATING_REWARD_PLAIN_EMPHASIS_SCREEN_HEIGHT_PX = 34;
 const FLOATING_REWARD_PLAIN_FONT = "bold 32px 'Muli', sans-serif";
+/** The Shaper pedestal's deal-price tag height on screen (px). */
+const GALLERY_PRICE_TAG_SCREEN_HEIGHT_PX = 24;
+type GalleryPriceTag = {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  tex: THREE.CanvasTexture;
+  w: number;
+  h: number;
+};
 const FLOATING_REWARD_PLAIN_EMPHASIS_FONT = "bold 38px 'Muli', sans-serif";
 const FLOATING_REWARD_MINING_SCREEN_HEIGHT_PX = 36;
 const FLOATING_REWARD_TEXT_SHADOW_BLUR = 10;
@@ -1869,6 +1878,8 @@ export class Game {
     };
     player: PlayerState;
     deployableFx: PersistentDeployableFx | null;
+    /** Pedestal deal price, its own tag above the head (kept off the name label). */
+    priceTag?: GalleryPriceTag;
     /** +1 / −1 while pacing a trail lane along +Z. */
     galleryLaneDir?: 1 | -1;
   }> = [];
@@ -22643,6 +22654,13 @@ export class Game {
         );
       }
     }
+    for (const e of this.cosmeticGalleryEntries) {
+      if (!e.showcase.price) continue;
+      e.priceTag = this.makeGalleryPriceTag(e.showcase.price);
+      if (e.group) e.group.add(e.priceTag.sprite);
+      else this.scene.add(e.priceTag.sprite);
+      this.layoutGalleryPriceTag(e);
+    }
     if (payload?.atelier) {
       // Mannequins already wear their name, so their floor plaques would only repeat it.
       for (const e of this.cosmeticGalleryEntries) {
@@ -22891,6 +22909,12 @@ export class Game {
       entry.plaqueMat.dispose();
       entry.plaqueTex.dispose();
       entry.deployableFx?.dispose();
+      if (entry.priceTag) {
+        entry.priceTag.sprite.removeFromParent();
+        entry.priceTag.mat.map = null;
+        entry.priceTag.mat.dispose();
+        entry.priceTag.tex.dispose();
+      }
       if (entry.chatBubble) {
         entry.chatBubble.sprite.removeFromParent();
         entry.chatBubble.mat.map = null;
@@ -23179,6 +23203,99 @@ export class Game {
     return active;
   }
 
+  /**
+   * The pedestal's deal price as its own tag: old price struck through (a drawn line, not
+   * combining characters) and the deal price in gold, e.g. "DEAL  4,500  2,250 NIM".
+   */
+  private makeGalleryPriceTag(price: { was: string; now: string }): GalleryPriceTag {
+    const fmt = (v: string): string => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : v;
+    };
+    const dpr = 2;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    const badgeFont = "800 15px 'Muli', sans-serif";
+    const wasFont = "600 19px 'Muli', sans-serif";
+    const nowFont = "800 22px 'Muli', sans-serif";
+    const badge = "DEAL";
+    const was = fmt(price.was);
+    const now = `${fmt(price.now)} NIM`;
+    ctx.font = badgeFont;
+    const badgeW = ctx.measureText(badge).width + 12;
+    ctx.font = wasFont;
+    const wasW = ctx.measureText(was).width;
+    ctx.font = nowFont;
+    const nowW = ctx.measureText(now).width;
+    const padX = 10;
+    const gap = 9;
+    const h = 34;
+    const w = Math.ceil(padX + badgeW + gap + wasW + gap + nowW + padX);
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = "rgba(14, 12, 6, 0.88)";
+    ctx.beginPath();
+    ctx.roundRect(0.5, 0.5, w - 1, h - 1, 9);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.textBaseline = "middle";
+    let x = padX;
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath();
+    ctx.roundRect(x, 8, badgeW, h - 16, 4);
+    ctx.fill();
+    ctx.font = badgeFont;
+    ctx.fillStyle = "#1a1405";
+    ctx.textAlign = "center";
+    ctx.fillText(badge, x + badgeW / 2, h / 2 + 0.5);
+    ctx.textAlign = "left";
+    x += badgeW + gap;
+    ctx.font = wasFont;
+    ctx.fillStyle = "#9ca3af";
+    ctx.fillText(was, x, h / 2 + 0.5);
+    ctx.strokeStyle = "#d1d5db";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x - 1, h / 2 + 0.5);
+    ctx.lineTo(x + wasW + 1, h / 2 + 0.5);
+    ctx.stroke();
+    x += wasW + gap;
+    ctx.font = nowFont;
+    ctx.fillStyle = "#fde68a";
+    ctx.fillText(now, x, h / 2 + 0.5);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.renderOrder = 1001;
+    return { sprite, mat, tex, w, h };
+  }
+
+  /** Constant on-screen size; sits above the identicon (or above a chat-bubble preview). */
+  private layoutGalleryPriceTag(entry: {
+    showcase: CosmeticGalleryShowcaseWire;
+    group: THREE.Group | null;
+    chatBubble?: { sprite: THREE.Sprite };
+    priceTag?: GalleryPriceTag;
+  }): void {
+    const tag = entry.priceTag;
+    if (!tag) return;
+    const worldH = this.pixelToWorldY(GALLERY_PRICE_TAG_SCREEN_HEIGHT_PX);
+    tag.sprite.scale.set(worldH * (tag.w / tag.h), worldH, 1);
+    const gap = this.pixelToWorldY(6);
+    if (!entry.group) {
+      tag.sprite.position.set(entry.showcase.x, (entry.showcase.y ?? 0) + 1.1, entry.showcase.z);
+      return;
+    }
+    let top = this.avatarIdenticonWorldDiameter();
+    const bubble = entry.chatBubble?.sprite;
+    if (bubble) top = bubble.position.y + bubble.scale.y / 2;
+    tag.sprite.position.set(0, top + gap + worldH / 2, 0);
+  }
+
   private makeGalleryFloorPlaque(label: string): THREE.Sprite {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d")!;
@@ -23282,6 +23399,7 @@ export class Game {
       active = true;
     }
     for (const entry of this.cosmeticGalleryEntries) {
+      if (entry.priceTag) this.layoutGalleryPriceTag(entry);
       if (entry.showcase.kind === "floor") {
         if (entry.deployableFx?.root) {
           entry.deployableFx.root.rotation.y = now * 0.00035;

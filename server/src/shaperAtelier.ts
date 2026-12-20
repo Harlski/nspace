@@ -60,6 +60,8 @@ export type AtelierShowcaseWire = {
   trailPaceTiles?: number;
   tryOnX?: number;
   tryOnZ?: number;
+  /** Pedestal only: today's deal price in NIM (decimal strings), shown as its own tag above the head. */
+  price?: { was: string; now: string };
 };
 
 export type AtelierStationWire = {
@@ -160,11 +162,6 @@ const FEATURED_FALLBACK_PRESET = "aura-shaper-prismatic";
 /** The pedestal's item: today's Shaper Daily Deal, labelled with its old and new price (NIM). */
 export type AtelierFeatured = { presetId: string; listPriceNim?: string; priceNim?: string };
 
-/** Canvas labels have no strikethrough style: overlay U+0336 on each character. */
-function struck(text: string): string {
-  return [...text].map((c) => `${c}\u0336`).join("");
-}
-
 function fakeAddress(tag: string, index: number): string {
   const slug = (tag.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() + "XXXXXXXX").slice(0, 8);
   return `NQ07ATEL${slug}${String(index).padStart(2, "0")}00000000000000000000`.slice(0, 36);
@@ -246,7 +243,8 @@ export function buildAtelierShowcases(featuredPick?: AtelierFeatured | null): At
     out.push({
       id: "atelier-featured",
       presetId: featured.presetId,
-      label: list && now ? `${featured.displayName} · ${struck(list)} ${now} NIM` : featured.displayName,
+      label: featured.displayName,
+      ...(list && now ? { price: { was: list, now } } : {}),
       slot: featured.slot,
       fakeAddress: fakeAddress("featured", 99),
       x: PEDESTAL.x,
