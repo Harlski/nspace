@@ -5,6 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
-
-- _Deploy / config deltas vs previous patch-notes version._
+- [OPS] **Admin → System** shows the latest world save. Download the event loop report for recent save reasons, main-thread snapshot time, serialization time, disk time and retry outcomes. No new configuration is required.

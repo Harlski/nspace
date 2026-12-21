@@ -5,4 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
+- [PERF] Room changes now save in the background.

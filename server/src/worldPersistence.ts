@@ -1,4 +1,6 @@
-import { reportSlowWork } from "./adminSystemMonitor.js";
+import { Worker } from "node:worker_threads";
+import { roomIdFromFileName, writeBatch, type RoomSnapshot, type SaveBatch, type WriteResult } from "./worldSaveWriter.js";
+import { recordWorldSave, type SaveReason, reportSlowWork } from "./adminSystemMonitor.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,20 +136,6 @@ function mergeLegacyExtraFloorFromFile(
   }
 }
 
-function serializeExtraFloor(map: ExtraFloorColorMap): Array<{
-  x: number;
-  z: number;
-  colorRgb: number;
-}> {
-  const out: Array<{ x: number; z: number; colorRgb: number }> = [];
-  for (const [k, colorRgb] of map) {
-    const [x, z] = k.split(",").map(Number);
-    out.push({ x: x!, z: z!, colorRgb });
-  }
-  out.sort((a, b) => a.x - b.x || a.z - b.z || a.colorRgb - b.colorRgb);
-  return out;
-}
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** Directory for `world-state.json`. Override with `WORLD_STATE_DIR`. */
@@ -203,35 +191,6 @@ type PersistedRoomSpawns = {
 
 function ensureDataDir(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function ensureSplitDirs(): void {
-  ensureDataDir();
-  fs.mkdirSync(ROOMS_DIR, { recursive: true });
-  fs.mkdirSync(SPAWNS_DIR, { recursive: true });
-}
-
-function roomFilePath(roomId: string): string {
-  return path.join(ROOMS_DIR, `${encodeURIComponent(roomId)}.json`);
-}
-
-function spawnFilePath(roomId: string): string {
-  return path.join(SPAWNS_DIR, `${encodeURIComponent(roomId)}.json`);
-}
-
-function roomIdFromFileName(fileName: string): string | null {
-  if (!fileName.endsWith(".json")) return null;
-  try {
-    return decodeURIComponent(fileName.slice(0, -5));
-  } catch {
-    return null;
-  }
-}
-
-function writeJsonAtomically(filePath: string, payload: unknown): void {
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(payload), "utf8");
-  fs.renameSync(tmp, filePath);
 }
 
 function loadLegacyWorldState(
@@ -294,6 +253,9 @@ function loadLegacyWorldState(
       }
       lastSpawnByRoom.set(roomId, spawns);
     }
+    // The first split save must include every legacy room, even if only one was edited.
+    pending.full = true;
+    count(pending, "legacy");
     console.log(`[world] loaded legacy state from ${STATE_FILE}`);
   } catch (e) {
     console.error("[world] failed to load legacy state", e);
@@ -390,7 +352,7 @@ function loadSplitWorldState(
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-const SAVE_DEBOUNCE_MS = 400;
+const SAVE_BATCH_MS = 400;
 
 let refs: {
   roomPlaced: Map<string, Map<string, TerrainProps>>;
@@ -455,32 +417,153 @@ export function loadWorldState(
 }
 
 type SaveKind = "room" | "spawns";
-// A full save takes precedence over all narrower requests in the debounce window.
-let fullSavePending = false;
-const pendingRooms = new Map<string, SaveKind>();
+type Change = { roomId: string; kind: SaveKind; reason?: SaveReason };
 
-export function schedulePersistWorldState(change?: { roomId: string; kind: SaveKind }): void {
-  if (!refs) return;
-  if (!change) fullSavePending = true;
-  else if (pendingRooms.get(change.roomId) !== "room") {
-    pendingRooms.set(change.roomId, change.kind);
+function newQueue() {
+  return {
+    full: false,
+    dirty: new Map<string, Set<SaveKind>>(),
+    reasons: {} as Partial<Record<SaveReason, number>>,
+    since: 0,
+  };
+}
+type Queue = ReturnType<typeof newQueue>;
+let pending = newQueue();
+let writer: Worker | undefined;
+let active: { queue: Queue; state: Int32Array; started: number; snapshotMs: number; rooms: number } | undefined;
+let failures = 0;
+
+function addRoom(queue: Queue, id: string, kind: SaveKind) {
+  let kinds = queue.dirty.get(id);
+  if (!kinds) {
+    kinds = new Set();
+    queue.dirty.set(id, kinds);
   }
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    const started = performance.now();
-    const scope = fullSavePending ? undefined : new Map(pendingRooms);
-    fullSavePending = false;
-    pendingRooms.clear();
-    try {
-      persistWorldStateNow(scope);
-    } catch (e) {
-      fullSavePending = true;
-      console.error("[world] save failed", e);
-    } finally {
-      reportSlowWork(scope ? "scoped world save" : "full world save", started);
+  kinds.add(kind);
+}
+
+function count(queue: Queue, reason: SaveReason, n = 1) {
+  queue.reasons[reason] = (queue.reasons[reason] ?? 0) + n;
+}
+
+export function scheduleRoomSave(roomId: string, reason: SaveReason): void {
+  schedulePersistWorldState({ roomId, kind: "room", reason });
+}
+
+export function schedulePersistWorldState(change?: Change): void {
+  if (!refs) return;
+  const id = change && refs.normalizeRoomId(change.roomId);
+  if (isInviteLobbyRoomId(id)) return;
+  if (!pending.since) pending.since = performance.now();
+  count(pending, change?.reason ?? "manual");
+  if (change && id !== undefined) addRoom(pending, id, change.kind);
+  else pending.full = true;
+  armTimer();
+}
+
+// Fixed window from the first request. Edits while writing form the next batch.
+function armTimer() {
+  if (active || saveTimer || !pending.since) return;
+  const delay = failures
+    ? Math.min(30_000, 1000 * 2 ** (failures - 1))
+    : Math.max(0, pending.since + SAVE_BATCH_MS - performance.now());
+  saveTimer = setTimeout(dispatch, delay);
+}
+
+function snapshot(queue: Queue): SaveBatch {
+  if (!refs) throw new Error("World state is not registered");
+  const {
+    roomPlaced, roomExtraFloor, roomBaseFloorColors, roomBaseFloorRemoved,
+    lastSpawnByRoom, normalizeRoomId,
+  } = refs;
+  const ids = new Set(queue.dirty.keys());
+  if (queue.full) {
+    for (const store of [roomPlaced, roomExtraFloor, roomBaseFloorColors, roomBaseFloorRemoved,
+      lastSpawnByRoom, getAttentionMarkerStore(), getNoWalkFloorStore()]) {
+      for (const id of store.keys()) ids.add(id);
     }
-  }, SAVE_DEBOUNCE_MS);
+  }
+  const rooms: RoomSnapshot[] = [];
+  for (const key of ids) {
+    const id = normalizeRoomId(key);
+    if (isInviteLobbyRoomId(id)) continue;
+    const kinds = queue.dirty.get(key);
+    const room: RoomSnapshot = { id };
+    if (queue.full || kinds?.has("spawns")) room.spawns = lastSpawnByRoom.get(key) ?? new Map();
+    if (queue.full || kinds?.has("room")) {
+      room.geometry = {
+        placed: roomPlaced.get(key), extra: roomExtraFloor.get(key),
+        colors: roomBaseFloorColors.get(key), removed: roomBaseFloorRemoved.get(key),
+        markers: listRoomAttentionMarkers(id), noWalk: listRoomNoWalkFloorKeys(id),
+      };
+    }
+    rooms.push(room);
+  }
+  return { dir: DATA_DIR, rooms, full: queue.full };
+}
+
+function getWriter() {
+  if (writer) return writer;
+  const entry = fileURLToPath(import.meta.url).endsWith(".ts") ? "./worldSaveWriter.ts" : "./worldSaveWriter.js";
+  const worker = new Worker(new URL(entry, import.meta.url), { workerData: { worldSaveWriter: true } });
+  worker.on("message", (result: WriteResult) => {
+    if (writer !== worker) return;
+    worker.unref();
+    finish(result);
+  });
+  function lost(error: Error) {
+    if (writer !== worker) return;
+    writer = undefined;
+    if (active) finish({ error: String(error) });
+  }
+  worker.on("error", lost);
+  worker.on("exit", code => lost(new Error("World writer exited with status " + code)));
+  writer = worker;
+  return worker;
+}
+
+function dispatch() {
+  saveTimer = null;
+  const started = performance.now();
+  const queue = pending;
+  pending = newQueue();
+  const state = new Int32Array(new SharedArrayBuffer(4));
+  active = { queue, state, started, snapshotMs: 0, rooms: 0 };
+  try {
+    const batch = snapshot(queue);
+    active.rooms = batch.rooms.length;
+    const worker = getWriter();
+    worker.ref();
+    worker.postMessage({ batch, state });
+    active.snapshotMs = performance.now() - started;
+    reportSlowWork("world snapshot", started);
+  } catch (error) {
+    writer?.unref();
+    finish({ error: String(error) });
+  }
+}
+
+function finish(result: WriteResult) {
+  if (!active) return;
+  const { queue, started, rooms, snapshotMs } = active;
+  active = undefined;
+  recordWorldSave({
+    t: Date.now(), mode: "worker", full: queue.full, rooms, reasons: queue.reasons,
+    waitMs: started - queue.since, snapshotMs, elapsedMs: performance.now() - started,
+    ok: !result.error, ...result.stats,
+  });
+  if (result.error) {
+    console.error("[world] background save failed; retrying", result.error);
+    failures++;
+    // Retry the current state of the affected rooms, never the stale snapshot.
+    pending.full ||= queue.full;
+    pending.since = queue.since;
+    for (const [id, kinds] of queue.dirty) for (const kind of kinds) addRoom(pending, id, kind);
+    for (const key of Object.keys(queue.reasons) as SaveReason[]) count(pending, key, queue.reasons[key]);
+  } else {
+    failures = 0;
+  }
+  armTimer();
 }
 
 export function hasPixelNeutralFloorMigration(): boolean {
@@ -511,118 +594,32 @@ export function markPixelCheckerboardFloorMigration(): void {
 }
 
 export function flushPersistWorldStateSync(): void {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  fullSavePending = false;
-  pendingRooms.clear();
-  if (refs) persistWorldStateNow();
-}
-
-function persistWorldStateNow(scope?: ReadonlyMap<string, SaveKind>): void {
   if (!refs) return;
-  const { roomPlaced, roomExtraFloor, roomBaseFloorColors, roomBaseFloorRemoved, lastSpawnByRoom, normalizeRoomId } =
-    refs;
-  const roomIds = new Set<string>(scope?.keys());
-  if (!scope) {
-    for (const k of roomPlaced.keys()) roomIds.add(k);
-    for (const k of roomExtraFloor.keys()) roomIds.add(k);
-    for (const k of roomBaseFloorColors.keys()) roomIds.add(k);
-    for (const k of roomBaseFloorRemoved.keys()) roomIds.add(k);
-    for (const k of lastSpawnByRoom.keys()) roomIds.add(k);
-    for (const k of getAttentionMarkerStore().keys()) roomIds.add(k);
-    for (const k of getNoWalkFloorStore().keys()) roomIds.add(k);
-  }
-
-  ensureSplitDirs();
-  const geometryRoomIds = new Set<string>();
-  const spawnRoomIds = new Set<string>();
-
-  for (const roomId of roomIds) {
-    const normalizedRoomId = normalizeRoomId(roomId);
-    if (isInviteLobbyRoomId(normalizedRoomId)) continue;
-    const spawns = lastSpawnByRoom.get(roomId);
-    const spawnObj: Record<string, { x: number; z: number; y?: number }> = {};
-    if (spawns) {
-      for (const [addr, p] of spawns) {
-        if (typeof p.y === "number" && Number.isFinite(p.y)) {
-          spawnObj[addr] = { x: p.x, z: p.z, y: p.y };
-        } else {
-          spawnObj[addr] = { x: p.x, z: p.z };
-        }
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  // Never let a background rename overwrite the final snapshot. The worker
+  // signals directly because the main thread cannot process messages here.
+  if (active) {
+    const { state } = active;
+    if (Atomics.compareExchange(state, 0, 0, 2) === 1) {
+      if (Atomics.wait(state, 0, 1, 30_000) === "timed-out") {
+        throw new Error("Timed out waiting for world writer during shutdown");
       }
     }
-    if (Object.keys(spawnObj).length > 0) {
-      spawnRoomIds.add(normalizedRoomId);
-      const payload: PersistedRoomSpawns = {
-        version: STATE_VERSION,
-        roomId: normalizedRoomId,
-        spawns: spawnObj,
-      };
-      writeJsonAtomically(spawnFilePath(normalizedRoomId), payload);
-    } else {
-      const spawnsPath = spawnFilePath(normalizedRoomId);
-      if (fs.existsSync(spawnsPath)) fs.unlinkSync(spawnsPath);
-    }
-    if (scope?.get(roomId) === "spawns") continue;
-
-    const placed = roomPlaced.get(roomId);
-    const ex = roomExtraFloor.get(roomId);
-    const baseColors = roomBaseFloorColors.get(roomId);
-    const rb = roomBaseFloorRemoved.get(roomId);
-    const attentionMarkers = listRoomAttentionMarkers(normalizedRoomId);
-    const noWalkFloor = listRoomNoWalkFloorKeys(normalizedRoomId);
-    const obstacles: PersistedRoom["obstacles"] = [];
-    if (placed) {
-      for (const [tile, props] of placed) {
-        if ((props as { devSeed?: boolean }).devSeed) continue;
-        obstacles.push({ tile, props: { ...props } });
-      }
-    }
-    const extraFloor = ex ? serializeExtraFloor(ex) : [];
-    const baseFloorColors = baseColors ? serializeExtraFloor(baseColors) : [];
-    const removedBaseFloor = rb && rb.size > 0 ? [...rb].sort() : [];
-    if (
-      obstacles.length > 0 ||
-      extraFloor.length > 0 ||
-      baseFloorColors.length > 0 ||
-      removedBaseFloor.length > 0 ||
-      attentionMarkers.length > 0 ||
-      noWalkFloor.length > 0
-    ) {
-      geometryRoomIds.add(normalizedRoomId);
-      const payload: PersistedRoomGeometry = {
-        version: STATE_VERSION,
-        roomId: normalizedRoomId,
-        obstacles,
-        extraFloor,
-        ...(baseFloorColors.length > 0 ? { baseFloorColors } : {}),
-        ...(removedBaseFloor.length > 0 ? { removedBaseFloor } : {}),
-        ...(attentionMarkers.length > 0 ? { attentionMarkers } : {}),
-        ...(noWalkFloor.length > 0 ? { noWalkFloor } : {}),
-      };
-      writeJsonAtomically(roomFilePath(normalizedRoomId), payload);
-    } else {
-      const geometryPath = roomFilePath(normalizedRoomId);
-      if (fs.existsSync(geometryPath)) fs.unlinkSync(geometryPath);
-    }
+    active = undefined;
   }
-
-  // Only a full snapshot can identify orphaned files.
-  if (scope) return;
-  for (const fileName of fs.readdirSync(ROOMS_DIR)) {
-    const roomId = roomIdFromFileName(fileName);
-    if (!roomId) continue;
-    if (!geometryRoomIds.has(roomId)) {
-      fs.unlinkSync(path.join(ROOMS_DIR, fileName));
-    }
-  }
-  for (const fileName of fs.readdirSync(SPAWNS_DIR)) {
-    const roomId = roomIdFromFileName(fileName);
-    if (!roomId) continue;
-    if (!spawnRoomIds.has(roomId)) {
-      fs.unlinkSync(path.join(SPAWNS_DIR, fileName));
-    }
-  }
+  void writer?.terminate();
+  writer = undefined;
+  const started = performance.now();
+  pending.full = true;
+  count(pending, "shutdown");
+  const batch = snapshot(pending);
+  const snapshotMs = performance.now() - started;
+  const stats = writeBatch(batch);
+  recordWorldSave({
+    t: Date.now(), mode: "sync", full: true, rooms: batch.rooms.length, reasons: pending.reasons,
+    waitMs: 0, snapshotMs, elapsedMs: performance.now() - started, ok: true, ...stats,
+  });
+  pending = newQueue();
+  failures = 0;
 }

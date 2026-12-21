@@ -118,6 +118,20 @@ export function adminSystemPageHtml(): string {
         return "-";
       }
     }
+    function worldSaveSummary(samples) {
+      if (!samples || !samples.length) return "";
+      var latest = samples[samples.length - 1];
+      var reasons = Object.keys(latest.reasons).map(function (key) {
+        return key + " × " + latest.reasons[key];
+      }).join(", ");
+      var detail = latest.ok
+        ? " · game thread " + num(latest.snapshotMs, 1) + " ms · serialization " +
+          num(latest.serializeMs, 1) + " ms · disk " + num(latest.diskMs, 1) + " ms"
+        : " · failed, retry scheduled";
+      return "<p class='sys-hint'><strong>Last world save</strong> " +
+        esc(utcTime(latest.t)) + " · " + (latest.full ? "full" : "scoped") +
+        " · " + esc(reasons) + esc(detail) + "</p>";
+    }
     function barChartHtml(points, key, colorClass) {
       if (!points || !points.length) {
         return "<p class='sys-hint'>No samples yet - charts fill every 5s while this page is open.</p>";
@@ -444,8 +458,9 @@ export function adminSystemPageHtml(): string {
           "<div class='sys-section'><h2>Event loop delay (max per " +
           esc(String((j.sampling && j.sampling.intervalMs) || 5000)) +
           " ms sample)</h2>" +
-          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples and recent stall timings to investigate spikes.</p>" +
+          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples and recent stall and world save timings to investigate spikes.</p>" +
           barChartHtml(j.lagSeries, "maxMs", "") +
+          worldSaveSummary(j.worldSaves) +
           "<div class='sys-actions'><button type='button' id='sys-lag-download'>Download event loop report</button></div>" +
           "</div>" +
           "<div class='sys-section'><h2>Resident set (RSS), MiB</h2>" +
@@ -478,7 +493,7 @@ export function adminSystemPageHtml(): string {
           var report = {
             capturedAt: new Date(j.now).toISOString(),
             node: p.node, uptimeSec: j.uptimeSec, sampling: j.sampling,
-            lagSeries: j.lagSeries, memSeries: j.memSeries,
+            lagSeries: j.lagSeries, memSeries: j.memSeries, worldSaves: j.worldSaves,
             events: j.logs.filter(function (line) {
               return line.msg.startsWith("[slow-work] ") || line.msg.startsWith("[event-loop] stall ");
             })

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { getAdminSystemSnapshot } from "../src/adminSystemMonitor.js";
 import { setTimeout as wait } from "node:timers/promises";
 
 test("batched directory and disconnect saves preserve unrelated files and pending full saves", async t => {
@@ -15,6 +16,18 @@ test("batched directory and disconnect saves preserve unrelated files and pendin
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const w = await import("../src/worldPersistence.js");
+  async function waitForSave() {
+    const before = getAdminSystemSnapshot().worldSaves.length;
+    for (let i = 0; i < 100; i++) {
+      await wait(40);
+      const samples = getAdminSystemSnapshot().worldSaves;
+      if (samples.length > before) {
+        assert.ok(samples.at(-1)?.ok);
+        return;
+      }
+    }
+    assert.fail("save did not finish");
+  }
   const floor = new Map([["hub", new Map([["0,0", 123]])]]);
   const spawns = new Map([["hub", new Map([["player", { x: 1, z: 2 }]])]]);
   w.registerWorldStateRefs(new Map(), floor, new Map(), new Map(), spawns, id => id);
@@ -27,14 +40,14 @@ test("batched directory and disconnect saves preserve unrelated files and pendin
   spawns.get("hub")!.get("player")!.x = 3;
   w.schedulePersistWorldState({ roomId: "hall", kind: "room" });
   w.schedulePersistWorldState({ roomId: "hub", kind: "spawns" });
-  await wait(550);
+  await waitForSave();
   assert.equal(fs.statSync(hub).mtimeMs, 1000);
   assert.ok(fs.existsSync(hall));
   assert.equal(JSON.parse(fs.readFileSync(spawn, "utf8")).spawns.player.x, 3);
   floor.delete("hall");
   w.schedulePersistWorldState();
   w.schedulePersistWorldState({ roomId: "hub", kind: "spawns" });
-  await wait(550);
+  await waitForSave();
   assert.ok(!fs.existsSync(hall));
   assert.notEqual(fs.statSync(hub).mtimeMs, 1000);
 });

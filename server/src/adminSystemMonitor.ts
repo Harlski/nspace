@@ -90,6 +90,58 @@ export type AdminSystemLagPoint = { t: number; maxMs: number; meanMs: number; p9
 export type AdminSystemMemPoint = { t: number; rssMiB: number; heapUsedMiB: number };
 export type AdminSystemLogLine = { t: number; level: AdminSystemLogLevel; msg: string };
 
+export type SaveReason =
+  | "billboard"
+  | "blockProps"
+  | "campaign"
+  | "claim"
+  | "design"
+  | "directory"
+  | "disconnect"
+  | "floor"
+  | "gate"
+  | "gateExpiry"
+  | "invite"
+  | "legacy"
+  | "manual"
+  | "marker"
+  | "moveObstacle"
+  | "pixelMigration"
+  | "placeBlock"
+  | "reactivation"
+  | "removeObstacle"
+  | "saleDisplay"
+  | "shutdown"
+  | "signboard"
+  | "teleporter"
+  | "tutorialTemplate"
+  | "tutorialClaim"
+  | "unlockPad"
+  | "wildsAdd"
+  | "wildsRemove";
+
+type WorldSaveSample = {
+  t: number;
+  mode: "worker" | "sync";
+  full: boolean;
+  rooms: number;
+  reasons: Partial<Record<SaveReason, number>>;
+  waitMs: number;
+  snapshotMs: number;
+  elapsedMs: number;
+  serializeMs?: number;
+  diskMs?: number;
+  bytes?: number;
+  files?: number;
+  ok: boolean;
+};
+
+const worldSaves: WorldSaveSample[] = [];
+export function recordWorldSave(sample: WorldSaveSample): void {
+  pushSeries(worldSaves, sample, 300);
+  if (!sample.ok) appendAdminSystemLog("error", "[world] save failed, retry scheduled");
+}
+
 const lagSeries: AdminSystemLagPoint[] = [];
 const memSeries: AdminSystemMemPoint[] = [];
 const logRing: AdminSystemLogLine[] = [];
@@ -171,6 +223,7 @@ export function getAdminSystemSnapshot(): {
   sampling: { intervalMs: number; seriesCap: number; resolutionMs: number; slowWorkMs: number };
   lagSeries: AdminSystemLagPoint[];
   memSeries: AdminSystemMemPoint[];
+  worldSaves: WorldSaveSample[];
   logs: AdminSystemLogLine[];
 } {
   const mu = process.memoryUsage();
@@ -188,6 +241,7 @@ export function getAdminSystemSnapshot(): {
     sampling: { intervalMs: SAMPLE_MS, seriesCap: SERIES_CAP, resolutionMs: RESOLUTION_MS, slowWorkMs: STALL_LOG_MS },
     lagSeries: [...lagSeries],
     memSeries: [...memSeries],
+    worldSaves: [...worldSaves],
     logs: [...logRing],
   };
 }

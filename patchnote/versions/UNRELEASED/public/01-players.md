@@ -5,4 +5,4 @@
 
 ---
 
-_(Draft — not published.)_
+- [PERF] Mining and building now save just the rooms that changed, reducing pauses for other players.

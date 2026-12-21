@@ -7,12 +7,14 @@ import { getAdminSystemSnapshot } from "../src/adminSystemMonitor.js";
 test("system report exports performance events without service or unrelated log data", async () => {
   const snapshot = {
     ...getAdminSystemSnapshot(),
+    worldSaves: [{ t: Date.now(), ok: true, snapshotMs: 2, rooms: 1, reasons: { claim: 3 }, serializeMs: 12, diskMs: 1 }],
     logs: ["PRIVATE", "[slow-work] game tick 410 ms", "[event-loop] stall 390 ms"]
       .map(msg => ({ t: Date.now(), level: "warn", msg })),
     payoutService: { logsHint: "PRIVATE" },
   };
   const script = adminSystemPageHtml().split("<script>")
     .find(part => part.includes("sys-lag-download"))!.split("</script>")[0];
+  const panel = { innerHTML: "" };
   let click!: () => void;
   let blob!: Blob;
   const button = { addEventListener: (_: string, fn: () => void) => { click = fn; } };
@@ -20,7 +22,7 @@ test("system report exports performance events without service or unrelated log 
     window: {},
     sessionStorage: { getItem: () => "PRIVATE" },
     document: {
-      getElementById: (id: string) => id === "panel" ? {} : id === "sys-lag-download" ? button : null,
+      getElementById: (id: string) => id === "panel" ? panel : id === "sys-lag-download" ? button : null,
       createElement: () => ({ click() {} }),
     },
     fetch: async () => ({ ok: true, json: async () => snapshot }),
@@ -30,8 +32,10 @@ test("system report exports performance events without service or unrelated log 
     URL: { createObjectURL(value: Blob) { blob = value; return "blob:test"; } },
   });
   await new Promise(resolve => setImmediate(resolve));
+  assert.match(panel.innerHTML, /claim × 3.*game thread 2.0 ms.*serialization 12.0 ms.*disk 1.0 ms/);
   click();
   const json = await blob.text();
   assert.ok(!json.includes("PRIVATE"));
+  assert.deepEqual(JSON.parse(json).worldSaves, snapshot.worldSaves);
   assert.deepEqual(JSON.parse(json).events, snapshot.logs.slice(1));
 });

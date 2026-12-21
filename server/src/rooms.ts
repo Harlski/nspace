@@ -210,6 +210,7 @@ import {
   markPixelImplicitFloorMigration,
   markPixelNeutralFloorMigration,
   schedulePersistWorldState,
+  scheduleRoomSave,
 } from "./worldPersistence.js";
 import {
   enqueueBlockClaimPayIntent,
@@ -2548,7 +2549,7 @@ function migratePixelRoomToNeutralBaseFloor(): void {
   const colors = baseFloorColorMap(id);
   colors.clear();
   markPixelNeutralFloorMigration();
-  schedulePersistWorldState();
+  scheduleRoomSave(id, "pixelMigration");
   console.log("[pixel] cleared floor color map for neutral implicit default");
 }
 
@@ -2570,7 +2571,7 @@ function migratePixelRoomToImplicitDefaultFloor(): void {
     }
   }
   markPixelImplicitFloorMigration();
-  if (removed > 0) schedulePersistWorldState();
+  if (removed > 0) scheduleRoomSave(id, "pixelMigration");
   console.log(
     `[pixel] implicit default floor - removed ${removed} redundant entries, ${colors.size} painted tiles kept`
   );
@@ -2602,7 +2603,7 @@ function migratePixelRoomCheckerboardFloor(): void {
     }
   }
   markPixelCheckerboardFloorMigration();
-  if (removed > 0) schedulePersistWorldState();
+  if (removed > 0) scheduleRoomSave(id, "pixelMigration");
   invalidatePixelBoardPngCache();
   console.log(
     `[pixel] checkerboard implicit floor - removed ${removed} redundant entries`
@@ -3010,6 +3011,7 @@ export function refreshTutorialRuntimeLayoutFromTemplate(): void {
   clearRoomAttentionMarkersGlobal(TUTORIAL_ROOM_ID);
   clearRoomNoWalkFloorGlobal(TUTORIAL_ROOM_ID);
   ensureTutorialRoomLayout(TUTORIAL_ROOM_ID);
+  scheduleRoomSave(TUTORIAL_ROOM_ID, "tutorialTemplate");
   broadcastTutorialRoomLayout(TUTORIAL_ROOM_ID);
 }
 
@@ -3322,8 +3324,8 @@ function claimableCooldownMs(props: PlacedProps): number {
  * `setTimeout` is lost on restart; stale tile keys after moves also break timers).
  */
 function tickClaimableBlockReactivations(now: number): void {
-  let any = false;
   for (const [roomId, placed] of roomPlaced) {
+    let changed = false;
     for (const [tileKeyStr, props] of placed) {
       if (!props.claimable || props.active !== false) continue;
       let due: number;
@@ -3341,6 +3343,7 @@ function tickClaimableBlockReactivations(now: number): void {
         continue;
       }
       if (now < due) continue;
+      changed = true;
       props.active = true;
       delete props.claimReactivateAtMs;
       const tile = obstacleTileFromPlaced(roomId, tileKeyStr);
@@ -3351,11 +3354,10 @@ function tickClaimableBlockReactivations(now: number): void {
           add: [tile],
           remove: [],
         });
-        any = true;
       }
     }
+    if (changed) scheduleRoomSave(roomId, "reactivation");
   }
-  if (any) schedulePersistWorldState();
 }
 
 function finalizeClaimableBlockReward(
@@ -6589,7 +6591,7 @@ function placePendingTeleporterAt(
       remove: [],
     });
   }
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "teleporter");
   logGameplayEvent(conn.sessionId, address, nRoom, "place_pending_teleporter", { x, z, y: yLevel });
   return true;
 }
@@ -6759,7 +6761,7 @@ function movePairedTeleporterEndpointAt(
     add,
     remove,
   });
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "teleporter");
   logGameplayEvent(conn.sessionId, conn.address, roomId, "move_obstacle", {
     fromX,
     fromZ,
@@ -6888,7 +6890,7 @@ function configureTeleporterDestination(
       remove: [],
     });
   }
-  schedulePersistWorldState();
+  scheduleRoomSave(srcRoomId, "teleporter");
   logGameplayEvent(conn.sessionId, address, nSrc, "configure_teleporter", {
     srcX,
     srcZ,
@@ -7017,7 +7019,7 @@ function placeBidirectionalTeleporterPairAt(
       remove: [],
     });
   }
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "teleporter");
   logGameplayEvent(conn.sessionId, address, nRoom, "place_teleporter_pair", {
     srcX: st.x,
     srcZ: st.z,
@@ -7168,7 +7170,7 @@ function placePendingGateAt(
       remove: [],
     });
   }
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "gate");
   logGameplayEvent(conn.sessionId, address, nRoom, "place_gate", {
     x,
     z,
@@ -7246,7 +7248,7 @@ function placeUnlockPadAt(
       remove: [],
     });
   }
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "unlockPad");
   logGameplayEvent(conn.sessionId, address, nRoom, "place_unlock_pad", {
     x,
     z,
@@ -7312,7 +7314,7 @@ function writeSaleDisplayFoot(
     locked: true,
     saleDisplayId,
   });
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "saleDisplay");
   return obstacleTileFromPlaced(normalizeRoomId(roomId), k);
 }
 
@@ -7324,7 +7326,7 @@ function removeSaleDisplayFootById(
   const k = findSaleDisplayFootKey(placed, saleDisplayId);
   if (!k) return [];
   placed.delete(k);
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "saleDisplay");
   return [k];
 }
 
@@ -7346,7 +7348,7 @@ function tickExpiredGatesForRoom(roomId: string, now: number): boolean {
     add: addTiles,
     remove: [],
   });
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "gateExpiry");
   return true;
 }
 
@@ -7375,7 +7377,7 @@ function applyGateOpenForTile(
       remove: [],
     });
   }
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "gate");
 }
 
 function handleCanvasPortalEntry(conn: ClientConn, room: Map<string, ClientConn>): void {
@@ -7815,7 +7817,7 @@ function syncPublicDirectoryRoom(): void {
     )
     .join(";")}`;
   if (podiumFloor.length > 0) {
-    schedulePersistWorldState({ roomId: PUBLIC_DIRECTORY_ROOM_ID, kind: "room" });
+    scheduleRoomSave(PUBLIC_DIRECTORY_ROOM_ID, "directory");
     const occupants = rooms.get(PUBLIC_DIRECTORY_ROOM_ID);
     if (occupants && occupants.size > 0) {
       broadcast(PUBLIC_DIRECTORY_ROOM_ID, {
@@ -7866,7 +7868,7 @@ function syncPublicDirectoryRoom(): void {
     if (tile) add.push(tile);
   }
   publicDirectoryLayoutSig = sig;
-  schedulePersistWorldState({ roomId: PUBLIC_DIRECTORY_ROOM_ID, kind: "room" });
+  scheduleRoomSave(PUBLIC_DIRECTORY_ROOM_ID, "directory");
   const occupants = rooms.get(PUBLIC_DIRECTORY_ROOM_ID);
   if (!occupants || occupants.size === 0) return;
   broadcast(PUBLIC_DIRECTORY_ROOM_ID, {
@@ -8021,14 +8023,14 @@ function wildsHostFor(zone: WildsZoneDef): WildsHost {
       if (deltaTile) {
         broadcast(roomId, { type: "obstaclesDelta", roomId, add: [deltaTile], remove: [] });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(roomId, "wildsAdd");
       return k;
     },
     removeBlock: (key) => {
       const placed = placedMap(roomId);
       if (!placed.delete(key)) return false;
       broadcast(roomId, { type: "obstaclesDelta", roomId, add: [], remove: [key] });
-      schedulePersistWorldState();
+      scheduleRoomSave(roomId, "wildsRemove");
       return true;
     },
     displayName: (address) => getEffectivePlayerDisplayName(compactAddress(address)),
@@ -9641,6 +9643,7 @@ export function directInviteOnCreated(invite: DirectInviteRecord): void {
     z: host.player.z,
     y: host.player.y,
   });
+  schedulePersistWorldState({ roomId: invite.hostOriginRoomId, kind: "spawns", reason: "invite" });
   fireAchievementEvent(
     invite.hostWallet,
     "private_room",
@@ -12535,7 +12538,7 @@ export function addClient(
           remove: [],
         });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "placeBlock");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "place_block", {
         x: tile.x,
         z: tile.z,
@@ -12762,7 +12765,7 @@ export function addClient(
           remove: plan.removals,
         });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "design");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "design_stamped", {
         designId: plan.design.id,
         kind: plan.design.kind,
@@ -12949,7 +12952,7 @@ export function addClient(
         colorRgb,
       });
       if (!marker) return;
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "marker");
       broadcastAttentionMarkers(currentRoomId);
       return;
     }
@@ -13175,7 +13178,7 @@ export function addClient(
         colorRgb,
       });
       if (!marker) return;
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "marker");
       broadcastAttentionMarkers(currentRoomId);
       return;
     }
@@ -13210,7 +13213,7 @@ export function addClient(
         to.z
       );
       if (!moved) return;
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "marker");
       broadcastAttentionMarkers(currentRoomId);
       return;
     }
@@ -13227,7 +13230,7 @@ export function addClient(
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
       const tile = snapToTile(tx, tz);
       if (!removeRoomAttentionMarker(currentRoomId, tile.x, tile.z)) return;
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "marker");
       broadcastAttentionMarkers(currentRoomId);
       return;
     }
@@ -13291,7 +13294,7 @@ export function addClient(
           remove: [],
         });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "unlockPad");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "set_unlock_pad", {
         x: tile.x,
         z: tile.z,
@@ -13411,7 +13414,7 @@ export function addClient(
               remove: [],
             });
           }
-          schedulePersistWorldState();
+          scheduleRoomSave(currentRoomId, "gate");
         }
         return;
       }
@@ -13580,7 +13583,7 @@ export function addClient(
           remove: storageKey !== canonicalKey ? [storageKey] : [],
         });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "gate");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "set_gate_acl", {
         x: tile.x,
         z: tile.z,
@@ -13768,7 +13771,7 @@ export function addClient(
               remove: storageKey !== canonicalKey ? [storageKey] : [],
             });
           }
-          schedulePersistWorldState();
+          scheduleRoomSave(currentRoomId, "blockProps");
           logGameplayEvent(
             conn.sessionId,
             address,
@@ -13878,7 +13881,7 @@ export function addClient(
             remove: storageKey !== canonicalKey ? [storageKey] : [],
           });
         }
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "blockProps");
         logGameplayEvent(conn.sessionId, address, currentRoomId, "set_gate_props", {
           x: tile.x,
           z: tile.z,
@@ -13960,7 +13963,7 @@ export function addClient(
           remove: storageKey !== canonicalKey ? [storageKey] : [],
         });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "blockProps");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "set_obstacle_props", {
         x: tile.x,
         z: tile.z,
@@ -14036,7 +14039,7 @@ export function addClient(
             roomId: currentRoomId,
             billboards: getBillboardsForRoom(currentRoomId).map(billboardToWire),
           });
-          schedulePersistWorldState();
+          scheduleRoomSave(currentRoomId, "removeObstacle");
           logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_billboard", {
             billboardId: billboard.id,
           });
@@ -14065,7 +14068,7 @@ export function addClient(
           add: [],
           remove,
         });
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "removeObstacle");
         if (signboardDeleted) {
           broadcast(currentRoomId, {
             type: "signboards",
@@ -14131,7 +14134,7 @@ export function addClient(
         });
       }
       
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "removeObstacle");
       /* Replay log: we only record tile coords. For richer replay / inference (e.g. undo,
          material audits), consider logging the obstacle props that existed immediately before
          delete (passable, half, quarter, hex, ramp, rampDir, colorId). */
@@ -14207,7 +14210,7 @@ export function addClient(
               roomId: currentRoomId,
               billboards: getBillboardsForRoom(currentRoomId).map(billboardToWire),
             });
-            schedulePersistWorldState();
+            scheduleRoomSave(currentRoomId, "moveObstacle");
             logGameplayEvent(conn.sessionId, address, currentRoomId, "rotate_billboard", {
               billboardId: bbAtFrom.id,
               yawSteps: newYaw,
@@ -14305,7 +14308,7 @@ export function addClient(
             add: addTiles,
             remove: [...new Set(removeKeys)],
           });
-          schedulePersistWorldState();
+          scheduleRoomSave(currentRoomId, "moveObstacle");
           logGameplayEvent(conn.sessionId, address, currentRoomId, "rotate_billboard", {
             billboardId: bbAtFrom.id,
             yawSteps: newYaw,
@@ -14461,7 +14464,7 @@ export function addClient(
           add: addTiles,
           remove: uniqRemove,
         });
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "moveObstacle");
         logGameplayEvent(conn.sessionId, address, currentRoomId, "move_billboard", {
           billboardId: bbAtFrom.id,
           anchorX: newAx,
@@ -14578,7 +14581,7 @@ export function addClient(
         add: deltaTile ? [deltaTile] : [],
         remove: fk !== fromClientKey ? [fk, fromClientKey] : [fromClientKey],
       });
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "moveObstacle");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "move_obstacle", {
         fromX: from.x,
         fromZ: from.z,
@@ -14771,7 +14774,7 @@ export function addClient(
           remove: [],
         });
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "floor");
       return;
     }
 
@@ -14815,7 +14818,7 @@ export function addClient(
             remove: [k],
           });
         }
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "floor");
         logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_extra_floor", {
           x: tile.x,
           z: tile.z,
@@ -14851,7 +14854,7 @@ export function addClient(
             remove: [k],
           });
         }
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "floor");
         logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_base_floor", {
           x: tile.x,
           z: tile.z,
@@ -14900,7 +14903,7 @@ export function addClient(
         add,
         remove,
       });
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "floor");
       logGameplayEvent(
         conn.sessionId,
         address,
@@ -15600,7 +15603,7 @@ export function addClient(
           amountNim: (Number(tutorialClaim.rewardLuna) / 100_000).toFixed(4),
           tutorialMineComplete: true,
         } satisfies OutMsg);
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "tutorialClaim");
         return;
       }
       if (isPayoutSenderConfigured()) {
@@ -15687,7 +15690,7 @@ export function addClient(
       if (s.claimIntent === "direct_adjacent_click") {
         recordImpatientMiner(address, achievementUnlockHandler(ws));
       }
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "claim");
       return;
     }
 
@@ -15771,7 +15774,7 @@ export function addClient(
           createdAt: s.createdAt,
         })),
       });
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "signboard");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "place_signboard", {
         x: tile.x,
         z: tile.z,
@@ -16021,7 +16024,7 @@ export function addClient(
         add: addTiles,
         remove: [],
       });
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "billboard");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "place_billboard", {
         anchorX: tile.x,
         anchorZ: tile.z,
@@ -16217,7 +16220,7 @@ export function addClient(
           roomId: currentRoomId,
           billboards: getBillboardsForRoom(currentRoomId).map(billboardToWire),
         });
-        schedulePersistWorldState();
+        scheduleRoomSave(currentRoomId, "billboard");
         logGameplayEvent(conn.sessionId, address, currentRoomId, "update_billboard", {
           billboardId,
           orientation,
@@ -16335,7 +16338,7 @@ export function addClient(
         add: addTiles,
         remove: uniqRemove,
       });
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "billboard");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "update_billboard", {
         billboardId,
         orientation,
@@ -16487,7 +16490,7 @@ export function addClient(
           createdAt: s.createdAt,
         })),
       });
-      schedulePersistWorldState();
+      scheduleRoomSave(currentRoomId, "signboard");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_signboard", {
         signboardId,
       });
@@ -16532,7 +16535,7 @@ export function addClient(
             z: conn.player.z,
             y: conn.player.y,
           });
-          schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns" });
+          schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns", reason: "disconnect" });
         }
       }
       const room = roomOf(playerCurrentRoom);
@@ -16706,7 +16709,7 @@ export function placePaidCampaignBillboard(opts: {
     add: addTiles,
     remove: [],
   });
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "campaign");
   return { ok: true, billboardId: billboard.id };
 }
 
@@ -16742,6 +16745,6 @@ export function removePaidCampaignBillboardById(
     roomId,
     billboards: getBillboardsForRoom(roomId).map(billboardToWire),
   });
-  schedulePersistWorldState();
+  scheduleRoomSave(roomId, "campaign");
   return true;
 }
