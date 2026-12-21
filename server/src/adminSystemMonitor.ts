@@ -10,6 +10,7 @@ import {
   constants as perfConstants,
 } from "node:perf_hooks";
 
+const RESOLUTION_MS = 20;
 const SAMPLE_MS = 5000;
 const SERIES_CAP = 120;
 const LOG_CAP = 250;
@@ -55,10 +56,9 @@ function gcKindLabel(kind: number): string {
 }
 
 /** Move any queued GC entries into the ring and prune stale ones. */
-function drainGcEntries(): void {
-  if (!gcObserver) return;
+function drainGcEntries(entries = gcObserver?.takeRecords() ?? []): void {
   const nowPerf = performance.now();
-  for (const e of gcObserver.takeRecords()) {
+  for (const e of entries) {
     const kind = (e as unknown as { detail?: { kind?: number } }).detail?.kind ?? 0;
     gcRing.push({ end: e.startTime + e.duration, duration: e.duration, kind });
   }
@@ -86,7 +86,7 @@ function gcSummaryForWindow(windowStartPerf: number, windowEndPerf: number): str
 
 export type AdminSystemLogLevel = "info" | "warn" | "error";
 
-export type AdminSystemLagPoint = { t: number; maxMs: number; meanMs: number };
+export type AdminSystemLagPoint = { t: number; maxMs: number; meanMs: number; p99Ms: number; utilization: number };
 export type AdminSystemMemPoint = { t: number; rssMiB: number; heapUsedMiB: number };
 export type AdminSystemLogLine = { t: number; level: AdminSystemLogLevel; msg: string };
 
@@ -96,6 +96,7 @@ const logRing: AdminSystemLogLine[] = [];
 
 const startedAt = Date.now();
 
+let previousUsage = performance.eventLoopUtilization();
 let loopMonitor: ReturnType<typeof monitorEventLoopDelay> | null = null;
 let sampleTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -121,6 +122,15 @@ export function appendAdminSystemLog(level: AdminSystemLogLevel, msg: string): v
   if (logRing.length > LOG_CAP) logRing.splice(0, logRing.length - LOG_CAP);
 }
 
+/** Time synchronous work only. Never include player data in operation labels. */
+export function reportSlowWork(operation: string, started: number): void {
+  const elapsed = performance.now() - started;
+  if (!(STALL_LOG_MS > 0 && elapsed >= STALL_LOG_MS)) return;
+  const msg = `[slow-work] ${operation} ${elapsed.toFixed(1)} ms ending at ${new Date().toISOString()}`;
+  appendAdminSystemLog("warn", msg);
+  console.warn(msg);
+}
+
 function sampleOnce(): void {
   const t = Date.now();
   const mu = process.memoryUsage();
@@ -129,11 +139,15 @@ function sampleOnce(): void {
 
   pushSeries(memSeries, { t, rssMiB, heapUsedMiB }, SERIES_CAP);
 
-  if (loopMonitor) {
+  if (loopMonitor && loopMonitor.count > 0) {
     const maxMs = loopMonitor.max / 1e6;
     const meanMs = loopMonitor.mean / 1e6;
+    const p99Ms = loopMonitor.percentile(99) / 1e6;
+    const usage = performance.eventLoopUtilization();
+    const { utilization } = performance.eventLoopUtilization(usage, previousUsage);
+    previousUsage = usage;
     loopMonitor.reset();
-    pushSeries(lagSeries, { t, maxMs, meanMs }, SERIES_CAP);
+    pushSeries(lagSeries, { t, maxMs, meanMs, p99Ms, utilization }, SERIES_CAP);
     if (maxMs >= 25) {
       appendAdminSystemLog(
         "warn",
@@ -154,7 +168,7 @@ export function getAdminSystemSnapshot(): {
     heapUsedMiB: number;
     externalMiB: number;
   };
-  sampling: { intervalMs: number; seriesCap: number };
+  sampling: { intervalMs: number; seriesCap: number; resolutionMs: number; slowWorkMs: number };
   lagSeries: AdminSystemLagPoint[];
   memSeries: AdminSystemMemPoint[];
   logs: AdminSystemLogLine[];
@@ -171,7 +185,7 @@ export function getAdminSystemSnapshot(): {
       heapUsedMiB: mu.heapUsed / (1024 * 1024),
       externalMiB: (mu.external ?? 0) / (1024 * 1024),
     },
-    sampling: { intervalMs: SAMPLE_MS, seriesCap: SERIES_CAP },
+    sampling: { intervalMs: SAMPLE_MS, seriesCap: SERIES_CAP, resolutionMs: RESOLUTION_MS, slowWorkMs: STALL_LOG_MS },
     lagSeries: [...lagSeries],
     memSeries: [...memSeries],
     logs: [...logRing],
@@ -181,7 +195,7 @@ export function getAdminSystemSnapshot(): {
 function startGcObserver(): void {
   if (gcObserver) return;
   try {
-    gcObserver = new PerformanceObserver(() => drainGcEntries());
+    gcObserver = new PerformanceObserver(list => drainGcEntries(list.getEntries()));
     gcObserver.observe({ entryTypes: ["gc"], buffered: false });
   } catch {
     gcObserver = null;
@@ -217,7 +231,7 @@ function startEventLoopStallProbe(): void {
 export function startAdminSystemMonitor(): void {
   if (sampleTimer) return;
   try {
-    loopMonitor = monitorEventLoopDelay({ resolution: 20 });
+    loopMonitor = monitorEventLoopDelay({ resolution: RESOLUTION_MS });
     loopMonitor.enable();
   } catch {
     loopMonitor = null;

@@ -1,3 +1,4 @@
+import { reportSlowWork } from "./adminSystemMonitor.js";
 import { randomBytes, randomInt } from "node:crypto";
 import type { WebSocket } from "ws";
 import {
@@ -7814,7 +7815,7 @@ function syncPublicDirectoryRoom(): void {
     )
     .join(";")}`;
   if (podiumFloor.length > 0) {
-    schedulePersistWorldState();
+    schedulePersistWorldState({ roomId: PUBLIC_DIRECTORY_ROOM_ID, kind: "room" });
     const occupants = rooms.get(PUBLIC_DIRECTORY_ROOM_ID);
     if (occupants && occupants.size > 0) {
       broadcast(PUBLIC_DIRECTORY_ROOM_ID, {
@@ -7865,7 +7866,7 @@ function syncPublicDirectoryRoom(): void {
     if (tile) add.push(tile);
   }
   publicDirectoryLayoutSig = sig;
-  schedulePersistWorldState();
+  schedulePersistWorldState({ roomId: PUBLIC_DIRECTORY_ROOM_ID, kind: "room" });
   const occupants = rooms.get(PUBLIC_DIRECTORY_ROOM_ID);
   if (!occupants || occupants.size === 0) return;
   broadcast(PUBLIC_DIRECTORY_ROOM_ID, {
@@ -9838,6 +9839,7 @@ export function startRoomTick(): void {
   // wilds: seed the zone maps before anyone can receive a welcome
   wildsWorld();
   setInterval(() => {
+    const tickStart = performance.now();
     const now = Date.now();
 
     tickClaimableBlockReactivations(now);
@@ -9873,8 +9875,10 @@ export function startRoomTick(): void {
     directoryHotSyncTicks += 1;
     if (directoryHotSyncTicks >= DIRECTORY_HOT_SYNC_EVERY_TICKS) {
       directoryHotSyncTicks = 0;
+      const directoryStart = performance.now();
       syncPublicDirectoryRoom();
       broadcastDirectoryRanking(now);
+      reportSlowWork("directory refresh (inside game tick)", directoryStart);
     }
 
     for (const [roomId, room] of rooms) {
@@ -10190,6 +10194,7 @@ export function startRoomTick(): void {
     if (DIRECT_INVITE_ENABLED) {
       directInviteSweepExpired(now);
     }
+    reportSlowWork("game tick", tickStart);
   }, TICK_MS);
 }
 
@@ -10252,6 +10257,7 @@ export function addClient(
     adminInvisible?: boolean;
   }
 ): void {
+  const joinStart = performance.now();
   const streamObserver = sessionFlags?.streamObserver === true;
   const requestedRoomId = normalizeRoomId(roomIdRaw);
   let roomId = requestedRoomId;
@@ -10711,6 +10717,7 @@ export function addClient(
   }
 
   directInviteOnLobbyConnect(conn, roomId, address);
+  reportSlowWork("client join", joinStart);
 
   ws.on("message", async (raw) => {
     const rawInBytes = utf8ByteLengthOfWsData(raw);
@@ -16525,7 +16532,7 @@ export function addClient(
             z: conn.player.z,
             y: conn.player.y,
           });
-          schedulePersistWorldState();
+          schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns" });
         }
       }
       const room = roomOf(playerCurrentRoom);

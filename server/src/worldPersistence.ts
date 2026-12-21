@@ -1,3 +1,4 @@
+import { reportSlowWork } from "./adminSystemMonitor.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -453,15 +454,31 @@ export function loadWorldState(
   );
 }
 
-export function schedulePersistWorldState(): void {
+type SaveKind = "room" | "spawns";
+// A full save takes precedence over all narrower requests in the debounce window.
+let fullSavePending = false;
+const pendingRooms = new Map<string, SaveKind>();
+
+export function schedulePersistWorldState(change?: { roomId: string; kind: SaveKind }): void {
   if (!refs) return;
+  if (!change) fullSavePending = true;
+  else if (pendingRooms.get(change.roomId) !== "room") {
+    pendingRooms.set(change.roomId, change.kind);
+  }
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
+    const started = performance.now();
+    const scope = fullSavePending ? undefined : new Map(pendingRooms);
+    fullSavePending = false;
+    pendingRooms.clear();
     try {
-      persistWorldStateNow();
+      persistWorldStateNow(scope);
     } catch (e) {
+      fullSavePending = true;
       console.error("[world] save failed", e);
+    } finally {
+      reportSlowWork(scope ? "scoped world save" : "full world save", started);
     }
   }, SAVE_DEBOUNCE_MS);
 }
@@ -498,21 +515,25 @@ export function flushPersistWorldStateSync(): void {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+  fullSavePending = false;
+  pendingRooms.clear();
   if (refs) persistWorldStateNow();
 }
 
-function persistWorldStateNow(): void {
+function persistWorldStateNow(scope?: ReadonlyMap<string, SaveKind>): void {
   if (!refs) return;
   const { roomPlaced, roomExtraFloor, roomBaseFloorColors, roomBaseFloorRemoved, lastSpawnByRoom, normalizeRoomId } =
     refs;
-  const roomIds = new Set<string>();
-  for (const k of roomPlaced.keys()) roomIds.add(k);
-  for (const k of roomExtraFloor.keys()) roomIds.add(k);
-  for (const k of roomBaseFloorColors.keys()) roomIds.add(k);
-  for (const k of roomBaseFloorRemoved.keys()) roomIds.add(k);
-  for (const k of lastSpawnByRoom.keys()) roomIds.add(k);
-  for (const k of getAttentionMarkerStore().keys()) roomIds.add(k);
-  for (const k of getNoWalkFloorStore().keys()) roomIds.add(k);
+  const roomIds = new Set<string>(scope?.keys());
+  if (!scope) {
+    for (const k of roomPlaced.keys()) roomIds.add(k);
+    for (const k of roomExtraFloor.keys()) roomIds.add(k);
+    for (const k of roomBaseFloorColors.keys()) roomIds.add(k);
+    for (const k of roomBaseFloorRemoved.keys()) roomIds.add(k);
+    for (const k of lastSpawnByRoom.keys()) roomIds.add(k);
+    for (const k of getAttentionMarkerStore().keys()) roomIds.add(k);
+    for (const k of getNoWalkFloorStore().keys()) roomIds.add(k);
+  }
 
   ensureSplitDirs();
   const geometryRoomIds = new Set<string>();
@@ -521,11 +542,35 @@ function persistWorldStateNow(): void {
   for (const roomId of roomIds) {
     const normalizedRoomId = normalizeRoomId(roomId);
     if (isInviteLobbyRoomId(normalizedRoomId)) continue;
+    const spawns = lastSpawnByRoom.get(roomId);
+    const spawnObj: Record<string, { x: number; z: number; y?: number }> = {};
+    if (spawns) {
+      for (const [addr, p] of spawns) {
+        if (typeof p.y === "number" && Number.isFinite(p.y)) {
+          spawnObj[addr] = { x: p.x, z: p.z, y: p.y };
+        } else {
+          spawnObj[addr] = { x: p.x, z: p.z };
+        }
+      }
+    }
+    if (Object.keys(spawnObj).length > 0) {
+      spawnRoomIds.add(normalizedRoomId);
+      const payload: PersistedRoomSpawns = {
+        version: STATE_VERSION,
+        roomId: normalizedRoomId,
+        spawns: spawnObj,
+      };
+      writeJsonAtomically(spawnFilePath(normalizedRoomId), payload);
+    } else {
+      const spawnsPath = spawnFilePath(normalizedRoomId);
+      if (fs.existsSync(spawnsPath)) fs.unlinkSync(spawnsPath);
+    }
+    if (scope?.get(roomId) === "spawns") continue;
+
     const placed = roomPlaced.get(roomId);
     const ex = roomExtraFloor.get(roomId);
     const baseColors = roomBaseFloorColors.get(roomId);
     const rb = roomBaseFloorRemoved.get(roomId);
-    const spawns = lastSpawnByRoom.get(roomId);
     const attentionMarkers = listRoomAttentionMarkers(normalizedRoomId);
     const noWalkFloor = listRoomNoWalkFloorKeys(normalizedRoomId);
     const obstacles: PersistedRoom["obstacles"] = [];
@@ -538,33 +583,6 @@ function persistWorldStateNow(): void {
     const extraFloor = ex ? serializeExtraFloor(ex) : [];
     const baseFloorColors = baseColors ? serializeExtraFloor(baseColors) : [];
     const removedBaseFloor = rb && rb.size > 0 ? [...rb].sort() : [];
-    const spawnObj: Record<string, { x: number; z: number; y?: number }> = {};
-    if (spawns) {
-      for (const [addr, p] of spawns) {
-        if (typeof p.y === "number" && Number.isFinite(p.y)) {
-          spawnObj[addr] = { x: p.x, z: p.z, y: p.y };
-        } else {
-          spawnObj[addr] = { x: p.x, z: p.z };
-        }
-      }
-    }
-    if (
-      obstacles.length === 0 &&
-      extraFloor.length === 0 &&
-      baseFloorColors.length === 0 &&
-      removedBaseFloor.length === 0 &&
-      attentionMarkers.length === 0 &&
-      noWalkFloor.length === 0 &&
-      Object.keys(spawnObj).length === 0
-    ) {
-      const normalized = normalizeRoomId(roomId);
-      const geometryPath = roomFilePath(normalized);
-      const spawnsPath = spawnFilePath(normalized);
-      if (fs.existsSync(geometryPath)) fs.unlinkSync(geometryPath);
-      if (fs.existsSync(spawnsPath)) fs.unlinkSync(spawnsPath);
-      continue;
-    }
-
     if (
       obstacles.length > 0 ||
       extraFloor.length > 0 ||
@@ -589,21 +607,10 @@ function persistWorldStateNow(): void {
       const geometryPath = roomFilePath(normalizedRoomId);
       if (fs.existsSync(geometryPath)) fs.unlinkSync(geometryPath);
     }
-
-    if (Object.keys(spawnObj).length > 0) {
-      spawnRoomIds.add(normalizedRoomId);
-      const payload: PersistedRoomSpawns = {
-        version: STATE_VERSION,
-        roomId: normalizedRoomId,
-        spawns: spawnObj,
-      };
-      writeJsonAtomically(spawnFilePath(normalizedRoomId), payload);
-    } else {
-      const spawnsPath = spawnFilePath(normalizedRoomId);
-      if (fs.existsSync(spawnsPath)) fs.unlinkSync(spawnsPath);
-    }
   }
 
+  // Only a full snapshot can identify orphaned files.
+  if (scope) return;
   for (const fileName of fs.readdirSync(ROOMS_DIR)) {
     const roomId = roomIdFromFileName(fileName);
     if (!roomId) continue;

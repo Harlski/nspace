@@ -444,8 +444,9 @@ export function adminSystemPageHtml(): string {
           "<div class='sys-section'><h2>Event loop delay (max per " +
           esc(String((j.sampling && j.sampling.intervalMs) || 5000)) +
           " ms sample)</h2>" +
-          "<p class='sys-hint'>Higher bars mean the Node thread was busy (GC, sync work, large JSON). Correlates with occasional client ping spikes.</p>" +
+          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples and recent stall timings to investigate spikes.</p>" +
           barChartHtml(j.lagSeries, "maxMs", "") +
+          "<div class='sys-actions'><button type='button' id='sys-lag-download'>Download event loop report</button></div>" +
           "</div>" +
           "<div class='sys-section'><h2>Resident set (RSS), MiB</h2>" +
           "<p class='sys-hint'>Memory trend from the same sampling interval.</p>" +
@@ -472,6 +473,22 @@ export function adminSystemPageHtml(): string {
           renderLog(j.logs) +
           "</div>";
         wireStatsButtons();
+        document.getElementById("sys-lag-download").addEventListener("click", function () {
+          // Export only performance telemetry. The rest of the snapshot includes private service data.
+          var report = {
+            capturedAt: new Date(j.now).toISOString(),
+            node: p.node, uptimeSec: j.uptimeSec, sampling: j.sampling,
+            lagSeries: j.lagSeries, memSeries: j.memSeries,
+            events: j.logs.filter(function (line) {
+              return line.msg.startsWith("[slow-work] ") || line.msg.startsWith("[event-loop] stall ");
+            })
+          };
+          var link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
+          link.download = "nspace-event-loop-" + j.now + ".json";
+          link.click();
+          setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+        });
         var btn = document.getElementById("sys-refresh");
         if (btn) btn.addEventListener("click", load);
         var pollCb = document.getElementById("sys-poll");
