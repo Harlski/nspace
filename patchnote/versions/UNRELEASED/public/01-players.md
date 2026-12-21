@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- **Build on top of blocks:** in Build mode, point at the top of a block and a see-through block appears on it; click to build there. No more Ctrl+click. Click a block's side, or Shift+click, to select it.

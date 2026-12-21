@@ -4204,14 +4204,14 @@ function enterGame(
           ? mobilePortrait
             ? " Selected: D delete, R rotate ramp."
             : " Selected block: D delete, R rotate ramp, Ctrl+tap selected block to stack higher."
-          : " Selected block: D delete, R rotate ramp, Ctrl+click selected block to stack higher."
+          : " Selected block: D delete, R rotate ramp."
         : "";
       hud.setStatus(
         touchUi
           ? mobilePortrait
             ? `Build - tap block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
             : `Build - tap a block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-          : `Build mode - click a block to edit, empty floor to place (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
+          : `Build mode - click empty floor or a block top to place, a block side (or Shift+click) to edit (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
       );
       hud.setBuildBlockBarState({
         visible: true,
