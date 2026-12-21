@@ -1,3 +1,6 @@
+import {
+  advanceWanderer, allowsWanderers, NPC_REST_MS, pickNpcSpawn, planWander, type Wanderer,
+} from "./npcWandering.js";
 import { reportSlowWork } from "./adminSystemMonitor.js";
 import { randomBytes, randomInt } from "node:crypto";
 import type { WebSocket } from "ws";
@@ -28,7 +31,6 @@ import {
   gateWirePayload,
   normalizeBlockPrismParts,
   normalizeGateConfig,
-  pathfindTiles,
   pathfindTerrain,
   level1SurfaceOpen,
   snapToTile,
@@ -965,16 +967,12 @@ const RATE_DESIGN_STAMP_MS = 800;
 const ARRIVE_EPS = 0.04;
 /** If idle (no path) and farther than this from the nearest legal stance, snap to that stance (unstick). */
 const STANCE_SNAP_DRIFT_EPS = 0.48;
-/** Wandering NPCs per room (default `2`, half of the previous default; set `FAKE_PLAYER_COUNT=0` to disable). */
+/** Wanderers per eligible public room. Set FAKE_PLAYER_COUNT=0 to disable. */
 const FAKE_PLAYER_COUNT = Math.max(
   0,
-  Math.min(32, Math.floor(Number(process.env.FAKE_PLAYER_COUNT ?? "2")))
+  Math.min(32, Math.floor(Number(process.env.FAKE_PLAYER_COUNT ?? "2")) || 0)
 );
 
-/** Idle after finishing a path (or before retrying) before picking a new destination. */
-const FAKE_IDLE_MS = 10_000;
-/** Max tile waypoints per NPC path (short paths only). */
-const FAKE_PATH_MAX_STEPS = 5;
 /** Max distance on XZ (world units) from player to tile for block edit actions; enforced server-side. */
 const PLACE_RADIUS_BLOCKS = Math.max(
   0,
@@ -1458,23 +1456,6 @@ function trackFloorRecolorAchievement(
     achievementUnlockHandler(ws),
     { ownedRoomDeluxe: isWalletOwnedRoomOwner(roomId, wallet) }
   );
-}
-
-function roomAllowsFakePlayers(roomId: string): boolean {
-  if (isWildsRoomId(roomId)) return false;
-  if (isCosmeticGalleryRoom(roomId)) return false;
-  if (isInviteLobbyRoomId(roomId)) return false;
-  if (isPixelRoom(roomId)) return false;
-  // Tutorial lesson / staging: keep the path clear for first-contact focus.
-  if (isTutorialRuntimeRoomId(roomId) || isTutorialStagingRoomId(roomId)) {
-    return false;
-  }
-  // worldcup: keep the pitch clear of wandering NPCs - the crowd lives in the
-  // (client-only) stands instead, so the field is reserved for real players.
-  if (WORLDCUP_ENABLED && normalizeRoomId(roomId) === WORLDCUP_FIELD_ROOM_ID) {
-    return false;
-  }
-  return true;
 }
 
 export function canPlaceBlocksInRoom(roomId: string, address: string): boolean {
@@ -2467,20 +2448,13 @@ function logChatBacklogDelivered(
   );
 }
 /** Server-driven avatars (not WebSocket clients); merged into player snapshots / ticks. */
-const roomFakePlayers = new Map<
-  string,
-  Map<
-    string,
-    {
-      player: PlayerState;
-      pathQueue: { x: number; z: number }[];
-      /** When path is empty, wait until this time (ms) before choosing a new destination. */
-      idleUntil: number;
-      /** Next time (ms) to say a random message. */
-      nextChatTime: number;
-    }
-  >
->();
+type NpcGroup = {
+  bots: Wanderer<PlayerState>[];
+  rng: () => number;
+  canStand: (x: number, z: number) => boolean;
+  retryAt: number;
+};
+const wanderers = new Map<string, NpcGroup>();
 /** Last known spawn position per room + wallet (persists across sessions). */
 const lastSpawnByRoom = new Map<
   string,
@@ -5668,23 +5642,6 @@ function broadcastOnlineCount(): void {
   broadcastAll({ type: "onlineCount", count: countOnlineRealPlayers() });
 }
 
-function fakePlayersMap(roomId: string): Map<
-  string,
-  {
-    player: PlayerState;
-    pathQueue: { x: number; z: number }[];
-    idleUntil: number;
-    nextChatTime: number;
-  }
-> {
-  let m = roomFakePlayers.get(roomId);
-  if (!m) {
-    m = new Map();
-    roomFakePlayers.set(roomId, m);
-  }
-  return m;
-}
-
 /** Synthetic id (for client identicons); not a real wallet. */
 function fakePlayerAddress(roomId: string, index: number): string {
   const rid = normalizeRoomId(roomId).replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
@@ -5711,101 +5668,87 @@ function pickRandomWalkableTile(
   return null;
 }
 
-function ensureFakePlayers(roomId: string): void {
-  if (!roomAllowsFakePlayers(roomId)) {
-    clearFakePlayers(roomId);
+function clearWanderers(roomId: string): void {
+  const group = wanderers.get(roomId);
+  if (!group) return;
+  wanderers.delete(roomId);
+  if (!rooms.get(roomId)?.size) return;
+  for (const { player } of group.bots) {
+    broadcast(roomId, { type: "playerLeft", address: player.address });
+  }
+}
+
+/** Called before a welcome and on occupied ticks so live visibility changes
+ * apply to existing visitors as well as new arrivals. */
+function syncWanderers(roomId: string, now: number): NpcGroup | undefined {
+  if (!FAKE_PLAYER_COUNT || !allowsWanderers(roomId)) {
+    clearWanderers(roomId);
     return;
   }
-  if (FAKE_PLAYER_COUNT <= 0) return;
-  const fakes = fakePlayersMap(roomId);
-  const rng = mulberry32(
-    normalizeRoomId(roomId).split("").reduce((s, ch) => s + ch.charCodeAt(0), 0) |
-      fakes.size * 997
-  );
-  const usedGuestNames = new Set<string>();
-  for (const { player } of fakes.values()) {
-    usedGuestNames.add(npcDisplayNameBase(player.displayName));
-  }
-  let nextIndex = 0;
-  while (fakes.size < FAKE_PLAYER_COUNT) {
-    const address = fakePlayerAddress(roomId, nextIndex);
-    nextIndex += 1;
-    if (fakes.has(address)) continue;
-    const spawn = pickRandomWalkableTile(roomId, rng);
-    if (!spawn) break;
-    const baseName = pickGuestDisplayName(rng, usedGuestNames);
-    usedGuestNames.add(baseName);
-    const displayName = formatNpcDisplayName(baseName);
-    const player: PlayerState = {
-      address,
-      displayName,
-      x: spawn.x,
-      y: 0,
-      z: spawn.z,
-      vx: 0,
-      vz: 0,
+  let group = wanderers.get(roomId);
+  if (!group) {
+    const seed = Array.from(roomId).reduce((n, c) => Math.imul(n, 31) + c.charCodeAt(0), 0);
+    group = {
+      bots: [],
+      rng: mulberry32(seed),
+      retryAt: 0,
+      canStand: (x, z) => floorWalkableTerrain(
+        x, z, placedMap(roomId), extraFloorMap(roomId), roomId,
+        baseRemovedReadonly(roomId), noWalkReadonly(roomId)
+      ),
     };
-    fakes.set(address, {
-      player,
-      pathQueue: [],
-      idleUntil: Date.now() + Math.floor(rng() * FAKE_IDLE_MS),
-      nextChatTime: Date.now() + getRandomNpcChatDelay(rng),
+    wanderers.set(roomId, group);
+  }
+  const { bots, rng, canStand } = group;
+  if (bots.length >= FAKE_PLAYER_COUNT || now < group.retryAt) return group;
+  const usedNames = new Set(bots.map(b => npcDisplayNameBase(b.player.displayName)));
+  const bounds = getRoomBaseBounds(roomId);
+  while (bots.length < FAKE_PLAYER_COUNT) {
+    const spawn = pickNpcSpawn(bounds, canStand, rng);
+    if (!spawn) {
+      group.retryAt = now + NPC_REST_MS;
+      break;
+    }
+    const name = pickGuestDisplayName(rng, usedNames);
+    usedNames.add(name);
+    const player: PlayerState = {
+      address: fakePlayerAddress(roomId, bots.length),
+      displayName: formatNpcDisplayName(name),
+      ...spawn, y: 0, vx: 0, vz: 0,
+    };
+    bots.push({
+      player, origin: spawn, path: [],
+      idleUntil: now + Math.floor((bots.length + rng()) * NPC_REST_MS / FAKE_PLAYER_COUNT),
+      nextChatTime: now + getRandomNpcChatDelay(rng),
     });
     broadcast(roomId, { type: "playerJoined", player: { ...player } });
   }
+  return group;
 }
 
-function clearFakePlayers(roomId: string): void {
-  const fakes = roomFakePlayers.get(roomId);
-  if (!fakes || fakes.size === 0) return;
-  for (const address of fakes.keys()) {
-    broadcast(roomId, { type: "playerLeft", address });
-  }
-  roomFakePlayers.delete(roomId);
-}
-
-function advanceAlongPathBot(
-  roomId: string,
-  p: PlayerState,
-  pathQueue: { x: number; z: number }[],
-  dt: number
-): boolean {
-  let changedThis = false;
-  while (true) {
-    if (pathQueue.length === 0) {
-      p.vx = 0;
-      p.vz = 0;
-      p.y = 0;
-      break;
+function tickWanderers(roomId: string, now: number, dt: number): boolean {
+  const group = syncWanderers(roomId, now);
+  if (!group) return false;
+  const { bots, rng, canStand } = group;
+  let moved = false;
+  let planned = false;
+  for (const bot of bots) {
+    if (now >= bot.nextChatTime) {
+      broadcast(roomId, {
+        type: "chat", from: bot.player.displayName, fromAddress: bot.player.address,
+        text: getRandomNpcMessage(rng), at: now, bubbleOnly: true,
+      });
+      bot.nextChatTime = now + getRandomNpcChatDelay(rng);
     }
-    const goal = pathQueue[0]!;
-    const dx = goal.x - p.x;
-    const dz = goal.z - p.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < ARRIVE_EPS) {
-      p.x = goal.x;
-      p.z = goal.z;
-      p.y = 0;
-      p.vx = 0;
-      p.vz = 0;
-      pathQueue.shift();
-      changedThis = true;
-      continue;
+    if (!bot.path.length) {
+      if (planned || now < bot.idleUntil) continue;
+      planned = true;
+      bot.path = planWander(bot.origin, canStand, rng);
+      if (!bot.path.length) bot.idleUntil = now + NPC_REST_MS;
     }
-    const step = NPC_MOVE_SPEED * dt;
-    const t = Math.min(1, step / dist);
-    const wb = walkBounds(roomId);
-    const nx = clamp(p.x + dx * t, wb.minX, wb.maxX);
-    const nz = clamp(p.z + dz * t, wb.minZ, wb.maxZ);
-    p.vx = (dx / dist) * NPC_MOVE_SPEED;
-    p.vz = (dz / dist) * NPC_MOVE_SPEED;
-    p.x = nx;
-    p.z = nz;
-    p.y = 0;
-    changedThis = true;
-    break;
+    if (advanceWanderer(bot, now, dt, NPC_MOVE_SPEED, canStand)) moved = true;
   }
-  return changedThis;
+  return moved;
 }
 
 function formatTerrainPathWaypoint(w: { x: number; z: number; layer: 0 | 1 }): string {
@@ -6413,11 +6356,8 @@ function snapshotPlayers(roomId: string): PlayerState[] {
   const humans = [...roomOf(roomId).values()]
     .filter((c) => !c.streamObserver)
     .map((c) => playerToOutState(c, roomId));
-  const fakes = roomFakePlayers.get(roomId);
-  if (!fakes?.size) return humans;
-  for (const { player } of fakes.values()) {
-    humans.push({ ...player });
-  }
+  const group = wanderers.get(roomId);
+  if (group) for (const { player } of group.bots) humans.push({ ...player });
   return humans;
 }
 
@@ -8202,6 +8142,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
         if (!isWildsRoomId(targetRoomId)) wildsWorld()?.endRun(address, "left", Date.now());
       }
       room.delete(address);
+      if (!room.size && currentRoomId !== targetRoomId) clearWanderers(currentRoomId);
       if (wasWatching) broadcastMovementWatchActive(currentRoomId);
       broadcast(
         currentRoomId,
@@ -8237,15 +8178,13 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
     targetRoom = new Map();
     rooms.set(targetRoomId, targetRoom);
   }
+  syncWanderers(targetRoomId, Date.now());
   targetRoom.set(address, conn);
   
   // Send welcome message for new room
-  const targetRoomConns = roomOf(targetRoomId);
   const others = playersVisibleToViewer(
     { isGameAdmin: isAdmin(address) },
-    [...targetRoomConns.values()]
-      .filter((c) => c.address !== address)
-      .map((c) => playerToOutState(c, targetRoomId))
+    snapshotPlayers(targetRoomId).filter(p => p.address !== address)
   ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p)));
   ensureShaperAtelierLayout(targetRoomId);
   const rb = getRoomBaseBounds(targetRoomId);
@@ -10050,68 +9989,7 @@ export function startRoomTick(): void {
           }
         }
       }
-      const fakes = roomFakePlayers.get(roomId);
-      if (fakes?.size) {
-        // Built lazily: only a bot picking a new path needs it, and rebuilding it from every
-        // placed block on every 50 ms tick was ~20% of server CPU in the hub.
-        let blocked: Set<string> | null = null;
-        const extra = extraFloorMap(roomId);
-        const rng = mulberry32((now ^ roomId.length) | 0);
-        for (const bot of fakes.values()) {
-          const changedMove = advanceAlongPathBot(
-            roomId,
-            bot.player,
-            bot.pathQueue,
-            dt
-          );
-          if (changedMove) changed = true;
-          const p = bot.player;
-          
-          // Check if it's time for the NPC to say something
-          if (now >= bot.nextChatTime && room.size > 0) {
-            const message = getRandomNpcMessage(rng);
-            broadcast(roomId, {
-              type: "chat",
-              from: p.displayName,
-              fromAddress: p.address,
-              text: message,
-              at: now,
-              bubbleOnly: true,
-            });
-            bot.nextChatTime = now + getRandomNpcChatDelay(rng);
-          }
-          
-          if (bot.pathQueue.length === 0 && p.vx === 0 && p.vz === 0) {
-            if (bot.idleUntil === 0) {
-              bot.idleUntil = now + FAKE_IDLE_MS;
-            } else if (now >= bot.idleUntil) {
-              const dest = pickRandomWalkableTile(roomId, rng);
-              if (dest) {
-                const start = snapToTile(p.x, p.z);
-                const full = pathfindTiles(
-                  start.x,
-                  start.z,
-                  dest.x,
-                  dest.z,
-                  (blocked ??= blockingKeys(roomId)),
-                  extra,
-                  roomId,
-                  baseRemovedReadonly(roomId),
-                  noWalkReadonly(roomId)
-                );
-                if (full && full.length > 1) {
-                  bot.pathQueue = full.slice(1, 1 + FAKE_PATH_MAX_STEPS);
-                  bot.idleUntil = 0;
-                } else {
-                  bot.idleUntil = now + FAKE_IDLE_MS;
-                }
-              } else {
-                bot.idleUntil = now + FAKE_IDLE_MS;
-              }
-            }
-          }
-        }
-      }
+      if (room.size && tickWanderers(roomId, now, dt)) changed = true;
       maybeDuplicatePendingMoveOrders(roomId, room, now);
       maybeBroadcastPoseHeartbeat(roomId, room, now, placed);
       broadcastTickStateIfAllowed(roomId, room, now, changed);
@@ -10316,7 +10194,6 @@ export function addClient(
     ? { x: HUB_MAZE_EXIT_SPAWN.x, z: HUB_MAZE_EXIT_SPAWN.z }
     : spawnHint;
   
-  ensureFakePlayers(roomId);
   if (isInviteLobbyRoomId(normalizeRoomId(roomId))) {
     ensurePlaySpaceLayout(roomId);
   }
@@ -10538,6 +10415,7 @@ export function addClient(
   };
   initClientViewInterest(conn, player.x, player.z);
 
+  syncWanderers(roomId, Date.now());
   room.set(address, conn);
   console.log(
     `[rooms] connect ${address.slice(0, 12)}… room=${roomId} name="${displayName}"${streamObserver ? " streamObserver" : ""}`
@@ -16559,7 +16437,7 @@ export function addClient(
         });
         broadcastOnlineCount();
       }
-      if (room.size === 0) clearFakePlayers(playerCurrentRoom);
+      if (room.size === 0) clearWanderers(playerCurrentRoom);
     }
     // directInvite: detach from any Play Space (after the room delete above, so the empty
     // check sees this socket as gone) and tear the space down once it is empty.

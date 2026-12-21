@@ -50,7 +50,8 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 `startRoomTick` runs on a fixed interval (`TICK_MS`):
 
 - Advances each connected client’s `pathQueue` into `player` x/z and vx/vz.
-- Advances **fake players** the same way, then runs idle / random-destination logic for NPCs.
+- Wandering NPCs appear only in occupied public social rooms (Commons, Hub, Canvas and Public Rooms when public, plus public admin-created official rooms). Player-owned rooms are excluded regardless of listing visibility. The server checks live visibility each tick and removes the group when the last client leaves.
+- Each eligible room starts at most one NPC walk per tick. A walk uses up to five local steps, checking live floor tiles, solids and both sides of diagonals. The NPC rests for ten seconds after a walk or failed attempt.
 - Broadcasts `{ type: "state", players }` when positions changed **and** at least one real client is in the room (NPCs alone do not need network traffic).
 
 ## Environment variables
@@ -89,7 +90,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `STREAM_OBSERVER_ADDRESSES` | server | Comma-separated Nimiq wallets allowed for cinema `?stream=1` observer sessions (full-board tile sync). **Merged** with wallets saved in **`/admin/settings`** (runtime JSON). **Unset everywhere = stream observer disabled for everyone.** Spaces inside an address are optional. |
 | `NODE_ENV` | server | `development` enables bypass flag pairing in some setups |
 | `PORT` | server | HTTP + WebSocket listen port (default `3001`) |
-| `FAKE_PLAYER_COUNT` | server | `0`–`32` NPC wanderers per room (default **2**; display names prefixed with `[NPC]`; set `0` to disable) |
+| `FAKE_PLAYER_COUNT` | server | `0`–`32` NPC wanderers per eligible public official room (default **2**; display names prefixed with `[NPC]`; set `0` to disable) |
 | `VITE_DEV_AUTH_BYPASS` | client | `1` shows Dev login |
 | `VITE_ADMIN_ENABLED` | client | `true` shows Admin overlay (layout / fog / camera / avatar / voxel; **Layout** includes build HUD **inspector preview** per-profile scale + ground-plane pan — **default** (blocks, gates, signposts, terrain thumbs), **billboard**, **teleporter** — persisted as JSON `localStorage` key `nspace_inspector_preview_layouts_v2`; legacy `nspace_inspector_preview_display_scale` / `_pan_*` migrate into **default** only). **Watch** / Movement Watch stays hidden unless the wallet is on the admin allowlist |
 | `VITE_HUB_URL` | client | Nimiq Hub base URL (optional override) |

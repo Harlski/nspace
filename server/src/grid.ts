@@ -138,18 +138,6 @@ export function manhattanPathTiles(
   return path;
 }
 
-/** Cardinal + diagonal steps (same step count in BFS; diagonals shorten many routes). */
-const DIRS8: readonly [number, number][] = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-  [1, 1],
-  [1, -1],
-  [-1, 1],
-  [-1, -1],
-];
-
 /** Cardinal-only: used for terrain floor (layer 0) so path segments never cut L-corners in 3D. */
 const DIRS4: readonly [number, number][] = [
   [1, 0],
@@ -158,92 +146,10 @@ const DIRS4: readonly [number, number][] = [
   [0, -1],
 ];
 
-function isPassableTile(
-  x: number,
-  z: number,
-  blocked: ReadonlySet<string>,
-  extraWalkable: ExtraWalkableRef,
-  roomId: string,
-  baseRemoved?: ReadonlySet<string> | null,
-  noWalkFloor?: ReadonlySet<string> | null
-): boolean {
-  if (!isWalkableTile(x, z, extraWalkable, roomId, baseRemoved, noWalkFloor)) return false;
-  if (blocked.has(tileKey(x, z))) return false;
-  return true;
-}
-
 /** Safety cap for very large maps (500×500 worst-case search space). */
 const PATHFIND_MAX_STEPS = 500_000;
 /** Goal-side probe cap in {@link pathfindTerrain}; pockets larger than this fall back to A*. */
 const PATHFIND_GOAL_PROBE_MAX = 1024;
-
-/**
- * 8-neighbour BFS (cardinal + diagonal). Diagonal moves require both adjacent
- * cardinal tiles to be passable so we never cut through a blocked corner.
- * `blocked` = solid obstacle keys; `extraWalkable` = extra floor outside the base room.
- */
-export function pathfindTiles(
-  sx: number,
-  sz: number,
-  tx: number,
-  tz: number,
-  blocked: ReadonlySet<string>,
-  extraWalkable: ExtraWalkableRef,
-  roomId: string,
-  baseRemoved?: ReadonlySet<string> | null,
-  noWalkFloor?: ReadonlySet<string> | null
-): { x: number; z: number }[] | null {
-  const sk = tileKey(sx, sz);
-  const gk = tileKey(tx, tz);
-  if (
-    !isWalkableTile(sx, sz, extraWalkable, roomId, baseRemoved, noWalkFloor) ||
-    !isWalkableTile(tx, tz, extraWalkable, roomId, baseRemoved, noWalkFloor)
-  ) {
-    return null;
-  }
-  if (blocked.has(gk) || blocked.has(sk)) return null;
-
-  const queue: { x: number; z: number }[] = [{ x: sx, z: sz }];
-  const cameFrom = new Map<string, string | null>();
-  cameFrom.set(sk, null);
-  let steps = 0;
-
-  let queueHead = 0;
-  while (queueHead < queue.length) {
-    if (++steps > PATHFIND_MAX_STEPS) {
-      return null;
-    }
-    const cur = queue[queueHead++]!;
-    const ck = tileKey(cur.x, cur.z);
-    if (ck === gk) {
-      const out: { x: number; z: number }[] = [];
-      let k: string | null = gk;
-      while (k !== null) {
-        const [x, z] = k.split(",").map(Number);
-        out.unshift({ x: x!, z: z! });
-        k = cameFrom.get(k) ?? null;
-      }
-      return out;
-    }
-    for (const [dx, dz] of DIRS8) {
-      const nx = cur.x + dx;
-      const nz = cur.z + dz;
-      if (!isWalkableTile(nx, nz, extraWalkable, roomId, baseRemoved, noWalkFloor)) continue;
-      const nk = tileKey(nx, nz);
-      if (cameFrom.has(nk)) continue;
-      if (blocked.has(nk)) continue;
-      if (dx !== 0 && dz !== 0) {
-        if (!isPassableTile(cur.x + dx, cur.z, blocked, extraWalkable, roomId, baseRemoved, noWalkFloor))
-          continue;
-        if (!isPassableTile(cur.x, cur.z + dz, blocked, extraWalkable, roomId, baseRemoved, noWalkFloor))
-          continue;
-      }
-      cameFrom.set(nk, ck);
-      queue.push({ x: nx, z: nz });
-    }
-  }
-  return null;
-}
 
 /** Match client block vertical extent (world units). */
 const BLOCK_SIZE = 0.82;

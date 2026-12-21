@@ -131,9 +131,9 @@ Inventory of major areas as implemented in the repo. Use checkboxes for tracking
 
 ## NPCs (fake players)
 
-- [x] `FAKE_PLAYER_COUNT` env — server-side wanderers merged into `PlayerState` snapshots (disabled in **Pixel**)
+- [x] `FAKE_PLAYER_COUNT` env — wandering NPCs only in eligible public official rooms. Private rooms, player-owned rooms (including publicly listed ones), Pixel, Wilds, tutorials, Play Spaces, soccer and the Shaper are excluded.
 - [x] Display names chosen from a curated list ([server/src/guestNames.ts](../server/src/guestNames.ts)); duplicates get a numeric suffix
-- [x] Idle up to 2s between choosing new random destinations; cleared when room has no real clients
+- [x] Staggered local walks of up to five steps with ten seconds of rest. NPCs leave when the room becomes private or empties, including after teleports.
 
 ## World Cup soccer (seasonal, feature-flagged)
 
