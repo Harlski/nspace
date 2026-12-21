@@ -1,3 +1,4 @@
+import { reportSlowWork } from "./adminSystemMonitor.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -149,6 +150,15 @@ function listEventFiles(maxDays: number): string[] {
 }
 
 function parseLines(filePath: string): EventRecord[] {
+  const started = performance.now();
+  try {
+    return readEventRecords(filePath);
+  } finally {
+    reportSlowWork("event log scan", started);
+  }
+}
+
+function readEventRecords(filePath: string): EventRecord[] {
   if (!fs.existsSync(filePath)) return [];
   const raw = fs.readFileSync(filePath, "utf8");
   const out: EventRecord[] = [];

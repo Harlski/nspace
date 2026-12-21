@@ -1,3 +1,4 @@
+import { reportSlowWork } from "./adminSystemMonitor.js";
 import { listOpenMiningChallengeWallets, miningClaimDenialReason } from "./miningChallenge.js";
 import { isMiningBanned, listMiningBannedWalletKeys } from "./moderationStore.js";
 import { normalizeWalletKey } from "./playerWalletLabel.js";
@@ -21,7 +22,10 @@ export function shouldHoldMiningPayoutForBannedWallet(
 
 /** Wallets whose block-claim payouts must stay held: Mining Restriction or an open Mining Challenge. */
 export function listMiningPayoutHeldWalletKeys(): string[] {
+  const started = performance.now();
   const held = new Set(listMiningBannedWalletKeys());
   for (const wallet of listOpenMiningChallengeWallets()) held.add(wallet);
-  return [...held];
+  const wallets = [...held];
+  reportSlowWork("mining restriction refresh", started);
+  return wallets;
 }

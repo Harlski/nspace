@@ -118,6 +118,15 @@ export function adminSystemPageHtml(): string {
         return "-";
       }
     }
+    function profileSummary(profiles) {
+      if (!profiles || !profiles.length) return "";
+      var last = profiles[profiles.length - 1];
+      var top = last.hotStacks[0];
+      var detail = top ? top.stack + " (" + top.samples + "/" + last.samples + " samples)"
+        : "No server function identified";
+      return "<p class='sys-hint'><strong>Latest sampled stall</strong> " +
+        esc(utcTime(last.t)) + " · " + esc(num(last.delayMs, 0)) + " ms · " + esc(detail) + "</p>";
+    }
     function worldSaveSummary(samples) {
       if (!samples || !samples.length) return "";
       var latest = samples[samples.length - 1];
@@ -458,9 +467,10 @@ export function adminSystemPageHtml(): string {
           "<div class='sys-section'><h2>Event loop delay (max per " +
           esc(String((j.sampling && j.sampling.intervalMs) || 5000)) +
           " ms sample)</h2>" +
-          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples and recent stall and world save timings to investigate spikes.</p>" +
+          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples with recent CPU samples, stall timings and world saves to investigate spikes.</p>" +
           barChartHtml(j.lagSeries, "maxMs", "") +
           worldSaveSummary(j.worldSaves) +
+          profileSummary(j.stallProfiles) +
           "<div class='sys-actions'><button type='button' id='sys-lag-download'>Download event loop report</button></div>" +
           "</div>" +
           "<div class='sys-section'><h2>Resident set (RSS), MiB</h2>" +
@@ -494,6 +504,7 @@ export function adminSystemPageHtml(): string {
             capturedAt: new Date(j.now).toISOString(),
             node: p.node, uptimeSec: j.uptimeSec, sampling: j.sampling,
             lagSeries: j.lagSeries, memSeries: j.memSeries, worldSaves: j.worldSaves,
+            stallProfiles: j.stallProfiles,
             events: j.logs.filter(function (line) {
               return line.msg.startsWith("[slow-work] ") || line.msg.startsWith("[event-loop] stall ");
             })

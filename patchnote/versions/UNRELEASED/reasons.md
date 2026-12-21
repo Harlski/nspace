@@ -8,7 +8,7 @@
 
 ## Summary
 
-Avoid repeated synchronous full-world saves during gameplay.
+_Add a one-line roll-up here when the buffer gets long._
 
 ---
 
@@ -24,9 +24,7 @@ Avoid repeated synchronous full-world saves during gameplay.
 
 ### Server
 
-- The production report showed 90 full saves averaging 498 ms in about 315 seconds. Mining, Wilds, building and other changes now identify the affected rooms.
-- Batch geometry and spawn changes separately, serialize and write on one worker, and preserve the existing split JSON format. Keep full writes for migration, explicit snapshots and shutdown.
-- Record up to 300 recent save attempts in the event loop export. Compare snapshotMs with event loop peaks. elapsedMs includes worker time, while waitMs covers batching and queueing. Reason counts describe requests combined in each attempt, including retries. Room and player IDs are excluded.
+- _(none in this change set)_
 
 ### payment-intent-service
 

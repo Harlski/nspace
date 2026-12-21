@@ -369,7 +369,7 @@ import {
   type HeaderMarqueeSettings,
 } from "./headerMarqueeSettingsStore.js";
 import { getTopLoginStreaks } from "./loginStreakStore.js";
-import { getAdminSystemSnapshot, startAdminSystemMonitor } from "./adminSystemMonitor.js";
+import { getAdminSystemSnapshot, reportSlowWork, startAdminSystemMonitor } from "./adminSystemMonitor.js";
 import { probePaymentIntentService } from "./paymentIntentProbe.js";
 import { probePayoutService } from "./payoutServiceProbe.js";
 import { probeAnalyticsService } from "./analyticsServiceProbe.js";
@@ -522,6 +522,18 @@ app.use((req, res, next) => {
     return next();
   }
   return jsonBody(req, res, next);
+});
+
+// Measure synchronous dispatch only. Express route templates exclude URLs,
+// wallet values and query strings. Async continuations are covered by CPU samples.
+app.use((req, _res, next) => {
+  const started = performance.now();
+  try {
+    next();
+  } finally {
+    const route = req.route?.path;
+    reportSlowWork(typeof route === "string" ? "HTTP " + route : "HTTP middleware", started);
+  }
 });
 
 /** Trim and strip a single pair of surrounding quotes (common .env typo). */
@@ -1003,9 +1015,9 @@ app.get("/api/worldcup/leaderboard", (_req, res) => {
 });
 
 /** Live 1000×1000 PNG of the Pixel room floor (2 px per tile). Public read-only. */
-app.get("/pixels.png", (req, res) => {
+app.get("/pixels.png", async (req, res) => {
   try {
-    const { body, etag } = getPixelBoardPngCached();
+    const { body, etag } = await getPixelBoardPngCached();
     if (req.headers["if-none-match"] === etag) {
       res.status(304).end();
       return;
@@ -3200,7 +3212,7 @@ app.get("/api/admin/rooms/:id/layout", requireSystemAdminWallet, (req, res) => {
  * 2D top-down thumbnail PNG. Authenticated via `?token=` query (so an `<img>`
  * tag can load it) restricted to system admins.
  */
-app.get("/api/admin/rooms/:id/thumbnail.png", (req, res) => {
+app.get("/api/admin/rooms/:id/thumbnail.png", async (req, res) => {
   const token =
     bearerToken(req) || String((req.query.token as string | undefined) ?? "");
   let authorized = false;
@@ -3221,7 +3233,13 @@ app.get("/api/admin/rooms/:id/thumbnail.png", (req, res) => {
   }
   let body: Buffer;
   if (snapshot.spatial && roomId === PIXEL_ROOM_ID) {
-    body = getPixelBoardPngCached().body;
+    try {
+      body = (await getPixelBoardPngCached()).body;
+    } catch (err) {
+      console.error("[pixel thumbnail]", err);
+      res.status(500).end();
+      return;
+    }
   } else {
     const floor = getRoomFloorColorMapForThumbnail(roomId);
     if (!floor) {

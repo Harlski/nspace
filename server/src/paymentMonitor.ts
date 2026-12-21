@@ -1,3 +1,4 @@
+import { reportSlowWork } from "./adminSystemMonitor.js";
 /**
  * Payment monitor: follows every Payment Intent from start to finish and raises a Telegram alert
  * ({@link paymentAlert}) the moment anything fails or looks wrong.
@@ -577,10 +578,12 @@ async function nudge(row: Row): Promise<void> {
 
 /** One pass over open intents. Exported for tests. */
 export async function sweepPaymentMonitor(): Promise<void> {
+  const scanStarted = performance.now();
   const now = d().now();
   const open = db()
     .prepare(`SELECT * FROM payment_monitor_intents WHERE resolved = 0 AND created_at_ms > ?`)
     .all(now - 3 * 24 * 3_600_000) as Row[];
+  reportSlowWork("payment monitor open intent query", scanStarted);
   for (let row of open) {
     try {
       // 1. Still open well after expiry: ask the service for the final word.
@@ -790,7 +793,10 @@ export function startPaymentMonitor(): void {
     const t = setInterval(() => {
       if (busy) return;
       busy = true;
-      void fn()
+      const started = performance.now();
+      const work = fn();
+      reportSlowWork("payment monitor " + fn.name + " synchronous start", started);
+      void work
         .catch((e) => console.error("[payment-monitor]", e))
         .finally(() => (busy = false));
     }, ms);

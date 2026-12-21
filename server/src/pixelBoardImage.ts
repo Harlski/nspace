@@ -1,5 +1,5 @@
-import { PNG } from "pngjs";
-import { pixelImplicitFloorColorRgb } from "./blockColors.js";
+import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 import { PIXEL_ROOM_ID, getRoomBaseBounds } from "./roomLayouts.js";
 
 type ColorSource = () => ReadonlyMap<string, number>;
@@ -13,11 +13,7 @@ const TILES_Z = bounds.maxZ - bounds.minZ + 1;
 const WIDTH = TILES_X * PIXEL_BOARD_PNG_SCALE;
 const HEIGHT = TILES_Z * PIXEL_BOARD_PNG_SCALE;
 
-/**
- * Encoding the 1000×1000 PNG blocks the event loop for ~100 ms, so after a
- * paint the cached image is served for up to this long before re-encoding
- * (at most one encode per window however many clients poll).
- */
+/** Coalesce paints and polling clients into at most one render per window. */
 export const PIXEL_BOARD_PNG_MIN_RENDER_INTERVAL_MS = 10_000;
 
 let colorSource: ColorSource = () => new Map();
@@ -35,57 +31,37 @@ export function invalidatePixelBoardPngCache(): void {
   boardVersion++;
 }
 
-function setPixelRgba(data: Buffer, px: number, py: number, colorRgb: number): void {
-  const i = (py * WIDTH + px) * 4;
-  data[i] = (colorRgb >> 16) & 0xff;
-  data[i + 1] = (colorRgb >> 8) & 0xff;
-  data[i + 2] = colorRgb & 0xff;
-  data[i + 3] = 255;
+type BoardImage = { body: Buffer; etag: string };
+let rendering: Promise<BoardImage> | undefined;
+
+function renderPixelBoardPng(): Promise<Buffer> {
+  const entry = fileURLToPath(import.meta.url).endsWith(".ts")
+    ? "./pixelBoardWorker.ts" : "./pixelBoardWorker.js";
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(entry, import.meta.url), {
+      workerData: { bounds, width: WIDTH, height: HEIGHT, scale: PIXEL_BOARD_PNG_SCALE, painted: colorSource() },
+    });
+    worker.once("message", (bytes: Uint8Array) => resolve(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)));
+    worker.once("error", reject);
+    worker.once("exit", code => reject(new Error("Pixel renderer exited without an image: " + code)));
+  });
 }
 
-function fillTileBlock(
-  data: Buffer,
-  tilePx: number,
-  tilePz: number,
-  colorRgb: number
-): void {
-  const s = PIXEL_BOARD_PNG_SCALE;
-  const baseX = tilePx * s;
-  const baseZ = tilePz * s;
-  for (let dz = 0; dz < s; dz++) {
-    for (let dx = 0; dx < s; dx++) {
-      setPixelRgba(data, baseX + dx, baseZ + dz, colorRgb);
-    }
-  }
-}
-
-function renderPixelBoardPng(): Buffer {
-  const png = new PNG({ width: WIDTH, height: HEIGHT });
-  const painted = colorSource();
-  for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
-      const colorRgb =
-        painted.get(`${x},${z}`) ?? pixelImplicitFloorColorRgb(x, z);
-      fillTileBlock(png.data, x - bounds.minX, z - bounds.minZ, colorRgb);
-    }
-  }
-  return PNG.sync.write(png);
-}
-
-export function getPixelBoardPngCached(
-  now: number = Date.now()
-): { body: Buffer; etag: string } {
-  if (
-    cachedPng &&
-    (cacheVersion === boardVersion ||
-      now - lastRenderAt < PIXEL_BOARD_PNG_MIN_RENDER_INTERVAL_MS)
-  ) {
+export async function getPixelBoardPngCached(now: number = Date.now()): Promise<BoardImage> {
+  if (cachedPng && (cacheVersion === boardVersion ||
+      now - lastRenderAt < PIXEL_BOARD_PNG_MIN_RENDER_INTERVAL_MS)) {
     return { body: cachedPng, etag: `"${cacheVersion}"` };
   }
-  cachedPng = renderPixelBoardPng();
-  cacheVersion = boardVersion;
-  lastRenderAt = now;
-  return { body: cachedPng, etag: `"${cacheVersion}"` };
+  if (!rendering) {
+    const version = boardVersion;
+    rendering = renderPixelBoardPng().then(body => {
+      cachedPng = body;
+      cacheVersion = version;
+      lastRenderAt = now;
+      return { body, etag: `"${version}"` };
+    }).finally(() => { rendering = undefined; });
+  }
+  return rendering;
 }
 
 export function getPixelBoardPngDimensions(): { width: number; height: number } {

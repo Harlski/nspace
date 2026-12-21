@@ -3,6 +3,7 @@
  * and a small ring buffer of lines (WS metrics + periodic samples).
  */
 
+import { observeStall, recentStallProfiles } from "./stallProfiler.js";
 import {
   monitorEventLoopDelay,
   PerformanceObserver,
@@ -23,7 +24,7 @@ const LOG_LINE_MAX = 480;
  * `monitorEventLoopDelay` sampler above only reports aggregates to `/admin/system`; this
  * prints the *moment* a stall happened to the console. `EVENT_LOOP_STALL_LOG_MS=0` disables.
  */
-const STALL_PROBE_MS = 250;
+const STALL_PROBE_MS = 50;
 const STALL_LOG_MS = Math.max(0, Number(process.env.EVENT_LOOP_STALL_LOG_MS ?? 50));
 
 let stallTimer: ReturnType<typeof setTimeout> | null = null;
@@ -223,6 +224,7 @@ export function getAdminSystemSnapshot(): {
   sampling: { intervalMs: number; seriesCap: number; resolutionMs: number; slowWorkMs: number };
   lagSeries: AdminSystemLagPoint[];
   memSeries: AdminSystemMemPoint[];
+  stallProfiles: ReturnType<typeof recentStallProfiles>;
   worldSaves: WorldSaveSample[];
   logs: AdminSystemLogLine[];
 } {
@@ -241,6 +243,7 @@ export function getAdminSystemSnapshot(): {
     sampling: { intervalMs: SAMPLE_MS, seriesCap: SERIES_CAP, resolutionMs: RESOLUTION_MS, slowWorkMs: STALL_LOG_MS },
     lagSeries: [...lagSeries],
     memSeries: [...memSeries],
+    stallProfiles: recentStallProfiles(),
     worldSaves: [...worldSaves],
     logs: [...logRing],
   };
@@ -259,21 +262,20 @@ function startGcObserver(): void {
 
 function startEventLoopStallProbe(): void {
   if (stallTimer || STALL_LOG_MS <= 0) return;
-  let expected = Date.now() + STALL_PROBE_MS;
   let lastTickPerf = performance.now();
   const tick = (): void => {
     const now = Date.now();
     const nowPerf = performance.now();
-    const lateMs = now - expected;
+    const lateMs = Math.round(nowPerf - lastTickPerf - STALL_PROBE_MS);
     if (lateMs >= STALL_LOG_MS) {
+      observeStall(lateMs, nowPerf - lastTickPerf);
       drainGcEntries();
       const gcSummary = gcSummaryForWindow(lastTickPerf, nowPerf);
       const msg = `[event-loop] stall ${lateMs} ms ending at ${new Date(now).toISOString()} (${gcSummary})`;
       console.warn(msg);
       appendAdminSystemLog("warn", msg);
     }
-    lastTickPerf = nowPerf;
-    expected = Date.now() + STALL_PROBE_MS;
+    lastTickPerf = performance.now();
     stallTimer = setTimeout(tick, STALL_PROBE_MS);
     if (typeof stallTimer.unref === "function") stallTimer.unref();
   };

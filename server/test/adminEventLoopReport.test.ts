@@ -7,6 +7,7 @@ import { getAdminSystemSnapshot } from "../src/adminSystemMonitor.js";
 test("system report exports performance events without service or unrelated log data", async () => {
   const snapshot = {
     ...getAdminSystemSnapshot(),
+    stallProfiles: [{ t: Date.now(), delayMs: 310, samples: 62, hotStacks: [{ stack: "scan@eventLog.js:18", samples: 50 }] }],
     worldSaves: [{ t: Date.now(), ok: true, snapshotMs: 2, rooms: 1, reasons: { claim: 3 }, serializeMs: 12, diskMs: 1 }],
     logs: ["PRIVATE", "[slow-work] game tick 410 ms", "[event-loop] stall 390 ms"]
       .map(msg => ({ t: Date.now(), level: "warn", msg })),
@@ -33,9 +34,11 @@ test("system report exports performance events without service or unrelated log 
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.match(panel.innerHTML, /claim × 3.*game thread 2.0 ms.*serialization 12.0 ms.*disk 1.0 ms/);
+  assert.match(panel.innerHTML, /scan@eventLog.js:18/);
   click();
   const json = await blob.text();
   assert.ok(!json.includes("PRIVATE"));
+  assert.deepEqual(JSON.parse(json).stallProfiles, snapshot.stallProfiles);
   assert.deepEqual(JSON.parse(json).worldSaves, snapshot.worldSaves);
   assert.deepEqual(JSON.parse(json).events, snapshot.logs.slice(1));
 });

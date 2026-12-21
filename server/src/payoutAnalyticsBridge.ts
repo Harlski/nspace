@@ -91,42 +91,82 @@ function ensureSyncDir(): void {
   fs.mkdirSync(SYNC_DIR, { recursive: true });
 }
 
+// Keep existing JSON snapshots read-only. The corresponding .jsonl file
+// contains one JSON string per new analytics ID (never payout instructions).
+function journalPath(file: string): string {
+  return file.replace(/\.json$/, ".jsonl");
+}
+
+const pendingIds = new Map<string, Set<string>>();
+
 function loadSyncedIds(file: string, target: Set<string>): void {
   target.clear();
   try {
-    if (!fs.existsSync(file)) return;
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    if (!Array.isArray(parsed)) return;
-    for (const id of parsed) {
-      if (typeof id === "string" && id.trim()) target.add(id.trim());
+    if (fs.existsSync(file)) {
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) if (typeof id === "string" && id.trim()) target.add(id.trim());
+      }
     }
   } catch (e) {
-    console.error("[payout-analytics] Failed to load synced ids:", e);
+    console.error("[payout-analytics] Failed to load legacy IDs:", e);
+  }
+  const journal = journalPath(file);
+  try {
+    if (fs.existsSync(journal)) {
+      const raw = fs.readFileSync(journal, "utf8");
+      let invalid = 0;
+      for (const line of raw.split("\n")) {
+        if (!line) continue;
+        try {
+          const id: unknown = JSON.parse(line);
+          if (typeof id === "string" && id.trim()) target.add(id.trim());
+        } catch {
+          invalid++;
+        }
+      }
+      if (invalid) console.warn("[payout-analytics] Ignored incomplete ID records:", invalid);
+      if (raw && !raw.endsWith("\n")) fs.appendFileSync(journal, "\n");
+    }
+  } catch (e) {
+    console.error("[payout-analytics] Failed to load ID journal:", e);
+  }
+  for (const id of pendingIds.get(file) ?? []) target.add(id);
+}
+
+function appendSyncedId(file: string, id: string): void {
+  const pending = pendingIds.get(file) ?? new Set<string>();
+  pending.add(id);
+  try {
+    ensureSyncDir();
+    const lines = Array.from(pending, value => JSON.stringify(value)).join("\n");
+    fs.appendFileSync(journalPath(file), (pending.size > 1 ? "\n" : "") + lines + "\n");
+    pendingIds.delete(file);
+  } catch (e) {
+    // Retain failed entries for the next append, as the old snapshot writer did.
+    pendingIds.set(file, pending);
+    console.error("[payout-analytics] Failed to append synced IDs:", e);
   }
 }
 
-function persistSyncedIds(file: string, target: Set<string>): void {
-  try {
-    ensureSyncDir();
-    const payload = JSON.stringify([...target]);
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, payload, "utf8");
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    console.error("[payout-analytics] Failed to persist synced ids:", e);
-  }
-}
+let initialized = false;
 
 export function initPayoutAnalyticsBridgeForRuntime(): void {
   loadSyncedIds(SYNCED_CLAIM_IDS_FILE, syncedSentClaimIds);
   loadSyncedIds(SYNCED_DEAD_LETTERS_FILE, syncedDeadLetterClaimIds);
+  initialized = true;
 }
 
 /** Test helper */
 export function resetPayoutAnalyticsBridgeForTests(): void {
+  initialized = false;
+  pendingIds.clear();
   syncedSentClaimIds.clear();
   syncedDeadLetterClaimIds.clear();
   try {
+    for (const file of [SYNCED_CLAIM_IDS_FILE, SYNCED_DEAD_LETTERS_FILE]) {
+      fs.rmSync(journalPath(file), { force: true });
+    }
     if (fs.existsSync(SYNCED_CLAIM_IDS_FILE)) fs.unlinkSync(SYNCED_CLAIM_IDS_FILE);
     if (fs.existsSync(SYNCED_DEAD_LETTERS_FILE)) {
       fs.unlinkSync(SYNCED_DEAD_LETTERS_FILE);
@@ -198,7 +238,7 @@ export function recordPayoutSentAnalyticsEvent(
   });
 
   syncedSentClaimIds.add(claimId);
-  persistSyncedIds(SYNCED_CLAIM_IDS_FILE, syncedSentClaimIds);
+  appendSyncedId(SYNCED_CLAIM_IDS_FILE, claimId);
   return { recorded: true, duplicate: false };
 }
 
@@ -243,7 +283,7 @@ export function recordPayoutDeadLetterAnalyticsEvent(
   );
 
   syncedDeadLetterClaimIds.add(claimId);
-  persistSyncedIds(SYNCED_DEAD_LETTERS_FILE, syncedDeadLetterClaimIds);
+  appendSyncedId(SYNCED_DEAD_LETTERS_FILE, claimId);
   return { recorded: true, duplicate: false };
 }
 
@@ -311,7 +351,7 @@ export async function backfillPayoutAnalyticsFromServiceOnce(): Promise<{
   if (!isPayoutServiceClientConfigured()) {
     return { sentRecorded: 0, sentSkipped: 0 };
   }
-  initPayoutAnalyticsBridgeForRuntime();
+  if (!initialized) initPayoutAnalyticsBridgeForRuntime();
   const sinceMs = BACKFILL_SINCE_MS;
   let sentRecorded = 0;
   let sentSkipped = 0;
