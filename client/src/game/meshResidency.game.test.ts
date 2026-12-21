@@ -12,6 +12,7 @@ vi.mock("three", async (importOriginal) => {
   return { ...THREE, WebGLRenderer: MockWebGLRenderer };
 });
 
+import { Group, Vector3 } from "three";
 import { Game } from "./Game.js";
 import {
   CHAMBER_ROOM_ID,
@@ -36,6 +37,47 @@ describe("mesh residency in commons", () => {
   afterEach(() => {
     host?.remove();
     host = null;
+  });
+
+  it("plays movement without rescanning floor keys and follows floor and room edits", () => {
+    const mounted = mountGame();
+    host = mounted.host;
+    const { game } = mounted;
+    const base = getRoomBaseBounds(HUB_ROOM_ID);
+    game.applyRoomFromWelcome({ roomId: HUB_ROOM_ID, roomBounds: base, doors: [] });
+    game.applyWelcomeFloorPayload({
+      extraFloorTiles: [{ x: 40, z: 0 }],
+      spawnX: 0,
+      spawnZ: 0,
+    });
+    game["selfAddress"] = "walker";
+    game["selfMesh"] = new Group();
+    game["selfTargetPos"] = new Vector3();
+    const scans = vi.spyOn(game["extraFloorKeys"], Symbol.iterator);
+    game.applyMoveOrder({
+      address: "walker",
+      startX: 0,
+      startZ: 0,
+      startAtMs: Date.now(),
+      speed: 4,
+      path: [{ x: 1, z: 0, layer: 0 }],
+    });
+    game.tick(1 / 60);
+    game.tick(1 / 60);
+    expect(game["selfMoveOrder"]).toBeTruthy();
+    expect(scans).not.toHaveBeenCalled();
+    scans.mockRestore();
+
+    const bounds = () => game["pathMoveBoundsForPlayback"]();
+    expect(bounds()).toEqual({ ...base, maxX: 40 });
+    game.applyExtraFloorDelta([{ x: -30, z: 0 }], ["40,0"]);
+    expect(bounds()).toEqual({ ...base, minX: -30 });
+    game.setExtraFloorTiles([{ x: 0, z: 50 }]);
+    expect(bounds()).toEqual({ ...base, maxZ: 50 });
+    game.applyLiveRoomBounds({ ...base, minZ: -20 });
+    expect(bounds()).toEqual({ ...base, minZ: -20, maxZ: 50 });
+    game.applyRoomFromWelcome({ roomId: HUB_ROOM_ID, roomBounds: base, doors: [] });
+    expect(bounds()).toEqual(base);
   });
 
   it("meshes obstacles in the residency window but not far off-screen chunks", () => {

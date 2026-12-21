@@ -2352,6 +2352,8 @@ export class Game {
   } | null = null;
   private roomId = ROOM_ID;
   private roomBounds: RoomBounds = getRoomBaseBounds(ROOM_ID);
+  /** Base plus extra floor. Shared by all walkers, rebuilt alongside the floor index. */
+  private walkBounds: RoomBounds = { ...this.roomBounds };
   private doors: {
     x: number;
     z: number;
@@ -3740,6 +3742,7 @@ export class Game {
       return;
     }
     this.roomBounds = { ...bounds };
+    this.walkBounds = walkBoundsForRoom(this.roomBounds, this.extraFloorKeys);
     registerClientRoomBounds(this.roomId, this.roomBounds);
     this.syncRoomZoomMaxFromBounds(this.roomBounds);
     if (!roomUsesSpatialInterest(this.roomBounds)) {
@@ -3763,6 +3766,7 @@ export class Game {
     const prevRoomId = this.roomId;
     this.roomId = msg.roomId;
     this.roomBounds = msg.roomBounds;
+    this.walkBounds = { ...this.roomBounds };
     registerClientRoomBounds(msg.roomId, msg.roomBounds);
     this.syncRoomZoomMaxFromBounds(msg.roomBounds);
     this.doors = msg.doors.map((d) => ({ ...d }));
@@ -7515,7 +7519,7 @@ export class Game {
       design.footprintD,
       this.prefabPlaceYawSteps
     );
-    const b = walkBoundsForRoom(this.roomBounds, this.extraFloorKeys);
+    const b = this.walkBounds;
     const self = this.getSelfPosition();
     const radius = this.getPlaceRadiusBlocks();
     for (const { x, z } of tiles) {
@@ -16290,11 +16294,18 @@ export class Game {
   }
 
   private rebuildExtraFloorChunkIndex(): void {
+    const bounds = { ...this.roomBounds };
     this.extraFloorKeysByChunk.clear();
     for (const k of this.extraFloorKeys) {
       const parts = k.split(",").map(Number);
       if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) continue;
-      const ck = tileChunkKey(parts[0]!, parts[1]!);
+      const x = parts[0]!;
+      const z = parts[1]!;
+      bounds.minX = Math.min(bounds.minX, x);
+      bounds.maxX = Math.max(bounds.maxX, x);
+      bounds.minZ = Math.min(bounds.minZ, z);
+      bounds.maxZ = Math.max(bounds.maxZ, z);
+      const ck = tileChunkKey(x, z);
       let arr = this.extraFloorKeysByChunk.get(ck);
       if (!arr) {
         arr = [];
@@ -16302,6 +16313,7 @@ export class Game {
       }
       arr.push(k);
     }
+    this.walkBounds = bounds;
   }
 
   /**
@@ -17204,7 +17216,7 @@ export class Game {
         maxZ: b.maxZ + m,
       };
     }
-    return walkBoundsForRoom(this.roomBounds, this.extraFloorKeys);
+    return this.walkBounds;
   }
 
   private notePlaybackServerNow(serverNowMs: number | undefined, recvLocalMs = Date.now()): void {
