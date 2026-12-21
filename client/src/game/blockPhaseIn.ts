@@ -1,13 +1,13 @@
 import * as THREE from "three";
 
 /**
- * Room-entry Block Phase-in.
+ * Room-entry Phase-in.
  *
  * On a room welcome the block meshes are built over several frames (see the mesh
  * build queue in Game). Instead of letting them pop in patch by patch, every block
- * object created while the phase-in is "holding" is kept invisible. Once the queue
- * has drained and the loading veil is gone, all blocks grow and rise into place in
- * a ring that spreads out from the player.
+ * and floor-tile object created while the phase-in is "holding" is kept invisible.
+ * Once the queue has drained and the loading veil is gone, floor and blocks grow and
+ * rise into place together, in a ring that spreads out from the player.
  */
 
 /** Per-block grow/rise duration. */
@@ -98,6 +98,15 @@ type Item = GroupItem | BatchItem;
 
 export type PhaseInStep = "idle" | "holding" | "animating" | "finished";
 
+/** Scene sky fades from the loading-veil black to the room colour over this long. */
+export const PHASE_IN_SKY_FADE_MS = 700;
+
+/** 0 = veil black, 1 = room sky, smoothstepped over {@link PHASE_IN_SKY_FADE_MS}. */
+export function phaseInSkyMix(elapsedMs: number): number {
+  const t = Math.min(1, Math.max(0, elapsedMs / PHASE_IN_SKY_FADE_MS));
+  return t * t * (3 - 2 * t);
+}
+
 export class BlockPhaseIn {
   private state: "idle" | "holding" | "animating" = "idle";
   private held = new Set<THREE.Object3D>();
@@ -109,6 +118,16 @@ export class BlockPhaseIn {
 
   isHolding(): boolean {
     return this.state === "holding";
+  }
+
+  /**
+   * How far the scene sky has faded from veil black to the room colour:
+   * null when no phase-in runs, 0 while holding.
+   */
+  skyMix(nowMs: number): number | null {
+    if (this.state === "idle") return null;
+    if (this.state === "holding") return 0;
+    return phaseInSkyMix(nowMs - this.animStartMs);
   }
 
   /** True while `obj` is a held (not yet revealed) block. */
@@ -275,6 +294,11 @@ export class BlockPhaseIn {
       arr[o + 15] = base[o + 15]!;
     }
     mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Snap a running animation to its end (no-op while holding or idle). */
+  finishIfAnimating(): void {
+    if (this.state === "animating") this.finish();
   }
 
   /** Snap everything to its final pose and go idle. */

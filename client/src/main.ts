@@ -933,7 +933,10 @@ function enterGame(
       hud.setLoadingReturnToHubVisible(false);
     },
   });
-  function hideLoadingOverlay(opts?: { skipMinWait?: boolean }): Promise<void> {
+  function hideLoadingOverlay(opts?: {
+    skipMinWait?: boolean;
+    onFadeStart?: () => void;
+  }): Promise<void> {
     loadingFeedback.stop();
     return hud.setLoadingVisible(false, opts);
   }
@@ -6524,6 +6527,9 @@ function enterGame(
       // Extra floor before obstacles so walkable quads sit earlier in the scene graph
       // than blocks on those tiles (avoids depth-tie flicker until blocks are rebuilt).
       bumpRoomLoadProgress(0.38);
+      // Build the room's floor and blocks hidden; they grow in together once every
+      // block is built and the loading veil is gone.
+      game.beginRoomBlockPhaseIn();
       game.applyWelcomeFloorPayload({
         extraFloorTiles: msg.extraFloorTiles,
         baseFloorColorTiles: msg.baseFloorColorTiles ?? [],
@@ -6533,8 +6539,6 @@ function enterGame(
         spawnZ: msg.self.z,
       });
       bumpRoomLoadProgress(0.62);
-      // Build the room's blocks hidden; they grow in once all are built and the veil is gone.
-      game.beginRoomBlockPhaseIn();
       game.setObstacles(msg.obstacles);
       game.setUnlockedPadInstanceIds(msg.unlockedPadInstanceIds ?? []);
       game.setSignboards(msg.signboards);
@@ -6598,8 +6602,10 @@ function enterGame(
       if (loadingBlackoutReveal) {
         await waitForPaintFrames(2);
       }
+      // Grow the room in under the fading veil, so black dissolves straight into content.
       await hideLoadingOverlay({
         skipMinWait: loadingBlackoutReveal,
+        onFadeStart: () => game.releaseRoomBlockPhaseIn(),
       });
       game.releaseRoomBlockPhaseIn();
       // After the load veil has fully faded so the Exit cinematic is not spent under black.

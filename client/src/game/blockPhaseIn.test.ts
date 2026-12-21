@@ -5,6 +5,7 @@ import {
   PHASE_IN_DURATION_MS,
   PHASE_IN_HOLD_TIMEOUT_MS,
   PHASE_IN_RELEASE_TIMEOUT_MS,
+  PHASE_IN_SKY_FADE_MS,
   PHASE_IN_SPREAD_MS,
   phaseInDelayMs,
   phaseInPose,
@@ -103,11 +104,60 @@ describe("BlockPhaseIn", () => {
     expect(g.scale.x).toBe(1);
   });
 
+  it("snaps a running phase-in to its end so floor patches are not undone", () => {
+    const scene = new THREE.Scene();
+    // Floor batches keep spare capacity beyond `count`.
+    const floor = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(),
+      new THREE.MeshBasicMaterial(),
+      8
+    );
+    floor.count = 2;
+    const m = new THREE.Matrix4();
+    floor.setMatrixAt(0, m.makeTranslation(0, 0, 0));
+    floor.setMatrixAt(1, m.makeTranslation(20, 0, 20));
+    scene.add(floor);
+    const p = new BlockPhaseIn();
+    p.begin(0);
+    p.track(floor);
+    p.release(0);
+    expect(p.step(stepOpts(10))).toBe("animating");
+    p.finishIfAnimating();
+    expect(p.step(stepOpts(20))).toBe("idle");
+    // An in-place patch after the snap survives.
+    floor.setMatrixAt(1, m.makeTranslation(5, 0, 5));
+    p.finishIfAnimating();
+    const out = new THREE.Matrix4();
+    floor.getMatrixAt(1, out);
+    expect(out.elements[12]).toBe(5);
+    floor.getMatrixAt(0, out);
+    expect(out.elements[0]).toBe(1);
+  });
+
   it("ignores objects added when not holding", () => {
     const p = new BlockPhaseIn();
     const g = new THREE.Group();
     p.track(g);
     expect(g.visible).toBe(true);
     expect(p.step(stepOpts(0))).toBe("idle");
+  });
+
+  it("fades the sky from veil black to the room colour as the phase-in starts", () => {
+    const p = new BlockPhaseIn();
+    expect(p.skyMix(0)).toBeNull();
+    p.begin(0);
+    expect(p.skyMix(5)).toBe(0);
+    p.release(10);
+    p.step(stepOpts(20));
+    expect(p.skyMix(20)).toBe(0);
+    const mid = p.skyMix(20 + PHASE_IN_SKY_FADE_MS / 2)!;
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(1);
+    expect(p.skyMix(20 + PHASE_IN_SKY_FADE_MS)).toBe(1);
+    expect(PHASE_IN_SKY_FADE_MS).toBeLessThanOrEqual(
+      PHASE_IN_SPREAD_MS + PHASE_IN_DURATION_MS
+    );
+    p.step(stepOpts(20 + PHASE_IN_SPREAD_MS + PHASE_IN_DURATION_MS));
+    expect(p.skyMix(5000)).toBeNull();
   });
 });

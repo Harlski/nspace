@@ -1825,8 +1825,12 @@ export class Game {
   private lastMeshResidencyChunkSig = "";
   private readonly meshBuildQueue: string[] = [];
   private readonly meshBuildQueueSet = new Set<string>();
-  /** Room-entry Block Phase-in: holds new block meshes hidden, then grows them in. */
+  /** Room-entry Phase-in: holds new block and floor meshes hidden, then grows them in. */
   private readonly blockPhaseIn = new BlockPhaseIn();
+  /** The room's sky colour; the scene shows a black-to-sky blend of it during phase-in. */
+  private readonly roomSkyColor = new THREE.Color(TERRAIN_WATER_COLOR);
+  private readonly phaseInSkyColor = new THREE.Color(0x000000);
+  private static readonly PHASE_IN_VEIL_COLOR = new THREE.Color(0x000000);
   /** Build time per frame while blocks are held hidden (nobody sees the hitch). */
   private static readonly MESH_BUILD_HELD_BUDGET_MS = 12;
   /** Max obstacle keys to mesh per tick while filling newly resident chunks. */
@@ -9167,27 +9171,35 @@ export class Game {
     neutral?: RoomBackgroundNeutral | null;
   }): void {
     const n = opts.neutral;
-    if (n === "black") {
-      this.scene.background = new THREE.Color(0x070a0f);
-      return;
-    }
-    if (n === "white") {
-      this.scene.background = new THREE.Color(0xd4dce8);
-      return;
-    }
-    if (n === "gray") {
-      this.scene.background = new THREE.Color(0x2a313c);
-      return;
-    }
     const hueDeg = opts.hueDeg;
-    if (hueDeg == null || !Number.isFinite(Number(hueDeg))) {
-      this.scene.background = new THREE.Color(TERRAIN_WATER_COLOR);
+    if (n === "black") {
+      this.roomSkyColor.setHex(0x070a0f);
+    } else if (n === "white") {
+      this.roomSkyColor.setHex(0xd4dce8);
+    } else if (n === "gray") {
+      this.roomSkyColor.setHex(0x2a313c);
+    } else if (hueDeg == null || !Number.isFinite(Number(hueDeg))) {
+      this.roomSkyColor.setHex(TERRAIN_WATER_COLOR);
+    } else {
+      const h = (((Number(hueDeg) % 360) + 360) % 360) / 360;
+      this.roomSkyColor.setHSL(h, 0.42, 0.11);
+    }
+    this.syncPhaseInSky(performance.now());
+  }
+
+  /** Scene sky: the room colour, or its fade in from veil black while blocks phase in. */
+  private syncPhaseInSky(nowMs: number): void {
+    const mix = this.blockPhaseIn.skyMix(nowMs);
+    if (mix === null || mix >= 1) {
+      this.scene.background = this.roomSkyColor.clone();
       return;
     }
-    const h = (((Number(hueDeg) % 360) + 360) % 360) / 360;
-    const c = new THREE.Color();
-    c.setHSL(h, 0.42, 0.11);
-    this.scene.background = c;
+    this.phaseInSkyColor.lerpColors(
+      Game.PHASE_IN_VEIL_COLOR,
+      this.roomSkyColor,
+      mix
+    );
+    this.scene.background = this.phaseInSkyColor;
   }
 
   /**
@@ -15498,6 +15510,9 @@ export class Game {
     upserted: readonly string[]
   ): boolean {
     if (!this.floorVisualUseSingleBatch()) return false;
+    // Patching rewrites instance slots in place; snap a running phase-in to its end
+    // first so its restore cannot overwrite the patch.
+    this.blockPhaseIn.finishIfAnimating();
     const batch = this.walkableFloorVisualMeshes.find(
       (m) =>
         m.userData["floorVisualKind"] === "solid" &&
@@ -15649,6 +15664,7 @@ export class Game {
       batch.frustumCulled = false;
       batch.userData["floorVisualKind"] = "solid";
       batch.userData["walkableFloorChunkKey"] = chunkKey;
+      this.blockPhaseIn.track(batch);
       if (chunkKey === "__all__") {
         this.walkableFloorSolidVisualIndex.clear();
         this.walkableFloorSolidVisualKeys = [];
@@ -15685,6 +15701,7 @@ export class Game {
       batch.frustumCulled = false;
       batch.userData["floorVisualKind"] = "portal";
       batch.userData["walkableFloorChunkKey"] = chunkKey;
+      this.blockPhaseIn.track(batch);
       this.scene.add(batch);
       this.walkableFloorVisualMeshes.push(batch);
     }
@@ -16332,11 +16349,14 @@ export class Game {
   }
 
   /**
-   * Call on a room welcome, before `setObstacles`: blocks built from now on stay
-   * hidden until `releaseRoomBlockPhaseIn` and the build queue has drained.
+   * Call on a room welcome, before the floor payload and `setObstacles`: blocks and
+   * floor tiles built from now on stay hidden until `releaseRoomBlockPhaseIn` and the
+   * block build queue has drained, then grow in together.
    */
   beginRoomBlockPhaseIn(): void {
-    this.blockPhaseIn.begin(performance.now());
+    const now = performance.now();
+    this.blockPhaseIn.begin(now);
+    this.syncPhaseInSky(now);
     this.syncSaleDisplayFootVisibility();
   }
 
@@ -16349,8 +16369,9 @@ export class Game {
   /** @returns true while the phase-in needs frames. */
   private stepBlockPhaseIn(): boolean {
     const self = this.selfMesh?.position;
+    const nowMs = performance.now();
     const step = this.blockPhaseIn.step({
-      nowMs: performance.now(),
+      nowMs,
       buildQueueEmpty: this.meshBuildQueue.length === 0,
       origin: self
         ? { x: self.x, z: self.z }
@@ -16365,6 +16386,7 @@ export class Game {
             ?.saleDisplayId
         ),
     });
+    if (step !== "idle") this.syncPhaseInSky(nowMs);
     if (step === "finished") {
       this.syncSaleDisplayFootVisibility();
       this.invalidateSignpostHintOcclIndex();
@@ -21877,9 +21899,7 @@ export class Game {
   }
 
   private snapshotWardrobePreviewSkyRgb(): number {
-    const bg = this.scene.background;
-    if (bg instanceof THREE.Color) return bg.getHex();
-    return TERRAIN_WATER_COLOR;
+    return this.roomSkyColor.getHex();
   }
 
   private resolveWardrobePreviewAnchor(): { x: number; z: number } {

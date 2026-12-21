@@ -1121,7 +1121,12 @@ export function createHud(
   setBrandLinksPlayerDisplayName: (displayName: string) => void;
   setLoadingVisible: (
     visible: boolean,
-    opts?: { skipMinWait?: boolean; blackout?: boolean }
+    opts?: {
+      skipMinWait?: boolean;
+      blackout?: boolean;
+      /** Hide only: runs as the veil starts fading (or at once if it is already gone). */
+      onFadeStart?: () => void;
+    }
   ) => Promise<void>;
   /** Shown under the spinner while the loading overlay is visible. */
   setLoadingLabel: (text: string) => void;
@@ -19435,7 +19440,10 @@ export function createHud(
         list.appendChild(entry);
       }
     },
-    setLoadingVisible(visible: boolean, opts?: { skipMinWait?: boolean; blackout?: boolean }) {
+    setLoadingVisible(
+      visible: boolean,
+      opts?: { skipMinWait?: boolean; blackout?: boolean; onFadeStart?: () => void }
+    ) {
       if (visible) {
         clearLoadingOverlayTimers();
         settleLoadingHidePromise();
@@ -19459,6 +19467,7 @@ export function createHud(
         loadingOverlay.hidden &&
         !loadingOverlay.classList.contains("loading-overlay--fade-out")
       ) {
+        opts?.onFadeStart?.();
         return Promise.resolve();
       }
 
@@ -19493,6 +19502,7 @@ export function createHud(
         };
         requestAnimationFrame(() => {
           loadingOverlay.classList.add("loading-overlay--fade-out");
+          opts?.onFadeStart?.();
         });
       };
 
