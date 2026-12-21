@@ -106,9 +106,27 @@ type SlotRow = {
   shopEntry?: ShopEntry;
 };
 
-function appendWardrobeSkeletonSlot(host: HTMLElement, label: string): void {
+/** Character panel: a tall preview with a rail of slot icons beside it (CSS grid areas). */
+function createCharacterPanel(): HTMLElement {
+  const character = document.createElement("div");
+  character.className = "wardrobe-character";
+  return character;
+}
+
+function slotCellText(label: string, name: HTMLElement): HTMLElement {
+  const text = document.createElement("div");
+  text.className = "wardrobe-slot-cell__text";
+  const kind = document.createElement("span");
+  kind.className = "wardrobe-slot__label";
+  kind.textContent = label;
+  text.append(kind, name);
+  return text;
+}
+
+function appendWardrobeSkeletonSlot(host: HTMLElement, slot: string, label: string): void {
   const cell = document.createElement("div");
   cell.className = "wardrobe-slot-cell wardrobe-slot-cell--skeleton";
+  cell.dataset.slot = slot;
   const tipHost = document.createElement("div");
   tipHost.className = "wardrobe-slot-tip-host";
   const chip = document.createElement("span");
@@ -120,48 +138,27 @@ function appendWardrobeSkeletonSlot(host: HTMLElement, label: string): void {
   tipHost.appendChild(chip);
   const name = document.createElement("span");
   name.className = "wardrobe-slot__name wardrobe-slot__name--skeleton";
-  name.textContent = label;
-  cell.append(tipHost, name);
+  name.textContent = "None";
+  cell.append(tipHost, slotCellText(label, name));
   host.appendChild(cell);
 }
 
 function buildWardrobeLayoutSkeleton(): HTMLElement {
   const layout = document.createElement("div");
   layout.className = "wardrobe-layout wardrobe-layout--skeleton";
-
-  const grid = document.createElement("div");
-  grid.className = "wardrobe-doll__grid";
-  const colLeft = document.createElement("div");
-  colLeft.className = "wardrobe-doll__col wardrobe-doll__col--left";
-  const center = document.createElement("div");
-  center.className = "wardrobe-doll__slot wardrobe-doll__slot--center";
-  const colRight = document.createElement("div");
-  colRight.className = "wardrobe-doll__col wardrobe-doll__col--right";
-
-  appendWardrobeSkeletonSlot(colLeft, SLOT_LABELS.nameplate);
-  appendWardrobeSkeletonSlot(colLeft, SLOT_LABELS.aura);
-
+  const character = createCharacterPanel();
+  const preview = document.createElement("div");
+  preview.className = "wardrobe-character__preview";
   const dollWrapSkeleton = document.createElement("div");
   dollWrapSkeleton.className = "wardrobe-doll wardrobe-doll--interactive wardrobe-doll--skeleton";
   const canvasSkeleton = document.createElement("div");
   canvasSkeleton.className = "wardrobe-doll__canvas wardrobe-doll__canvas--skeleton";
   canvasSkeleton.setAttribute("aria-label", "Avatar preview loading");
   dollWrapSkeleton.appendChild(canvasSkeleton);
-  center.appendChild(dollWrapSkeleton);
-
-  appendWardrobeSkeletonSlot(colRight, SLOT_LABELS.chatBubble);
-  appendWardrobeSkeletonSlot(colRight, SLOT_LABELS.trail);
-  grid.append(colLeft, center, colRight);
-
-  const character = document.createElement("div");
-  character.className = "wardrobe-character";
-  character.appendChild(grid);
-
-  const deployableRow = document.createElement("div");
-  deployableRow.className = "wardrobe-doll__deployable-row";
-  appendWardrobeSkeletonSlot(deployableRow, "Deployable");
-  character.appendChild(deployableRow);
-
+  preview.appendChild(dollWrapSkeleton);
+  character.appendChild(preview);
+  for (const slot of PASSIVE_SLOTS) appendWardrobeSkeletonSlot(character, slot, SLOT_LABELS[slot]);
+  appendWardrobeSkeletonSlot(character, "deployable", "Deployable");
   layout.appendChild(character);
   return layout;
 }
@@ -433,7 +430,9 @@ export function mountWardrobePanel(
     fillSlotNameLabel(name, statusInput);
     const cell = document.createElement("div");
     cell.className = "wardrobe-slot-cell";
-    cell.append(tipHost, name);
+    cell.dataset.slot = slot;
+    if (filtering) cell.classList.add("is-filtering");
+    cell.append(tipHost, slotCellText(SLOT_LABELS[slot], name));
     host.appendChild(cell);
   }
 
@@ -466,7 +465,8 @@ export function mountWardrobePanel(
     fillSlotNameLabel(name, statusInput);
     const cell = document.createElement("div");
     cell.className = "wardrobe-slot-cell wardrobe-slot-cell--deployable";
-    cell.append(tipHost, name);
+    cell.dataset.slot = "deployable";
+    cell.append(tipHost, slotCellText("Deployable", name));
     host.appendChild(cell);
   }
 
@@ -498,31 +498,13 @@ export function mountWardrobePanel(
     body.replaceChildren();
     const layout = document.createElement("div");
     layout.className = "wardrobe-layout";
-
-    const character = document.createElement("div");
-    character.className = "wardrobe-character";
-
-    const grid = document.createElement("div");
-    grid.className = "wardrobe-doll__grid";
-    const colLeft = document.createElement("div");
-    colLeft.className = "wardrobe-doll__col wardrobe-doll__col--left";
-    const center = document.createElement("div");
-    center.className = "wardrobe-doll__slot wardrobe-doll__slot--center";
-    const colRight = document.createElement("div");
-    colRight.className = "wardrobe-doll__col wardrobe-doll__col--right";
-
-    renderSlotButton("nameplate", colLeft);
-    renderSlotButton("aura", colLeft);
-    renderDollPreview(center);
-    renderSlotButton("chatBubble", colRight);
-    renderSlotButton("trail", colRight);
-    grid.append(colLeft, center, colRight);
-    character.appendChild(grid);
-
-    const deployableRow = document.createElement("div");
-    deployableRow.className = "wardrobe-doll__deployable-row";
-    renderDeployableSlot(deployableRow);
-    character.appendChild(deployableRow);
+    const character = createCharacterPanel();
+    const preview = document.createElement("div");
+    preview.className = "wardrobe-character__preview";
+    renderDollPreview(preview);
+    character.appendChild(preview);
+    for (const slot of PASSIVE_SLOTS) renderSlotButton(slot, character);
+    renderDeployableSlot(character);
     layout.appendChild(character);
 
     body.appendChild(layout);
@@ -551,6 +533,7 @@ export function mountWardrobePanel(
   function setBagFilter(next: PassiveSlotId | "all"): void {
     if (bagFilter === next) return;
     bagFilter = next;
+    bagPage = 0;
     const sel = bagItems().find((i) => i.entry.cosmeticSku === selectedBagSku);
     if (sel && next !== "all" && sel.slot !== next) closeDropdown(true);
     render();
@@ -564,15 +547,76 @@ export function mountWardrobePanel(
     render();
   }
 
-  /** The Bag: a tile grid of everything the wallet owns, filterable by slot, in its own window. */
+  /** Short filter labels so all five fit on one line. */
+  const BAG_FILTER_LABEL: Record<PassiveSlotId | "all", string> = {
+    all: "All",
+    nameplate: "Name",
+    aura: "Aura",
+    chatBubble: "Bubble",
+    trail: "Trail",
+  };
+  /** Tiles that fit the Bag grid without scrolling; measured after layout (see bagResize). */
+  let bagCapacity = 12;
+  let bagPage = 0;
+  const bagRoot = document.createElement("section");
+  bagRoot.className = "wardrobe-bag";
+  bagRoot.setAttribute("aria-label", "Bag");
+  let bagGrid: HTMLElement | null = null;
+  const BAG_TILE_REM = 2.75;
+  const BAG_GAP_REM = 0.35;
+
+  /** Columns, rows and tile size that fill the grid exactly (tiles flex ±15% around 2.75rem). */
+  let bagFit = { cols: 4, rows: 3, tile: 44 };
+
+  function measureBagFit(): { cols: number; rows: number; tile: number } {
+    if (!bagGrid) return bagFit;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const tile = BAG_TILE_REM * rem;
+    const gap = BAG_GAP_REM * rem;
+    const w = bagGrid.clientWidth;
+    const h = bagGrid.clientHeight;
+    const minTile = tile * 0.85;
+    const cols = Math.max(1, Math.floor((w + gap) / (minTile + gap)));
+    const rows = Math.max(1, Math.floor((h + gap) / (minTile + gap)));
+    const fit = Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows, tile * 1.15);
+    return { cols, rows, tile: Math.max(16, Math.floor(fit)) };
+  }
+
+  function applyBagFit(grid: HTMLElement): void {
+    grid.style.setProperty("--bag-tile", `${bagFit.tile}px`);
+    grid.style.gridTemplateColumns = `repeat(${bagFit.cols}, ${bagFit.tile}px)`;
+    grid.style.gridAutoRows = `${bagFit.tile}px`;
+  }
+
+  const bagResize =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          const next = measureBagFit();
+          if (
+            next.cols !== bagFit.cols ||
+            next.rows !== bagFit.rows ||
+            next.tile !== bagFit.tile
+          ) {
+            bagFit = next;
+            bagCapacity = next.cols * next.rows;
+            if (view === "wardrobe" && data) renderBagContents();
+          }
+        })
+      : null;
+
+  /** The Bag: a paged icon grid of everything the wallet owns, filterable by slot. */
   function renderBag(host: HTMLElement): void {
+    if (bagRoot.parentElement !== host) host.appendChild(bagRoot);
+    renderBagContents();
+  }
+
+  function renderBagContents(): void {
     const all = bagItems();
     const items = bagFilter === "all" ? all : all.filter((i) => i.slot === bagFilter);
     const selected = all.find((i) => i.entry.cosmeticSku === selectedBagSku) ?? null;
-
-    const bag = document.createElement("section");
-    bag.className = "wardrobe-bag";
-    bag.setAttribute("aria-label", "Bag");
+    const pageCount = Math.max(1, Math.ceil(items.length / bagCapacity));
+    bagPage = Math.min(bagPage, pageCount - 1);
+    const pageItems = items.slice(bagPage * bagCapacity, (bagPage + 1) * bagCapacity);
 
     const header = document.createElement("div");
     header.className = "wardrobe-bag__header";
@@ -581,7 +625,10 @@ export function mountWardrobePanel(
     title.textContent = "Bag";
     const count = document.createElement("span");
     count.className = "wardrobe-bag__count";
-    count.textContent = `${all.length} owned`;
+    count.textContent =
+      bagFilter === "all"
+        ? `${all.length} owned`
+        : `${items.length} ${SLOT_LABELS[bagFilter].toLowerCase()}${items.length === 1 ? "" : "s"}`;
     header.append(title, count);
 
     const filters = document.createElement("div");
@@ -595,30 +642,36 @@ export function mountWardrobePanel(
       chip.className = "wardrobe-bag__filter";
       chip.setAttribute("role", "tab");
       chip.setAttribute("aria-selected", bagFilter === id ? "true" : "false");
+      chip.setAttribute("aria-label", `${id === "all" ? "All" : SLOT_LABELS[id]}: ${n}`);
+      chip.title = id === "all" ? "All" : SLOT_LABELS[id];
       if (bagFilter === id) chip.classList.add("is-active");
-      chip.textContent = `${id === "all" ? "All" : SLOT_LABELS[id]} ${n}`;
+      const label = document.createElement("span");
+      label.className = "wardrobe-bag__filter-label";
+      label.textContent = BAG_FILTER_LABEL[id];
+      chip.append(label);
       chip.onclick = () => setBagFilter(id);
       filters.appendChild(chip);
     }
 
     const grid = document.createElement("div");
     grid.className = "wardrobe-bag__grid";
+    applyBagFit(grid);
     grid.setAttribute("role", "listbox");
     grid.setAttribute("aria-label", "Owned cosmetics");
-    for (const item of items) {
+    for (const item of pageItems) {
       const tile = document.createElement("button");
       tile.type = "button";
       tile.className = "wardrobe-bag__tile";
       tile.setAttribute("role", "option");
       tile.setAttribute("aria-selected", item === selected ? "true" : "false");
-      tile.title = `${item.entry.displayName} · ${SLOT_LABELS[item.slot]}${item.equipped ? " · equipped" : ""}`;
+      tile.setAttribute(
+        "aria-label",
+        `${item.entry.displayName}, ${SLOT_LABELS[item.slot]}${item.equipped ? ", equipped" : ""}`
+      );
+      tile.title = item.entry.displayName;
       if (item.entry.cosmeticSku === selectedBagSku) tile.classList.add("is-selected");
       if (item.equipped) tile.classList.add("is-equipped");
       tile.appendChild(createPresetSwatch(item.entry.presetId, item.slot));
-      const name = document.createElement("span");
-      name.className = "wardrobe-bag__tile-name";
-      name.textContent = item.entry.displayName;
-      tile.appendChild(name);
       tile.onclick = () => pickBagItem(item);
       grid.appendChild(tile);
     }
@@ -630,13 +683,52 @@ export function mountWardrobePanel(
       grid.appendChild(empty);
     }
 
+    // Selected item's name (tap a tile to see it), then pages + actions.
+    const caption = document.createElement("div");
+    caption.className = "wardrobe-bag__caption";
+    if (selected) {
+      const nm = document.createElement("span");
+      nm.className = "wardrobe-bag__caption-name";
+      nm.textContent = selected.entry.displayName;
+      const meta = document.createElement("span");
+      meta.className = "wardrobe-bag__caption-meta";
+      meta.textContent = `${SLOT_LABELS[selected.slot]}${selected.equipped ? " · equipped" : ""}`;
+      caption.append(nm, meta);
+    } else {
+      caption.textContent = "Tap an item to try it on";
+      caption.classList.add("is-hint");
+    }
+
     const footer = document.createElement("div");
     footer.className = "wardrobe-bag__footer";
-    const caption = document.createElement("span");
-    caption.className = "wardrobe-bag__caption";
-    caption.textContent = selected
-      ? `${selected.entry.displayName} · ${SLOT_LABELS[selected.slot]}`
-      : "Pick an item to try it on";
+    const pager = document.createElement("div");
+    pager.className = "wardrobe-bag__pager";
+    if (pageCount > 1) {
+      const prev = document.createElement("button");
+      prev.type = "button";
+      prev.className = "wardrobe-dropdown__pager-btn";
+      prev.textContent = "‹";
+      prev.setAttribute("aria-label", "Previous Bag page");
+      prev.disabled = bagPage <= 0;
+      prev.onclick = () => {
+        bagPage -= 1;
+        renderBagContents();
+      };
+      const label = document.createElement("span");
+      label.className = "wardrobe-dropdown__pager-label";
+      label.textContent = `${bagPage + 1} / ${pageCount}`;
+      const next = document.createElement("button");
+      next.type = "button";
+      next.className = "wardrobe-dropdown__pager-btn";
+      next.textContent = "›";
+      next.setAttribute("aria-label", "Next Bag page");
+      next.disabled = bagPage >= pageCount - 1;
+      next.onclick = () => {
+        bagPage += 1;
+        renderBagContents();
+      };
+      pager.append(prev, label, next);
+    }
     const actions = document.createElement("div");
     actions.className = "wardrobe-bag__actions";
     const equipBtn = document.createElement("button");
@@ -662,14 +754,18 @@ export function mountWardrobePanel(
       render();
     };
     actions.append(equipBtn, cancelBtn);
-    footer.append(caption, actions);
+    footer.append(pager, actions);
 
-    bag.append(header, filters, grid, footer);
-    if (host === opts.bagHost) host.replaceChildren(bag);
-    else host.appendChild(bag);
+    bagRoot.replaceChildren(header, filters, grid, caption, footer);
+    if (bagGrid !== grid) {
+      if (bagGrid) bagResize?.unobserve(bagGrid);
+      bagGrid = grid;
+      bagResize?.observe(grid);
+    }
   }
 
   function clearBagHost(): void {
+    bagRoot.remove();
     opts.bagHost?.replaceChildren();
   }
 
