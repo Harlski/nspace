@@ -6,4 +6,4 @@
 ---
 
 - [FIX] **The Wardrobe only shows what you own.** Trail and aura lists no longer include locked styles; buy or earn them in the Shop and Achievements tabs and they appear here.
-- [CHANGE] **The Wardrobe has a new layout.** Your character and slots are on the left and a **Bag** on the right lists what you own for the selected slot. The window stays the same size, sits below the top bar instead of covering it, and stacks the Bag underneath on phones.
+- [CHANGE] **The Wardrobe has a new layout.** Everything you own sits in a **Bag** window next to your character as a grid of tiles, with filters for each slot. Pick a tile to try it on, then Equip (or Unequip). The Wardrobe now fits below the top bar without scrolling: your preview shrinks on short screens, tablets get a centred window, and on phones the Bag sits above the Wardrobe.

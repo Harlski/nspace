@@ -4987,6 +4987,17 @@ export function createHud(
   oppDialog.appendChild(oppCard);
   otherPlayerProfile.appendChild(oppBackdrop);
   otherPlayerProfile.appendChild(oppDialog);
+  // The Wardrobe's Bag (owned cosmetics) is its own window beside the profile dialog; CSS shows it
+  // only on the self Wardrobe tab (`is-wardrobe-split`).
+  const oppBagWindow = document.createElement("div");
+  oppBagWindow.className = "wardrobe-bag-window";
+  otherPlayerProfile.appendChild(oppBagWindow);
+  // Side by side, the Bag matches the dialog's height so the two read as a pair.
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      oppBagWindow.style.setProperty("--wardrobe-dialog-h", `${oppDialog.offsetHeight}px`);
+    }).observe(oppDialog);
+  }
   letter.appendChild(otherPlayerCtx);
   const profileRoomConfirm = document.createElement("div");
   profileRoomConfirm.className = "other-player-profile-room-confirm";
@@ -6276,6 +6287,7 @@ export function createHud(
     selfWardrobeMount.disposePreviewCanvas();
     selfWardrobeMount = null;
     oppProfileWardrobe.replaceChildren();
+    oppBagWindow.replaceChildren();
   }
 
   function wireSelfWardrobeHandlers(mounted: SelfWardrobeMount): void {
@@ -6322,6 +6334,7 @@ export function createHud(
     const { mountWardrobePanel } = await import("../cosmetics/wardrobePanel.js");
     const mounted = mountWardrobePanel(oppProfileWardrobe, openFor, {
       hideTabs: true,
+      bagHost: oppBagWindow,
       initialData: cachedSelfWardrobe ?? undefined,
       onLoadoutChanged: () => {
         cosmeticHandlers.onLoadoutChanged?.();

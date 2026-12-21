@@ -20,17 +20,6 @@ import {
   slotAriaLabel,
 } from "./wardrobeSlotTip.js";
 import {
-  isGroupedStyleSlot,
-  listStyleLinesForSlot,
-  ownedStyleLineVariants,
-  representativePresetForStyleLine,
-  resolveStyleLineVariants,
-  styleLineById,
-  variantUnlockHint,
-  type ResolvedStyleVariant,
-  type StyleLineDef,
-} from "./wardrobeStyleLines.js";
-import {
   isShopPubliclyOpen,
   SHOP_COMING_SOON_BODY,
   SHOP_COMING_SOON_HEADING,
@@ -103,6 +92,8 @@ type PreviewHandlers = {
   onVisitCosmeticShop?: () => void;
   /** Hide the panel's own Wardrobe/Shop tab strip (the host drives view via `setView`). */
   hideTabs?: boolean;
+  /** Separate window for the Bag (owned items). Without one, the Bag renders under the character. */
+  bagHost?: HTMLElement;
   /** Skip the mount-time fetch when the host already has wardrobe data cached. */
   initialData?: WardrobeResponse;
 };
@@ -114,8 +105,6 @@ type SlotRow = {
   owned: boolean;
   shopEntry?: ShopEntry;
 };
-
-const OWNED_COSMETICS_PAGE_SIZE = 5;
 
 function appendWardrobeSkeletonSlot(host: HTMLElement, label: string): void {
   const cell = document.createElement("div");
@@ -138,7 +127,7 @@ function appendWardrobeSkeletonSlot(host: HTMLElement, label: string): void {
 
 function buildWardrobeLayoutSkeleton(): HTMLElement {
   const layout = document.createElement("div");
-  layout.className = "wardrobe-layout wardrobe-layout--split wardrobe-layout--skeleton";
+  layout.className = "wardrobe-layout wardrobe-layout--skeleton";
 
   const grid = document.createElement("div");
   grid.className = "wardrobe-doll__grid";
@@ -173,10 +162,7 @@ function buildWardrobeLayoutSkeleton(): HTMLElement {
   appendWardrobeSkeletonSlot(deployableRow, "Deployable");
   character.appendChild(deployableRow);
 
-  const bag = document.createElement("div");
-  bag.className = "wardrobe-bag wardrobe-bag--skeleton";
-  bag.setAttribute("aria-hidden", "true");
-  layout.append(character, bag);
+  layout.appendChild(character);
   return layout;
 }
 
@@ -224,19 +210,16 @@ export function mountWardrobePanel(
 
   let data: WardrobeResponse | null = null;
   let view: "wardrobe" | "shop" = "wardrobe";
-  /** Slot whose owned items fill the Bag. Null only between renders; the Bag always shows one. */
+  /** Slot of the Bag item being previewed (its preview is reverted on cancel / tab switch). */
   let openSlot: PassiveSlotId | null = null;
-  /** Bag slot to restore after equip / cancel / tab switch. */
-  let bagSlot: PassiveSlotId = "nameplate";
+  /** Bag filter: one slot, or every owned item. */
+  let bagFilter: PassiveSlotId | "all" = "all";
+  /** Bag item picked for preview / equip. */
+  let selectedBagSku: string | null = null;
   /** Per-slot preview override; missing key = use saved loadout. */
   const slotPreview = new Map<PassiveSlotId, string | null>();
-  /** Preset highlighted in the open slot dropdown (owned or locked preview). */
-  let selectedPreviewPresetId: string | null = null;
-  /** Style Line drill-in when the open slot uses grouped rows. */
-  let openStyleLineId: string | null = null;
   /** Featured shop card selected for Wardrobe Preview on the mini doll. */
   let selectedShopSku: string | null = null;
-  let slotDropdownPage = 0;
   let previewCanvas: HTMLCanvasElement | null = null;
   // The avatar preview is an expensive WebGL canvas. We keep the SAME element across wardrobe
   // re-renders (e.g. opening/closing a slot dropdown) so its renderer/scene is never torn down
@@ -293,42 +276,10 @@ export function mountWardrobePanel(
   function revertAllPreview(): void {
     for (const slot of [...slotPreview.keys()]) revertSlotPreview(slot);
     slotPreview.clear();
-    selectedPreviewPresetId = null;
-    openStyleLineId = null;
+    openSlot = null;
+    selectedBagSku = null;
     selectedShopSku = null;
     syncPreviewWebGl();
-  }
-
-  function ownedSkuSet(): Set<string> {
-    return new Set((data?.entitlements ?? []).map((e) => e.cosmeticSku));
-  }
-
-  function shopEntriesForSlot(slot: PassiveSlotId): ShopEntry[] {
-    return (data?.shop ?? []).filter((s) => s.slot === slot);
-  }
-
-  function skuForPreview(slot: PassiveSlotId, presetId: string | null): string | null {
-    if (!presetId || !data) return null;
-    const entry = data.shop.find((s) => s.slot === slot && s.presetId === presetId);
-    if (!entry) return null;
-    return ownedSkuSet().has(entry.cosmeticSku) ? entry.cosmeticSku : null;
-  }
-
-  function selectPreview(slot: PassiveSlotId, presetId: string | null): void {
-    selectedPreviewPresetId = presetId;
-    setSlotPreview(slot, presetId);
-  }
-
-  function syncEquipButton(dropdown: HTMLElement, slot: PassiveSlotId): void {
-    const equipBtn = dropdown.querySelector<HTMLButtonElement>(
-      ".wardrobe-dropdown__actions .wardrobe-panel__btn--accent"
-    );
-    if (!equipBtn) return;
-    if (selectedPreviewPresetId === null) {
-      equipBtn.disabled = false;
-      return;
-    }
-    equipBtn.disabled = skuForPreview(slot, selectedPreviewPresetId) === null;
   }
 
   function setSlotPreview(slot: PassiveSlotId, presetId: string | null): void {
@@ -340,297 +291,7 @@ export function mountWardrobePanel(
   function closeDropdown(revertUncommitted = true): void {
     if (openSlot && revertUncommitted) revertSlotPreview(openSlot);
     openSlot = null;
-    selectedPreviewPresetId = null;
-    openStyleLineId = null;
-    slotDropdownPage = 0;
-  }
-
-  function ownedRowsForSlot(slot: PassiveSlotId): SlotRow[] {
-    return rowsForSlot(slot).slice(1);
-  }
-
-  function ownedCosmeticsPageCount(slot: PassiveSlotId): number {
-    const owned = ownedRowsForSlot(slot).length;
-    return Math.max(1, Math.ceil(owned / OWNED_COSMETICS_PAGE_SIZE));
-  }
-
-  function ownedCosmeticsPageIndex(slot: PassiveSlotId): number {
-    const pages = ownedCosmeticsPageCount(slot);
-    return Math.min(Math.max(0, slotDropdownPage), pages - 1);
-  }
-
-  function pageIndexForSelectedOwnedRow(slot: PassiveSlotId): number {
-    const sku = skuForPreview(slot, selectedPreviewPresetId);
-    if (!sku) return 0;
-    const idx = ownedRowsForSlot(slot).findIndex((r) => r.cosmeticSku === sku);
-    if (idx < 0) return 0;
-    return Math.floor(idx / OWNED_COSMETICS_PAGE_SIZE);
-  }
-
-  function ownedRowsForPage(slot: PassiveSlotId): SlotRow[] {
-    const owned = ownedRowsForSlot(slot);
-    const page = ownedCosmeticsPageIndex(slot);
-    const start = page * OWNED_COSMETICS_PAGE_SIZE;
-    return owned.slice(start, start + OWNED_COSMETICS_PAGE_SIZE);
-  }
-
-  function appendSlotDropdownRow(
-    dropdown: HTMLElement,
-    slot: PassiveSlotId,
-    row: SlotRow,
-    opts?: { selected?: boolean }
-  ): void {
-    const rowEl = document.createElement("button");
-    rowEl.type = "button";
-    rowEl.className = "wardrobe-dropdown__row";
-    const selected =
-      opts?.selected ??
-      (row.presetId === null
-        ? selectedPreviewPresetId === null
-        : row.presetId === selectedPreviewPresetId);
-    if (selected) rowEl.classList.add("is-selected");
-    const swatch = createPresetSwatch(row.presetId, slot);
-    const text = document.createElement("span");
-    text.className = "wardrobe-dropdown__row-text";
-    text.textContent = row.displayName;
-    rowEl.append(swatch, text);
-    rowEl.onclick = () => {
-      selectPreview(slot, row.presetId);
-      dropdown.querySelectorAll(".wardrobe-dropdown__row").forEach((el) => {
-        el.classList.toggle("is-selected", el === rowEl);
-      });
-      syncEquipButton(dropdown, slot);
-    };
-    rowEl.dataset.sku = row.cosmeticSku ?? "";
-    dropdown.querySelector(".wardrobe-dropdown__body")?.appendChild(rowEl);
-  }
-
-  function appendStyleLineRow(
-    dropdown: HTMLElement,
-    slot: PassiveSlotId,
-    line: StyleLineDef,
-    variants: ResolvedStyleVariant[]
-  ): void {
-    const rowEl = document.createElement("button");
-    rowEl.type = "button";
-    rowEl.className = "wardrobe-dropdown__row wardrobe-dropdown__row--style-line";
-    // `variants` are owned-only; a line with one owned colour acts like a single item.
-    const multi = variants.length > 1;
-    if (multi) rowEl.classList.add("wardrobe-dropdown__row--has-picker");
-    const activeInLine =
-      selectedPreviewPresetId !== null &&
-      line.variants.some((v) => v.presetId === selectedPreviewPresetId);
-    if (activeInLine) rowEl.classList.add("is-selected");
-    const repPreset = representativePresetForStyleLine(
-      line,
-      variants,
-      selectedPreviewPresetId
-    );
-    const single = !multi;
-    const swatch = createPresetSwatch(repPreset, slot);
-    const text = document.createElement("span");
-    text.className = "wardrobe-dropdown__row-text";
-    text.textContent = single ? (variants[0]?.displayName ?? line.label) : line.label;
-    rowEl.append(swatch, text);
-    if (multi) {
-      const chevron = document.createElement("span");
-      chevron.className = "wardrobe-dropdown__row-chevron";
-      chevron.setAttribute("aria-hidden", "true");
-      chevron.textContent = "›";
-      rowEl.appendChild(chevron);
-    }
-    rowEl.onclick = () => {
-      if (multi) {
-        openStyleLineId = line.id;
-        refreshSlotDropdownBody(dropdown, slot);
-        return;
-      }
-      const only = variants[0];
-      if (!only) return;
-      selectPreview(slot, only.presetId);
-      dropdown
-        .querySelectorAll(".wardrobe-dropdown__row--style-line")
-        .forEach((el) => {
-          el.classList.toggle("is-selected", el === rowEl);
-        });
-      syncEquipButton(dropdown, slot);
-    };
-    dropdown.querySelector(".wardrobe-dropdown__body")?.appendChild(rowEl);
-  }
-
-  function variantPickerCaption(variant: ResolvedStyleVariant): string {
-    if (variant.owned) return variant.variantLabel;
-    return `${variant.variantLabel} · ${variantUnlockHint(variant.shopEntry)}`;
-  }
-
-  function renderVariantPicker(
-    host: HTMLElement,
-    dropdown: HTMLElement,
-    slot: PassiveSlotId,
-    line: StyleLineDef,
-    variants: ResolvedStyleVariant[]
-  ): void {
-    host.className = "wardrobe-dropdown__body wardrobe-variant-picker";
-    const backBtn = document.createElement("button");
-    backBtn.type = "button";
-    backBtn.className = "wardrobe-variant-picker__back";
-    backBtn.textContent = "← Back";
-    backBtn.setAttribute("aria-label", `Back to ${SLOT_LABELS[slot]} styles`);
-    backBtn.onclick = () => {
-      openStyleLineId = null;
-      refreshSlotDropdownBody(dropdown, slot);
-    };
-
-    const title = document.createElement("div");
-    title.className = "wardrobe-variant-picker__title";
-    title.textContent = `${line.variantPickerTitle}: ${line.label}`;
-
-    const grid = document.createElement("div");
-    grid.className = "wardrobe-variant-picker__grid";
-    grid.setAttribute("role", "listbox");
-    grid.setAttribute("aria-label", line.variantPickerTitle);
-
-    let captionVariant =
-      variants.find((v) => v.presetId === selectedPreviewPresetId) ??
-      variants.find((v) => v.owned) ??
-      variants[0];
-
-    for (const variant of variants) {
-      const tile = document.createElement("button");
-      tile.type = "button";
-      tile.className = "wardrobe-variant-tile";
-      tile.setAttribute("role", "option");
-      tile.title = variant.displayName;
-      if (variant.presetId === selectedPreviewPresetId) {
-        tile.classList.add("is-selected");
-      }
-      if (!variant.owned) tile.classList.add("wardrobe-variant-tile--locked");
-      const swatch = createPresetSwatch(variant.presetId, slot, {
-        locked: !variant.owned,
-      });
-      tile.appendChild(swatch);
-      tile.onclick = () => {
-        selectPreview(slot, variant.presetId);
-        captionVariant = variant;
-        grid.querySelectorAll(".wardrobe-variant-tile").forEach((el) => {
-          el.classList.toggle("is-selected", el === tile);
-        });
-        caption.textContent = variantPickerCaption(variant);
-        syncEquipButton(dropdown, slot);
-      };
-      grid.appendChild(tile);
-    }
-
-    const caption = document.createElement("p");
-    caption.className = "wardrobe-variant-picker__caption";
-    caption.textContent = captionVariant
-      ? variantPickerCaption(captionVariant)
-      : "";
-
-    host.append(backBtn, title, grid, caption);
-  }
-
-  function renderStyleLineList(
-    host: HTMLElement,
-    dropdown: HTMLElement,
-    slot: PassiveSlotId
-  ): void {
-    host.className = "wardrobe-dropdown__body wardrobe-dropdown__list";
-    const noneRow: SlotRow = {
-      cosmeticSku: null,
-      presetId: null,
-      displayName: "None (unequip)",
-      owned: true,
-    };
-    appendSlotDropdownRow(dropdown, slot, noneRow);
-    const ownedSkus = ownedSkuSet();
-    const shop = shopEntriesForSlot(slot);
-    for (const line of listStyleLinesForSlot(slot)) {
-      const owned = ownedStyleLineVariants(resolveStyleLineVariants(line, shop, ownedSkus));
-      if (owned.length === 0) continue;
-      appendStyleLineRow(dropdown, slot, line, owned);
-    }
-  }
-
-  function renderFlatOwnedList(host: HTMLElement, dropdown: HTMLElement, slot: PassiveSlotId): void {
-    host.className = "wardrobe-dropdown__body wardrobe-dropdown__list";
-    const rows = rowsForSlot(slot);
-    if (rows[0]) appendSlotDropdownRow(dropdown, slot, rows[0]);
-    for (const row of ownedRowsForPage(slot)) {
-      appendSlotDropdownRow(dropdown, slot, row);
-    }
-  }
-
-  function refreshSlotDropdownPager(dropdown: HTMLElement, slot: PassiveSlotId): void {
-    dropdown.querySelector(".wardrobe-dropdown__pager")?.remove();
-    if (isGroupedStyleSlot(slot)) return;
-
-    const pageCount = ownedCosmeticsPageCount(slot);
-    if (pageCount <= 1) return;
-
-    const page = ownedCosmeticsPageIndex(slot);
-    const pager = document.createElement("div");
-    pager.className = "wardrobe-dropdown__pager";
-    const prevBtn = document.createElement("button");
-    prevBtn.type = "button";
-    prevBtn.className = "wardrobe-dropdown__pager-btn";
-    prevBtn.textContent = "<";
-    prevBtn.setAttribute("aria-label", "Previous owned cosmetics page");
-    prevBtn.disabled = page <= 0;
-    const label = document.createElement("span");
-    label.className = "wardrobe-dropdown__pager-label";
-    label.textContent = `${page + 1} / ${pageCount}`;
-    const nextBtn = document.createElement("button");
-    nextBtn.type = "button";
-    nextBtn.className = "wardrobe-dropdown__pager-btn";
-    nextBtn.textContent = ">";
-    nextBtn.setAttribute("aria-label", "Next owned cosmetics page");
-    nextBtn.disabled = page >= pageCount - 1;
-    prevBtn.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (slotDropdownPage <= 0) return;
-      slotDropdownPage -= 1;
-      refreshSlotDropdownBody(dropdown, slot);
-    };
-    nextBtn.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (slotDropdownPage >= pageCount - 1) return;
-      slotDropdownPage += 1;
-      refreshSlotDropdownBody(dropdown, slot);
-    };
-    pager.append(prevBtn, label, nextBtn);
-    dropdown.insertBefore(pager, dropdown.querySelector(".wardrobe-dropdown__actions"));
-  }
-
-  function refreshSlotDropdownBody(dropdown: HTMLElement, slot: PassiveSlotId): void {
-    dropdown.querySelector(".wardrobe-dropdown__body")?.remove();
-    dropdown.querySelector(".wardrobe-dropdown__pager")?.remove();
-
-    const bodyHost = document.createElement("div");
-    dropdown.insertBefore(bodyHost, dropdown.querySelector(".wardrobe-dropdown__actions"));
-
-    if (isGroupedStyleSlot(slot)) {
-      const line = openStyleLineId ? styleLineById(openStyleLineId) : null;
-      if (line && line.slot === slot) {
-        renderVariantPicker(
-          bodyHost,
-          dropdown,
-          slot,
-          line,
-          ownedStyleLineVariants(
-            resolveStyleLineVariants(line, shopEntriesForSlot(slot), ownedSkuSet())
-          )
-        );
-      } else {
-        renderStyleLineList(bodyHost, dropdown, slot);
-      }
-    } else {
-      renderFlatOwnedList(bodyHost, dropdown, slot);
-      refreshSlotDropdownPager(dropdown, slot);
-    }
-    syncEquipButton(dropdown, slot);
+    selectedBagSku = null;
   }
 
   function rowsForSlot(slot: PassiveSlotId): SlotRow[] {
@@ -757,25 +418,17 @@ export function mountWardrobePanel(
     btn.dataset.slot = slot;
     btn.setAttribute("aria-label", slotAriaLabel(SLOT_LABELS[slot], ariaStatus));
     if (equippedSku) btn.classList.add("wardrobe-slot--equipped");
-    if (openSlot === slot) btn.classList.add("wardrobe-slot--open");
-    btn.setAttribute("aria-pressed", openSlot === slot ? "true" : "false");
+    const filtering = bagFilter === slot;
+    if (filtering) btn.classList.add("wardrobe-slot--open");
+    btn.setAttribute("aria-pressed", filtering ? "true" : "false");
     const swatch = wardrobeSlotShowsEmptyIcon(statusInput)
       ? createUnavailableSwatch()
       : createPresetSwatch(preset, slot);
     btn.appendChild(swatch);
     tipHost.append(btn, createWardrobeSlotTooltip(SLOT_LABELS[slot]));
     bindWardrobeSlotTooltip(tipHost, btn, { editable: true });
-    btn.onclick = () => {
-      if (openSlot === slot) return;
-      const prev = openSlot;
-      if (prev) revertSlotPreview(prev);
-      openSlot = slot;
-      bagSlot = slot;
-      openStyleLineId = null;
-      selectedPreviewPresetId = effectivePreset(slot);
-      slotDropdownPage = pageIndexForSelectedOwnedRow(slot);
-      render();
-    };
+    // A slot filters the Bag to its items; clicking it again shows everything.
+    btn.onclick = () => setBagFilter(bagFilter === slot ? "all" : slot);
     const name = document.createElement("span");
     fillSlotNameLabel(name, statusInput);
     const cell = document.createElement("div");
@@ -817,75 +470,14 @@ export function mountWardrobePanel(
     host.appendChild(cell);
   }
 
-  function bagOwnedCount(slot: PassiveSlotId): number {
-    return ownedRowsForSlot(slot).length;
-  }
-
-  /** Right-hand Bag: owned items for the selected slot, with Equip / Cancel pinned underneath. */
-  function renderBag(slot: PassiveSlotId, anchorHost: HTMLElement): void {
-    const bag = document.createElement("section");
-    bag.className = "wardrobe-bag";
-    bag.setAttribute("aria-label", `Bag: ${SLOT_LABELS[slot]}`);
-    const dropdown = document.createElement("div");
-    dropdown.className = "wardrobe-dropdown wardrobe-bag__inner";
-    dropdown.dataset.slot = slot;
-
-    const header = document.createElement("div");
-    header.className = "wardrobe-bag__header";
-    const title = document.createElement("span");
-    title.className = "wardrobe-bag__title";
-    title.textContent = "Bag";
-    const slotName = document.createElement("span");
-    slotName.className = "wardrobe-bag__slot";
-    const count = bagOwnedCount(slot);
-    slotName.textContent = `${SLOT_LABELS[slot]} · ${count} owned`;
-    header.append(title, slotName);
-    dropdown.appendChild(header);
-
-    const actions = document.createElement("div");
-    actions.className = "wardrobe-dropdown__actions wardrobe-bag__actions";
-    const equipBtn = document.createElement("button");
-    equipBtn.type = "button";
-    equipBtn.className = "wardrobe-panel__btn wardrobe-panel__btn--accent";
-    equipBtn.textContent = "Equip";
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "wardrobe-panel__btn wardrobe-panel__btn--ghost";
-    cancelBtn.textContent = "Cancel";
-    cancelBtn.onclick = () => {
-      revertSlotPreview(slot);
-      closeDropdown(false);
-      render();
-    };
-    equipBtn.onclick = () => {
-      const sku = skuForPreview(slot, selectedPreviewPresetId);
-      void equipSku(slot, sku).then(() => {
-        closeDropdown(false);
-        render();
-      });
-    };
-    actions.append(equipBtn, cancelBtn);
-    // Actions sit after the list (and pager) so they stay pinned at the bottom of the Bag.
-    dropdown.appendChild(actions);
-
-    refreshSlotDropdownBody(dropdown, slot);
-    if (count === 0) {
-      const empty = document.createElement("p");
-      empty.className = "wardrobe-bag__empty";
-      empty.textContent = `No ${SLOT_LABELS[slot].toLowerCase()} items yet. Earn them in Achievements or buy them in the Shop.`;
-      dropdown.querySelector(".wardrobe-dropdown__body")?.appendChild(empty);
-    }
-
-    bag.appendChild(dropdown);
-    anchorHost.appendChild(bag);
-  }
-
   function renderWardrobeSkeleton(): void {
+    clearBagHost();
     body.replaceChildren();
     body.appendChild(buildWardrobeLayoutSkeleton());
   }
 
   function renderShopSkeleton(): void {
+    clearBagHost();
     body.replaceChildren();
     const layout = document.createElement("div");
     layout.className = "wardrobe-shop wardrobe-shop--skeleton";
@@ -904,14 +496,8 @@ export function mountWardrobePanel(
     // NB: do NOT dispose the preview canvas here - `renderDollPreview` reuses it so re-renders
     // (slot dropdown open/close, equip refresh) don't tear down and rebuild the WebGL avatar.
     body.replaceChildren();
-    if (!openSlot) {
-      openSlot = bagSlot;
-      openStyleLineId = null;
-      selectedPreviewPresetId = effectivePreset(bagSlot);
-      slotDropdownPage = pageIndexForSelectedOwnedRow(bagSlot);
-    }
     const layout = document.createElement("div");
-    layout.className = "wardrobe-layout wardrobe-layout--split";
+    layout.className = "wardrobe-layout";
 
     const character = document.createElement("div");
     character.className = "wardrobe-character";
@@ -940,7 +526,151 @@ export function mountWardrobePanel(
     layout.appendChild(character);
 
     body.appendChild(layout);
-    renderBag(openSlot, layout);
+    renderBag(opts.bagHost ?? layout);
+  }
+
+  type BagItem = { entry: ShopEntry; slot: PassiveSlotId; equipped: boolean };
+
+  /** Every owned passive cosmetic, in shop order. */
+  function bagItems(): BagItem[] {
+    if (!data) return [];
+    const owned = new Set(data.entitlements.map((e) => e.cosmeticSku));
+    const out: BagItem[] = [];
+    for (const entry of data.shop) {
+      if (!owned.has(entry.cosmeticSku) || !isPassiveSlotId(entry.slot)) continue;
+      out.push({
+        entry,
+        slot: entry.slot,
+        equipped: data.loadout[loadoutSkuKey(entry.slot)] === entry.cosmeticSku,
+      });
+    }
+    const order = (slot: PassiveSlotId): number => PASSIVE_SLOTS.indexOf(slot);
+    return out.sort((a, b) => order(a.slot) - order(b.slot));
+  }
+
+  function setBagFilter(next: PassiveSlotId | "all"): void {
+    if (bagFilter === next) return;
+    bagFilter = next;
+    const sel = bagItems().find((i) => i.entry.cosmeticSku === selectedBagSku);
+    if (sel && next !== "all" && sel.slot !== next) closeDropdown(true);
+    render();
+  }
+
+  function pickBagItem(item: BagItem): void {
+    if (openSlot && openSlot !== item.slot) revertSlotPreview(openSlot);
+    openSlot = item.slot;
+    selectedBagSku = item.entry.cosmeticSku;
+    setSlotPreview(item.slot, item.entry.presetId);
+    render();
+  }
+
+  /** The Bag: a tile grid of everything the wallet owns, filterable by slot, in its own window. */
+  function renderBag(host: HTMLElement): void {
+    const all = bagItems();
+    const items = bagFilter === "all" ? all : all.filter((i) => i.slot === bagFilter);
+    const selected = all.find((i) => i.entry.cosmeticSku === selectedBagSku) ?? null;
+
+    const bag = document.createElement("section");
+    bag.className = "wardrobe-bag";
+    bag.setAttribute("aria-label", "Bag");
+
+    const header = document.createElement("div");
+    header.className = "wardrobe-bag__header";
+    const title = document.createElement("span");
+    title.className = "wardrobe-bag__title";
+    title.textContent = "Bag";
+    const count = document.createElement("span");
+    count.className = "wardrobe-bag__count";
+    count.textContent = `${all.length} owned`;
+    header.append(title, count);
+
+    const filters = document.createElement("div");
+    filters.className = "wardrobe-bag__filters";
+    filters.setAttribute("role", "tablist");
+    const filterIds: Array<PassiveSlotId | "all"> = ["all", ...PASSIVE_SLOTS];
+    for (const id of filterIds) {
+      const n = id === "all" ? all.length : all.filter((i) => i.slot === id).length;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "wardrobe-bag__filter";
+      chip.setAttribute("role", "tab");
+      chip.setAttribute("aria-selected", bagFilter === id ? "true" : "false");
+      if (bagFilter === id) chip.classList.add("is-active");
+      chip.textContent = `${id === "all" ? "All" : SLOT_LABELS[id]} ${n}`;
+      chip.onclick = () => setBagFilter(id);
+      filters.appendChild(chip);
+    }
+
+    const grid = document.createElement("div");
+    grid.className = "wardrobe-bag__grid";
+    grid.setAttribute("role", "listbox");
+    grid.setAttribute("aria-label", "Owned cosmetics");
+    for (const item of items) {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "wardrobe-bag__tile";
+      tile.setAttribute("role", "option");
+      tile.setAttribute("aria-selected", item === selected ? "true" : "false");
+      tile.title = `${item.entry.displayName} · ${SLOT_LABELS[item.slot]}${item.equipped ? " · equipped" : ""}`;
+      if (item.entry.cosmeticSku === selectedBagSku) tile.classList.add("is-selected");
+      if (item.equipped) tile.classList.add("is-equipped");
+      tile.appendChild(createPresetSwatch(item.entry.presetId, item.slot));
+      const name = document.createElement("span");
+      name.className = "wardrobe-bag__tile-name";
+      name.textContent = item.entry.displayName;
+      tile.appendChild(name);
+      tile.onclick = () => pickBagItem(item);
+      grid.appendChild(tile);
+    }
+    if (items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "wardrobe-bag__empty";
+      const what = bagFilter === "all" ? "cosmetics" : `${SLOT_LABELS[bagFilter].toLowerCase()} items`;
+      empty.textContent = `No ${what} yet. Earn them in Achievements or buy them in the Shop.`;
+      grid.appendChild(empty);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "wardrobe-bag__footer";
+    const caption = document.createElement("span");
+    caption.className = "wardrobe-bag__caption";
+    caption.textContent = selected
+      ? `${selected.entry.displayName} · ${SLOT_LABELS[selected.slot]}`
+      : "Pick an item to try it on";
+    const actions = document.createElement("div");
+    actions.className = "wardrobe-bag__actions";
+    const equipBtn = document.createElement("button");
+    equipBtn.type = "button";
+    equipBtn.className = "wardrobe-panel__btn wardrobe-panel__btn--accent";
+    equipBtn.textContent = selected?.equipped ? "Unequip" : "Equip";
+    equipBtn.disabled = !selected;
+    equipBtn.onclick = () => {
+      if (!selected) return;
+      const sku = selected.equipped ? null : selected.entry.cosmeticSku;
+      void equipSku(selected.slot, sku).then(() => {
+        openSlot = null;
+        render();
+      });
+    };
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "wardrobe-panel__btn wardrobe-panel__btn--ghost";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.disabled = !selected;
+    cancelBtn.onclick = () => {
+      closeDropdown(true);
+      render();
+    };
+    actions.append(equipBtn, cancelBtn);
+    footer.append(caption, actions);
+
+    bag.append(header, filters, grid, footer);
+    if (host === opts.bagHost) host.replaceChildren(bag);
+    else host.appendChild(bag);
+  }
+
+  function clearBagHost(): void {
+    opts.bagHost?.replaceChildren();
   }
 
   async function buyEntry(entry: ShopEntry, btn: HTMLButtonElement): Promise<void> {
@@ -1098,6 +828,7 @@ export function mountWardrobePanel(
   }
 
   function renderShopTab(): void {
+    clearBagHost();
     body.replaceChildren();
     const layout = document.createElement("div");
     layout.className = "wardrobe-shop";

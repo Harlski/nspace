@@ -23326,9 +23326,9 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
 
 /* ============================================================================================
    Self Wardrobe / Shop: the profile dialog fits inside the play area (below the top HUD strip,
-   above the hanging tab bar) and scrolls inside instead of growing over the top menu. The
-   Wardrobe tab is a split: character + slots on the left, the Bag (owned items for the selected
-   slot) on the right. Narrow containers (portrait phones, Nimiq Pay) stack the Bag underneath.
+   above the hanging tab bar). On the Wardrobe tab the Bag is a separate window beside the dialog
+   (to the right on desktop and tablets, above the sheet on phones), and the character preview
+   scales with the available height so nothing scrolls.
    ============================================================================================ */
 .other-player-profile.is-self-wardrobe {
   padding-top: calc(var(--hud-below-top-wrap, 0px) + 12px);
@@ -23348,66 +23348,84 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   min-height: 0;
 }
 
+/* Safety net only: the sizes below are chosen so the Wardrobe fits without scrolling. */
 .other-player-profile.is-self-wardrobe:not(.is-sheet) .other-player-profile__wardrobe {
   flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  /* The tab hangs off the dialog; keep the scrollbar off the slot tooltips' anchor row. */
-  padding-top: 6px;
 }
 
-.other-player-profile.is-wardrobe-split:not(.is-sheet) .other-player-profile__dialog {
-  width: min(720px, 100%);
+/* --- Character sizing: preview + slot squares scale with the height left for the dialog. ------
+   Everything that isn't the grid (header, padding, deployable row) is ~190px plus one slot, so
+   the preview gets roughly two thirds of what remains, capped at 11rem. */
+.other-player-profile.is-wardrobe-split {
+  --wd-avail: calc(100dvh - var(--hud-below-top-wrap, 0px) - 12px - 74px);
+  --wd-canvas: clamp(4.5rem, (var(--wd-avail) - 225px) * 0.62, 11rem);
+  --wd-slot: clamp(2.2rem, (var(--wd-canvas) - 1.9rem) / 2, 4.25rem);
 }
 
-/* Sheet (phones / Nimiq Pay): same top inset as desktop. The sheet keeps a steady height because
-   the character and the fixed-floor Bag don't change size between slots. */
-.other-player-profile.is-sheet.is-self-wardrobe:not(.sign-read-overlay) {
-  padding-top: max(calc(var(--hud-below-top-wrap, 0px) + 8px), 24px, env(safe-area-inset-top, 0px));
-}
-
-.other-player-profile__wardrobe {
-  container-type: inline-size;
-  container-name: wardrobe;
-}
-
-.wardrobe-layout--split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 0.85rem;
-  align-items: stretch;
-}
-
-.wardrobe-character {
-  display: flex;
-  flex-direction: column;
+.other-player-profile.is-wardrobe-split .wardrobe-doll__grid {
+  grid-template-columns: auto auto auto;
   justify-content: center;
-  gap: 0.65rem;
-  min-width: 0;
+  gap: 0.45rem 0.6rem;
 }
 
-/* The Bag never sizes the row: its contents are absolutely filled into a fixed-floor box, so the
-   dialog stays the same size whichever slot is open; long lists scroll inside. */
-.wardrobe-bag {
+.other-player-profile.is-wardrobe-split .wardrobe-doll__grid .wardrobe-doll__slot--center .wardrobe-doll,
+.other-player-profile.is-wardrobe-split .wardrobe-doll__grid .wardrobe-doll__slot--center .wardrobe-doll__canvas {
+  width: var(--wd-canvas);
+  max-width: var(--wd-canvas);
+}
+
+.other-player-profile.is-wardrobe-split .wardrobe-doll__grid .wardrobe-slot-cell,
+.other-player-profile.is-wardrobe-split .wardrobe-slot-cell--deployable {
+  width: calc(var(--wd-slot) + 0.6rem);
+}
+
+.other-player-profile.is-wardrobe-split .wardrobe-doll__col {
+  gap: 0.35rem;
+}
+
+.other-player-profile.is-wardrobe-split .wardrobe-doll__col .wardrobe-slot,
+.other-player-profile.is-wardrobe-split .wardrobe-slot-cell--deployable .wardrobe-slot {
+  width: var(--wd-slot);
+}
+
+.other-player-profile.is-wardrobe-split .wardrobe-layout {
+  gap: 0.5rem;
+}
+
+/* --- Bag window ----------------------------------------------------------------------------- */
+.wardrobe-bag-window {
+  display: none;
+}
+
+.other-player-profile.is-wardrobe-split .wardrobe-bag-window {
   position: relative;
-  min-width: 0;
-  min-height: 17rem;
-}
-
-.wardrobe-bag--skeleton {
-  border: 1px solid rgba(71, 85, 105, 0.35);
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.5);
-}
-
-.wardrobe-dropdown.wardrobe-bag__inner {
-  position: absolute;
-  inset: 0;
-  margin: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 420px - 56px));
+  min-width: 240px;
+  height: var(--wardrobe-dialog-h, auto);
+  max-height: 100%;
+  margin-left: 14px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(61, 70, 90, 0.9);
+  background: linear-gradient(165deg, rgba(28, 32, 42, 0.98) 0%, rgba(15, 17, 23, 0.99) 55%);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wardrobe-bag {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
   min-height: 0;
+  gap: 0.5rem;
 }
 
 .wardrobe-bag__header {
@@ -23415,69 +23433,197 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.1rem 0.2rem 0.4rem;
-  border-bottom: 1px solid rgba(51, 65, 85, 0.45);
-  margin-bottom: 0.3rem;
 }
 
 .wardrobe-bag__title {
-  font-size: 0.85rem;
+  font-size: 0.95rem;
   font-weight: 700;
   color: #f1f5f9;
 }
 
-.wardrobe-bag__slot {
+.wardrobe-bag__count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.wardrobe-bag__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.wardrobe-bag__filter {
+  appearance: none;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid rgba(100, 116, 139, 0.45);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wardrobe-bag__filter.is-active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #fff;
+}
+
+.wardrobe-bag__grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.6rem, 1fr));
+  align-content: start;
+  gap: 0.45rem;
+  padding: 0.1rem;
+}
+
+.wardrobe-bag__tile {
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.4rem 0.3rem 0.35rem;
+  border: 1px solid rgba(71, 85, 105, 0.55);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #e2e8f0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wardrobe-bag__tile:hover {
+  border-color: rgba(148, 163, 184, 0.7);
+}
+
+.wardrobe-bag__tile.is-selected {
+  border-color: rgba(56, 189, 248, 0.85);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+
+.wardrobe-bag__tile.is-equipped::after {
+  content: "✓";
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fb923c;
+}
+
+.wardrobe-bag__tile > .wardrobe-swatch {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 6px;
+}
+
+.wardrobe-bag__tile-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(203, 213, 225, 0.92);
+}
+
+.wardrobe-bag__empty {
+  grid-column: 1 / -1;
+  margin: 0.4rem 0.2rem;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.wardrobe-bag__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(51, 65, 85, 0.45);
+}
+
+.wardrobe-bag__caption {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
-.wardrobe-bag__inner > .wardrobe-dropdown__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+.wardrobe-bag__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0.35rem;
 }
 
-.wardrobe-dropdown__actions.wardrobe-bag__actions {
-  justify-content: flex-end;
-  margin: 0.4rem 0 0;
-  padding-top: 0.4rem;
-  border-top: 1px solid rgba(51, 65, 85, 0.45);
+.wardrobe-bag__actions .wardrobe-panel__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
-.wardrobe-bag__empty {
-  margin: 0.6rem 0.3rem;
-  font-size: 11px;
-  line-height: 1.4;
-  color: #94a3b8;
-}
-
-/* Narrow: stack the Bag under the character. */
-@container wardrobe (max-width: 520px) {
-  .wardrobe-layout--split {
-    grid-template-columns: minmax(0, 1fr);
+/* --- Tablets (sheet mode but a wide screen, e.g. the Nimiq Pay app on a tablet): a centred
+   window like desktop instead of a full-height bottom sheet. */
+@media (min-width: 561px) {
+  .other-player-profile.is-sheet:not(.sign-read-overlay) {
+    align-items: center;
+    padding: 24px 16px;
+    padding-top: max(calc(var(--hud-below-top-wrap, 0px) + 12px), 24px, env(safe-area-inset-top, 0px));
   }
-  .wardrobe-bag {
-    min-height: 15rem;
+  .other-player-profile.is-sheet:not(.sign-read-overlay) .other-player-profile__dialog {
+    border-radius: 16px;
+    border-bottom: 1px solid rgba(61, 70, 90, 0.9);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
   }
-  /* The player-menu button floats over the sheet's bottom-right corner on phones (it stays above
-     the self profile on purpose); keep Equip / Cancel clear of it. */
-  .wardrobe-dropdown__actions.wardrobe-bag__actions {
-    justify-content: flex-start;
+  .other-player-profile.is-sheet:not(.sign-read-overlay) .other-player-profile__tabbar {
+    border-radius: 0 0 16px 16px;
+  }
+  /* The tab bar sits inside the sheet, not hanging below it. */
+  .other-player-profile.is-sheet.is-wardrobe-split {
+    --wd-avail: calc(100dvh - var(--hud-below-top-wrap, 0px) - 12px - 24px - 60px);
   }
 }
 
+/* --- Phones: the profile stays a bottom sheet with a compact character; the Bag window sits
+   above it and takes the remaining height. */
 @media (max-width: 560px) {
-  .wardrobe-layout--split {
-    grid-template-columns: minmax(0, 1fr);
+  .other-player-profile.is-sheet.is-wardrobe-split:not(.sign-read-overlay) {
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    padding-top: max(calc(var(--hud-below-top-wrap, 0px) + 8px), 16px, env(safe-area-inset-top, 0px));
+    --wd-canvas: 7.25rem;
+    --wd-slot: 3.1rem;
   }
-}
-
-html.nspace-mobile-play-host .wardrobe-layout--split {
-  grid-template-columns: minmax(0, 1fr);
+  .other-player-profile.is-sheet.is-wardrobe-split:not(.sign-read-overlay) .other-player-profile__dialog {
+    flex: 0 0 auto;
+    max-height: none;
+  }
+  .other-player-profile.is-sheet.is-wardrobe-split .wardrobe-bag-window {
+    order: -1;
+    width: min(420px, calc(100% - 16px));
+    min-width: 0;
+    height: auto;
+    flex: 1 1 0;
+    min-height: 9rem;
+    max-height: none;
+    margin: 0 0 8px;
+    padding: 12px;
+  }
+  .other-player-profile.is-sheet.is-wardrobe-split .other-player-profile__content {
+    min-height: 0;
+  }
 }
