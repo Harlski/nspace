@@ -11,6 +11,7 @@ describe("playerMenuItemLabelsForMode", () => {
     expect(playerMenuItemLabelsForMode(false)).toEqual([
       "Wardrobe",
       "Shop",
+      "Bag",
       "Achievements",
       "Rooms",
       "Feedback",
@@ -40,6 +41,7 @@ describe("playerMenuItemLabelsForMode", () => {
     expect(playerMenuItemLabelsForMode(false, false)).toEqual([
       "Wardrobe",
       "Shop",
+      "Bag",
       "Achievements",
       "Rooms",
       "Feedback",
@@ -53,6 +55,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Leave the Shaper",
       "Wardrobe",
       "Shop",
+      "Bag",
       "Achievements",
       "Rooms",
       "Feedback",
@@ -76,6 +79,7 @@ describe("playerMenuItemLabelsForMode", () => {
     expect(playerMenuItemLabelsForMode(false, true, false, false, false, true)).toEqual([
       "Wardrobe",
       "Shop",
+      "Bag",
       "Achievements",
       "Feedback",
       "Language",

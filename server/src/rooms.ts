@@ -120,6 +120,7 @@ import {
 } from "./roomPublicDemotion.js";
 import {
   deployRejectMessage,
+  getDeployCooldownRemainingMs,
   recordCosmeticDeploy,
   validateCosmeticDeploy,
 } from "./cosmeticDeploy.js";
@@ -1733,6 +1734,8 @@ type OutMsg =
       z: number;
       by: string;
       expiresAt: number;
+      /** When the deployer may use this item again (their Bag shows the countdown). */
+      cooldownEndsAt?: number;
     }
   | { type: "playerJoined"; player: PlayerState; silent?: boolean }
   | {
@@ -11810,6 +11813,7 @@ export function addClient(
         x: tx,
         z: tz,
         expiresAtMs: validated.expiresAtMs,
+        now: deployNow,
       });
       broadcast(deployRoomId, {
         type: "cosmeticDeployed",
@@ -11819,6 +11823,8 @@ export function addClient(
         z: tz,
         by: address,
         expiresAt: validated.expiresAtMs,
+        cooldownEndsAt:
+          deployNow + getDeployCooldownRemainingMs(address, cosmeticSku, deployNow),
       } satisfies OutMsg);
       return;
     }

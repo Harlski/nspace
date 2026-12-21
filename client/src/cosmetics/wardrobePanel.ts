@@ -49,27 +49,18 @@ export const SHOP_ACHIEVEMENTS_ONLY_COPY =
   "Earn cosmetics through Achievements - more styles coming soon.";
 
 export type WardrobeSlotStatusInput = {
-  slot: PassiveSlotId | "deployable";
+  slot: PassiveSlotId;
   presetName: string;
   ownedSelectableCount: number;
-  ownedDeployableCount?: number;
 };
 
 export function wardrobeSlotShowsEmptyIcon(input: WardrobeSlotStatusInput): boolean {
   if (input.presetName !== "None") return false;
-  if (input.slot === "deployable") {
-    return (input.ownedDeployableCount ?? 0) === 0;
-  }
   return SLOT_COMING_SOON.has(input.slot) && input.ownedSelectableCount === 0;
 }
 
 export function wardrobeSlotStatusLabel(input: WardrobeSlotStatusInput): string {
   if (input.presetName !== "None") return input.presetName;
-  if (wardrobeSlotShowsEmptyIcon(input)) return "None";
-  if (input.slot === "deployable") {
-    const count = input.ownedDeployableCount ?? 0;
-    return count > 0 ? `${count} owned` : "";
-  }
   return "None";
 }
 
@@ -158,7 +149,6 @@ function buildWardrobeLayoutSkeleton(): HTMLElement {
   preview.appendChild(dollWrapSkeleton);
   character.appendChild(preview);
   for (const slot of PASSIVE_SLOTS) appendWardrobeSkeletonSlot(character, slot, SLOT_LABELS[slot]);
-  appendWardrobeSkeletonSlot(character, "deployable", "Deployable");
   layout.appendChild(character);
   return layout;
 }
@@ -371,13 +361,6 @@ export function mountWardrobePanel(
     return entry?.displayName ?? humanizePresetId(preset);
   }
 
-  function ownedDeployableCount(): number {
-    if (!data) return 0;
-    const owned = new Set(data.entitlements.map((e) => e.cosmeticSku));
-    return data.shop.filter(
-      (entry) => entry.slot === "deployable" && owned.has(entry.cosmeticSku)
-    ).length;
-  }
 
   function fillSlotNameLabel(el: HTMLSpanElement, input: WardrobeSlotStatusInput): string {
     const label = wardrobeSlotStatusLabel(input);
@@ -436,39 +419,6 @@ export function mountWardrobePanel(
     host.appendChild(cell);
   }
 
-  function renderDeployableSlot(host: HTMLElement): void {
-    const count = ownedDeployableCount();
-    const statusInput: WardrobeSlotStatusInput = {
-      slot: "deployable",
-      presetName: "None",
-      ownedSelectableCount: 0,
-      ownedDeployableCount: count,
-    };
-    const ariaStatus = wardrobeSlotShowsEmptyIcon(statusInput)
-      ? WARDROBE_SLOT_EMPTY_COPY
-      : wardrobeSlotStatusLabel(statusInput) || "None";
-    const tipHost = document.createElement("div");
-    tipHost.className = "wardrobe-slot-tip-host";
-    const chip = document.createElement("span");
-    chip.className = `wardrobe-slot wardrobe-slot--readonly${
-      count > 0 ? " wardrobe-slot--equipped" : ""
-    }`;
-    chip.setAttribute("aria-label", slotAriaLabel("Deployable", ariaStatus));
-    chip.tabIndex = 0;
-    const swatch = wardrobeSlotShowsEmptyIcon(statusInput)
-      ? createUnavailableSwatch()
-      : createPresetSwatch(null);
-    chip.appendChild(swatch);
-    tipHost.append(chip, createWardrobeSlotTooltip("Deployable"));
-    bindWardrobeSlotTooltip(tipHost, chip);
-    const name = document.createElement("span");
-    fillSlotNameLabel(name, statusInput);
-    const cell = document.createElement("div");
-    cell.className = "wardrobe-slot-cell wardrobe-slot-cell--deployable";
-    cell.dataset.slot = "deployable";
-    cell.append(tipHost, slotCellText("Deployable", name));
-    host.appendChild(cell);
-  }
 
   function renderWardrobeSkeleton(): void {
     clearBagHost();
@@ -504,7 +454,6 @@ export function mountWardrobePanel(
     renderDollPreview(preview);
     character.appendChild(preview);
     for (const slot of PASSIVE_SLOTS) renderSlotButton(slot, character);
-    renderDeployableSlot(character);
     layout.appendChild(character);
 
     body.appendChild(layout);
@@ -560,7 +509,7 @@ export function mountWardrobePanel(
   let bagPage = 0;
   const bagRoot = document.createElement("section");
   bagRoot.className = "wardrobe-bag";
-  bagRoot.setAttribute("aria-label", "Bag");
+  bagRoot.setAttribute("aria-label", "Owned");
   let bagGrid: HTMLElement | null = null;
   const BAG_TILE_REM = 2.75;
   const BAG_GAP_REM = 0.35;
@@ -622,7 +571,7 @@ export function mountWardrobePanel(
     header.className = "wardrobe-bag__header";
     const title = document.createElement("span");
     title.className = "wardrobe-bag__title";
-    title.textContent = "Bag";
+    title.textContent = "Owned";
     const count = document.createElement("span");
     count.className = "wardrobe-bag__count";
     count.textContent =
@@ -829,7 +778,7 @@ export function mountWardrobePanel(
     if (entry.slot === "deployable") {
       const hint = document.createElement("span");
       hint.className = "wardrobe-shop__hint wardrobe-shop__row-hint";
-      hint.textContent = "Action Wheel → Items";
+      hint.textContent = "Use from your Bag (I)";
       host.appendChild(hint);
     }
   }
