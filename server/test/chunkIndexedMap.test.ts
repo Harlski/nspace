@@ -43,3 +43,23 @@ test("keysInChunks matches a plain-map key filter", () => {
   assert.deepEqual(indexed, plain);
   assert.deepEqual(set, plain);
 });
+
+test("keyVersion changes on key add/remove/clear, not on value-only updates", () => {
+  const m = new ChunkIndexedMap<number>([["0,0", 1]]);
+  const v0 = m.keyVersion;
+  m.set("0,0", 9); // value-only update
+  assert.equal(m.keyVersion, v0);
+  m.set("5,5", 1);
+  const v1 = m.keyVersion;
+  assert.ok(v1 > v0);
+  m.delete("nope");
+  assert.equal(m.keyVersion, v1);
+  m.delete("5,5");
+  const v2 = m.keyVersion;
+  assert.ok(v2 > v1);
+  m.clear();
+  assert.ok(m.keyVersion > v2);
+  const v3 = m.keyVersion;
+  m.clear(); // already empty
+  assert.equal(m.keyVersion, v3);
+});

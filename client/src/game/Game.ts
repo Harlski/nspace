@@ -11199,6 +11199,93 @@ export class Game {
     return null;
   }
 
+  /**
+   * Build mode, mouse: the open stack level above a block whose **top face** is under the
+   * pointer, when a new block could go there. Hovering it shows the placement ghost on top
+   * and a click builds there (side faces and Shift+click still select). Returns null for the
+   * same tool states that disable floor placement, ramps, billboards, out-of-reach tiles, and
+   * full stacks; the server re-validates every placement.
+   */
+  private pickBlockTopStackTarget(
+    clientX: number,
+    clientY: number
+  ): { x: number; z: number; y: number } | null {
+    if (!this.buildMode || !this.selfMesh || !this.placeBlockHandler) return null;
+    if (
+      this.teleporterDestPickHandler ||
+      this.buildFloorPickHandler ||
+      this.repositionFrom ||
+      this.billboardPlacementPreview ||
+      this.attentionMarkerToolActive ||
+      this.objectPrefabPlaceActive ||
+      this.objectPrefabSaveActive ||
+      this.selectedBillboardId
+    ) {
+      return null;
+    }
+    if (!this.updateNdc(clientX, clientY)) return null;
+    this.camera.updateMatrixWorld();
+    this.camera.updateProjectionMatrix();
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(
+      this.collectPlacedBlockPickRoots(),
+      true
+    );
+    let key: string | null = null;
+    let hit: THREE.Intersection | null = null;
+    for (const h of hits) {
+      let k = tileKeyFromInstancedPick(h.object, h.instanceId);
+      let o: THREE.Object3D | null = h.object;
+      while (!k && o) {
+        k = (o.userData["tileKey"] as string | undefined) ?? null;
+        o = o.parent;
+      }
+      if (k) {
+        key = k;
+        hit = h;
+        break;
+      }
+    }
+    if (!key || !hit?.face) return null;
+    const meta = this.placedObjects.get(key);
+    if (!meta || meta.ramp) return null;
+    const [bx, bz, byRaw] = key.split(",").map(Number);
+    if (!Number.isFinite(bx) || !Number.isFinite(bz)) return null;
+    const by = Number.isFinite(byRaw) ? Math.floor(byRaw ?? 0) : 0;
+    if (this.billboardIdForFloorTile(bx!, bz!, by)) return null;
+    if (this.getTeleporterBlockKeyAtTile(bx!, bz!)) return null;
+    const top = this.topBlockAtTile(bx!, bz!);
+    if (!top || top.y !== by) return null;
+    // Top face: world-space normal points up, or the hit sits at the block's top surface
+    // (covers pyramid / sphere apexes whose faces slope).
+    const m = new THREE.Matrix4();
+    if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
+      hit.object.getMatrixAt(hit.instanceId, m);
+      m.premultiply(hit.object.matrixWorld);
+    } else {
+      m.copy(hit.object.matrixWorld);
+    }
+    const n = hit.face.normal.clone().transformDirection(m);
+    const topY =
+      by * BLOCK_SIZE + this.obstacleHeight(meta) * this.blockVisualScale;
+    const onTop = n.y > 0.6 || hit.point.y >= topY - 0.04 * BLOCK_SIZE;
+    if (!onTop) return null;
+    const yOpen = this.nextOpenLevelAt(bx!, bz!);
+    if (yOpen === null) return null;
+    if (this.hubNoBuildTile(bx!, bz!)) return null;
+    if (
+      this.teleporterPlacementPreviewActive &&
+      !this.canPlaceTeleporterAtTile(bx!, bz!, yOpen)
+    ) {
+      return null;
+    }
+    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    if (Math.hypot(here.x - bx!, here.y - bz!) > this.placeRadiusBlocks + 1e-6) {
+      return null;
+    }
+    return { x: bx!, z: bz!, y: yOpen };
+  }
+
   /** Walkable floor tile (exists and not painted no-walk). Placed blocks are not considered. */
   isFloorTileWalkable(x: number, z: number): boolean {
     return this.tileWalkable({ x, y: z });
@@ -13249,6 +13336,18 @@ export class Game {
         this.signboardHoverHandler?.(null);
         return;
       }
+      const stackTop =
+        e.pointerType !== "touch"
+          ? this.pickBlockTopStackTarget(e.clientX, e.clientY)
+          : null;
+      if (stackTop && !e.shiftKey) {
+        this.clearGateNeighborFloorHints();
+        this.syncPlacementPreviewAt(stackTop.x, stackTop.z, stackTop.y);
+        this.tileHighlight.position.set(stackTop.x, 0.02, stackTop.z);
+        this.tileHighlight.visible = true;
+        this.signboardHoverHandler?.(null);
+        return;
+      }
       const blockHit = this.pickBlockKey(e.clientX, e.clientY);
       if (blockHit) {
         this.clearPlacementPreview();
@@ -13824,6 +13923,14 @@ export class Game {
           this.selectBillboard(bbFloor);
           this.obstacleSelectHandler?.(bx!, bz!, by);
           return;
+        }
+        if (e.pointerType !== "touch" && !e.shiftKey) {
+          const stackTop = this.pickBlockTopStackTarget(e.clientX, e.clientY);
+          if (stackTop) {
+            this.clearPlacementPreview();
+            this.placeBlockHandler?.(stackTop.x, stackTop.z);
+            return;
+          }
         }
         const selected = this.getSelectedBlockTile();
         const canStackHere = this.nextOpenLevelAt(bx!, bz!) !== null;

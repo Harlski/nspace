@@ -110,6 +110,16 @@ jobs:
             else
               echo "DEPLOY_RESTART_HOOK_SECRET not set in .env — skipping pre-stop player notice."
             fi
+            # payment-intent sits behind the `payment` Compose profile. Without the profile, `build`/`up`
+            # skip it and production keeps an old image (e.g. "Unknown featureKind: nspace.cosmetic.unlock").
+            # Enable the profile whenever the sidecar is configured or already running.
+            if [ -n "${PAYMENT_INTENT_API_SECRET:-}" ] || [ -n "$(docker compose --profile payment ps -a -q payment-intent 2>/dev/null)" ]; then
+              case ",${COMPOSE_PROFILES:-}," in
+                *,payment,*) ;;
+                *) export COMPOSE_PROFILES="${COMPOSE_PROFILES:+${COMPOSE_PROFILES},}payment" ;;
+              esac
+              echo "Compose profiles: ${COMPOSE_PROFILES} (payment-intent is rebuilt with the stack)."
+            fi
             # Graceful stop so nspace receives SIGTERM and flushes world/event/canvas state (see server/src/index.ts).
             echo "Stopping Compose stack before backup and git update…"
             docker compose stop

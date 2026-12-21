@@ -18,26 +18,7 @@ describe("wardrobe empty slot status", () => {
     }
   });
 
-  it("describes deployable ownership", () => {
-    expect(
-      wardrobeSlotShowsEmptyIcon({
-        slot: "deployable",
-        presetName: "None",
-        ownedSelectableCount: 0,
-        ownedDeployableCount: 0,
-      })
-    ).toBe(true);
-    expect(
-      wardrobeSlotStatusLabel({
-        slot: "deployable",
-        presetName: "None",
-        ownedSelectableCount: 0,
-        ownedDeployableCount: 2,
-      })
-    ).toBe("2 owned");
-  });
-
-  it("keeps empty-slot screen-reader copy available for deployables", () => {
+  it("keeps empty-slot screen-reader copy available", () => {
     expect(WARDROBE_SLOT_EMPTY_COPY).toMatch(/unlock/i);
   });
 });

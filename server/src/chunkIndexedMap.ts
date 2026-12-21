@@ -20,6 +20,11 @@ export function parseKeyXZ(k: string): { x: number; z: number } | null {
  */
 export class ChunkIndexedMap<V> extends Map<string, V> {
   private readonly keysByChunk = new Map<string, Set<string>>();
+  /**
+   * Bumped whenever a key is added or removed (not on value-only updates), so data derived
+   * from which keys exist - e.g. a room's walk bounds - can be cached until the next edit.
+   */
+  keyVersion = 0;
 
   constructor(entries?: Iterable<readonly [string, V]> | null) {
     super();
@@ -28,6 +33,7 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
 
   override set(k: string, v: V): this {
     if (!super.has(k)) {
+      this.keyVersion++;
       const p = parseKeyXZ(k);
       if (p) {
         const ck = tileChunkKey(p.x, p.z);
@@ -44,6 +50,7 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
 
   override delete(k: string): boolean {
     if (!super.has(k)) return false;
+    this.keyVersion++;
     const p = parseKeyXZ(k);
     if (p) {
       const ck = tileChunkKey(p.x, p.z);
@@ -57,6 +64,7 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
   }
 
   override clear(): void {
+    if (this.size > 0) this.keyVersion++;
     super.clear();
     this.keysByChunk.clear();
   }

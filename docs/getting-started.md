@@ -98,6 +98,7 @@ A multiplayer isometric social space built with **Nimiq wallet** authentication,
 | Character profile | `C` (toggle) |
 | Achievements | `Y` (toggle; signed-in wallet; not guests) |
 | My Rooms browser | `O` (toggle; signed-in wallet; not guests) |
+| Bag (usable items) | `I` (toggle; also Player Menu → Bag; not guests) |
 | Fullscreen | Button in top-right |
 
 ### Stream / OBS capture (optional)

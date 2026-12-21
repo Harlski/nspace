@@ -33,12 +33,12 @@ _Avoid_: emoji strip, emote menu.
 
 **Items Sector**:
 A root-level Action Wheel edge that opens the **Items Wheel** — owned Deployables with
-cooldown state. Selecting one arms tile deployment; distinct from the Emote Wheel.
+cooldown state. Selecting one uses it on the player's own tile; distinct from the Emote Wheel.
 _Avoid_: consumables menu, effects menu, gadgets.
 
 **Items Wheel**:
 The sub-wheel reached by selecting the Items Sector — a ring of owned Deployables the player
-can arm and use on a walkable tile.
+can use at once (same list as the **Bag**).
 _Avoid_: deployables menu, toolkit wheel.
 
 **Flag Emote**:
@@ -702,8 +702,8 @@ _Avoid_: outfit, equipped set, active cosmetics.
 **Wardrobe**:
 The profile surface where a player views owned Entitlements, equips Loadout passives, and
 opens the shop to buy Published Catalog Entries. Self-only UI uses a paper-doll equip layout
-(Slot ring around the identicon); Deployables are listed for ownership context but **used**
-from the Action Wheel, not equipped as passives.
+(Slot ring around the identicon) for passive Slots only; Deployables are not shown there —
+they live in the **Bag**.
 _Avoid_: inventory, closet, customization menu.
 
 **Wardrobe Preview**:
@@ -747,12 +747,21 @@ Picker open at a time within the open Slot dropdown.
 _Avoid_: colour picker (too narrow — sigils pick shapes), style submenu.
 
 **Deployable**:
-A cosmetic whose Slot is deployable — owned like any Entitlement, **used** from the Action
-Wheel: it plays at once centred on the player's own tile (the player stands inside the
+A cosmetic whose Slot is deployable — owned like any Entitlement, **used** from the **Bag**
+or the Action Wheel's Items Sector: it plays at once centred on the player's own tile (the player stands inside the
 effect, like the Wilds level-up; no tile to pick). The server places it from its own pose of
 the player. Server enforces cooldown, duration, and room limits; operator-tunable fields on
 the Catalog Entry override Preset defaults in v1.
 _Avoid_: consumable, throwable, placeable effect.
+
+**Bag**:
+The docked, non-modal panel listing the player's owned Deployables — the usable items, never
+equippables (those stay in the Wardrobe). Toggled with `I` or Player Menu → Bag; selecting an
+item uses it at once. A right-edge rail on desktop; a slim icon-only column on narrow or short
+screens so the world view stays clear. Tiles are icons only (the name shows on hover); after use, a clock-style sweep shows the
+cooldown until the item is ready again.
+Distinct from the Wardrobe's **Owned** grid (equippables you own, beside the paper doll).
+_Avoid_: inventory, backpack, items panel.
 
 **Cosmetic Store**:
 The durable SQLite tables on the game server (same file as the campaign store) holding Catalog

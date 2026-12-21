@@ -168,6 +168,7 @@ import { localizedAchievementTitle } from "../achievements/localized.js";
 import { t } from "@nspace/i18n";
 import type { WardrobeResponse } from "../cosmetics/api.js";
 import { bindCopyToClipboardControl } from "../util/copyText.js";
+import { createUsableBag, type UsableBag } from "./usableBag.js";
 
 const LS_HUD_CHAT_MINIMIZED = "nspace_hud_chat_minimized";
 
@@ -624,6 +625,10 @@ export function createHud(
   isRoomEntrySpawnPickArmed: () => boolean;
   isDeployableArmed: () => boolean;
   getArmedDeployableSku: () => string | null;
+  /** Docked Bag of owned Deployables (opened with I or Player Menu → Bag). */
+  usableBag: UsableBag;
+  /** I key: false when the Bag is unavailable (guest session). */
+  toggleUsableBag: () => boolean;
   clearDeployableArm: () => void;
   showGateContextMenu: (
     clientX: number,
@@ -11384,6 +11389,40 @@ export function createHud(
 
   const playerMenu = createPlayerMenu(ui);
   playerMenuLayer = playerMenu;
+  const usableBag = createUsableBag(ui);
+  let usableBagLoadSeq = 0;
+  /** Owned Deployables for the Bag; refetched on every open so a fresh purchase shows up. */
+  async function loadUsableBagItems(): Promise<void> {
+    const seq = ++usableBagLoadSeq;
+    usableBag.setItems(null);
+    try {
+      const { fetchWardrobe } = await import("../cosmetics/api.js");
+      const { deployableEmoji } = await import("../cosmetics/cosmeticLooks.js");
+      const w = await fetchWardrobe({ force: true });
+      if (seq !== usableBagLoadSeq) return;
+      const owned = new Set(w.entitlements.map((e) => e.cosmeticSku));
+      usableBag.setItems(
+        w.shop
+          .filter((s) => s.slot === "deployable" && owned.has(s.cosmeticSku))
+          .map((s) => ({
+            sku: s.cosmeticSku,
+            label: s.displayName,
+            glyph: deployableEmoji(s.presetId),
+            description: s.description,
+          }))
+      );
+    } catch {
+      if (seq !== usableBagLoadSeq) return;
+      usableBag.setLoadError("Couldn't load your items. Try again in a moment.");
+    }
+  }
+  usableBag.onOpenChange((open) => {
+    if (open) void loadUsableBagItems();
+  });
+  usableBag.onOpenShop(() => {
+    usableBag.close();
+    openOwnPlayerProfileFromBar("shop");
+  });
   const telescopeControl = createTelescopeControl(playerMenu.root);
 
   const buildQuickBtn = document.createElement("button");
@@ -11404,6 +11443,8 @@ export function createHud(
     playerMenu.root.appendChild(buildQuickBtn);
   }
   let buildQuickGuestMode = false;
+  /** Guests own no Entitlements: no Bag. */
+  let usableBagGuestMode = false;
 
   let playerMenuLogoutHandler = (): void => {};
   let playerMenuLeaveHandler = (): void => {};
@@ -13754,6 +13795,9 @@ export function createHud(
       case "shop":
         opts?.onAchievementUiSignal?.("open_wardrobe");
         openOwnPlayerProfileFromBar("shop");
+        break;
+      case "bag":
+        usableBag.toggle();
         break;
       case "return-from-shaper":
         leaveShaperHandler();
@@ -17583,6 +17627,8 @@ export function createHud(
       buildQuickGuestMode = isGuest;
       applyRoomEditCaps();
       playerMenu.setGuestMode(isGuest);
+      usableBagGuestMode = isGuest;
+      if (isGuest) usableBag.close();
       telescopeControl.setGuestMode(isGuest);
       if (mobilePlayHost) syncMobilePlayLayoutMode();
     },
@@ -17745,6 +17791,12 @@ export function createHud(
     },
     getArmedDeployableSku(): string | null {
       return deployableArmSku;
+    },
+    usableBag,
+    toggleUsableBag(): boolean {
+      if (usableBagGuestMode) return false;
+      usableBag.toggle();
+      return true;
     },
     clearDeployableArm(): void {
       deployableArmSku = null;

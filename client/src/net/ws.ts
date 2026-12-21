@@ -430,6 +430,8 @@ export type ServerMessage =
       z: number;
       by: string;
       expiresAt: number;
+      /** When the deployer may use this item again (their Bag shows the countdown). */
+      cooldownEndsAt?: number;
     }
   | { type: "playerJoined"; player: PlayerState; silent?: boolean }
   | {

@@ -4204,14 +4204,14 @@ function enterGame(
           ? mobilePortrait
             ? " Selected: D delete, R rotate ramp."
             : " Selected block: D delete, R rotate ramp, Ctrl+tap selected block to stack higher."
-          : " Selected block: D delete, R rotate ramp, Ctrl+click selected block to stack higher."
+          : " Selected block: D delete, R rotate ramp."
         : "";
       hud.setStatus(
         touchUi
           ? mobilePortrait
             ? `Build - tap block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
             : `Build - tap a block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-          : `Build mode - click a block to edit, empty floor to place (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
+          : `Build mode - click empty floor or a block top to place, a block side (or Shift+click) to edit (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
       );
       hud.setBuildBlockBarState({
         visible: true,
@@ -4768,6 +4768,12 @@ function enterGame(
       hud.showActionWheel(a.x, a.y, buildActionWheelHandlers(), openedFloor);
     }
     game.setSelfQuickEmojiOpener(openSelfActionWheel);
+    // Bag: using an item deploys it on your own tile, same as Action Wheel → Items.
+    hud.usableBag.onUse((sku) => {
+      const self = game.getSelfPosition();
+      if (!self || socket.readyState !== WebSocket.OPEN) return;
+      sendDeployCosmetic(socket, sku, Math.round(self.x), Math.round(self.z));
+    });
     hud.onPlayerMenuLongPress(openSelfActionWheel);
     game.setOtherPlayerContextOpener((pick) => {
       const targets = pick.targets.map((t) => {
@@ -6197,6 +6203,7 @@ function enterGame(
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         welcomeRoomDeployablesAllowed = msg.allowed;
         game.setRoomDeployablesAllowed(msg.allowed);
+        hud.usableBag.setRoomAllowsUse(msg.allowed);
         hud.setRoomDeployablesAllowedUi(
           welcomeAllowRoomDeployablesEdit,
           msg.allowed
@@ -6206,6 +6213,12 @@ function enterGame(
     }
     if (msg.type === "cosmeticDeployed") {
       game.showCosmeticDeployed(msg.presetId, msg.x, msg.z, msg.expiresAt);
+      if (
+        msg.cooldownEndsAt !== undefined &&
+        compactWallet(msg.by) === compactWallet(selfAddress)
+      ) {
+        hud.usableBag.setCooldown(msg.cosmeticSku, msg.cooldownEndsAt);
+      }
       return;
     }
     if (msg.type === "roomBackgroundHue") {
@@ -6508,6 +6521,7 @@ function enterGame(
       syncHudRoomBuildPerms();
       game.setRoomJoinSpawnFromWelcome(msg.roomJoinSpawn ?? null);
       game.setRoomDeployablesAllowed(msg.roomDeployablesAllowed !== false);
+      hud.usableBag.setRoomAllowsUse(msg.roomDeployablesAllowed !== false);
 
       if (isCanvas || (!roomAllowPlaceBlocks)) {
         game.setBuildMode(false);
@@ -8504,6 +8518,17 @@ function enterGame(
           syncBuildHud();
         }
         game.clearSelectedBlock();
+        return;
+      }
+      if (
+        (e.key === "i" || e.key === "I") &&
+        !inFormField &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.repeat
+      ) {
+        if (hud.toggleUsableBag()) e.preventDefault();
         return;
       }
       if (e.key === "f" || e.key === "F") {

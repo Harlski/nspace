@@ -11,6 +11,7 @@ export type PlayerMenuItemId =
   | "profile"
   | "wardrobe"
   | "shop"
+  | "bag"
   | "achievements"
   | "rooms"
   | "feedback"
@@ -52,6 +53,7 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "return-from-shaper", labelKey: "playerMenu.leaveShaper", shaperOnly: true, roomNav: true },
   { id: "wardrobe", labelKey: "playerMenu.wardrobe" },
   { id: "shop", labelKey: "playerMenu.shop" },
+  { id: "bag", labelKey: "playerMenu.bag" },
   { id: "achievements", labelKey: "playerMenu.achievements" },
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
   { id: "feedback", labelKey: "playerMenu.feedback" },

@@ -29,6 +29,8 @@ import { issueWalletSessionFromSignedLogin } from "./walletLoginSession.js";
 import {
   getAdminChatMessageDetail,
   queryAdminChatMessages,
+  warmAdminChatIndex,
+  type AdminChatMessageRow,
 } from "./adminChatLog.js";
 import {
   addChatSubstitution,
@@ -1457,23 +1459,98 @@ function parseAdminChatTs(raw: unknown): number | undefined {
   return Number.isFinite(d) ? d : undefined;
 }
 
-app.get("/api/admin/chat", requireSystemAdminWallet, (req, res) => {
+type AdminChatPerson = {
+  name: string;
+  username: string | null;
+  profilePath: string;
+  muted: boolean;
+  mutedAt: number | null;
+};
+
+/**
+ * Names, profile links and mute state for every wallet a chat view shows, so
+ * the page never has to download the full user list to render a sender.
+ */
+function adminChatPeople(wallets: Iterable<string>): Record<string, AdminChatPerson> {
+  const mutedAt = new Map(
+    listModerationSnapshot().channelMutes.map((m) => [m.address.toUpperCase(), m.at])
+  );
+  const out: Record<string, AdminChatPerson> = {};
+  for (const raw of wallets) {
+    const w = String(raw ?? "").trim();
+    if (!w || out[w]) continue;
+    const id = adminPlayerIdentity(w);
+    const at = mutedAt.get(w.toUpperCase());
+    out[w] = {
+      name: id.displayName,
+      username: id.username,
+      profilePath: id.profilePath,
+      muted: at != null,
+      mutedAt: at ?? null,
+    };
+  }
+  return out;
+}
+
+function adminChatRowWallets(rows: AdminChatMessageRow[]): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    out.push(r.fromAddress);
+    if (r.toAddress) out.push(r.toAddress);
+  }
+  return out;
+}
+
+function adminChatRoomNames(): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const d of listDeletedRoomDefinitions()) names[d.id] = d.displayName || d.id;
+  for (const d of listRoomDefinitions()) names[d.id] = d.displayName || d.id;
+  return names;
+}
+
+/**
+ * One call renders the whole `/admin/chat` view: a page of lines, room and
+ * sender facets with counts, and names + mute state for everyone shown.
+ * `user` accepts a wallet or a custom username.
+ */
+app.get("/api/admin/chat", requireSystemAdminWallet, async (req, res) => {
   const fromTs = parseAdminChatTs(req.query.from);
   const toTs = parseAdminChatTs(req.query.to);
   const roomId = String(req.query.roomId ?? "").trim() || undefined;
-  const wallet = String(req.query.wallet ?? "").trim() || undefined;
   const cursor = String(req.query.cursor ?? "").trim() || undefined;
+  const q = String(req.query.q ?? "").trim().slice(0, 200) || undefined;
+  const kindRaw = String(req.query.kind ?? "").trim();
+  const kind = kindRaw === "whisper" || kindRaw === "all" ? kindRaw : "chat";
+  const filteredOnly = req.query.filtered === "1" || req.query.filtered === "true";
   const limit = Number(req.query.limit);
+  const userRaw = String(req.query.user ?? req.query.wallet ?? "").trim();
+  let wallet: string | undefined;
+  if (userRaw) {
+    const resolved = resolveAdminPlayerTarget(userRaw);
+    if (!resolved.ok) {
+      res.status(400).json({ error: "user_not_found" });
+      return;
+    }
+    wallet = resolved.wallet;
+  }
   try {
-    const out = queryAdminChatMessages({
+    const out = await queryAdminChatMessages({
       fromTs,
       toTs,
       roomId,
       wallet,
+      q,
+      kind,
+      filteredOnly,
       cursor,
       limit: Number.isFinite(limit) ? limit : undefined,
     });
-    res.json(out);
+    const people = adminChatPeople([
+      ...adminChatRowWallets(out.messages),
+      ...out.facets.senders.map((s) => s.wallet),
+      ...(wallet ? [wallet] : []),
+    ]);
+    res.json({ ...out, wallet: wallet ?? null, people, roomNames: adminChatRoomNames() });
   } catch (e) {
     console.error("[api/admin/chat]", e);
     res.status(500).json({ error: "internal" });
@@ -1521,28 +1598,36 @@ app.delete("/api/admin/chat/substitutions/:id", requireSystemAdminWallet, (req, 
   res.json({ ok: true });
 });
 
-app.get("/api/admin/chat/message", requireSystemAdminWallet, (req, res) => {
+app.get("/api/admin/chat/message", requireSystemAdminWallet, async (req, res) => {
   const roomId = String(req.query.roomId ?? "").trim();
   const fromAddress = String(req.query.fromAddress ?? "").trim();
   const at = Number(req.query.at);
+  const kindRaw = String(req.query.kind ?? "").trim();
   if (!roomId || !fromAddress || !Number.isFinite(at)) {
     res.status(400).json({ error: "invalid_query" });
     return;
   }
-  const fromTs = parseAdminChatTs(req.query.from);
-  const toTs = parseAdminChatTs(req.query.to);
-  const message = getAdminChatMessageDetail({
-    roomId,
-    fromAddress,
-    at,
-    fromTs,
-    toTs,
-  });
-  if (!message) {
-    res.status(404).json({ error: "not_found" });
-    return;
+  try {
+    const message = await getAdminChatMessageDetail({
+      roomId,
+      fromAddress,
+      at,
+      kind: kindRaw === "whisper" || kindRaw === "chat" ? kindRaw : undefined,
+    });
+    if (!message) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    const people = adminChatPeople([
+      ...adminChatRowWallets([message, ...message.context]),
+      ...message.audienceLive,
+      ...message.audienceBacklog,
+    ]);
+    res.json({ message, people });
+  } catch (e) {
+    console.error("[api/admin/chat/message]", e);
+    res.status(500).json({ error: "internal" });
   }
-  res.json({ message });
 });
 
 app.get("/advertise", (_req, res) => {
@@ -4428,6 +4513,10 @@ registerPaymentFulfilment("nspace.cosmetic.unlock", (intentId) => confirmRecorde
 
 server.listen(PORT, HOST, () => {
   listOpenMiningChallengeWallets();
+  // Index the last week of chat in the background so /admin/chat opens fast.
+  setTimeout(() => {
+    warmAdminChatIndex().catch((e) => console.warn("[admin-chat] index warm failed", e));
+  }, 5_000).unref();
   startPaymentMonitor();
   {
     const resumed = resumeCosmeticUnlockWatchers();
