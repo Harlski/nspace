@@ -565,7 +565,7 @@ export function mountWardrobePanel(
   const BAG_TILE_REM = 2.75;
   const BAG_GAP_REM = 0.35;
 
-  /** Columns, rows and tile size that fill the grid exactly (tiles flex ±15% around 2.75rem). */
+  /** Columns, rows and tile size that fill the grid exactly (tiles shrink up to 20% / grow up to 15% around 2.75rem). */
   let bagFit = { cols: 4, rows: 3, tile: 44 };
 
   function measureBagFit(): { cols: number; rows: number; tile: number } {
@@ -575,7 +575,7 @@ export function mountWardrobePanel(
     const gap = BAG_GAP_REM * rem;
     const w = bagGrid.clientWidth;
     const h = bagGrid.clientHeight;
-    const minTile = tile * 0.85;
+    const minTile = tile * 0.8;
     const cols = Math.max(1, Math.floor((w + gap) / (minTile + gap)));
     const rows = Math.max(1, Math.floor((h + gap) / (minTile + gap)));
     const fit = Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows, tile * 1.15);

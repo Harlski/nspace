@@ -23415,6 +23415,26 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   display: none;
 }
 
+/* Short screens (small laptop windows, phones held sideways): five stacked slots would be tiny,
+   so the slots go two abreast in three rows and the preview stretches to fill the width. */
+@media (max-height: 640px) {
+  .wardrobe-character {
+    --wd-slot: clamp(1.6rem, (var(--wd-h) - 2 * var(--wd-gap)) / 3, 3.3rem);
+    --wd-canvas-h: calc(3 * var(--wd-slot) + 2 * var(--wd-gap));
+    grid-template-areas: "p n a" "p b t" "p d .";
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 0.6rem;
+  }
+  .wardrobe-character > .wardrobe-character__preview {
+    justify-self: stretch;
+  }
+  .wardrobe-character .wardrobe-doll,
+  .wardrobe-character .wardrobe-doll__canvas {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
 /* --- Bag window ----------------------------------------------------------------------------- */
 .wardrobe-bag-window {
   display: none;
