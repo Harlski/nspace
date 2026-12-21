@@ -46,7 +46,7 @@ import {
   tileInInterestChunks,
   type ViewInterestRect,
 } from "./interestChunks.js";
-import { ChunkIndexedMap, keysInChunks } from "./chunkIndexedMap.js";
+import { ChunkIndexedMap, keysInChunks, parseKeyXZ } from "./chunkIndexedMap.js";
 import {
   createOfficialRoomWithSize,
   createRoomWithSize,
@@ -4153,16 +4153,53 @@ function walkBounds(roomId: string): {
   let minZ = b.minZ;
   let maxZ = b.maxZ;
   const ex = roomExtraFloor.get(roomId);
-  if (ex) {
-    for (const k of ex.keys()) {
-      const [x, z] = k.split(",").map(Number);
-      minX = Math.min(minX, x!);
-      maxX = Math.max(maxX, x!);
-      minZ = Math.min(minZ, z!);
-      maxZ = Math.max(maxZ, z!);
-    }
+  if (ex && ex.size > 0) {
+    const e = extraFloorExtent(ex);
+    minX = Math.min(minX, e.minX);
+    maxX = Math.max(maxX, e.maxX);
+    minZ = Math.min(minZ, e.minZ);
+    maxZ = Math.max(maxZ, e.maxZ);
   }
   return { minX, maxX, minZ, maxZ };
+}
+
+type TileExtent = { minX: number; maxX: number; minZ: number; maxZ: number };
+
+/**
+ * Extent of a room's extra-floor tiles, cached per map until a tile is added or removed.
+ * `walkBounds` runs for every player on every 50 ms tick (via `playerPoseNow`), so rescanning
+ * the hub's ~44k extra-floor keys each call was most of the server's CPU and the source of
+ * the 500 ms+ event-loop stalls on `/admin/system`.
+ */
+const extraFloorExtentCache = new WeakMap<
+  Map<string, number>,
+  { keyVersion: number; extent: TileExtent }
+>();
+
+function scanExtraFloorExtent(ex: Map<string, number>): TileExtent {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const k of ex.keys()) {
+    const p = parseKeyXZ(k);
+    if (!p) continue;
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+function extraFloorExtent(ex: Map<string, number>): TileExtent {
+  // Only ChunkIndexedMap tracks edits; any other Map is scanned every time (old behaviour).
+  if (!(ex instanceof ChunkIndexedMap)) return scanExtraFloorExtent(ex);
+  const hit = extraFloorExtentCache.get(ex);
+  if (hit && hit.keyVersion === ex.keyVersion) return hit.extent;
+  const extent = scanExtraFloorExtent(ex);
+  extraFloorExtentCache.set(ex, { keyVersion: ex.keyVersion, extent });
+  return extent;
 }
 
 /**
@@ -10008,7 +10045,9 @@ export function startRoomTick(): void {
       }
       const fakes = roomFakePlayers.get(roomId);
       if (fakes?.size) {
-        const blocked = blockingKeys(roomId);
+        // Built lazily: only a bot picking a new path needs it, and rebuilding it from every
+        // placed block on every 50 ms tick was ~20% of server CPU in the hub.
+        let blocked: Set<string> | null = null;
         const extra = extraFloorMap(roomId);
         const rng = mulberry32((now ^ roomId.length) | 0);
         for (const bot of fakes.values()) {
@@ -10047,7 +10086,7 @@ export function startRoomTick(): void {
                   start.z,
                   dest.x,
                   dest.z,
-                  blocked,
+                  (blocked ??= blockingKeys(roomId)),
                   extra,
                   roomId,
                   baseRemovedReadonly(roomId),
@@ -10094,7 +10133,8 @@ export function startRoomTick(): void {
         // Non-field-like rooms: bounce balls off solid blocks and off the edge of the
         // walkable floor, so a ball rolls across extra-floor tiles that extend the room
         // past its base bounds instead of stopping at the original wall.
-        const ballBlocked = isFieldLike ? null : blockingKeys(roomId);
+        // Built lazily on the first solid-tile check, not every tick for every room with a ball.
+        let ballBlocked: Set<string> | null = null;
         // worldcup: Goalies defend every goal. Step them, then either inject them as
         // kicker pseudo-players (clear the ball) or as blocker colliders.
         let goalieColliders: Array<{ x: number; z: number; radius: number }> | undefined;
@@ -10110,11 +10150,11 @@ export function startRoomTick(): void {
           players: ballPlayers,
           now,
           dt,
-          isSolidTile: ballBlocked
-            ? (tx, tz) =>
-                ballBlocked.has(tileKey(tx, tz)) ||
-                !isWalkableForRoom(roomId, tx, tz)
-            : undefined,
+          isSolidTile: isFieldLike
+            ? undefined
+            : (tx, tz) =>
+                (ballBlocked ??= blockingKeys(roomId)).has(tileKey(tx, tz)) ||
+                !isWalkableForRoom(roomId, tx, tz),
           // goal scoring on the field (rewards + leaderboard) and in Match Pitches (score only)
           goals: isFieldLike ? WORLDCUP_FIELD_GOALS : undefined,
           onGoal: isFieldRoom
