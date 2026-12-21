@@ -526,6 +526,7 @@ const TERRAIN_WATER_COLOR = 0xa8d8ea;
 const TERRAIN_TILE_CORE_COLOR = 0x2d3340;
 /** Pixel room implicit base tint when a tile has no explicit `baseFloorColor` entry. */
 import { pixelImplicitFloorColorRgb } from "./pixelFloorColors.js";
+import { BlockPhaseIn } from "./blockPhaseIn.js";
 const TERRAIN_TILE_EXTRA_COLOR = 0x3d5a4a;
 /** Door tiles glow with cyan/teal portal effect */
 const TERRAIN_TILE_DOOR_COLOR = 0x06b6d4;
@@ -1824,6 +1825,10 @@ export class Game {
   private lastMeshResidencyChunkSig = "";
   private readonly meshBuildQueue: string[] = [];
   private readonly meshBuildQueueSet = new Set<string>();
+  /** Room-entry Block Phase-in: holds new block meshes hidden, then grows them in. */
+  private readonly blockPhaseIn = new BlockPhaseIn();
+  /** Build time per frame while blocks are held hidden (nobody sees the hitch). */
+  private static readonly MESH_BUILD_HELD_BUDGET_MS = 12;
   /** Max obstacle keys to mesh per tick while filling newly resident chunks. */
   private static readonly MESH_BUILD_KEYS_PER_TICK = 48;
   /** Extra-floor tile keys grouped by chunk for incremental residency (avoids O(all) scans). */
@@ -2359,6 +2364,23 @@ export class Game {
       ) => void)
     | null = null;
   private pathFadingOut = false;
+  /**
+   * Route behind the path line, reused frame to frame (trimmed as the player walks) so the
+   * line does not re-run pathfinding every frame; big rooms made that a frame-rate sink.
+   */
+  private pathLineCache: {
+    goalX: number;
+    goalZ: number;
+    goalLayer: 0 | 1;
+    sceneVersion: number;
+    computedAtMs: number;
+    path: { x: number; z: number; layer: 0 | 1 }[];
+    idx: number;
+  } | null = null;
+  /** Bumped by `markSceneMutation`; invalidates {@link pathLineCache}. */
+  private sceneMutationVersion = 0;
+  /** Recompute the cached route at least this often (gates / pads change over time). */
+  private static readonly PATH_LINE_CACHE_MS = 750;
   private lastTerrainPath: { x: number; z: number; layer: 0 | 1 }[] | null =
     null;
   /** Selected obstacle key in build mode (`blockKey(x,z,y)`); white outline. */
@@ -3688,6 +3710,7 @@ export class Game {
 
   private markSceneMutation(reason: string): void {
     this.lastSceneMutation = { reason, atMono: performance.now() };
+    this.sceneMutationVersion++;
     this.requestRender();
   }
 
@@ -14492,19 +14515,11 @@ export class Game {
       moverCtx,
       this.roomId
     );
-    const remaining = pathfindTerrain(
-      here.x,
-      here.y,
+    const remaining = this.remainingTerrainPathForLine(
+      here,
       startLayer,
-      goal.ft.x,
-      goal.ft.y,
-      goal.layer,
-      this.placedObjects,
-      this.extraFloorKeys,
-      this.roomId,
-      this.removedBaseFloorKeys.size > 0 ? this.removedBaseFloorKeys : undefined,
-      moverCtx ?? undefined,
-      this.noWalkFloorArg()
+      goal,
+      moverCtx
     );
     if (!remaining || remaining.length < 2) {
       if (this.pathPreviewGoal) {
@@ -14519,6 +14534,61 @@ export class Game {
     }
     this.setPathPolylineTerrain(remaining);
     return "ok";
+  }
+
+  /** Remaining route for the path line: trims the cached route, re-pathfinds only when stale. */
+  private remainingTerrainPathForLine(
+    here: FloorTile,
+    startLayer: 0 | 1,
+    goal: { ft: FloorTile; layer: 0 | 1 },
+    moverCtx: PathfindMoverContext | null
+  ): { x: number; z: number; layer: 0 | 1 }[] | null {
+    const now = performance.now();
+    const c = this.pathLineCache;
+    if (
+      c &&
+      c.goalX === goal.ft.x &&
+      c.goalZ === goal.ft.y &&
+      c.goalLayer === goal.layer &&
+      c.sceneVersion === this.sceneMutationVersion &&
+      now - c.computedAtMs < Game.PATH_LINE_CACHE_MS
+    ) {
+      const end = Math.min(c.path.length, c.idx + 4);
+      for (let i = c.idx; i < end; i++) {
+        const p = c.path[i]!;
+        if (p.x === here.x && p.z === here.y && p.layer === startLayer) {
+          c.idx = i;
+          return i === 0 ? c.path : c.path.slice(i);
+        }
+      }
+    }
+    const path = pathfindTerrain(
+      here.x,
+      here.y,
+      startLayer,
+      goal.ft.x,
+      goal.ft.y,
+      goal.layer,
+      this.placedObjects,
+      this.extraFloorKeys,
+      this.roomId,
+      this.removedBaseFloorKeys.size > 0 ? this.removedBaseFloorKeys : undefined,
+      moverCtx ?? undefined,
+      this.noWalkFloorArg()
+    );
+    this.pathLineCache =
+      path && path.length >= 2
+        ? {
+            goalX: goal.ft.x,
+            goalZ: goal.ft.y,
+            goalLayer: goal.layer,
+            sceneVersion: this.sceneMutationVersion,
+            computedAtMs: now,
+            path,
+            idx: 0,
+          }
+        : null;
+    return path;
   }
 
   /**
@@ -15335,6 +15405,7 @@ export class Game {
       batch.computeBoundingSphere();
       this.scene.add(batch);
       this.plainCubeInstancedMeshes.push(batch);
+      this.blockPhaseIn.track(batch);
     }
   }
 
@@ -16044,6 +16115,7 @@ export class Game {
       g.position.set(wx, wyLevel * BLOCK_SIZE + (h * vis) / 2, wz);
       this.scene.add(g);
       this.blockMeshes.set(k, g);
+      this.blockPhaseIn.track(g);
       occlIndexTouched = true;
     }
     if (occlIndexTouched) {
@@ -16068,6 +16140,7 @@ export class Game {
       if (!g) continue;
       const meta = g.userData["blockMeta"] as BlockStyleProps | undefined;
       if (!meta?.saleDisplayId) continue;
+      if (this.blockPhaseIn.isHeld(g)) continue;
       if (g.visible !== show) g.visible = show;
     }
   }
@@ -16224,11 +16297,25 @@ export class Game {
   /** @returns true if more work remains. */
   private processMeshBuildBudget(): boolean {
     if (this.meshBuildQueue.length === 0) return false;
+    if (this.blockPhaseIn.isHolding()) {
+      // Blocks are hidden until the whole room is built: spend a bigger slice
+      // of the frame so the room is ready by the time the loading veil lifts.
+      const deadline = performance.now() + Game.MESH_BUILD_HELD_BUDGET_MS;
+      while (
+        this.meshBuildQueue.length > 0 &&
+        performance.now() < deadline
+      ) {
+        this.processMeshBuildBatch(Game.MESH_BUILD_KEYS_PER_TICK * 8);
+      }
+      return this.meshBuildQueue.length > 0;
+    }
+    this.processMeshBuildBatch(Game.MESH_BUILD_KEYS_PER_TICK);
+    return this.meshBuildQueue.length > 0;
+  }
+
+  private processMeshBuildBatch(maxKeys: number): void {
     const batch = new Set<string>();
-    const n = Math.min(
-      Game.MESH_BUILD_KEYS_PER_TICK,
-      this.meshBuildQueue.length
-    );
+    const n = Math.min(maxKeys, this.meshBuildQueue.length);
     for (let i = 0; i < n; i++) {
       const k = this.meshBuildQueue.shift();
       if (k === undefined) break;
@@ -16242,7 +16329,49 @@ export class Game {
       this.syncBlockMeshesForKeys(batch);
       this.requestRender(120);
     }
-    return this.meshBuildQueue.length > 0;
+  }
+
+  /**
+   * Call on a room welcome, before `setObstacles`: blocks built from now on stay
+   * hidden until `releaseRoomBlockPhaseIn` and the build queue has drained.
+   */
+  beginRoomBlockPhaseIn(): void {
+    this.blockPhaseIn.begin(performance.now());
+    this.syncSaleDisplayFootVisibility();
+  }
+
+  /** The loading veil is gone: grow the room's blocks in once they are all built. */
+  releaseRoomBlockPhaseIn(): void {
+    this.blockPhaseIn.release(performance.now());
+    this.requestRender(250);
+  }
+
+  /** @returns true while the phase-in needs frames. */
+  private stepBlockPhaseIn(): boolean {
+    const self = this.selfMesh?.position;
+    const step = this.blockPhaseIn.step({
+      nowMs: performance.now(),
+      buildQueueEmpty: this.meshBuildQueue.length === 0,
+      origin: self
+        ? { x: self.x, z: self.z }
+        : { x: this.cameraLookAt.x, z: this.cameraLookAt.z },
+      reducedMotion:
+        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ===
+        true,
+      keepHidden: (obj) =>
+        !this.buildMode &&
+        Boolean(
+          (obj.userData["blockMeta"] as BlockStyleProps | undefined)
+            ?.saleDisplayId
+        ),
+    });
+    if (step === "finished") {
+      this.syncSaleDisplayFootVisibility();
+      this.invalidateSignpostHintOcclIndex();
+      this.requestRender(120);
+      return false;
+    }
+    return step === "animating";
   }
 
   private syncResidentWalkableFloors(): void {
@@ -16818,7 +16947,13 @@ export class Game {
         if (this.isWorldcupFreeMoveRoom()) continue;
         const last = this.lastSelfPlayback;
         const behind = last
-          ? poseIsBehindAlongPath(last.pose, { x: p.x, z: p.z }, last.path)
+          ? poseIsBehindAlongPath(
+              last.pose,
+              { x: p.x, z: p.z },
+              last.path,
+              PATH_ARRIVE_EPS,
+              { x: last.startX, z: last.startZ }
+            )
           : false;
         const walkIdChanged = walkIdIncreased(last?.walkId, p.walkId);
         const stopWalking = p.walking === false;
@@ -16861,7 +16996,13 @@ export class Game {
       const last = this.lastRemotePlayback.get(p.address);
       const t = this.targetPos.get(p.address);
       const behind = last
-        ? poseIsBehindAlongPath(last.pose, { x: p.x, z: p.z }, last.path)
+        ? poseIsBehindAlongPath(
+              last.pose,
+              { x: p.x, z: p.z },
+              last.path,
+              PATH_ARRIVE_EPS,
+              { x: last.startX, z: last.startZ }
+            )
         : false;
       const walkIdChanged = walkIdIncreased(last?.walkId, p.walkId);
       const stopWalking = p.walking === false;
@@ -17089,7 +17230,13 @@ export class Game {
           const last = this.lastSelfPlayback;
           const behind =
             posePresent && last
-              ? poseIsBehindAlongPath(last.pose, { x: p.x, z: p.z }, last.path)
+              ? poseIsBehindAlongPath(
+              last.pose,
+              { x: p.x, z: p.z },
+              last.path,
+              PATH_ARRIVE_EPS,
+              { x: last.startX, z: last.startZ }
+            )
               : false;
           const hardSnap =
             posePresent &&
@@ -17211,7 +17358,13 @@ export class Game {
       if (t && Number.isFinite(p.x) && Number.isFinite(p.z)) {
         const last = this.lastRemotePlayback.get(p.address);
         const behind = last
-          ? poseIsBehindAlongPath(last.pose, { x: p.x, z: p.z }, last.path)
+          ? poseIsBehindAlongPath(
+              last.pose,
+              { x: p.x, z: p.z },
+              last.path,
+              PATH_ARRIVE_EPS,
+              { x: last.startX, z: last.startZ }
+            )
           : false;
         const rawJump =
           Math.hypot(p.x - t.x, p.z - t.z) > 6 || Math.abs(py - t.y) > 1.5;
@@ -18273,7 +18426,9 @@ export class Game {
       this.mosquitoTagHolderSprite != null ||
       this.mosquitoTagStungSprite != null;
     const meshBuildPending = this.processMeshBuildBudget();
+    const blockPhaseInActive = this.stepBlockPhaseIn();
     if (
+      blockPhaseInActive ||
       visualActive ||
       hasMineableSparkles ||
       hasSignpostHintMotion ||

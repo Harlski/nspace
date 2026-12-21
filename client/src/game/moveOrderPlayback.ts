@@ -119,39 +119,66 @@ export function playbackNowMs(args: {
   return args.localNowMs + (args.serverNowMs - args.recvLocalMs);
 }
 
+/**
+ * Distance left to walk from `from` to the end of the path, measured along the path.
+ *
+ * `from` is projected onto the polyline (`start` → waypoints) and the remainder is summed
+ * from that point. An earlier version allowed a straight jump from `from` to any later
+ * waypoint; on a route that loops back near its own start that made the start look almost
+ * finished, so every real step forward read as "behind" and Path Playback froze until the
+ * walk passed the loop (the avatar then jumped to the end).
+ */
 export function remainingAlongPath(
   from: PlaybackPose,
-  path: PathWaypoint[]
+  path: PathWaypoint[],
+  start?: PlaybackPose | null
 ): number {
-  if (path.length === 0) return 0;
-  // Prefix waypoints may already be consumed; do not backtrack through them.
-  let best = Infinity;
-  for (let startIdx = 0; startIdx < path.length; startIdx++) {
-    let len = 0;
-    let cx = from.x;
-    let cz = from.z;
-    const first = path[startIdx]!;
-    len += Math.hypot(first.x - cx, first.z - cz);
-    cx = first.x;
-    cz = first.z;
-    for (let i = startIdx + 1; i < path.length; i++) {
-      const w = path[i]!;
-      len += Math.hypot(w.x - cx, w.z - cz);
-      cx = w.x;
-      cz = w.z;
-    }
-    best = Math.min(best, len);
+  const pts: PlaybackPose[] = start ? [start, ...path] : [...path];
+  if (pts.length === 0) return 0;
+  if (pts.length === 1) return Math.hypot(pts[0]!.x - from.x, pts[0]!.z - from.z);
+  // tail[i] = path length from pts[i] to the end.
+  const tail = new Array<number>(pts.length).fill(0);
+  for (let i = pts.length - 2; i >= 0; i--) {
+    tail[i] =
+      tail[i + 1]! +
+      Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.z - pts[i]!.z);
   }
-  return best;
+  let bestOff = Infinity;
+  let bestRemaining = tail[0]!;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz;
+    let t = 0;
+    if (len2 > 1e-12) {
+      t = ((from.x - a.x) * dx + (from.z - a.z) * dz) / len2;
+      t = Math.max(0, Math.min(1, t));
+    }
+    const qx = a.x + dx * t;
+    const qz = a.z + dz * t;
+    const off = Math.hypot(from.x - qx, from.z - qz);
+    // Strict `<`: on ties (shared vertices) keep the earlier segment.
+    if (off < bestOff - 1e-9) {
+      bestOff = off;
+      bestRemaining = Math.hypot(b.x - qx, b.z - qz) + tail[i + 1]!;
+    }
+  }
+  return bestRemaining;
 }
 
 export function poseIsBehindAlongPath(
   last: PlaybackPose,
   candidate: PlaybackPose,
   path: PathWaypoint[],
-  eps = PATH_ARRIVE_EPS
+  eps = PATH_ARRIVE_EPS,
+  start?: PlaybackPose | null
 ): boolean {
-  return remainingAlongPath(candidate, path) > remainingAlongPath(last, path) + eps;
+  return (
+    remainingAlongPath(candidate, path, start) >
+    remainingAlongPath(last, path, start) + eps
+  );
 }
 
 export function shouldAdoptSnapshotPose(args: {
@@ -216,7 +243,9 @@ export function shouldAdvancePlaybackSample(args: {
   return !poseIsBehindAlongPath(
     args.last.pose,
     args.candidatePose,
-    args.order.path
+    args.order.path,
+    PATH_ARRIVE_EPS,
+    { x: args.order.startX, z: args.order.startZ }
   );
 }
 
@@ -230,6 +259,8 @@ export function shouldAdoptReplacementMoveOrder(args: {
   return !poseIsBehindAlongPath(
     args.last.pose,
     args.candidatePose,
-    args.last.path
+    args.last.path,
+    PATH_ARRIVE_EPS,
+    { x: args.last.startX, z: args.last.startZ }
   );
 }

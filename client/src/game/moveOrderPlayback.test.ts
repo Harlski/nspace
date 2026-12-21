@@ -6,6 +6,7 @@ import {
   playbackNowMs,
   playbackSameWalk,
   remotePoseFromMoveOrder,
+  remainingAlongPath,
   shouldAdvancePlaybackSample,
   shouldAdoptReplacementMoveOrder,
   shouldAdoptSnapshotPose,
@@ -391,5 +392,51 @@ describe("multi-waypoint Path Playback", () => {
       }
     }
     expect.fail("walk never finished");
+  });
+});
+
+describe("Path Playback on a route that loops back near its start", () => {
+  // Start at (0,0), walk up, across and back down, ending beside the start tile.
+  const path = [
+    ...[1, 2, 3, 4, 5].map((z) => ({ x: 0, z, layer: 0 as const })),
+    ...[1, 2, 3].map((x) => ({ x, z: 5, layer: 0 as const })),
+    ...[4, 3, 2, 1, 0].map((z) => ({ x: 3, z, layer: 0 as const })),
+    ...[2, 1].map((x) => ({ x, z: 0, layer: 0 as const })),
+  ];
+  const order = { path, startX: 0, startZ: 0, walkId: 7 };
+
+  it("measures remaining distance along the path, not by shortcut", () => {
+    expect(remainingAlongPath({ x: 0, z: 0 }, path, { x: 0, z: 0 })).toBeCloseTo(15);
+    expect(remainingAlongPath({ x: 0, z: 2.5 }, path, { x: 0, z: 0 })).toBeCloseTo(12.5);
+    expect(remainingAlongPath({ x: 2, z: 0 }, path, { x: 0, z: 0 })).toBeCloseTo(1);
+  });
+
+  it("advances every sample instead of freezing after the first step", () => {
+    const pts = [{ x: 0, z: 0 }, ...path];
+    let last: PlaybackHold | null = null;
+    for (let i = 0; i < pts.length - 1; i++) {
+      for (const f of [0, 0.25, 0.5, 0.75]) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        const pose = { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f };
+        expect(
+          shouldAdvancePlaybackSample({ last, candidatePose: pose, order })
+        ).toBe(true);
+        last = { pose, path, startX: 0, startZ: 0, walkId: 7 };
+      }
+    }
+  });
+
+  it("still refuses a real step backwards", () => {
+    const last: PlaybackHold = {
+      pose: { x: 3, z: 3 },
+      path,
+      startX: 0,
+      startZ: 0,
+      walkId: 7,
+    };
+    expect(
+      shouldAdvancePlaybackSample({ last, candidatePose: { x: 0, z: 4 }, order })
+    ).toBe(false);
   });
 });

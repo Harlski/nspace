@@ -174,6 +174,8 @@ function isPassableTile(
 
 /** Safety cap for very large maps (500×500 worst-case search space). */
 const PATHFIND_MAX_STEPS = 500_000;
+/** Goal-side probe cap in {@link pathfindTerrain}; pockets larger than this fall back to A*. */
+const PATHFIND_GOAL_PROBE_MAX = 1024;
 
 /**
  * 8-neighbour BFS (cardinal + diagonal). Diagonal moves require both adjacent
@@ -206,11 +208,12 @@ export function pathfindTiles(
   cameFrom.set(sk, null);
   let steps = 0;
 
-  while (queue.length > 0) {
+  let queueHead = 0;
+  while (queueHead < queue.length) {
     if (++steps > PATHFIND_MAX_STEPS) {
       return null;
     }
-    const cur = queue.shift()!;
+    const cur = queue[queueHead++]!;
     const ck = tileKey(cur.x, cur.z);
     if (ck === gk) {
       const out: { x: number; z: number }[] = [];
@@ -793,10 +796,6 @@ const RAMP_NEIGHBOR: readonly [number, number][] = [
   [0, -1],
 ];
 
-function terrainNodeKey(x: number, z: number, layer: 0 | 1): string {
-  return `${x}|${z}|${layer}`;
-}
-
 /** Ramp tile at (rx,rz) slopes toward the neighboring solid at (sx,sz). */
 function rampFacesSolid(
   p: TerrainProps | undefined,
@@ -850,6 +849,67 @@ function canLeaveRampToFloorNeighbor(
     return canEnterRampFrom(rampX, rampZ, nx, nz, pNeighbor);
   }
   return false;
+}
+
+/** Numeric A* node id (x, z within ±1024 tiles; layer 0|1). */
+function terrainNodeId(x: number, z: number, layer: 0 | 1): number {
+  return ((x + 1024) * 2048 + (z + 1024)) * 2 + layer;
+}
+
+function terrainNodeFromId(id: number): { x: number; z: number; layer: 0 | 1 } {
+  const layer = (id % 2) as 0 | 1;
+  const xz = (id - layer) / 2;
+  const zz = xz % 2048;
+  return { x: (xz - zz) / 2048 - 1024, z: zz - 1024, layer };
+}
+
+type TerrainOpenNode = { x: number; z: number; layer: 0 | 1; g: number; f: number };
+
+/** Binary min-heap on f (ties: deeper g first) for {@link pathfindTerrain}. */
+class TerrainOpenHeap {
+  private readonly items: TerrainOpenNode[] = [];
+  get size(): number {
+    return this.items.length;
+  }
+  private less(a: TerrainOpenNode, b: TerrainOpenNode): boolean {
+    return a.f < b.f || (a.f === b.f && a.g > b.g);
+  }
+  push(n: TerrainOpenNode): void {
+    const it = this.items;
+    it.push(n);
+    let i = it.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (!this.less(it[i]!, it[parent]!)) break;
+      const tmp = it[i]!;
+      it[i] = it[parent]!;
+      it[parent] = tmp;
+      i = parent;
+    }
+  }
+  pop(): TerrainOpenNode | undefined {
+    const it = this.items;
+    if (it.length === 0) return undefined;
+    const top = it[0]!;
+    const last = it.pop()!;
+    if (it.length > 0) {
+      it[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < it.length && this.less(it[l]!, it[m]!)) m = l;
+        if (r < it.length && this.less(it[r]!, it[m]!)) m = r;
+        if (m === i) break;
+        const tmp = it[i]!;
+        it[i] = it[m]!;
+        it[m] = tmp;
+        i = m;
+      }
+    }
+    return top;
+  }
 }
 
 /**
@@ -917,49 +977,59 @@ export function pathfindTerrain(
     if (!level1SurfaceOpen(placed, sx, sz)) return null;
   }
 
-  const startKey = terrainNodeKey(sx, sz, startLayer);
-  const goalKey = terrainNodeKey(tx, tz, goalLayer);
+  const startKey = terrainNodeId(sx, sz, startLayer);
+  const goalKey = terrainNodeId(tx, tz, goalLayer);
 
-  const queue: { x: number; z: number; layer: 0 | 1 }[] = [
-    { x: sx, z: sz, layer: startLayer },
-  ];
-  const cameFrom = new Map<string, string | null>();
+  // A* (unit step cost, Manhattan heuristic): every move is one cardinal tile step, so the
+  // heuristic is consistent and the result is still a shortest route, while far goals in big
+  // rooms explore a fraction of the tiles a plain BFS would.
+  const heuristic = (x: number, z: number): number =>
+    Math.abs(x - tx) + Math.abs(z - tz);
+  const open = new TerrainOpenHeap();
+  const gScore = new Map<number, number>();
+  const closed = new Set<number>();
+  const cameFrom = new Map<number, number | null>();
   cameFrom.set(startKey, null);
-  let steps = 0;
-
-  while (queue.length > 0) {
-    if (++steps > PATHFIND_MAX_STEPS) return null;
-    const cur = queue.shift()!;
-    const ck = terrainNodeKey(cur.x, cur.z, cur.layer);
-    if (ck === goalKey) {
-      const out: { x: number; z: number; layer: 0 | 1 }[] = [];
-      let k: string | null = ck;
-      while (k !== null) {
-        const parts = k.split("|");
-        const xs = Number(parts[0]);
-        const zs = Number(parts[1]);
-        const ls = Number(parts[2]) as 0 | 1;
-        out.unshift({ x: xs, z: zs, layer: ls });
-        k = cameFrom.get(k) ?? null;
-      }
-      return out;
-    }
-
-    if (cur.layer === 0) {
-      const pCurFloor = floorLevelTerrain(placed, cur.x, cur.z);
+  gScore.set(startKey, 0);
+  open.push({ x: sx, z: sz, layer: startLayer, g: 0, f: heuristic(sx, sz) });
+  const relax = (
+    nk: number,
+    nx: number,
+    nz: number,
+    layer: 0 | 1,
+    fromKey: number,
+    g: number
+  ): void => {
+    if (closed.has(nk)) return;
+    const prev = gScore.get(nk);
+    if (prev !== undefined && prev <= g) return;
+    gScore.set(nk, g);
+    cameFrom.set(nk, fromKey);
+    open.push({ x: nx, z: nz, layer, g, f: g + heuristic(nx, nz) });
+  };
+  /** Emit every node one step from (cx, cz, clayer); `skip` prunes before the costly checks. */
+  const expand = (
+    cx: number,
+    cz: number,
+    clayer: 0 | 1,
+    visit: (nk: number, nx: number, nz: number, layer: 0 | 1) => void,
+    skip: (nk: number) => boolean
+  ): void => {
+    if (clayer === 0) {
+      const pCurFloor = floorLevelTerrain(placed, cx, cz);
       for (const [dx, dz] of DIRS4) {
-        const nx = cur.x + dx;
-        const nz = cur.z + dz;
+        const nx = cx + dx;
+        const nz = cz + dz;
         if (!isWalkableTile(nx, nz, extraWalkable, roomId, baseRemoved, noWalkFloor)) continue;
-        const n0 = terrainNodeKey(nx, nz, 0);
-        if (cameFrom.has(n0)) continue;
+        const n0 = terrainNodeId(nx, nz, 0);
+        if (skip(n0)) continue;
         if (!fw(nx, nz)) continue;
         const pTarget = floorLevelTerrain(placed, nx, nz);
         if (
           pCurFloor?.ramp &&
           !canLeaveRampToFloorNeighbor(
-            cur.x,
-            cur.z,
+            cx,
+            cz,
             pCurFloor,
             nx,
             nz,
@@ -970,56 +1040,103 @@ export function pathfindTerrain(
         }
         if (
           pTarget?.ramp &&
-          !canEnterRampFrom(cur.x, cur.z, nx, nz, pTarget)
+          !canEnterRampFrom(cx, cz, nx, nz, pTarget)
         ) {
           continue;
         }
-        cameFrom.set(n0, ck);
-        queue.push({ x: nx, z: nz, layer: 0 });
+        visit(n0, nx, nz, 0);
       }
 
       const pr = pCurFloor;
       if (pr?.ramp) {
         const dir = RAMP_NEIGHBOR[pr.rampDir & 3]!;
-        const nx = cur.x + dir[0]!;
-        const nz = cur.z + dir[1]!;
+        const nx = cx + dir[0]!;
+        const nz = cz + dir[1]!;
         const np = floorLevelTerrain(placed, nx, nz);
         if (isSolidTerrain(np) && level1SurfaceOpen(placed, nx, nz)) {
-          const topKey = terrainNodeKey(nx, nz, 1);
-          if (!cameFrom.has(topKey)) {
-            cameFrom.set(topKey, ck);
-            queue.push({ x: nx, z: nz, layer: 1 });
-          }
+          const topKey = terrainNodeId(nx, nz, 1);
+          visit(topKey, nx, nz, 1);
         }
       }
     } else {
-      const pHere = floorLevelTerrain(placed, cur.x, cur.z);
-      if (!isSolidTerrain(pHere)) continue;
+      const pHere = floorLevelTerrain(placed, cx, cz);
+      if (!isSolidTerrain(pHere)) return;
       const h0 = terrainObstacleHeight(pHere);
 
       for (const [dx, dz] of RAMP_NEIGHBOR) {
-        const nx = cur.x + dx;
-        const nz = cur.z + dz;
+        const nx = cx + dx;
+        const nz = cz + dz;
         if (!isWalkableTile(nx, nz, extraWalkable, roomId, baseRemoved, noWalkFloor)) continue;
         const pN = floorLevelTerrain(placed, nx, nz);
-        if (fw(nx, nz) && rampFacesSolid(pN, nx, nz, cur.x, cur.z)) {
-          const fk = terrainNodeKey(nx, nz, 0);
-          if (!cameFrom.has(fk)) {
-            cameFrom.set(fk, ck);
-            queue.push({ x: nx, z: nz, layer: 0 });
-          }
+        if (fw(nx, nz) && rampFacesSolid(pN, nx, nz, cx, cz)) {
+          const fk = terrainNodeId(nx, nz, 0);
+          visit(fk, nx, nz, 0);
         }
         if (isSolidTerrain(pN) && level1SurfaceOpen(placed, nx, nz)) {
           if (terrainObstacleHeight(pN) === h0) {
-            const tk = terrainNodeKey(nx, nz, 1);
-            if (!cameFrom.has(tk)) {
-              cameFrom.set(tk, ck);
-              queue.push({ x: nx, z: nz, layer: 1 });
-            }
+            const tk = terrainNodeId(nx, nz, 1);
+            visit(tk, nx, nz, 1);
           }
         }
       }
     }
+  };
+
+  // Goal-side probe, stepped alongside the A*: a flood out from the goal with the same
+  // moves. If it runs dry without meeting the start, the goal sits in a closed pocket (a
+  // block top with no ramp, a walled-off patch) and we stop at once, instead of the A*
+  // draining every tile reachable from the start (~140 ms in the Commons) on each click.
+  // Moves are symmetric (floor steps, ramps up/down, level-1 steps), so the pocket the
+  // goal can reach is exactly the set of tiles that can reach the goal.
+  let probeActive = startKey !== goalKey;
+  const probeSeen = new Set<number>([goalKey]);
+  const probeQueue: { x: number; z: number; layer: 0 | 1 }[] = [
+    { x: tx, z: tz, layer: goalLayer },
+  ];
+  let probeHead = 0;
+  const probeVisit = (nk: number, nx: number, nz: number, layer: 0 | 1): void => {
+    if (probeSeen.has(nk)) return;
+    probeSeen.add(nk);
+    if (nk === startKey) {
+      probeActive = false;
+      return;
+    }
+    probeQueue.push({ x: nx, z: nz, layer });
+  };
+  const probeSkip = (nk: number): boolean => probeSeen.has(nk);
+
+  let steps = 0;
+
+  while (open.size > 0) {
+    if (++steps > PATHFIND_MAX_STEPS) return null;
+    const cur = open.pop()!;
+    const ck = terrainNodeId(cur.x, cur.z, cur.layer);
+    if (closed.has(ck) || gScore.get(ck) !== cur.g) continue;
+    closed.add(ck);
+    if (ck === goalKey) {
+      const out: { x: number; z: number; layer: 0 | 1 }[] = [];
+      let k: number | null = ck;
+      while (k !== null) {
+        out.push(terrainNodeFromId(k));
+        k = cameFrom.get(k) ?? null;
+      }
+      out.reverse();
+      return out;
+    }
+
+    if (probeActive) {
+      if (probeHead >= probeQueue.length) return null;
+      const pn = probeQueue[probeHead++]!;
+      expand(pn.x, pn.z, pn.layer, probeVisit, probeSkip);
+      if (probeSeen.size > PATHFIND_GOAL_PROBE_MAX) probeActive = false;
+    }
+    expand(
+      cur.x,
+      cur.z,
+      cur.layer,
+      (nk, nx, nz, layer) => relax(nk, nx, nz, layer, ck, cur.g + 1),
+      (nk) => closed.has(nk)
+    );
   }
   return null;
 }

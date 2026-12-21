@@ -6533,6 +6533,8 @@ function enterGame(
         spawnZ: msg.self.z,
       });
       bumpRoomLoadProgress(0.62);
+      // Build the room's blocks hidden; they grow in once all are built and the veil is gone.
+      game.beginRoomBlockPhaseIn();
       game.setObstacles(msg.obstacles);
       game.setUnlockedPadInstanceIds(msg.unlockedPadInstanceIds ?? []);
       game.setSignboards(msg.signboards);
@@ -6599,6 +6601,7 @@ function enterGame(
       await hideLoadingOverlay({
         skipMinWait: loadingBlackoutReveal,
       });
+      game.releaseRoomBlockPhaseIn();
       // After the load veil has fully faded so the Exit cinematic is not spent under black.
       if (normalizeRoomId(msg.roomId) === CHAMBER_ROOM_ID) {
         flushTutorialHubWelcomeCinematic();
