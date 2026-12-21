@@ -6507,7 +6507,15 @@ button.hud-brand:focus-visible {
   font-size: 13px;
 }
 
-.hud-leave-shaper {
+.hud-leave-shaper.nq-button-pill {
+  align-self: center;
+  box-sizing: border-box;
+  min-height: 0;
+  height: 26px;
+  padding: 0 12px;
+  font-size: 12px;
+  line-height: 26px;
+  border-radius: 999px;
   margin-left: 8px;
   pointer-events: auto;
 }
@@ -21456,21 +21464,111 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   background: #2a3068;
   color: #c9cce4;
 }
-@media (max-width: 640px) {
-  .shaper-vendor {
-    top: auto;
-    width: 100vw;
-    height: 62vh;
-    padding: 0.4rem;
-  }
-  .shaper-vendor__body { grid-template-columns: minmax(0, 1fr); }
-  .shaper-vendor__detail { max-height: 13rem; }
-}
 .shaper-vendor__thumb--ph .wardrobe-swatch {
   transform: scale(1.9);
 }
 .shaper-vendor__thumb--lg.shaper-vendor__thumb--ph .wardrobe-swatch {
   transform: scale(3.4);
+}
+
+@media (max-width: 640px), (max-height: 540px) {
+  .shaper-vendor {
+    top: auto;
+    width: 100%;
+    height: 78vh;
+    height: 78dvh;
+    padding: 6px 6px max(6px, env(safe-area-inset-bottom));
+  }
+  .shaper-vendor__card { min-width: 0; padding: 10px; gap: 8px; }
+  .shaper-vendor__npc { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 5px 8px; }
+  .shaper-vendor__face { width: 40px; height: 40px; }
+  .shaper-vendor__who h2 { font-size: 16px; }
+  .shaper-vendor__role { font-size: 12px; }
+  .shaper-vendor__say { padding: 5px 8px; font-size: 13px; }
+  .shaper-vendor__tabs { gap: 4px; }
+  .shaper-vendor__tab { min-height: 32px; padding: 3px 7px; font-size: 12px; }
+  .shaper-vendor__body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .shaper-vendor__grid { grid-template-columns: repeat(auto-fill, minmax(87px, 1fr)); gap: 6px; }
+  .shaper-vendor__item { padding: 4px; overflow-wrap: anywhere; }
+  .shaper-vendor__item b, .shaper-vendor__item small { font-size: 12px; }
+  .shaper-vendor__thumb--sm { width: 44px; height: 44px; }
+  .shaper-vendor__detail:empty { display: none; }
+  .shaper-vendor__detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    gap: 3px 6px;
+    padding: 8px;
+    max-height: 30dvh;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+  .shaper-vendor__detail .shaper-vendor__thumb--lg {
+    grid-area: 1 / 1 / 4 / 2;
+    width: 48px;
+    height: 48px;
+    margin: 0;
+    font-size: 26px;
+  }
+  .shaper-vendor__detail .wardrobe-swatch { transform: scale(1.5); }
+  .shaper-vendor__detail :is(h3, .shaper-vendor__meta, .shaper-vendor__deal) {
+    grid-column: 1 / -1;
+    margin: 0 0 0 56px;
+    text-align: left;
+    font-size: 13px;
+  }
+  .shaper-vendor__detail h3 { grid-row: 1; font-size: 16px; }
+  .shaper-vendor__meta { grid-row: 2; }
+  .shaper-vendor__deal { grid-row: 3; }
+  .shaper-vendor__desc { grid-area: 4 / 1 / 5 / -1; overflow-y: auto; font-size: 13px; }
+  .shaper-vendor__btn { grid-row: 5; min-height: 42px; font-size: 14px; }
+
+  /* A showcase already picked the item. Keep the racks for Hexley's browse view. */
+  .shaper-vendor--direct { height: 52vh; height: 52dvh; }
+  .shaper-vendor--direct:has(.shaper-vendor__btn) :is(.shaper-vendor__tabs, .shaper-vendor__grid) {
+    display: none;
+  }
+  .shaper-vendor--direct .shaper-vendor__body { grid-template-rows: minmax(0, 1fr); }
+  .shaper-vendor--direct .shaper-vendor__detail { max-height: none; }
+}
+
+@media (max-width: 640px) and (min-height: 700px) {
+  .shaper-vendor--direct .shaper-vendor__detail {
+    grid-template-rows: minmax(0, 1fr) auto auto auto auto auto;
+    gap: 6px;
+  }
+  .shaper-vendor--direct .shaper-vendor__detail .shaper-vendor__thumb--lg {
+    grid-area: 1 / 1 / 2 / -1;
+    margin: auto;
+    width: min(13dvh, 120px);
+    height: min(13dvh, 120px);
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .shaper-vendor--direct .shaper-vendor__detail :is(h3, .shaper-vendor__meta, .shaper-vendor__deal, .shaper-vendor__desc) {
+    grid-area: auto / 1 / auto / -1;
+    margin: 0;
+    text-align: center;
+  }
+  .shaper-vendor--direct .shaper-vendor__btn { grid-row: 6; }
+}
+
+@media (max-height: 540px) {
+  .shaper-vendor { height: 100%; width: min(100%, 760px); }
+  .shaper-vendor__npc { grid-template-columns: 40px auto minmax(0, 1fr) auto; }
+  .shaper-vendor__say { grid-area: 1 / 3; }
+  .shaper-vendor__role { display: none; }
+  .shaper-vendor__body {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 48%);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .shaper-vendor__detail { max-height: none; }
+  .shaper-vendor--direct { width: min(100%, 420px); }
+  .shaper-vendor--direct .shaper-vendor__body { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---- The Shaper try-on bar: a vendor-menu card with gold trim ---------------------------- */
@@ -21578,6 +21676,28 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 }
 .shaper-tryon .cosmetic-gallery-tryon__btn--shop:hover {
   background: #ffc14d;
+}
+
+@media (max-width: 640px) {
+  .shaper-tryon { width: min(400px, calc(100% - 24px)); }
+  .shaper-tryon__panel {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .shaper-tryon__name, .shaper-tryon__sub { white-space: normal; overflow-wrap: anywhere; }
+  .shaper-tryon__actions { grid-column: 1 / -1; }
+  .shaper-tryon .cosmetic-gallery-tryon__btn {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 4px;
+    min-height: 42px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ==== The Shaper checkout: Reveal ========================================================== */

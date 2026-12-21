@@ -195,6 +195,8 @@ export function createShaperVendorPanel(
         b.setAttribute("role", "tab");
         b.setAttribute("aria-selected", String(t.id === tab));
         b.addEventListener("click", () => {
+          root?.classList.remove("shaper-vendor--direct");
+          gridEl.scrollTop = 0;
           tab = t.id;
           selected = null;
           say(LINES[tab]);
@@ -204,7 +206,15 @@ export function createShaperVendorPanel(
       })
     );
     const list = rows();
-    if (!list.some((r) => r.presetId === selected)) selected = list[0]?.presetId ?? null;
+    if (!list.some((r) => r.presetId === selected)) {
+      // A showcase must never substitute the first item while the rack is loading.
+      if (root.classList.contains("shaper-vendor--direct")) {
+        gridEl.replaceChildren(el("div", "shaper-vendor__empty", "This look is unavailable."));
+        renderDetail(null);
+        return;
+      }
+      selected = list[0]?.presetId ?? null;
+    }
     if (!list.length) {
       gridEl.replaceChildren(el("div", "shaper-vendor__empty", "Nothing on this rack yet."));
     } else {
@@ -409,6 +419,7 @@ export function createShaperVendorPanel(
 
   function open(nextTab: AtelierTab = "featured", presetId?: string): void {
     if (!root) build();
+    root?.classList.toggle("shaper-vendor--direct", !!presetId);
     tab = nextTab;
     selected = presetId ?? null;
     say(LINES[tab]);

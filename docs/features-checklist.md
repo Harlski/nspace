@@ -2,6 +2,10 @@
 
 Inventory of major areas as implemented in the repo. Use checkboxes for tracking; not all items may need to stay checked in every fork.
 
+## The Shaper on phones
+
+- [x] Showcase details keep Try on and Buy visible. Hexley’s catalogue scrolls independently of the selected item.
+
 ## Payment intents (optional microservice)
 
 - [x] Workspace [`payment-intent-service`](../payment-intent-service/) — Express HTTP API, SQLite ledger, Nimiq `getTransaction` verification for incoming NIM to a configured hot wallet

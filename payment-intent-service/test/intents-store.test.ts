@@ -29,7 +29,9 @@ test("createIntent persists row and returns memo with intent id", async () => {
     payerWallet: testRecipient,
     featurePayload: { amountLuna: "200000" },
   });
-  assert.match(pub.memo, /^NSPACE:pi:[0-9a-f-]{36}$/i);
+  assert.match(pub.intentId, /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(pub.memo, `NSPACE:pi:${pub.intentId}`);
+  assert.equal(Buffer.byteLength(Buffer.from(pub.memo).toString("hex")), 64);
   assert.equal(pub.amountLuna, "200000");
   assert.equal(pub.recipient, testRecipient.replace(/\s+/g, "").toUpperCase());
   const again = getIntent(store, pub.intentId);

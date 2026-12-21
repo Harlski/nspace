@@ -16,3 +16,15 @@ test("memoFromTransactionDetails returns null for missing raw", () => {
   const details = { data: { type: "raw" as const, raw: "" } } as PlainTransactionDetails;
   assert.equal(memoFromTransactionDetails(details), null);
 });
+
+test("Pay messages match the full intent whether the host decodes hex or sends it literally", () => {
+  const memo = "NSPACE:pi:0123456789abcdefghij-_";
+  const hex = (text: string) => Buffer.from(text).toString("hex");
+  const read = (text: string) => memoFromTransactionDetails({
+    data: { type: "raw", raw: hex(text) },
+  } as PlainTransactionDetails);
+  assert.equal(read(memo), memo);
+  assert.equal(read(hex(memo)), memo);
+  assert.equal(read(hex("x".repeat(32))), hex("x".repeat(32)));
+  assert.notEqual(read(hex(memo.slice(0, -1) + "A")), memo);
+});

@@ -233,11 +233,11 @@ test("backup sees the payment first: main path is nudged and the item delivered"
 test("backup flags: paid after expiry, underpaid, unknown checkout, missing message, outgoing ignored", async () => {
   await withMonitor(async ({ mod, clock, flush }) => {
     const obs = mod.paymentMonitorObserver();
-    const late = intent("intent-late", clock.t);
+    const late = intent("0123456789abcdefghij-_", clock.t);
     obs.intent(late, "create");
     obs.intent({ ...late, status: "expired" }, "get");
     await flush();
-    mod.handleBackupTransaction(tx({ hash: "01".repeat(32), memo: late.memo }), "live");
+    mod.handleBackupTransaction(tx({ hash: "01".repeat(32), memo: Buffer.from(late.memo).toString("hex") }), "live");
     let m = await flush();
     assert.equal(m.length, 1);
     assert.match(m[0]!, /payment arrived but the checkout expired/);

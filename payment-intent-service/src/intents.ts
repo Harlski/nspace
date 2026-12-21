@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { recipientForFeature, type AppConfig } from "./config.js";
 import { getFeatureHandler } from "./features/registry.js";
 import type { IntentStore, PaymentIntentRow } from "./store.js";
@@ -110,11 +110,13 @@ export async function createIntent(
   const rawRecipient = recipientForFeature(cfg, featureKind);
   await validateRecipientAddress(rawRecipient);
 
-  const intentId = randomUUID();
+  // 128 random bits in 22 URL-safe characters. Pay may count the hex string
+  // itself against the 64-byte limit, including the encoded memo prefix.
+  const intentId = randomBytes(16).toString("base64url");
   const memo = `${MEMO_PREFIX}${intentId}`;
   const memoBytes = Buffer.from(memo, "utf8");
-  if (memoBytes.length > 64) {
-    throw new Error("Memo exceeds 64-byte Nimiq basic-account data limit");
+  if (memoBytes.length * 2 > 64) {
+    throw new Error("Encoded memo exceeds 64-byte Nimiq Pay limit");
   }
 
   const now = Date.now();

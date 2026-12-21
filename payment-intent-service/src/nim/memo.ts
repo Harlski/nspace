@@ -10,7 +10,13 @@ export function memoFromTransactionDetails(details: PlainTransactionDetails): st
     const hex = String((data as { raw: string }).raw || "").trim();
     if (!hex) return null;
     try {
-      return Buffer.from(hex, "hex").toString("utf8");
+      const memo = Buffer.from(hex, "hex").toString("utf8");
+      // Some Pay hosts store the SDK's hex data as literal message text.
+      if (/^[0-9a-f]{64}$/i.test(memo)) {
+        const decoded = Buffer.from(memo, "hex").toString("utf8");
+        if (/^NSPACE:pi:[A-Za-z0-9_-]{22}$/.test(decoded)) return decoded;
+      }
+      return memo;
     } catch {
       return null;
     }

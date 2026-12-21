@@ -38,6 +38,15 @@ import {
 
 export const INTENT_MEMO_PREFIX = "NSPACE:pi:";
 
+// Mirror the intent service when Pay stores hex as literal message text.
+function normalizeIntentMemo(memo: string): string {
+  if (/^[0-9a-f]{64}$/i.test(memo)) {
+    const decoded = Buffer.from(memo, "hex").toString("utf8");
+    if (/^NSPACE:pi:[A-Za-z0-9_-]{22}$/.test(decoded)) return decoded;
+  }
+  return memo;
+}
+
 /** How long after expiry an open intent may stay unresolved before it is an issue. */
 const EXPIRY_GRACE_MS = 5 * 60_000;
 /** Confirmed on chain but the item/feature not delivered after this long: issue. */
@@ -492,7 +501,7 @@ export function handleBackupTransaction(tx: ChainTx, source: "live" | "scan"): v
   if (!watched.has(tx.recipient)) return; // outgoing or unrelated
   const exists = db().prepare(`SELECT 1 FROM payment_monitor_txs WHERE tx_hash = ?`).get(tx.hash);
   if (exists) return;
-  const memo = tx.memo ?? "";
+  const memo = normalizeIntentMemo(tx.memo ?? "");
   const intentId = memo.startsWith(INTENT_MEMO_PREFIX) ? memo.slice(INTENT_MEMO_PREFIX.length).trim() : null;
   db()
     .prepare(
@@ -644,7 +653,7 @@ export async function sweepPaymentMonitor(): Promise<void> {
             found.included &&
             found.recipient === compactAddress(row.recipient) &&
             found.valueLuna >= BigInt(row.amount_luna) &&
-            (found.memo ?? "") === row.memo;
+            normalizeIntentMemo(found.memo ?? "") === row.memo;
           if (good && found) {
             patchRow(row.intent_id, {
               backup_tx_hash: found.hash,
