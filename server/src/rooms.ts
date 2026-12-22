@@ -54,6 +54,7 @@ import {
   createOfficialRoomWithSize,
   createRoomWithSize,
   getDoorsForRoom,
+  isClosedPublicRoomsHall,
   getRoomBaseBounds,
   HUB_ROOM_ID,
   hasRoom,
@@ -103,6 +104,7 @@ import {
   directoryShownPlayerCount,
   nextDirectoryPodium,
   reconcilePublicDirectory,
+  DIRECTORY_HUB_RETURN,
 } from "./publicDirectory.js";
 import {
   canEnablePublicVisibility,
@@ -3850,6 +3852,7 @@ export function canPreviewRoomLayout(
   viewerAddress: string
 ): boolean {
   const roomId = normalizeRoomId(roomIdRaw);
+  if (isClosedPublicRoomsHall(roomId)) return false;
   const def =
     listRoomDefinitions().find((d) => d.id === roomId) ??
     listDeletedRoomDefinitions().find((d) => d.id === roomId);
@@ -4540,6 +4543,7 @@ function canReturnToLastTeleporterRoom(
   if (!origin) return false;
   const from = normalizeRoomId(origin.roomId);
   if (!from || from === normalizeRoomId(currentRoomId)) return false;
+  if (isClosedPublicRoomsHall(from)) return false;
   return hasRoom(from);
 }
 
@@ -5239,6 +5243,22 @@ export function evictShaperVisitorsWithoutAccess(): number {
   return moved;
 }
 
+/**
+ * After the Public Rooms hall is switched on or off (`/admin/settings`): send anyone still
+ * in a closed hall to the Commons and refresh everyone's Rooms menu. Returns how many moved.
+ */
+export function applyPublicRoomsHallSetting(): number {
+  let moved = 0;
+  if (isClosedPublicRoomsHall(PUBLIC_DIRECTORY_ROOM_ID)) {
+    for (const conn of [...(rooms.get(PUBLIC_DIRECTORY_ROOM_ID)?.values() ?? [])]) {
+      teleportPlayer(conn, HUB_ROOM_ID, DIRECTORY_HUB_RETURN.x, DIRECTORY_HUB_RETURN.z);
+      moved += 1;
+    }
+  }
+  broadcastRoomCatalogToAll();
+  return moved;
+}
+
 function shopAccessWire(address?: string | null): { shopOpen: boolean; shaperReachable: boolean } {
   const reachable = isShaperReachable();
   const adminPreview = !reachable && canEnterShaper(address);
@@ -5346,6 +5366,7 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
     }
     // wilds: teleporter-only; admins still get it for the teleporter destination picker
     if (isWildsRoomId(d.id) && !admin) continue;
+    if (isClosedPublicRoomsHall(d.id)) continue;
     if (d.isBuiltin) {
       if (!d.isPublic && !admin) {
         continue;
@@ -8068,7 +8089,10 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   const address = conn.player.address;
   // Backstop for every path in (doors, teleporters, return-to): The Shaper admits only
   // wallets `canEnterShaper` allows (players are kept out while it is admin-only or closed).
-  if (isCosmeticGalleryRoom(normalizeRoomId(targetRoomId)) && !canEnterShaper(address)) {
+  if (
+    (isCosmeticGalleryRoom(normalizeRoomId(targetRoomId)) && !canEnterShaper(address)) ||
+    isClosedPublicRoomsHall(targetRoomId)
+  ) {
     wsSafeSend(conn.ws, {
       type: "joinRoomFailed",
       roomId: normalizeRoomId(targetRoomId),
@@ -10126,6 +10150,7 @@ export function resolveResumeLogin(address: string): {
   const roomId = normalizeRoomId(last.roomId);
   if (!hasRoom(roomId)) return fallback;
   if (isCosmeticGalleryRoom(roomId) && !canEnterShaper(address)) return fallback;
+  if (isClosedPublicRoomsHall(roomId)) return fallback;
   const t = snapToTile(last.x, last.z);
   if (!isWalkableForRoom(roomId, t.x, t.z)) return fallback;
   return {
@@ -11839,7 +11864,10 @@ export function addClient(
       }
       const targetRoomId = resolveJoinRoomTarget(String(msg.roomId ?? ""), address);
       // The Shaper: closed rooms look missing; admin-only mode (`SHAPER_ENABLED=admin`) lets admins in.
-      if (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) {
+      if (
+        (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) ||
+        isClosedPublicRoomsHall(targetRoomId)
+      ) {
         wsSafeSend(ws, {
           type: "joinRoomFailed",
           roomId: targetRoomId,

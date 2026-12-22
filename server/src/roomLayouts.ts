@@ -1,4 +1,5 @@
 /** Per-room rectangular base floor (integer tile indices, inclusive). */
+import { isPublicRoomsHallEnabled } from "./adminRuntimeSettingsStore.js";
 import {
   getBuiltinRoomDisplayName,
   getBuiltinRoomIsPublic,
@@ -318,6 +319,11 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
   }
 }
 
+/** The Public Rooms hall while an admin has it switched off: nobody may enter or see it. */
+export function isClosedPublicRoomsHall(roomId: string): boolean {
+  return normalizeRoomId(roomId) === PUBLIC_DIRECTORY_ROOM_ID && !isPublicRoomsHallEnabled();
+}
+
 /** Door tiles (walkable base cells); stepping on them triggers a client transfer. */
 export function getDoorsForRoom(roomId: string): DoorDef[] {
   const id = normalizeRoomId(roomId);
@@ -326,13 +332,15 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
     const doors = WORLDCUP_ENABLED
       ? [...HUB_DOORS, WORLDCUP_HUB_FIELD_DOOR]
       : [...HUB_DOORS];
-    doors.push({
-      x: HUB_TO_DIRECTORY_DOOR.x,
-      z: HUB_TO_DIRECTORY_DOOR.z,
-      targetRoomId: PUBLIC_DIRECTORY_ROOM_ID,
-      spawnX: PUBLIC_DIRECTORY_SPAWN.x,
-      spawnZ: PUBLIC_DIRECTORY_SPAWN.z,
-    });
+    if (isPublicRoomsHallEnabled()) {
+      doors.push({
+        x: HUB_TO_DIRECTORY_DOOR.x,
+        z: HUB_TO_DIRECTORY_DOOR.z,
+        targetRoomId: PUBLIC_DIRECTORY_ROOM_ID,
+        spawnX: PUBLIC_DIRECTORY_SPAWN.x,
+        spawnZ: PUBLIC_DIRECTORY_SPAWN.z,
+      });
+    }
     return doors;
   }
   if (id === PUBLIC_DIRECTORY_ROOM_ID) {

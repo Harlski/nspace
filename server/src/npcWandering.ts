@@ -1,6 +1,6 @@
 import { getBuiltinRoomIsPublic } from "./builtinRoomNames.js";
 import { getDynamicRoomListingMeta } from "./roomRegistry.js";
-import { CANVAS_ROOM_ID, CHAMBER_ROOM_ID, HUB_ROOM_ID, normalizeRoomId, type RoomBounds } from "./roomLayouts.js";
+import { CANVAS_ROOM_ID, CHAMBER_ROOM_ID, HUB_ROOM_ID, isClosedPublicRoomsHall, normalizeRoomId, type RoomBounds } from "./roomLayouts.js";
 import { PUBLIC_DIRECTORY_ROOM_ID } from "./publicDirectory.js";
 
 const socialRooms = new Set([HUB_ROOM_ID, CHAMBER_ROOM_ID, CANVAS_ROOM_ID, PUBLIC_DIRECTORY_ROOM_ID]);
@@ -8,6 +8,7 @@ const socialRooms = new Set([HUB_ROOM_ID, CHAMBER_ROOM_ID, CANVAS_ROOM_ID, PUBLI
 /** Being listed in the directory alone never opts a player-owned room in. */
 export function allowsWanderers(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
+  if (isClosedPublicRoomsHall(id)) return false;
   if (socialRooms.has(id)) return getBuiltinRoomIsPublic(id);
   const room = getDynamicRoomListingMeta(id);
   return !!room && room.isOfficial && room.isPublic && room.ownerAddress === null;

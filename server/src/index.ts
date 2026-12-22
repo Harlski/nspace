@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import dotenv from "dotenv";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { gzip } from "node:zlib";
 import { createNonce, consumeNonce, verifySession, isGuestSession } from "./auth.js";
 import { registerQrPayLoginRoutes } from "./qrPayLoginRoutes.js";
 import { buildQrPayLoginDeepLink } from "./qrPayLogin.js";
@@ -57,6 +58,7 @@ import {
   broadcastRoomCatalogRefresh,
   broadcastShopAccessState,
   evictShaperVisitorsWithoutAccess,
+  applyPublicRoomsHallSetting,
   deliverAchievementUnlocksForWallet,
   notifyCosmeticUnlockGranted,
   canTeleporterDestinationRoom,
@@ -136,6 +138,8 @@ import {
   listRoomDefinitions,
   normalizeRoomId,
   PIXEL_ROOM_ID,
+  isClosedPublicRoomsHall,
+  HUB_ROOM_ID,
 } from "./roomLayouts.js";
 import {
   getDynamicRoomBuilderAddresses,
@@ -150,6 +154,7 @@ import {
   getBuiltinRoomBuilderAddresses,
   patchBuiltinRoomSettings,
 } from "./builtinRoomNames.js";
+import { buildRoomPreviewLayout } from "./roomPreviewLayout.js";
 import { renderRoomThumbnailPng } from "./roomThumbnailImage.js";
 import { adminRoomsPageHtml } from "./adminRoomsPage.js";
 import {
@@ -2816,6 +2821,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     miningChallengeEnabled?: boolean;
     miningChallengeAdminSelfCheck?: boolean;
     shaperMode?: ShaperModeSetting | null;
+    publicRoomsHallEnabled?: boolean;
   } = {};
   if (
     body &&
@@ -2840,6 +2846,9 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
   if (body && Object.prototype.hasOwnProperty.call(body, "shopEnabled")) {
     patch.shopEnabled = body.shopEnabled === true;
   }
+  if (body && Object.prototype.hasOwnProperty.call(body, "publicRoomsHallEnabled")) {
+    patch.publicRoomsHallEnabled = body.publicRoomsHallEnabled === true;
+  }
   if (body && Object.prototype.hasOwnProperty.call(body, "miningChallengeEnabled")) {
     patch.miningChallengeEnabled = body.miningChallengeEnabled === true;
   }
@@ -2861,6 +2870,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     Object.keys(patch).length > 0
       ? patchAdminRuntimeSettings(patch)
       : getAdminRuntimeSettings();
+  if (patch.publicRoomsHallEnabled !== undefined) applyPublicRoomsHallSetting();
   let shaperMoved = 0;
   if (
     Object.prototype.hasOwnProperty.call(patch, "shopEnabled") ||
@@ -3175,6 +3185,16 @@ app.get("/api/rooms/:id/layout", (req, res) => {
   res.json(snapshot);
 });
 
+type RoomPreviewBody = { json: string; etag: string; gzip: Buffer | null; until: number };
+
+/**
+ * Finished preview bodies of oversized rooms. Listing the Commons takes long enough to
+ * be felt by the game loop, so it happens at most once per window however many players
+ * browse. Ordinary rooms are cheap and always built fresh.
+ */
+const bigRoomPreviews = new Map<string, RoomPreviewBody>();
+const BIG_ROOM_PREVIEW_TTL_MS = 10_000;
+
 /** Read-only room layout for the Rooms browser preview (public or owner/admin). */
 app.get("/api/rooms/:id/preview", (req, res) => {
   const t = bearerToken(req);
@@ -3190,16 +3210,61 @@ app.get("/api/rooms/:id/preview", (req, res) => {
     return;
   }
   const roomId = normalizeRoomId(String(req.params.id ?? ""));
-  const snapshot = getRoomLayoutSnapshot(roomId);
-  if (!snapshot) {
-    res.status(404).json({ error: "room_not_found" });
+  const allowed = canPreviewRoomLayout(roomId, address);
+  let body = bigRoomPreviews.get(roomId);
+  if (!allowed || !body || body.until <= Date.now()) {
+    const snapshot = getRoomLayoutSnapshot(roomId);
+    if (!snapshot) {
+      bigRoomPreviews.delete(roomId);
+      res.status(404).json({ error: "room_not_found" });
+      return;
+    }
+    if (!allowed) {
+      res.status(403).json({ error: "forbidden" });
+      return;
+    }
+    const layout = buildRoomPreviewLayout(snapshot);
+    const json = JSON.stringify(layout);
+    body = {
+      json,
+      etag: `"${createHash("sha1").update(json).digest("base64url")}"`,
+      gzip: null,
+      until: Date.now() + BIG_ROOM_PREVIEW_TTL_MS,
+    };
+    if (layout.previewWindow.capped) bigRoomPreviews.set(roomId, body);
+  }
+
+  // `no-cache` = revalidate every time: an unchanged room costs the client a 304.
+  res.setHeader("ETag", body.etag);
+  res.setHeader("Cache-Control", "private, no-cache");
+  res.vary("Authorization");
+  res.vary("Accept-Encoding");
+  res.type("application/json");
+  if (req.fresh) {
+    res.status(304).end();
     return;
   }
-  if (!canPreviewRoomLayout(roomId, address)) {
-    res.status(403).json({ error: "forbidden" });
+  if (req.acceptsEncodings("gzip") !== "gzip") {
+    res.send(body.json);
     return;
   }
-  res.json(snapshot);
+  const sendGzip = (zipped: Buffer): void => {
+    res.setHeader("Content-Encoding", "gzip");
+    res.send(zipped);
+  };
+  if (body.gzip) {
+    sendGzip(body.gzip);
+    return;
+  }
+  const pending = body;
+  gzip(pending.json, { level: 5 }, (err, zipped) => {
+    if (err) {
+      res.send(pending.json);
+      return;
+    }
+    pending.gzip = zipped;
+    sendGzip(zipped);
+  });
 });
 
 /** Full layout snapshot for the interactive 3D preview. */
@@ -4455,6 +4520,11 @@ wss.on("connection", (ws, req) => {
   // The Shaper (link or reload into `cosmetic-gallery`): only wallets allowed in right now.
   if (isCosmeticGalleryRoom(normalizeRoomId(roomId)) && !canEnterShaper(address)) {
     roomId = CHAMBER_ROOM_ID;
+    spawnHint = undefined;
+    explorationDoorSpawn = false;
+  }
+  if (isClosedPublicRoomsHall(roomId)) {
+    roomId = HUB_ROOM_ID;
     spawnHint = undefined;
     explorationDoorSpawn = false;
   }

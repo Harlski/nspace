@@ -285,7 +285,7 @@ import {
 } from "./invite/playSpaceLayout.js";
 import { mountJoinGate } from "./invite/joinGate.js";
 import { mountRoomCatalogPreview } from "./ui/roomCatalogPreview.js";
-import { createPixelMinimap } from "./ui/pixelMinimap.js";
+import { createRoomMinimap } from "./ui/roomMinimap.js";
 import { showGetWalletPrompt } from "./invite/getWalletPrompt.js";
 import {
   clearGuestInviteCookie,
@@ -1150,8 +1150,8 @@ function enterGame(
     hud.setTelescopeUnlocked(unlocked);
   }
   void syncTelescopeUnlockFromAchievements();
-  // Pixel room minimap: whole board + current view outline (hidden in other rooms).
-  const pixelMinimap = createPixelMinimap(
+  // Room minimap (all rooms): whole room + current view outline.
+  const roomMinimap = createRoomMinimap(
     (canvasHost.parentElement?.querySelector(":scope > .hud") as HTMLElement | null) ??
       hudRoot,
     () => {
@@ -1160,6 +1160,10 @@ function enterGame(
         footprint: game.getGroundViewFootprint(),
         self: self ? { x: self.x, z: self.z } : null,
       };
+    },
+    {
+      revision: () => game.getMinimapRevision(),
+      collect: () => game.collectMinimapTiles(),
     }
   );
   // worldcup: mount corner-docked worldcup HUD inside the letterbox (the rendered game area)
@@ -3651,7 +3655,7 @@ function enterGame(
     adminOverlay.destroy();
     saleDisplayPanels.destroy();
     persistLastSessionRoomHint();
-    pixelMinimap.dispose();
+    roomMinimap.dispose();
     game.dispose();
     uninstallShell();
     roomsCreateModal.remove();
@@ -6370,7 +6374,7 @@ function enterGame(
           ? msg.placeRadiusBlocks
           : 5,
       });
-      pixelMinimap.setRoom(msg.roomId);
+      roomMinimap.setRoom(msg.roomId);
       bumpRoomLoadProgress(0.22);
       requestAnimationFrame(() => {
         game.resize();
@@ -7461,7 +7465,7 @@ function enterGame(
     if (msg.type === "baseFloorColorDelta") {
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         game.applyBaseFloorColorDelta(msg.add, msg.remove, msg.loadChunks);
-        pixelMinimap.applyPaint(msg.add);
+        roomMinimap.applyPaint(msg.add);
       }
       syncBuildHud();
     }

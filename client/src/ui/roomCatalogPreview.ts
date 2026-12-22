@@ -17,25 +17,69 @@ type PreviewLayout = Parameters<Game["applyRoomLayoutSnapshot"]>[0] & {
   spatial?: boolean;
 };
 
-/** Horizontal extent (world tiles) of the spawn-centered spatial-room crop. */
-const SPATIAL_PREVIEW_WINDOW_TILES = 100;
+/** Rooms remembered as still images, so going back to one shows it at once. */
+const STILL_CACHE_MAX = 16;
+/** How long the renderer survives closing the Rooms menu, so reopening it is quick. */
+const RENDERER_KEEP_WARM_MS = 60_000;
+
+type RoomStill = {
+  image: HTMLCanvasElement;
+  /** Layout response the image was drawn from; an identical response needs no redraw. */
+  layoutText: string;
+  width: number;
+  height: number;
+};
+
+const stills = new Map<string, RoomStill>();
+/** Session the stills belong to: another account may not see the same private rooms. */
+let stillsToken = "";
+
+function rememberStill(roomId: string, still: RoomStill): void {
+  stills.delete(roomId);
+  stills.set(roomId, still);
+  if (stills.size > STILL_CACHE_MAX) {
+    stills.delete(stills.keys().next().value as string);
+  }
+}
+
+/** One WebGL renderer shared by every room preview; creating one per room was slow. */
+let shared: { game: Game; host: HTMLElement; canvas: HTMLElement } | null = null;
+let sharedDisposeTimer = 0;
+
+function disposeSharedRenderer(): void {
+  window.clearTimeout(sharedDisposeTimer);
+  shared?.game.dispose();
+  shared?.canvas.remove();
+  shared = null;
+}
+
+function acquireRenderer(host: HTMLElement): { game: Game; canvas: HTMLElement } {
+  window.clearTimeout(sharedDisposeTimer);
+  if (shared && shared.host !== host) disposeSharedRenderer();
+  if (!shared) {
+    const game = new Game(host);
+    const canvas = host.lastElementChild as HTMLElement;
+    shared = { game, host, canvas };
+  }
+  return shared;
+}
 
 async function fetchPreviewLayout(
   url: string,
   token: string
 ): Promise<
-  | { kind: "ok"; data: PreviewLayout }
+  | { kind: "ok"; text: string }
   | { kind: "unauthorized" }
   | { kind: "error" }
 > {
   const r = await fetch(url, {
     headers: { authorization: `Bearer ${token}` },
-    cache: "no-store",
+    // Revalidates every time; an unchanged room comes back as a bodyless 304.
+    cache: "no-cache",
   });
   if (r.status === 401 || r.status === 403) return { kind: "unauthorized" };
   if (!r.ok) return { kind: "error" };
-  const data = (await r.json()) as PreviewLayout;
-  return { kind: "ok", data };
+  return { kind: "ok", text: await r.text() };
 }
 
 function waitForHostLayout(hostEl: HTMLElement, gen: number, loadGen: () => number): Promise<boolean> {
@@ -73,14 +117,19 @@ export function mountRoomCatalogPreview(
   opts: { apiBase: string; token: string }
 ): RoomCatalogPreviewHandle {
   const base = opts.apiBase.replace(/\/$/, "");
+  if (stillsToken !== opts.token) {
+    stills.clear();
+    stillsToken = opts.token;
+  }
   let disposed = false;
   let loadGen = 0;
-  let game: Game | null = null;
+  /** Room currently drawn live by the shared renderer. */
+  let live: { roomId: string; game: Game; layoutText: string } | null = null;
   let raf = 0;
   let resizeObserver: ResizeObserver | null = null;
   let rasterImage: HTMLImageElement | null = null;
 
-  const disposePreview = (): void => {
+  const clearPreview = (): void => {
     if (resizeObserver) {
       resizeObserver.disconnect();
       resizeObserver = null;
@@ -89,32 +138,33 @@ export function mountRoomCatalogPreview(
       cancelAnimationFrame(raf);
       raf = 0;
     }
-    if (game) {
-      game.dispose();
-      game = null;
+    if (live) {
+      // Keep the finished picture (textures included) for the next visit.
+      const image = live.game.captureStill();
+      if (image) {
+        rememberStill(live.roomId, {
+          image,
+          layoutText: live.layoutText,
+          width: hostEl.clientWidth,
+          height: hostEl.clientHeight,
+        });
+      }
+      live = null;
     }
     if (rasterImage) {
       rasterImage.onload = null;
       rasterImage.onerror = null;
       rasterImage = null;
     }
-    hostEl.replaceChildren();
   };
 
   /**
-   * Spatial rooms (Pixel) render a top-down 2D crop of the live board raster
-   * (`/pixels.png`) centered on the join spawn - the 3D floor is intentionally
-   * empty for these rooms, and a raster avoids a wasted WebGL context.
+   * Spatial rooms (Pixel) show the whole live board raster (`/pixels.png`) top-down -
+   * the 3D floor is intentionally empty for these rooms.
    */
   const mountSpatialRaster = (data: PreviewLayout, gen: number): void => {
-    const b = data.roomBounds;
-    const spawn = data.joinSpawn ?? {
-      x: Math.round((b.minX + b.maxX) / 2),
-      z: Math.round((b.minZ + b.maxZ) / 2),
-    };
-    // Only shown in the void margin when the crop runs past the board edge
-    // (never for Pixel's central spawn). `roomBackgroundNeutral` is loosely
-    // typed on the Game snapshot, so derive the fill from the hue alone.
+    // Fills the pane around the board. `roomBackgroundNeutral` is loosely typed on
+    // the Game snapshot, so derive the fill from the hue alone.
     const bg = roomSceneBackgroundToRgb({
       hueDeg: data.roomBackgroundHueDeg ?? null,
     });
@@ -123,7 +173,6 @@ export function mountRoomCatalogPreview(
     canvas.style.width = "100%";
     canvas.style.height = "100%";
     canvas.style.display = "block";
-    canvas.style.imageRendering = "pixelated";
 
     const img = new Image();
     rasterImage = img;
@@ -132,11 +181,11 @@ export function mountRoomCatalogPreview(
       if (gen !== loadGen || disposed) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      const cw = Math.max(1, Math.floor(hostEl.clientWidth));
-      const ch = Math.max(1, Math.floor(hostEl.clientHeight));
+      const dpr = Math.min(window.devicePixelRatio, 2);
+      const cw = Math.max(1, Math.floor(hostEl.clientWidth * dpr));
+      const ch = Math.max(1, Math.floor(hostEl.clientHeight * dpr));
       canvas.width = cw;
       canvas.height = ch;
-      ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = rgbToCss(bg);
       ctx.fillRect(0, 0, cw, ch);
 
@@ -144,44 +193,13 @@ export function mountRoomCatalogPreview(
       const nh = img.naturalHeight;
       if (nw < 1 || nh < 1) return;
 
-      const tilesX = b.maxX - b.minX + 1;
-      const tilesZ = b.maxZ - b.minZ + 1;
-      const pxPerTileX = nw / tilesX;
-      const pxPerTileZ = nh / tilesZ;
-      const aspect = cw / ch;
-
-      // Spawn stays dead-center; window follows the pane aspect. No clamping to
-      // the board, so edge spawns show void margin (filled with bg above).
-      const winTilesX = SPATIAL_PREVIEW_WINDOW_TILES;
-      const winTilesZ = winTilesX / aspect;
-      const centerPxX = (spawn.x - b.minX + 0.5) * pxPerTileX;
-      const centerPxZ = (spawn.z - b.minZ + 0.5) * pxPerTileZ;
-      const sx = centerPxX - (winTilesX / 2) * pxPerTileX;
-      const sy = centerPxZ - (winTilesZ / 2) * pxPerTileZ;
-      const sw = winTilesX * pxPerTileX;
-      const sh = winTilesZ * pxPerTileZ;
-
-      // Draw only the part of the crop that actually overlaps the board raster.
-      const ix0 = Math.max(0, sx);
-      const iy0 = Math.max(0, sy);
-      const ix1 = Math.min(nw, sx + sw);
-      const iy1 = Math.min(nh, sy + sh);
-      if (ix1 <= ix0 || iy1 <= iy0) return;
-      const dx0 = ((ix0 - sx) / sw) * cw;
-      const dy0 = ((iy0 - sy) / sh) * ch;
-      const dx1 = ((ix1 - sx) / sw) * cw;
-      const dy1 = ((iy1 - sy) / sh) * ch;
-      ctx.drawImage(
-        img,
-        ix0,
-        iy0,
-        ix1 - ix0,
-        iy1 - iy0,
-        dx0,
-        dy0,
-        dx1 - dx0,
-        dy1 - dy0
-      );
+      const scale = Math.min(cw / nw, ch / nh) * 0.94;
+      // Crisp pixels when enlarging, averaged ones when shrinking.
+      ctx.imageSmoothingEnabled = scale < 1;
+      ctx.imageSmoothingQuality = "high";
+      const dw = nw * scale;
+      const dh = nh * scale;
+      ctx.drawImage(img, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
     };
 
     img.onload = (): void => {
@@ -200,83 +218,127 @@ export function mountRoomCatalogPreview(
     img.src = `${base}/pixels.png`;
   };
 
+  const showStill = (still: RoomStill): void => {
+    still.image.style.cssText = "display:block;width:100%;height:100%";
+    hostEl.replaceChildren(still.image);
+    statusEl.hidden = true;
+  };
+
   const selectRoom = (roomId: string | null): void => {
     void (async (): Promise<void> => {
       const gen = ++loadGen;
-      disposePreview();
-      if (!roomId) {
+      clearPreview();
+      const showStatus = (text: string): void => {
+        hostEl.replaceChildren();
         statusEl.hidden = false;
-        statusEl.textContent = "Select a room to preview.";
+        statusEl.textContent = text;
+      };
+      if (!roomId) {
+        showStatus("Select a room to preview.");
         return;
       }
-      statusEl.hidden = false;
-      statusEl.textContent = "Loading room…";
+      let still = stills.get(roomId);
+      if (
+        still &&
+        (still.width !== hostEl.clientWidth || still.height !== hostEl.clientHeight)
+      ) {
+        still = undefined;
+      }
+      if (still) showStill(still);
+      else showStatus("Loading room…");
+
       const layoutUrl = `${base}/api/rooms/${encodeURIComponent(roomId)}/preview`;
       let snapshot: Awaited<ReturnType<typeof fetchPreviewLayout>>;
       try {
         snapshot = await fetchPreviewLayout(layoutUrl, opts.token);
       } catch {
         if (gen !== loadGen || disposed) return;
-        statusEl.textContent = "Could not load room preview.";
+        showStatus("Could not load room preview.");
         return;
       }
       if (gen !== loadGen || disposed) return;
       if (snapshot.kind === "unauthorized") {
-        statusEl.textContent = "Not authorized to preview this room.";
+        stills.delete(roomId);
+        showStatus("Not authorized to preview this room.");
         return;
       }
       if (snapshot.kind === "error") {
-        statusEl.textContent = "Could not load room preview.";
-        return;
-      }
-      const data = snapshot.data;
-
-      // Spatial rooms omit floor tiles, so render the 2D board raster instead of
-      // an empty 3D scene. Only Pixel exposes a raster today.
-      if (data.spatial) {
-        if (normalizeRoomId(data.roomId) === PIXEL_ROOM_ID) {
-          mountSpatialRaster(data, gen);
-        } else {
-          statusEl.hidden = false;
-          statusEl.textContent = "Preview not available for this room.";
-        }
+        showStatus("Could not load room preview.");
         return;
       }
 
       const laidOut = await waitForHostLayout(hostEl, gen, () => loadGen);
       if (!laidOut || gen !== loadGen || disposed) return;
       try {
-        statusEl.hidden = true;
-        game = new Game(hostEl);
+        if (still?.layoutText === snapshot.text) {
+          // Nothing changed: the still is the preview, until the pane is resized.
+          resizeObserver = new ResizeObserver(() => {
+            if (
+              hostEl.clientWidth !== still.width ||
+              hostEl.clientHeight !== still.height
+            ) {
+              selectRoom(roomId);
+            }
+          });
+          resizeObserver.observe(hostEl);
+          return;
+        }
+        const data = JSON.parse(snapshot.text) as PreviewLayout;
+
+        // Spatial rooms omit floor tiles, so render the 2D board raster instead of
+        // an empty 3D scene. Only Pixel exposes a raster today.
+        if (data.spatial) {
+          if (normalizeRoomId(data.roomId) === PIXEL_ROOM_ID) {
+            mountSpatialRaster(data, gen);
+          } else {
+            showStatus("Preview not available for this room.");
+          }
+          return;
+        }
+
+        const { game, canvas } = acquireRenderer(hostEl);
         game.applyRoomLayoutSnapshot(data, { catalogPreview: true });
-        resizeObserver = new ResizeObserver(() => {
-          game?.resize();
-        });
+        // Draw before swapping it in, so the previous room never flashes up.
+        game.tick(0);
+        hostEl.replaceChildren(canvas);
+        statusEl.hidden = true;
+        live = { roomId, game, layoutText: snapshot.text };
+        resizeObserver = new ResizeObserver(() => game.resize());
         resizeObserver.observe(hostEl);
-        game.resize();
       } catch (err) {
         if (gen !== loadGen || disposed) return;
-        statusEl.hidden = false;
-        statusEl.textContent =
-          err instanceof Error ? err.message : "Could not open room preview.";
+        showStatus(
+          err instanceof Error ? err.message : "Could not open room preview."
+        );
         return;
       }
       let last = performance.now();
       const loop = (now: number): void => {
-        if (disposed || !game || gen !== loadGen) return;
+        if (disposed || !live || gen !== loadGen) return;
         const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
         last = now;
-        game.tick(dt);
+        live.game.tick(dt);
         raf = requestAnimationFrame(loop);
       };
       raf = requestAnimationFrame(loop);
     })();
   };
 
+  // Set the renderer up while the player is still looking at the list.
+  const warmTimer = window.setTimeout(() => {
+    if (disposed || shared || hostEl.clientWidth < 2) return;
+    void acquireRenderer(hostEl).game.warmCatalogPreview().catch(() => {});
+    if (!live) shared!.canvas.remove();
+  }, 150);
+
   const dispose = (): void => {
     disposed = true;
+    window.clearTimeout(warmTimer);
     loadGen += 1;
-    disposePreview();
+    clearPreview();
+    hostEl.replaceChildren();
+    window.clearTimeout(sharedDisposeTimer);
+    sharedDisposeTimer = window.setTimeout(disposeSharedRenderer, RENDERER_KEEP_WARM_MS);
   };
 
   return { selectRoom, dispose };

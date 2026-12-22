@@ -132,6 +132,7 @@ export function adminSettingsPageHtml(): string {
         var shopOn = j.shopEnabled !== false;
         var shopEnvOn = j.shopEnvEnabled !== false;
         var shopActive = shopOn && shopEnvOn;
+        var hallOn = j.publicRoomsHallEnabled !== false;
         var miningOn = j.miningChallengeEnabled === true;
         var selfCheckOn = j.miningChallengeAdminSelfCheck !== false;
         var shaperEff = String(j.shaperModeEffective || "off");
@@ -251,6 +252,19 @@ export function adminSettingsPageHtml(): string {
           "<span id='save-shaper-msg' class='ok' hidden></span>" +
           "</div></div>" +
           "<div class='set-panel'>" +
+          "<h2>Public Rooms hall</h2>" +
+          "<div class='set-row'>" +
+          "<input type='checkbox' id='public-hall-enabled' " +
+          (hallOn ? "checked " : "") +
+          "/>" +
+          "<label for='public-hall-enabled'>Open the Public Rooms hall (the walkable room of teleporters to player rooms).</label>" +
+          "</div>" +
+          "<p class='set-hint'>When off, the hall leaves the Rooms menu for everyone, its door leaves the Commons, and anyone inside is sent to the Commons. Players' own public rooms are not affected: they stay in the Public tab of the Rooms menu. The hall's layout is kept. Players already in the Commons see the door change the next time they enter.</p>" +
+          "<div class='set-actions'>" +
+          "<button type='button' id='save-hall-btn'>Save</button>" +
+          "<span id='save-hall-msg' class='ok' hidden></span>" +
+          "</div></div>" +
+          "<div class='set-panel'>" +
           "<h2>Mining Challenge</h2>" +
           "<div class='set-row'>" +
           "<input type='checkbox' id='mining-challenge-enabled' " +
@@ -343,6 +357,14 @@ export function adminSettingsPageHtml(): string {
               m.className = "ok";
               m.hidden = false;
             }
+          });
+        }
+        var saveHallBtn = document.getElementById("save-hall-btn");
+        var hallCb = document.getElementById("public-hall-enabled");
+        var hallMsg = document.getElementById("save-hall-msg");
+        if (saveHallBtn && hallCb && hallMsg) {
+          saveHallBtn.addEventListener("click", function () {
+            saveSettings(token, { publicRoomsHallEnabled: hallCb.checked }, hallMsg);
           });
         }
         var saveMiningBtn = document.getElementById("save-mining-btn");

@@ -22036,12 +22036,12 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   color: #4ade80;
 }
 
-/* Pixel room minimap (client/src/ui/pixelMinimap.ts): whole board + view outline. */
-.pixel-minimap {
+/* Room minimap (client/src/ui/roomMinimap.ts): whole room + view outline. */
+.room-minimap {
   position: absolute;
   /* Below the top bar and the top-right "Return to Hub" button. */
   top: calc(var(--hud-below-top-wrap, 52px) + 46px);
-  right: max(10px, env(safe-area-inset-right, 0px));
+  right: calc(var(--hud-mode-sidebar-width, 0px) + max(10px, env(safe-area-inset-right, 0px)));
   z-index: 8;
   display: flex;
   flex-direction: column;
@@ -22050,11 +22050,11 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   pointer-events: auto;
 }
 
-.pixel-minimap[hidden] {
+.room-minimap[hidden] {
   display: none;
 }
 
-.pixel-minimap__toggle {
+.room-minimap__toggle {
   padding: 3px 10px;
   border: none;
   border-radius: 999px;
@@ -22067,13 +22067,12 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   cursor: pointer;
 }
 
-.pixel-minimap__toggle:hover {
+.room-minimap__toggle:hover {
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.75);
 }
 
-.pixel-minimap__canvas {
+.room-minimap__canvas {
   display: block;
-  cursor: zoom-in;
   width: clamp(140px, 26vmin, 210px);
   aspect-ratio: 1;
   border-radius: 8px;
@@ -22084,16 +22083,32 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   image-rendering: auto;
 }
 
-.pixel-minimap--collapsed .pixel-minimap__canvas {
+.room-minimap--collapsed .room-minimap__canvas {
   display: none;
 }
 
-.hud.hud--stream-cinema .pixel-minimap {
+.hud.hud--stream-cinema .room-minimap {
   display: none;
 }
 
-.pixel-minimap--zoomed .pixel-minimap__canvas {
+.room-minimap--zoomable .room-minimap__canvas {
+  cursor: zoom-in;
+}
+
+.room-minimap--zoomed .room-minimap__canvas {
   cursor: zoom-out;
+}
+
+/* Portrait phones stack the Build button under "Return to Hub". */
+html.nspace-mobile-portrait
+  .hud:has(.hud-top > .hud-build-mode-strip:not([hidden]))
+  .room-minimap {
+  top: calc(var(--hud-below-top-wrap, 52px) + 72px);
+}
+
+/* The Bag opens in the same corner; the map comes back when it closes. */
+.hud:has(.usable-bag:not([hidden])) .room-minimap {
+  display: none;
 }
 
 /* ==========================================================================

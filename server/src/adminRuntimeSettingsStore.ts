@@ -43,6 +43,8 @@ export type AdminRuntimeSettings = {
    * Shop is open). `null` = never set here: follow deploy env `SHAPER_ENABLED`.
    */
   shaperMode: ShaperModeSetting | null;
+  /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
+  publicRoomsHallEnabled: boolean;
 };
 
 export type ShaperModeSetting = "off" | "admin" | "on";
@@ -59,6 +61,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   miningChallengeEnabled: false,
   miningChallengeAdminSelfCheck: true,
   shaperMode: null,
+  publicRoomsHallEnabled: true,
 };
 
 type StoreFile = { settings: AdminRuntimeSettings };
@@ -102,6 +105,8 @@ function readStore(): StoreFile {
         DEFAULTS.miningChallengeAdminSelfCheck
     );
     merged.shaperMode = parseShaperModeSetting((s as AdminRuntimeSettings).shaperMode);
+    merged.publicRoomsHallEnabled =
+      (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
     return { settings: merged };
   } catch {
     return { settings: { ...DEFAULTS } };
@@ -114,24 +119,32 @@ function writeStore(data: StoreFile): void {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 0), "utf8");
   fs.renameSync(tmp, file);
-  shaperModeCache = null;
+  hotSettingsCache = null;
 }
 
 /**
- * Cached read of `shaperMode` for hot paths (room checks run per message / tick); the file
+ * Cached read for hot paths (room checks run per message / tick); the file
  * is re-read at most every 5 s and immediately after a save through this module.
  */
-let shaperModeCache: { file: string; at: number; value: ShaperModeSetting | null } | null = null;
+let hotSettingsCache: { file: string; at: number; value: AdminRuntimeSettings } | null = null;
 
-export function getShaperModeSetting(): ShaperModeSetting | null {
+function hotSettings(): AdminRuntimeSettings {
   const file = storeFilePath();
   const now = Date.now();
-  if (shaperModeCache && shaperModeCache.file === file && now - shaperModeCache.at < 5000) {
-    return shaperModeCache.value;
+  if (hotSettingsCache && hotSettingsCache.file === file && now - hotSettingsCache.at < 5000) {
+    return hotSettingsCache.value;
   }
-  const value = readStore().settings.shaperMode;
-  shaperModeCache = { file, at: now, value };
+  const value = readStore().settings;
+  hotSettingsCache = { file, at: now, value };
   return value;
+}
+
+export function getShaperModeSetting(): ShaperModeSetting | null {
+  return hotSettings().shaperMode;
+}
+
+export function isPublicRoomsHallEnabled(): boolean {
+  return hotSettings().publicRoomsHallEnabled;
 }
 
 export function getAdminRuntimeSettings(): AdminRuntimeSettings {
@@ -166,6 +179,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.shaperMode !== undefined) {
     next.shaperMode = parseShaperModeSetting(patch.shaperMode);
+  }
+  if (patch.publicRoomsHallEnabled !== undefined) {
+    next.publicRoomsHallEnabled = Boolean(patch.publicRoomsHallEnabled);
   }
   writeStore({ settings: next });
   if (patch.streamObserverAddresses !== undefined) {

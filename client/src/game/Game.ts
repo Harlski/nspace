@@ -162,9 +162,15 @@ const LS_FLOOR_TILE_QUAD = "nspace_floor_tile_quad";
 const LS_BLOCK_VISUAL_SCALE = "nspace_block_visual_scale";
 const DEFAULT_ZOOM_MIN = 6.5;
 const DEFAULT_ZOOM_MAX = 13.44;
-/** Rooms catalog preview: fixed Hub (25x25) framing regardless of room size. */
-const LAYOUT_PREVIEW_HUB_TILES = 25;
-/** Baked catalog preview pan/zoom (view-space Y, zoom scale Z). */
+/** Rooms catalog preview: view-space gap left around the framed room. */
+const CATALOG_PREVIEW_MARGIN = 0.75;
+/** Tiny rooms are framed as if they were at least this many tiles across. */
+const CATALOG_PREVIEW_MIN_TILES = 8;
+/** `reach` is set for rooms too big to show whole: tiles exist only this far out. */
+type CatalogPreviewWindow = RoomBounds & {
+  reach?: { across: number; along: number };
+};
+/** Baked teleporter-picker preview pan/zoom (view-space Y, zoom scale Z). */
 const LAYOUT_PREVIEW_DEFAULT_TUNE = { x: 0, y: 1.5, z: 0.3 };
 /** Ortho stream camera sits above look-at; height only matters for near/far clipping. */
 const STREAM_CAMERA_HEIGHT = 100;
@@ -302,6 +308,7 @@ import {
   registerClientRoomBounds,
 } from "./roomLayouts.js";
 import { isWildsRoomId } from "../wilds/types.js";
+import type { MinimapTile, MinimapTiles } from "../ui/roomMinimap.js";
 import {
   effectiveZoomMax as computeEffectiveZoomMax,
   normalZoomMax as computeNormalZoomMax,
@@ -2097,8 +2104,10 @@ export class Game {
   private buildFloorPickHandler: ((x: number, z: number) => void) | null = null;
   /** Readonly room layout preview (catalog / teleporter picker) - centered symmetric frustum. */
   private roomLayoutPreviewActive = false;
-  /** Rooms catalog modal only: Hub-scale crop, baked tune, no pointer interaction. */
+  /** Rooms catalog modal only: frames the whole room, no pointer interaction. */
   private catalogPreviewActive = false;
+  /** Tiles the catalog preview frames (server-capped for very large rooms). */
+  private catalogPreviewWindow: CatalogPreviewWindow | null = null;
   /** Dev tune: view-space frustum pan (x/y) and zoom scale (z). */
   private layoutPreviewTune = { ...LAYOUT_PREVIEW_DEFAULT_TUNE };
   private claimBlockHandler: ((x: number, z: number, y: number) => void) | null =
@@ -2697,6 +2706,8 @@ export class Game {
 
   /** Canvas room tile claims: map of "x,z" => address */
   private readonly canvasClaims = new Map<string, string>();
+  /** Bumped on every floor / block change; read by the minimap. */
+  private minimapRevision = 0;
   /** Canvas room identicon meshes */
   private readonly canvasIdenticonMeshes = new Map<string, THREE.Mesh>();
   /** Time elapsed for door tile pulse animation */
@@ -3470,6 +3481,75 @@ export class Game {
     return out;
   }
 
+  /** Changes whenever floor or blocks change, so the minimap knows to redraw. */
+  getMinimapRevision(): number {
+    return this.minimapRevision;
+  }
+
+  /**
+   * Top-down colors of the current room for the minimap, from data the client
+   * already holds. Rooms that stream by chunk report only the loaded chunks
+   * (`partial`), with `rgb: null` for loaded tiles that have no floor.
+   */
+  collectMinimapTiles(): MinimapTiles {
+    const base = this.roomBounds;
+    const partial = roomUsesSpatialInterest(base);
+    const tops = new Map<string, { y: number; rgb: number }>();
+    for (const [k, meta] of this.placedObjects) {
+      const [x, z, yRaw] = k.split(",").map(Number);
+      const y = yRaw ?? 0;
+      const tk = tileKey(x!, z!);
+      const prev = tops.get(tk);
+      if (prev && prev.y > y) continue;
+      tops.set(tk, { y, rgb: resolveBlockColorRgb(meta) });
+    }
+    const tiles: MinimapTile[] = [];
+    const seen = new Set<string>();
+    const push = (x: number, z: number, isBase: boolean): void => {
+      const k = tileKey(x, z);
+      if (seen.has(k)) return;
+      seen.add(k);
+      const hasFloor = isBase
+        ? !this.removedBaseFloorKeys.has(k)
+        : this.extraFloorKeys.has(k);
+      const top = tops.get(k);
+      const portal =
+        this.doorTileKeys.has(k) || this.placedObjects.teleporterKeysAtTile(x, z).size > 0;
+      let rgb: number | null = null;
+      if (portal) rgb = TERRAIN_TILE_DOOR_COLOR;
+      else if (top) rgb = top.rgb;
+      else if (hasFloor) {
+        rgb = isBase
+          ? (this.baseFloorColorByKey.get(k) ?? TERRAIN_TILE_CORE_COLOR)
+          : (this.extraFloorColorByKey.get(k) ?? TERRAIN_TILE_EXTRA_COLOR);
+      }
+      if (rgb !== null || partial) {
+        tiles.push({ x, z, rgb, raised: !portal && top !== undefined });
+      }
+    };
+    const inBase = (x: number, z: number): boolean =>
+      x >= base.minX && x <= base.maxX && z >= base.minZ && z <= base.maxZ;
+    if (partial) {
+      const rect = this.getViewInterestRect();
+      if (rect) {
+        for (const ck of interestChunksFromRect(rect)) {
+          for (const { x, z } of this.tilesInFloorChunk(ck, base)) push(x, z, true);
+        }
+      }
+    } else {
+      for (let z = base.minZ; z <= base.maxZ; z++) {
+        for (let x = base.minX; x <= base.maxX; x++) push(x, z, true);
+      }
+      for (const source of [this.extraFloorKeys, tops.keys()]) {
+        for (const k of source) {
+          const [x, z] = k.split(",").map(Number);
+          push(x!, z!, inBase(x!, z!));
+        }
+      }
+    }
+    return { tiles, partial, roomBounds: { ...base } };
+  }
+
   getSelfPosition(): { x: number; y: number; z: number } | null {
     if (!this.selfMesh) return null;
     return {
@@ -3741,6 +3821,7 @@ export class Game {
     ) {
       return;
     }
+    this.minimapRevision++;
     this.roomBounds = { ...bounds };
     this.walkBounds = walkBoundsForRoom(this.roomBounds, this.extraFloorKeys);
     registerClientRoomBounds(this.roomId, this.roomBounds);
@@ -3763,6 +3844,7 @@ export class Game {
     }[];
     placeRadiusBlocks?: number;
   }): void {
+    this.minimapRevision++;
     const prevRoomId = this.roomId;
     this.roomId = msg.roomId;
     this.roomBounds = msg.roomBounds;
@@ -4362,6 +4444,17 @@ export class Game {
    * Commons). Same math as server view interest; not gated on spatial room size.
    */
   getClientResidencyRect(): ViewInterestRect {
+    if (this.catalogPreviewWindow) {
+      // The payload is already trimmed to what the preview can show: mesh all of it.
+      const win = this.catalogPreviewWindow;
+      const reach = Math.max(win.maxX - win.minX, win.maxZ - win.minZ) + 1;
+      return {
+        centerX: (win.minX + win.maxX) * 0.5,
+        centerZ: (win.minZ + win.maxZ) * 0.5,
+        halfW: reach * 1.5,
+        halfH: reach * 1.5,
+      };
+    }
     const cx = this.streamInterestCenterOverride?.x ?? this.cameraLookAt.x;
     const cz = this.streamInterestCenterOverride?.z ?? this.cameraLookAt.z;
     const pad = VIEW_INTEREST_PADDING_TILES;
@@ -5262,29 +5355,78 @@ export class Game {
     };
   }
 
-  /** Rooms catalog: always frame a Hub-sized (25x25) window centered on the room. */
-  private layoutPreviewHubSamples(b: RoomBounds): Array<[number, number]> {
-    const roomCx = (b.minX + b.maxX + 1) * 0.5;
-    const roomCz = (b.minZ + b.maxZ + 1) * 0.5;
-    const half = LAYOUT_PREVIEW_HUB_TILES * 0.5;
-    const vMinX = roomCx - half;
-    const vMaxX = roomCx + half - 1;
-    const vMinZ = roomCz - half;
-    const vMaxZ = roomCz + half - 1;
-    const cx = (vMinX + vMaxX) * 0.5;
-    const cz = (vMinZ + vMaxZ) * 0.5;
-    const hx = 0.5;
-    const hz = 0.5;
-    return [
-      [vMinX - hx, vMinZ - hz],
-      [vMaxX + hx, vMinZ - hz],
-      [vMinX - hx, vMaxZ + hz],
-      [vMaxX + hx, vMaxZ + hz],
-      [cx, vMinZ - hz],
-      [cx, vMaxZ + hz],
-      [vMinX - hx, cz],
-      [vMaxX + hx, cz],
+  /**
+   * Rooms catalog: view-space points that must be visible - the window's floor corners
+   * plus the tops of the blocks inside it, so tall builds at the back are not cut off.
+   */
+  private catalogPreviewSamples(win: RoomBounds): Array<[number, number, number]> {
+    const cx = (win.minX + win.maxX) * 0.5;
+    const cz = (win.minZ + win.maxZ) * 0.5;
+    const halfX = Math.max(win.maxX - win.minX + 1, CATALOG_PREVIEW_MIN_TILES) * 0.5;
+    const halfZ = Math.max(win.maxZ - win.minZ + 1, CATALOG_PREVIEW_MIN_TILES) * 0.5;
+    const out: Array<[number, number, number]> = [
+      [cx - halfX, 0, cz - halfZ],
+      [cx + halfX, 0, cz - halfZ],
+      [cx - halfX, 0, cz + halfZ],
+      [cx + halfX, 0, cz + halfZ],
     ];
+    for (const k of this.placedObjects.keys()) {
+      const [x, z, y] = k.split(",").map(Number) as [number, number, number?];
+      if (x < win.minX || x > win.maxX || z < win.minZ || z > win.maxZ) continue;
+      out.push([x, ((y ?? 0) + 1) * BLOCK_SIZE, z]);
+    }
+    if (this.worldcupCrowd) {
+      // The stadium stands around the pitch are scenery outside the room's floor.
+      const box = new THREE.Box3().setFromObject(this.worldcupCrowd.group);
+      for (const x of [box.min.x, box.max.x]) {
+        for (const z of [box.min.z, box.max.z]) out.push([x, 0, z]);
+      }
+      // Back corner, away from the camera: the top row is what sticks out there.
+      out.push([box.min.x, box.max.y, box.min.z]);
+    }
+    return out;
+  }
+
+  /** Fit the catalog window to the pane, centered, with a thin even margin. */
+  private applyCatalogPreviewFrustum(win: CatalogPreviewWindow, aspect: number): void {
+    this.applyCameraPose();
+    this.camera.updateMatrixWorld(true);
+    const inv = this.camera.matrixWorldInverse;
+    const p = this.frustumFitScratch;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [wx, wy, wz] of this.catalogPreviewSamples(win)) {
+      p.set(wx, wy, wz).applyMatrix4(inv);
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+    const centerX = (minX + maxX) * 0.5;
+    let centerY = (minY + maxY) * 0.5;
+    let halfH = Math.max(
+      (maxY - minY) * 0.5 + CATALOG_PREVIEW_MARGIN,
+      ((maxX - minX) * 0.5 + CATALOG_PREVIEW_MARGIN) / aspect
+    );
+    if (win.reach) {
+      const cx = (win.minX + win.maxX) * 0.5;
+      const cz = (win.minZ + win.maxZ) * 0.5;
+      const d = win.reach.along * Math.SQRT1_2;
+      centerY = p.set(cx, 0, cz).applyMatrix4(inv).y;
+      const alongH = Math.abs(p.set(cx + d, 0, cz + d).applyMatrix4(inv).y - centerY);
+      halfH = Math.min(halfH, alongH - 1, (win.reach.across - 1) / aspect);
+    }
+    this.camera.left = centerX - halfH * aspect;
+    this.camera.right = centerX + halfH * aspect;
+    this.camera.top = centerY + halfH;
+    this.camera.bottom = centerY - halfH;
+    // Wide views reach floor "behind" the camera; orthographic depth may start there.
+    this.camera.near = -1000;
+    this.camera.updateProjectionMatrix();
+    // Screen-sized labels read their world scale from this (never persisted here).
+    this.frustumSize = halfH * 2;
   }
 
   private applyLayoutPreviewFrustum(): void {
@@ -5292,6 +5434,10 @@ export class Game {
     const h = this.canvasHost.clientHeight;
     if (w < 1 || h < 1) return;
     const aspect = w / h;
+    if (this.catalogPreviewWindow) {
+      this.applyCatalogPreviewFrustum(this.catalogPreviewWindow, aspect);
+      return;
+    }
 
     this.applyCameraPose();
     this.camera.updateMatrixWorld(true);
@@ -5299,9 +5445,7 @@ export class Game {
     const p = this.frustumFitScratch;
     const b = this.roomBounds;
     const margin = 3;
-    const samples = this.catalogPreviewActive
-      ? this.layoutPreviewHubSamples(b)
-      : this.layoutPreviewRoomSamples(b).samples;
+    const samples = this.layoutPreviewRoomSamples(b).samples;
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -6581,6 +6725,7 @@ export class Game {
     billboards?: Parameters<Game["setBillboards"]>[0];
     voxelTexts?: Parameters<Game["setVoxelTextsForRoom"]>[1];
     joinSpawn?: { x: number; z: number; customized: boolean };
+    previewWindow?: CatalogPreviewWindow;
   },
     opts?: { catalogPreview?: boolean }
   ): void {
@@ -6590,6 +6735,15 @@ export class Game {
       this.renderer.domElement.style.cursor = "default";
       this.renderer.domElement.style.pointerEvents = "none";
       this.canvasHost.style.pointerEvents = "none";
+      // Aim before building, so only one set of chunks is ever meshed.
+      const win: CatalogPreviewWindow = snapshot.previewWindow ?? snapshot.roomBounds;
+      this.catalogPreviewWindow = win;
+      this.setCameraLookAtTarget(
+        (win.minX + win.maxX) * 0.5,
+        0,
+        (win.minZ + win.maxZ) * 0.5,
+        { instant: true }
+      );
     }
     this.setMapOverviewUnlocked(true);
     this.applyRoomFromWelcome({
@@ -6622,8 +6776,49 @@ export class Game {
     if (snapshot.joinSpawn) {
       this.setPreviewJoinSpawnMarker(snapshot.joinSpawn);
     }
-    this.fitPreviewCameraToRoom();
+    if (this.catalogPreviewActive) {
+      // Nothing else is competing for the frame: build every block now, not over many.
+      while (this.meshBuildQueue.length > 0) {
+        this.processMeshBuildBatch(this.meshBuildQueue.length);
+      }
+    } else {
+      this.fitPreviewCameraToRoom();
+    }
     this.resize();
+  }
+
+  /** Compile the common room materials off-thread, before the first real preview. */
+  async warmCatalogPreview(): Promise<void> {
+    this.applyRoomLayoutSnapshot(
+      {
+        roomId: "preview-warmup",
+        roomBounds: { minX: 0, maxX: 3, minZ: 0, maxZ: 3 },
+        obstacles: [
+          { x: 0, z: 0, passable: false },
+          { x: 1, z: 0, passable: true },
+          { x: 2, z: 0, passable: false, hex: true },
+          { x: 3, z: 0, passable: true, hex: true },
+        ],
+      },
+      { catalogPreview: true }
+    );
+    await this.renderer.compileAsync(this.scene, this.camera);
+  }
+
+  /** Copy of the current view, for reuse as a still image. Null before layout. */
+  captureStill(): HTMLCanvasElement | null {
+    const src = this.renderer.domElement;
+    if (src.width < 2 || src.height < 2) return null;
+    // The drawing buffer is only readable in the task that rendered it.
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.scene, this.camera);
+    const out = document.createElement("canvas");
+    out.width = src.width;
+    out.height = src.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(src, 0, 0);
+    return out;
   }
 
   /** Frame the full room in offscreen layout preview (teleporter destination picker). */
@@ -9223,6 +9418,7 @@ export class Game {
     spawnX: number;
     spawnZ: number;
   }): void {
+    this.minimapRevision++;
     this.extraFloorKeys.clear();
     this.extraFloorColorByKey.clear();
     for (const t of opts.extraFloorTiles ?? []) {
@@ -9271,6 +9467,7 @@ export class Game {
   setExtraFloorTiles(
     tiles: readonly { x: number; z: number; colorRgb?: number }[]
   ): void {
+    this.minimapRevision++;
     this.extraFloorKeys.clear();
     this.extraFloorColorByKey.clear();
     for (const t of tiles) {
@@ -9305,6 +9502,7 @@ export class Game {
     add: readonly { x: number; z: number; colorRgb?: number }[],
     remove: readonly string[]
   ): void {
+    this.minimapRevision++;
     if (!this.spatialStreamRetainLoaded()) {
       for (const k of remove) {
         this.extraFloorKeys.delete(k);
@@ -9335,6 +9533,7 @@ export class Game {
   setBaseFloorColorTiles(
     tiles: readonly { x: number; z: number; colorRgb?: number }[]
   ): void {
+    this.minimapRevision++;
     this.baseFloorColorByKey.clear();
     for (const t of tiles) {
       const k = tileKey(t.x, t.z);
@@ -9358,6 +9557,7 @@ export class Game {
     remove: readonly string[],
     loadChunks?: readonly string[]
   ): void {
+    this.minimapRevision++;
     const effectiveRemove = this.spatialStreamRetainLoaded() ? [] : remove;
     for (const k of effectiveRemove) {
       this.baseFloorColorByKey.delete(k);
@@ -9381,6 +9581,7 @@ export class Game {
   }
 
   setRemovedBaseFloorTiles(tiles: readonly { x: number; z: number }[]): void {
+    this.minimapRevision++;
     this.removedBaseFloorKeys.clear();
     for (const t of tiles) {
       this.removedBaseFloorKeys.add(tileKey(t.x, t.z));
@@ -9400,6 +9601,7 @@ export class Game {
   }
 
   applyRemovedBaseFloorDelta(add: readonly string[], remove: readonly string[]): void {
+    this.minimapRevision++;
     const effectiveRemove = this.spatialStreamRetainLoaded() ? [] : remove;
     for (const k of effectiveRemove) {
       this.removedBaseFloorKeys.delete(k);
@@ -10562,6 +10764,7 @@ export class Game {
       saleDisplayId?: string;
     }[]
   ): void {
+    this.minimapRevision++;
     this.placedObjects.clear();
     this.blockingTileKeys.clear();
     for (const t of tiles) {
@@ -10699,6 +10902,7 @@ export class Game {
     }[],
     remove: readonly string[]
   ): void {
+    this.minimapRevision++;
     // Remove tiles first so that replacements don't leave stale blocking keys.
     if (!this.spatialStreamRetainLoaded()) {
       for (const k of remove) {
@@ -14989,12 +15193,15 @@ export class Game {
     const timeSec = nowMs * 0.001;
     let hovering = false;
     for (const marker of this.teleporterMarkerMeshes.values()) {
-      const close = directoryRoomNameVisible(
-        playerX,
-        playerZ,
-        marker.position.x,
-        marker.position.z,
-      );
+      // From a whole-room distance the names only pile up on each other.
+      const close =
+        !this.catalogPreviewActive &&
+        directoryRoomNameVisible(
+          playerX,
+          playerZ,
+          marker.position.x,
+          marker.position.z,
+        );
       const name = marker.userData.directoryNameSprite as THREE.Sprite | undefined;
       if (name) name.visible = close;
       const occupancy = marker.userData.directoryOccupancySprite as THREE.Sprite | undefined;
@@ -18568,12 +18775,14 @@ export class Game {
       this.mosquitoTagStungSprite != null;
     const meshBuildPending = this.processMeshBuildBudget();
     const blockPhaseInActive = this.stepBlockPhaseIn();
+    // Too small to see at whole-room scale, and each would redraw the room every frame.
+    const hasAmbientMotion =
+      !this.catalogPreviewActive &&
+      (hasMineableSparkles || hasSignpostHintMotion || hasDirectoryPortalHover);
     if (
       blockPhaseInActive ||
       visualActive ||
-      hasMineableSparkles ||
-      hasSignpostHintMotion ||
-      hasDirectoryPortalHover ||
+      hasAmbientMotion ||
       hasTutorialMineHighlight ||
       hasBlockClaimBar ||
       hasTutorialAttentionCue ||

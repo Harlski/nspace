@@ -1,19 +1,43 @@
 import { apiUrl } from "../net/apiBase.js";
-import { PIXEL_ROOM_ID, getRoomBaseBounds } from "../game/roomLayouts.js";
+import {
+  CANVAS_ROOM_ID,
+  PIXEL_ROOM_ID,
+  getRoomBaseBounds,
+  normalizeRoomId,
+  type RoomBounds,
+} from "../game/roomLayouts.js";
 import { pixelImplicitFloorColorRgb } from "../game/pixelFloorColors.js";
+import { isWildsRoomId } from "../wilds/types.js";
+import { FIELD_ROOM_ID, isMatchPitchRoomId } from "../worldcup/config.js";
+
+/** One tile seen from above. `rgb: null` means no floor (sky shows through). */
+export type MinimapTile = { x: number; z: number; rgb: number | null; raised: boolean };
+
+export type MinimapTiles = {
+  tiles: MinimapTile[];
+  /** The room streams by chunk: `tiles` covers only the loaded part. */
+  partial: boolean;
+  roomBounds: RoomBounds;
+};
+
+/** Room contents for every room except Pixel, which has its own full-board image. */
+export type MinimapSource = {
+  revision(): number;
+  collect(): MinimapTiles;
+};
 
 /** What the minimap needs from the game each frame (world tile coordinates). */
-export type PixelMinimapView = {
+export type RoomMinimapView = {
   /** Floor points under the screen corners (isometric view = rotated quad). */
   footprint: ReadonlyArray<{ x: number; z: number }> | null;
   self: { x: number; z: number } | null;
 };
 
-export type PixelMinimap = {
-  /** Show the minimap while the player is in Pixel; hide (and stop polling) elsewhere. */
+export type RoomMinimap = {
+  /** Point the map at the room the player just entered. */
   setRoom(roomId: string): void;
   /**
-   * Mirror floor colors the client receives (`baseFloorColorDelta.add`).
+   * Pixel: mirror floor colors the client receives (`baseFloorColorDelta.add`).
    * `remove` there only means a chunk left the player's view, so it is ignored.
    */
   applyPaint(add: ReadonlyArray<{ x: number; z: number; colorRgb?: number }>): void;
@@ -32,12 +56,50 @@ const RECENT_PAINT_KEEP_MS = 45_000;
 const FRAME_MS = 100;
 const LS_COLLAPSED = "nspace.pixelMinimap.collapsed";
 const LS_ZOOMED = "nspace.pixelMinimap.zoomed";
-/** Tiles across the zoomed-in window (whole board is 500; one tile ≈ 1.5 px here). */
-const ZOOM_TILES = 125;
+/** Tiles across the zoomed-in window in Pixel (whole board is 500; one tile ≈ 1.5 px here). */
+const PIXEL_ZOOM_TILES = 125;
+/** Tiles across the zoomed-in window elsewhere. Rooms this small or smaller do not zoom. */
+const ROOM_ZOOM_TILES = 24;
+/** Redraw the room at most this often while it is being edited. */
+const ROOM_REBUILD_MS = 250;
+/** Board pixels per tile in rooms, so raised blocks can have a shaded edge. */
+const ROOM_TILE_PX = 4;
+/** Above this many tiles across, a room is drawn at 1 px per tile. */
+const ROOM_DETAIL_MAX_TILES = 128;
+const VOID_COLOR = "#0b1120";
 
-const bounds = getRoomBaseBounds(PIXEL_ROOM_ID);
-const TILES_X = bounds.maxX - bounds.minX + 1;
-const TILES_Z = bounds.maxZ - bounds.minZ + 1;
+const PIXEL_BOUNDS = getRoomBaseBounds(PIXEL_ROOM_ID);
+
+/** Rooms without a map: the Maze (it would show the route and exit), the Wilds, and soccer. */
+export function roomHasMinimap(roomId: string): boolean {
+  const id = normalizeRoomId(roomId);
+  return !(
+    id === CANVAS_ROOM_ID ||
+    id === FIELD_ROOM_ID ||
+    isMatchPitchRoomId(id) ||
+    isWildsRoomId(id)
+  );
+}
+
+/** Smallest rectangle holding every tile that has something to draw. */
+export function minimapTileBounds(tiles: readonly MinimapTile[]): RoomBounds | null {
+  let out: RoomBounds | null = null;
+  for (const t of tiles) {
+    if (t.rgb === null) continue;
+    if (!out) out = { minX: t.x, maxX: t.x, minZ: t.z, maxZ: t.z };
+    else {
+      out.minX = Math.min(out.minX, t.x);
+      out.maxX = Math.max(out.maxX, t.x);
+      out.minZ = Math.min(out.minZ, t.z);
+      out.maxZ = Math.max(out.maxZ, t.z);
+    }
+  }
+  return out;
+}
+
+function sameBounds(a: RoomBounds, b: RoomBounds): boolean {
+  return a.minX === b.minX && a.maxX === b.maxX && a.minZ === b.minZ && a.maxZ === b.maxZ;
+}
 
 function readFlag(key: string): boolean {
   try {
@@ -60,36 +122,43 @@ function hex(rgb: number): string {
 }
 
 /**
- * Pixel room minimap: the whole 500×500 board with an outline of what the
- * camera sees and a dot for the player. Pure 2D canvas; costs nothing in the
- * 3D scene.
+ * Room minimap: the whole room from above with an outline of what the camera
+ * sees and a dot for the player. Pixel's 500×500 board comes from
+ * `/pixels.png`; every other room is drawn from the client's own room data.
+ * Pure 2D canvas; costs nothing in the 3D scene.
  */
-export function createPixelMinimap(
+export function createRoomMinimap(
   parent: HTMLElement,
-  getView: () => PixelMinimapView
-): PixelMinimap {
+  getView: () => RoomMinimapView,
+  source: MinimapSource
+): RoomMinimap {
   const root = document.createElement("div");
-  root.className = "pixel-minimap";
+  root.className = "room-minimap";
   root.hidden = true;
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.className = "pixel-minimap__toggle";
+  toggle.className = "room-minimap__toggle";
   toggle.textContent = "Map";
   const canvas = document.createElement("canvas");
-  canvas.className = "pixel-minimap__canvas";
+  canvas.className = "room-minimap__canvas";
   canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", "Pixel board overview");
+  canvas.setAttribute("aria-label", "Room map");
   root.append(toggle, canvas);
   parent.appendChild(root);
 
-  // 1 px per tile; the display canvas scales it down.
+  // `tilePx` px per tile; the display canvas scales it.
   const board = document.createElement("canvas");
-  board.width = TILES_X;
-  board.height = TILES_Z;
+  let bounds: RoomBounds = PIXEL_BOUNDS;
+  let tilesX = 1;
+  let tilesZ = 1;
+  let tilePx = 1;
   const bctx = board.getContext("2d");
   const ctx = canvas.getContext("2d");
 
-  let active = false;
+  let roomId: string | null = null;
+  let isPixel = false;
+  let roomRevision = -1;
+  let roomBuiltAt = 0;
   let collapsed = readFlag(LS_COLLAPSED);
   let zoomed = readFlag(LS_ZOOMED);
   let disposed = false;
@@ -102,15 +171,71 @@ export function createPixelMinimap(
   let lastViewSig = "";
   const recent = new Map<string, { x: number; z: number; rgb: number; at: number }>();
 
+  /** Resize the board; this also clears it. */
+  function setBoard(next: RoomBounds, px: number): void {
+    bounds = { ...next };
+    tilePx = px;
+    tilesX = bounds.maxX - bounds.minX + 1;
+    tilesZ = bounds.maxZ - bounds.minZ + 1;
+    board.width = tilesX * px;
+    board.height = tilesZ * px;
+    boardDirty = true;
+  }
+
+  /** Redraw the room (not Pixel) when its floor or blocks changed. */
+  function refreshRoomBoard(): void {
+    if (!bctx || isPixel) return;
+    const revision = source.revision();
+    if (revision === roomRevision) return;
+    const now = performance.now();
+    if (roomRevision !== -1 && now - roomBuiltAt < ROOM_REBUILD_MS) return;
+    const first = roomRevision === -1;
+    roomRevision = revision;
+    roomBuiltAt = now;
+    const { tiles, partial, roomBounds } = source.collect();
+    const next = partial ? roomBounds : (minimapTileBounds(tiles) ?? roomBounds);
+    // A streamed room keeps the parts drawn earlier, so the map fills in as you explore.
+    if (first || !partial || !sameBounds(next, bounds)) {
+      const across = Math.max(next.maxX - next.minX, next.maxZ - next.minZ) + 1;
+      setBoard(next, across > ROOM_DETAIL_MAX_TILES ? 1 : ROOM_TILE_PX);
+    }
+    for (const t of tiles) {
+      const px = (t.x - bounds.minX) * tilePx;
+      const pz = (t.z - bounds.minZ) * tilePx;
+      if (t.rgb === null) {
+        bctx.clearRect(px, pz, tilePx, tilePx);
+        continue;
+      }
+      bctx.fillStyle = hex(t.rgb);
+      bctx.fillRect(px, pz, tilePx, tilePx);
+      if (t.raised && tilePx > 1) {
+        bctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        bctx.fillRect(px, pz + tilePx - 1, tilePx, 1);
+        bctx.fillRect(px + tilePx - 1, pz, 1, tilePx - 1);
+      }
+    }
+    boardDirty = true;
+    syncZoomHint();
+  }
+
+  function zoomTiles(): number {
+    return isPixel ? PIXEL_ZOOM_TILES : ROOM_ZOOM_TILES;
+  }
+
+  function canZoom(): boolean {
+    return Math.max(tilesX, tilesZ) > zoomTiles();
+  }
+
   function seedImplicitBoard(): void {
     if (!bctx || boardSeeded) return;
     boardSeeded = true;
-    const img = bctx.createImageData(TILES_X, TILES_Z);
+    setBoard(PIXEL_BOUNDS, 1);
+    const img = bctx.createImageData(tilesX, tilesZ);
     const d = img.data;
     for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
       for (let x = bounds.minX; x <= bounds.maxX; x++) {
         const rgb = pixelImplicitFloorColorRgb(x, z);
-        const i = ((z - bounds.minZ) * TILES_X + (x - bounds.minX)) * 4;
+        const i = ((z - bounds.minZ) * tilesX + (x - bounds.minX)) * 4;
         d[i] = (rgb >> 16) & 0xff;
         d[i + 1] = (rgb >> 8) & 0xff;
         d[i + 2] = rgb & 0xff;
@@ -141,12 +266,12 @@ export function createPixelMinimap(
       const etag = res.headers.get("ETag");
       if (etag && etag === lastEtag) return;
       const bitmap = await createImageBitmap(await res.blob());
-      if (disposed || ctrl.signal.aborted || !bctx) {
+      if (disposed || ctrl.signal.aborted || !bctx || !isPixel) {
         bitmap.close();
         return;
       }
       bctx.imageSmoothingEnabled = false;
-      bctx.drawImage(bitmap, 0, 0, TILES_X, TILES_Z);
+      bctx.drawImage(bitmap, 0, 0, tilesX, tilesZ);
       bitmap.close();
       lastEtag = etag;
       const now = Date.now();
@@ -165,7 +290,7 @@ export function createPixelMinimap(
   function schedulePoll(delay: number): void {
     if (pollTimer) clearTimeout(pollTimer);
     pollTimer = null;
-    if (!running()) return;
+    if (!running() || !isPixel) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       if (!running() || document.hidden) {
@@ -177,7 +302,7 @@ export function createPixelMinimap(
   }
 
   function running(): boolean {
-    return active && !collapsed && !disposed;
+    return roomId !== null && !collapsed && !disposed;
   }
 
   function syncCanvasSize(): boolean {
@@ -197,6 +322,7 @@ export function createPixelMinimap(
 
   function draw(): void {
     if (!ctx || !running() || !syncCanvasSize()) return;
+    refreshRoomBoard();
     const view = getView();
     const sig = view.footprint
       ? view.footprint.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(";") +
@@ -208,34 +334,47 @@ export function createPixelMinimap(
 
     const w = canvas.width;
     const h = canvas.height;
-    // Source window in board pixels (1 px per tile): the whole board, or a
-    // ZOOM_TILES square around the player clamped to the board.
+    // Source window in tiles: the whole room, or a square around the player
+    // clamped to the room.
     let srcX = 0;
     let srcZ = 0;
-    let srcW = TILES_X;
-    let srcH = TILES_Z;
+    let srcW = tilesX;
+    let srcH = tilesZ;
     const center = view.self ?? footprintCenter(view.footprint);
-    if (zoomed && center) {
-      srcW = Math.min(ZOOM_TILES, TILES_X);
-      srcH = Math.min(ZOOM_TILES, TILES_Z);
+    if (zoomed && canZoom() && center) {
+      srcW = Math.min(zoomTiles(), tilesX);
+      srcH = Math.min(zoomTiles(), tilesZ);
       const cx = center.x - bounds.minX + 0.5;
       const cz = center.z - bounds.minZ + 0.5;
-      srcX = Math.max(0, Math.min(TILES_X - srcW, cx - srcW / 2));
-      srcZ = Math.max(0, Math.min(TILES_Z - srcH, cz - srcH / 2));
+      srcX = Math.max(0, Math.min(tilesX - srcW, cx - srcW / 2));
+      srcZ = Math.max(0, Math.min(tilesZ - srcH, cz - srcH / 2));
     }
-    const sx = w / srcW;
-    const sz = h / srcH;
+    // Rooms are not always square: fit the longer side and center the other.
+    const scale = Math.min(w / srcW, h / srcH);
+    const offX = (w - srcW * scale) / 2;
+    const offZ = (h - srcH * scale) / 2;
     // Tile x covers [x - 0.5, x + 0.5] in world units.
     const toPx = (x: number, z: number): [number, number] => [
-      (x - bounds.minX + 0.5 - srcX) * sx,
-      (z - bounds.minZ + 0.5 - srcZ) * sz,
+      offX + (x - bounds.minX + 0.5 - srcX) * scale,
+      offZ + (z - bounds.minZ + 0.5 - srcZ) * scale,
     ];
 
-    // Zoomed: crisp tiles. Whole board: averaged, so the picture reads at a glance.
-    ctx.imageSmoothingEnabled = srcW === TILES_X;
+    // Shrunk: averaged, so the picture reads at a glance. Enlarged: crisp tiles.
+    ctx.imageSmoothingEnabled = scale < tilePx;
     ctx.imageSmoothingQuality = "high";
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(board, srcX, srcZ, srcW, srcH, 0, 0, w, h);
+    ctx.fillStyle = VOID_COLOR;
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(
+      board,
+      srcX * tilePx,
+      srcZ * tilePx,
+      srcW * tilePx,
+      srcH * tilePx,
+      offX,
+      offZ,
+      srcW * scale,
+      srcH * scale
+    );
 
     const dpr = w / Math.max(1, canvas.clientWidth);
     if (view.footprint && view.footprint.length === 4) {
@@ -269,7 +408,7 @@ export function createPixelMinimap(
   }
 
   function footprintCenter(
-    fp: PixelMinimapView["footprint"]
+    fp: RoomMinimapView["footprint"]
   ): { x: number; z: number } | null {
     if (!fp || fp.length === 0) return null;
     let x = 0;
@@ -282,20 +421,26 @@ export function createPixelMinimap(
   }
 
   function syncZoomHint(): void {
-    canvas.title = zoomed ? "Click to show the whole board" : "Click to zoom in";
-    root.classList.toggle("pixel-minimap--zoomed", zoomed);
+    const zoomable = canZoom();
+    canvas.title = !zoomable
+      ? ""
+      : zoomed
+        ? "Click to show the whole map"
+        : "Click to zoom in";
+    root.classList.toggle("room-minimap--zoomable", zoomable);
+    root.classList.toggle("room-minimap--zoomed", zoomable && zoomed);
   }
 
   function syncRunning(): void {
-    root.hidden = !active;
-    root.classList.toggle("pixel-minimap--collapsed", collapsed);
+    root.hidden = roomId === null;
+    root.classList.toggle("room-minimap--collapsed", collapsed);
     toggle.setAttribute("aria-expanded", String(!collapsed));
     toggle.title = collapsed ? "Show map" : "Hide map";
     if (running()) {
-      seedImplicitBoard();
+      if (isPixel) seedImplicitBoard();
       boardDirty = true;
       if (!frameTimer) frameTimer = setInterval(draw, FRAME_MS);
-      if (!pollTimer && !inFlight) schedulePoll(0);
+      if (isPixel && !pollTimer && !inFlight) schedulePoll(0);
       draw();
     } else {
       if (frameTimer) clearInterval(frameTimer);
@@ -320,6 +465,7 @@ export function createPixelMinimap(
   });
   canvas.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (!canZoom()) return;
     zoomed = !zoomed;
     writeFlag(LS_ZOOMED, zoomed);
     syncZoomHint();
@@ -331,18 +477,27 @@ export function createPixelMinimap(
   root.addEventListener("pointerdown", (e) => e.stopPropagation());
 
   return {
-    setRoom(roomId: string): void {
-      const next = roomId.trim().toLowerCase() === PIXEL_ROOM_ID;
-      if (next === active) return;
-      active = next;
-      if (!active) {
-        // A later visit refetches the latest board.
+    setRoom(nextRoomId: string): void {
+      const next = normalizeRoomId(nextRoomId.trim().toLowerCase());
+      roomId = roomHasMinimap(next) ? next : null;
+      const wasPixel = isPixel;
+      isPixel = next === PIXEL_ROOM_ID;
+      if (!isPixel || !wasPixel) {
+        // Start from a fresh board; a later Pixel visit refetches the latest one.
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = null;
+        inFlight?.abort();
+        inFlight = null;
         lastEtag = null;
         recent.clear();
+        boardSeeded = false;
+        roomRevision = -1;
       }
       syncRunning();
+      syncZoomHint();
     },
     applyPaint(add): void {
+      if (!isPixel) return;
       const now = Date.now();
       for (const t of add) {
         if (t.colorRgb === undefined) continue;
@@ -352,6 +507,7 @@ export function createPixelMinimap(
     },
     dispose(): void {
       disposed = true;
+      roomId = null;
       syncRunning();
       document.removeEventListener("visibilitychange", onVisibility);
       root.remove();
