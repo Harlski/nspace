@@ -131,6 +131,7 @@ async function fetchAnalyticsAuthStatus(token: string): Promise<AnalyticsAuthSta
 function hubAppNameForPage(page: MainSitePage): string {
   if (page === "stats") return "Nimiq Space stats";
   if (page === "advertise") return "Nimiq Space advertise";
+  if (page === "forum") return "Nimiq Space forum";
   if (page === "system") return "nspace system";
   if (page === "settings") return "nspace admin settings";
   if (page === "header") return "nspace admin header";

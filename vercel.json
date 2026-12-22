@@ -77,6 +77,14 @@
       "destination": "/index.html"
     },
     {
+      "source": "/forum",
+      "destination": "/forum.html"
+    },
+    {
+      "source": "/forum/:path*",
+      "destination": "/forum.html"
+    },
+    {
       "source": "/tacs",
       "destination": "/tacs.html"
     },

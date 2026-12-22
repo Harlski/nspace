@@ -830,6 +830,12 @@ export type ServerMessage =
       intentId: string;
     }
   | {
+      /** Something in the forum concerns this player: refetch the forum summary. */
+      type: "forumActivity";
+      /** Sent to everyone because a topic opened: spread the refetch out. */
+      newThread: boolean;
+    }
+  | {
       /** Header Announcement (e.g. a Nimiq Live draw winner) for the header marquee. */
       type: "headerAnnouncement";
       id: string;

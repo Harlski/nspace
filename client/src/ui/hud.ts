@@ -161,6 +161,7 @@ import {
   setPaletteSvPickerRgb,
 } from "./paletteSvPicker.js";
 import { mountHeaderMarquee } from "./headerMarquee.js";
+import { createForumPanel } from "../forum/panel.js";
 import { createPlayerMenu, type PlayerMenuItemId } from "./playerMenu.js";
 import { createTelescopeControl } from "./telescopeControl.js";
 import { createAchievementPanel } from "../achievements/panel.js";
@@ -675,6 +676,10 @@ export function createHud(
   onRoomsOpen: (fn: () => void) => void;
   /** Guest toolbar: hide Rooms, show Get a Wallet instead. */
   setGuestToolbarMode: (isGuest: boolean) => void;
+  /** Session token for the forum button and panel; "" (guests) hides them. */
+  setForumToken: (token: string) => void;
+  /** Something in the forum concerns this player (`forumActivity`). */
+  onForumActivity: (activity: { newThread: boolean }) => void;
   /** Guest-only: open the Get a Wallet prompt. */
   onGetWalletOpen: (fn: () => void) => void;
   /** Player Menu: end wallet session (clears cache in host). */
@@ -1567,15 +1572,7 @@ export function createHud(
   const disposeHeaderMarquee = mobilePlayHost
     ? (): void => {}
     : mountHeaderMarquee(headerMarqueeHost, {
-        onPlayerProfileOpen: (walletId, displayName) => {
-          const compact = walletKeyForProfile(walletId);
-          const self = walletKeyForProfile(brandLinksPlayerAddress);
-          if (compact && self && compact === self) {
-            openOwnPlayerProfileFromBar();
-            return;
-          }
-          void showPlayerProfileView(walletId, displayName, "other");
-        },
+        onPlayerProfileOpen: openPlayerProfileByAddress,
       });
 
   const topStrip = document.createElement("div");
@@ -11442,6 +11439,15 @@ export function createHud(
   } else {
     playerMenu.root.appendChild(buildQuickBtn);
   }
+  const forumPanel = createForumPanel({
+    parent: ui,
+    menuRoot: playerMenu.root,
+    menuTriggerRow: playerMenuTriggerRow,
+    openPrivate: () => showFeedbackOverlay(),
+    openProfile: openPlayerProfileByAddress,
+    overlayBack: opts?.overlayBack,
+  });
+  forumPanel.onUnreadChange((unread) => playerMenu.setForumUnread(unread));
   let buildQuickGuestMode = false;
   /** Guests own no Entitlements: no Bag. */
   let usableBagGuestMode = false;
@@ -13327,7 +13333,7 @@ export function createHud(
       brandLinksFeedbackBtn.title = label;
     }
     playerBar.classList.toggle("hud-player-bar--feedback-unread", hasUnread);
-    playerMenu.setFeedbackUnread(hasUnread);
+    forumPanel.setPrivateUnread(hasUnread);
     if (brandLinksPlayerAddress.trim()) {
       playerBar.setAttribute("aria-label", playerBarAriaLabel(hasUnread));
     }
@@ -13751,6 +13757,16 @@ export function createHud(
     void showPlayerProfileView(compact, label, "self", initialTab);
   }
 
+  /** Your own card when the address is yours, otherwise that player's. */
+  function openPlayerProfileByAddress(address: string, displayName = ""): void {
+    const compact = walletKeyForProfile(address);
+    if (compact && compact === walletKeyForProfile(brandLinksPlayerAddress)) {
+      openOwnPlayerProfileFromBar();
+      return;
+    }
+    void showPlayerProfileView(address, displayName, "other");
+  }
+
   function isOwnPlayerProfileOpen(): boolean {
     return !otherPlayerProfile.hidden && profileMessageKindOpen === "self";
   }
@@ -13808,8 +13824,8 @@ export function createHud(
       case "rooms":
         roomsOpenHandler();
         break;
-      case "feedback":
-        showFeedbackOverlay();
+      case "forum":
+        forumPanel.open();
         break;
       case "return-to-hub":
         returnHomeHandler();
@@ -19652,18 +19668,16 @@ export function createHud(
     clearPresenceFeed() {
       clearPresenceFeedNow();
     },
-    openPlayerProfile(address: string, displayName?: string) {
-      const compact = walletKeyForProfile(address);
-      const self = walletKeyForProfile(brandLinksPlayerAddress);
-      if (compact && self && compact === self) {
-        openOwnPlayerProfileFromBar();
-        return;
-      }
-      void showPlayerProfileView(address, displayName ?? "", "other");
-    },
+    openPlayerProfile: openPlayerProfileByAddress,
     notifyShopAccessChanged() {
       selfWardrobeMount?.notifyShopAccessChanged();
       achievementPanel.notifyShopAccessChanged();
+    },
+    setForumToken(token: string) {
+      forumPanel.setToken(token);
+    },
+    onForumActivity(activity: { newThread: boolean }) {
+      forumPanel.onActivity(activity);
     },
     setFeedbackHandlers(handlers: FeedbackHandlers) {
       feedbackHandlers = handlers;
@@ -19967,6 +19981,7 @@ export function createHud(
       chatHoverZone.removeEventListener("contextmenu", onChatHoverZoneContextMenu);
       hideBrandLinksOverlay();
       hideFeedbackOverlay();
+      forumPanel.destroy();
       hideSignReadModal();
       if (translateClipboardHintTimer) {
         clearTimeout(translateClipboardHintTimer);

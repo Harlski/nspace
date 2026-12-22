@@ -14,7 +14,7 @@ export type PlayerMenuItemId =
   | "bag"
   | "achievements"
   | "rooms"
-  | "feedback"
+  | "forum"
   | "finish-tutorial"
   | "reset-tutorial"
   | "return-from-shaper"
@@ -56,7 +56,7 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "bag", labelKey: "playerMenu.bag" },
   { id: "achievements", labelKey: "playerMenu.achievements" },
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
-  { id: "feedback", labelKey: "playerMenu.feedback" },
+  { id: "forum", labelKey: "forum.title" },
   { id: "language", labelKey: "playerMenu.language" },
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "logout", labelKey: "playerMenu.logout", destructive: true },
@@ -90,8 +90,8 @@ export type PlayerMenu = {
   setName: (name: string) => void;
   /** Copy identicon src/hidden state from the top player bar image. */
   syncIdenticonFromBar: (barIdenticon: HTMLImageElement) => void;
-  /** Unread admin reply dot on the Feedback menu row. */
-  setFeedbackUnread: (hasUnread: boolean) => void;
+  /** Dot on the Forum menu row. */
+  setForumUnread: (hasUnread: boolean) => void;
   onAction: (fn: (id: PlayerMenuItemId) => void) => void;
   onConfirm: (fn: (kind: PlayerMenuConfirmKind) => void) => void;
   /** Long-press on the identicon/name pill; used to open the avatar-centred Action Wheel. */
@@ -181,7 +181,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   let inShaper = false;
   let finishTutorialVisible = false;
   let resetTutorialVisible = false;
-  let feedbackUnread = false;
+  let forumUnread = false;
   let open = false;
   let confirmKind: PlayerMenuConfirmKind | null = null;
   let actionHandler: (id: PlayerMenuItemId) => void = () => {};
@@ -256,10 +256,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       if (item.destructive) {
         btn.classList.add("player-menu__item--destructive");
       }
-      if (item.id === "feedback" && feedbackUnread) {
+      if (item.id === "forum" && forumUnread) {
         btn.classList.add("player-menu__item--unread");
-        btn.setAttribute("aria-label", t("playerMenu.feedbackUnread"));
-        btn.title = t("playerMenu.feedbackUnread");
+        btn.setAttribute("aria-label", t("forum.menuUnread"));
+        btn.title = t("forum.menuUnread");
       }
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -572,8 +572,8 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
         triggerIdent.removeAttribute("src");
       }
     },
-    setFeedbackUnread(hasUnread: boolean) {
-      feedbackUnread = hasUnread;
+    setForumUnread(hasUnread: boolean) {
+      forumUnread = hasUnread;
       renderList();
     },
     onAction(fn: (id: PlayerMenuItemId) => void) {

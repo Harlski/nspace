@@ -103,7 +103,18 @@ Inventory of major areas as implemented in the repo. Use checkboxes for tracking
 - [x] Server-side max distance for block actions (`PLACE_RADIUS_BLOCKS`, default 9 world units on XZ, circular); floor recolor uses the same limit as an **axis-aligned square** (±R tiles from the player's tile on X and Z)
 - [x] **Latency diagnostics** — debug stats panel (click your own identicon in your profile) shows a **server round-trip-time graph** (1 Hz `clientPing`/`clientPong` sparkline; min/avg/max + red spike dots); server logs **`[event-loop]`** stall lines (`EVENT_LOOP_STALL_LOG_MS`, default 50) — after payout cutover these should not correlate with on-chain sends; claim-id dedupe uses append-only **`delivered-claim-ids.jsonl`** / **`accepted-claim-ids.jsonl`** (legacy JSON arrays migrate once at startup) so mining claims no longer rewrite multi-MB files on the event loop ([client/src/ui/hud.ts](../client/src/ui/hud.ts), [client/src/main.ts](../client/src/main.ts), [server/src/adminSystemMonitor.ts](../server/src/adminSystemMonitor.ts), [server/src/payoutOutbox.ts](../server/src/payoutOutbox.ts), [payout-service/src/queue.ts](../payout-service/src/queue.ts); see [docs/nim-payout-tracing.md](nim-payout-tracing.md))
 
-## Feedback (player tickets)
+## Forum (player message board)
+
+- [x] **In-game panel** - round **Forum** button above the Player Menu (hidden for guests) and a **Forum** row in the menu. Red number = replies, mentions, likes or status changes for you; orange dot = new topics. A short nudge beside the button says what is new on join and live. Panel tabs **For you** (updates + suggested topics) and **Latest**; read, like, quote, reply, follow, start a topic; a post's author or an @mention opens that player's profile card. Docked window on desktop, bottom sheet on phones (clears the on-screen keyboard), side column in landscape. `client/src/forum/panel.ts`
+- [x] **Full page** - `/forum`, `/forum/c/<category>`, `/forum/t/<id>#p<post>`, `/forum/new`, `/forum/updates`; readable signed out. Adds search, sort, Following / My topics, edit, delete, report, copy link and the new-topic notification switch. `client/forum.html`, `client/src/forum/page.ts`
+- [x] **Spam filter** - `server/src/forum/forumSpam.ts`: post and topic cooldowns, daily limits, duplicates, chat word filter; outside links from newcomers and wallet-scam wording wait for review; three reports from trusted members also hold a post. Posting needs a username; muted players cannot post.
+- [x] **Team tools** - `/forum/review` (held and reported posts), pin, lock, category, status (planned / done / not planned), hide. Telegram ping for new topics and held posts.
+- [x] **APIs** - `/api/forum/*` (`server/src/forum/forumRoutes.ts`); posts and lists never carry a wallet; `GET /api/forum/player?id=|name=` resolves one for signed-in players so the panel can open a profile card. WebSocket `forumActivity` `{ newThread }` tells a client to refresh its summary. Storage: SQLite `server/data/forum.sqlite` (**`FORUM_SQLITE_PATH`**).
+
+## Feedback (private player tickets)
+
+Reached in game from **Message the team** in the forum panel, and from the brand menu.
+
 
 - [x] **In-game feedback v2** — **Feedback** on **your profile** card (footer, bottom-left; red dot when an admin reply is unread): overlay with **New** (kind: bug / feature / suggestion) + **My feedback** list with threaded admin replies and player follow-ups; optional **+NIM** chip when a ticket was rewarded ([`client/src/ui/hud.ts`](../client/src/ui/hud.ts), [`client/src/main.ts`](../client/src/main.ts))
 - [x] **Chat report** — right-click chat line → **Report Message**: reported player/message shown read-only; player submits only their reason; server stores structured `reportContext` + snapshot of the reported user's recent chat backlog (~10 min)

@@ -6,6 +6,7 @@ import {
   matchSupportedLocale,
   parseAcceptLanguage,
   resolveLocale,
+  SUPPORTED_LOCALES,
 } from "../src/index.js";
 
 describe("resolveLocale", () => {
@@ -108,5 +109,26 @@ describe("wilds catalog", () => {
     assert.equal(createTranslator("es").t("wilds.zone.1"), "Pradera");
     assert.equal(createTranslator("en").t("wilds.summit.again", { count: 1 }), "1 ability · bag kept");
     assert.equal(createTranslator("pt-BR").t("wilds.summit.again", { count: 2 }), "2 habilidades · bolsa mantida");
+  });
+});
+
+describe("forum strings", () => {
+  const read = (locale: string): Record<string, string> =>
+    JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), "utf8"));
+  const forumKeys = (c: Record<string, string>): string[] => Object.keys(c).filter((k) => k.startsWith("forum."));
+
+  it("are complete and format in every language", () => {
+    const expected = forumKeys(read("en")).sort();
+    const translator = createTranslator();
+    for (const locale of SUPPORTED_LOCALES) {
+      assert.deepEqual(forumKeys(read(locale)).sort(), expected, locale);
+      translator.setLocale(locale);
+      for (const key of expected) {
+        for (const n of [0, 1, 3]) {
+          const text = translator.t(key, { count: n, others: n, seconds: n, name: "Ada", title: "T", status: "S" });
+          assert.ok(text && text !== key && !/[{}#]/.test(text), `${locale} ${key}: ${text}`);
+        }
+      }
+    }
   });
 });

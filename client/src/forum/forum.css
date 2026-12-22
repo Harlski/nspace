@@ -1,0 +1,838 @@
+/* Forum: shared pieces (`.fm-scope`, also used by the /forum page), then the in-game button and panel. */
+.fm-scope,
+.fm-hud {
+  --fm-bg: #121823;
+  --fm-raised: #1a2230;
+  --fm-line: #2a3547;
+  --fm-text: #e6edf3;
+  --fm-muted: #9fb0c7;
+  --fm-link: #79b8ff;
+  --fm-accent: #2b6cc4;
+  --fm-new: #ffa64d;
+  --fm-err: #fca5a5;
+}
+
+.fm-scope {
+  color: var(--fm-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.fm-scope *,
+.fm-hud * {
+  box-sizing: border-box;
+}
+.fm-scope[hidden],
+.fm-scope [hidden],
+.fm-hud [hidden] {
+  display: none !important;
+}
+.fm-scope button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.fm-scope button:disabled {
+  cursor: default;
+}
+.fm-scope :is(button, a, input, textarea, select):focus-visible {
+  outline: 2px solid var(--fm-link);
+  outline-offset: 1px;
+}
+.fm-scope a {
+  color: var(--fm-link);
+}
+.fm-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Buttons */
+.fm-scope .fm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--fm-line);
+  border-radius: 9px;
+  background: var(--fm-raised);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fm-scope a.fm-btn {
+  color: var(--fm-text);
+}
+.fm-scope .fm-btn:hover {
+  border-color: #42536e;
+}
+.fm-scope .fm-btn--primary,
+.fm-scope a.fm-btn--primary {
+  border-color: transparent;
+  background: var(--fm-accent);
+  color: #fff;
+}
+.fm-scope .fm-btn--primary:hover {
+  background: #357ad6;
+  border-color: transparent;
+}
+.fm-scope .fm-btn:disabled {
+  opacity: 0.55;
+}
+.fm-scope .fm-linkbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--fm-muted);
+  font-size: 13px;
+  text-align: left;
+}
+.fm-scope .fm-linkbtn:hover {
+  color: var(--fm-text);
+}
+.fm-scope .fm-linkbtn[data-unread] {
+  color: var(--fm-new);
+  font-weight: 700;
+}
+
+/* Fields */
+.fm-scope .fm-input {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  max-height: 180px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--fm-line);
+  border-radius: 9px;
+  background: #0c111a;
+  color: var(--fm-text);
+  /* 16px stops iOS zooming the page when the field is focused. */
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.35;
+  resize: none;
+}
+.fm-scope .fm-input::placeholder {
+  color: #7f90a8;
+  opacity: 1;
+}
+.fm-scope .fm-input--tall {
+  min-height: 112px;
+}
+.fm-composer__row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.fm-scope .fm-error {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--fm-err);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.fm-count {
+  color: var(--fm-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.fm-scope .fm-hint {
+  margin: 0;
+  color: var(--fm-muted);
+  font-size: 13px;
+}
+.fm-topic-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fm-scope .fm-chip {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--fm-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--fm-muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fm-scope .fm-chip:hover {
+  color: var(--fm-text);
+}
+.fm-scope .fm-chip:is([aria-checked="true"], [aria-current]) {
+  border-color: var(--fm-link);
+  background: rgba(90, 160, 255, 0.14);
+  color: var(--fm-text);
+}
+.fm-similar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--fm-raised);
+}
+.fm-similar__label {
+  color: var(--fm-muted);
+  font-size: 12px;
+}
+.fm-scope .fm-similar__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fm-link);
+  text-align: left;
+}
+
+/* Labels */
+.fm-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.fm-cat::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--fm-cat, #8fa3bf);
+}
+.fm-scope [data-cat="news"] {
+  --fm-cat: #ffa64d;
+}
+.fm-scope [data-cat="general"] {
+  --fm-cat: #8fa3bf;
+}
+.fm-scope [data-cat="ideas"] {
+  --fm-cat: #f2cf4a;
+}
+.fm-scope [data-cat="bugs"] {
+  --fm-cat: #f47c7c;
+}
+.fm-scope [data-cat="builds"] {
+  --fm-cat: #5fc99a;
+}
+.fm-status {
+  padding: 0 7px;
+  border-radius: 5px;
+  background: #26344a;
+  color: #cfe0f5;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.fm-status[data-status="done"] {
+  background: #1c4434;
+  color: #a5ecc8;
+}
+.fm-status[data-status="declined"] {
+  background: #30343c;
+  color: #b6bfcb;
+}
+.fm-flag {
+  flex: none;
+  color: var(--fm-new);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.fm-flag--held {
+  color: var(--fm-muted);
+}
+.fm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  color: var(--fm-muted);
+  font-size: 12.5px;
+}
+.fm-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.fm-avatar {
+  flex: none;
+  display: block;
+  object-fit: contain;
+}
+.fm-team {
+  color: var(--fm-new);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Post text */
+.fm-body {
+  overflow-wrap: anywhere;
+}
+.fm-scope .fm-body > * {
+  margin: 0;
+}
+.fm-scope .fm-body > * + * {
+  margin-top: 8px;
+}
+.fm-scope .fm-body blockquote {
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid #42536e;
+  color: var(--fm-muted);
+}
+.fm-mention {
+  color: var(--fm-link);
+  font-weight: 600;
+}
+.fm-scope button.fm-mention {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fm-link);
+  font-weight: 600;
+}
+.fm-scope .fm-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.fm-scope button.fm-mention:hover,
+.fm-who:hover b {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fm-scope .fm-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--fm-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.fm-scope .fm-act:not(:disabled):hover {
+  background: rgba(148, 163, 184, 0.13);
+  color: var(--fm-text);
+}
+.fm-scope .fm-like[aria-pressed="true"] {
+  color: #ff8fa0;
+}
+.fm-like[aria-pressed="true"] .fm-icon,
+.fm-follow[aria-pressed="true"] .fm-icon {
+  fill: currentColor;
+}
+.fm-scope .fm-follow[aria-pressed="true"] {
+  color: var(--fm-link);
+}
+.fm-scope :is(.fm-gone, .fm-held) {
+  margin: 0;
+  color: var(--fm-muted);
+  font-style: italic;
+}
+.fm-scope .fm-held {
+  margin-top: 6px;
+  color: var(--fm-new);
+  font-size: 13px;
+  font-style: normal;
+}
+.fm-newline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fm-new);
+  font-size: 12px;
+  font-weight: 700;
+}
+.fm-newline::before,
+.fm-newline::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 166, 77, 0.4);
+}
+
+/* Empty and loading */
+.fm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  color: var(--fm-muted);
+  text-align: center;
+}
+.fm-scope .fm-empty p {
+  margin: 0;
+}
+.fm-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0;
+}
+.fm-skeleton {
+  height: 44px;
+  border-radius: 8px;
+  background: var(--fm-raised);
+  animation: fm-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes fm-pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* --- In-game button ----------------------------------------------------------------------- */
+.fm-hud {
+  position: relative;
+  pointer-events: none;
+}
+.fm-hud-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.88);
+  box-shadow:
+    0 0 0 2px rgba(100, 116, 139, 0.45),
+    0 4px 14px rgba(0, 0, 0, 0.35);
+  color: #e2e8f0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.fm-hud-btn:hover,
+.fm-hud-btn[aria-expanded="true"] {
+  box-shadow:
+    0 0 0 2px rgba(121, 184, 255, 0.8),
+    0 6px 18px rgba(0, 0, 0, 0.4);
+}
+.fm-hud-btn:focus-visible,
+.fm-nudge:focus-visible {
+  outline: 2px solid var(--fm-link);
+  outline-offset: 3px;
+}
+.fm-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #e5484d;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 19px;
+  text-align: center;
+}
+.fm-badge--dot {
+  top: 1px;
+  right: 1px;
+  min-width: 11px;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  background: var(--fm-new);
+  box-shadow: 0 0 0 2px #0f172a;
+}
+.fm-nudge {
+  position: absolute;
+  top: 4px;
+  right: 54px;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 90px));
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--fm-line);
+  border-radius: 10px;
+  background: var(--fm-bg);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  color: var(--fm-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: fm-nudge 0.2s ease-out;
+}
+.fm-nudge span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.fm-nudge small {
+  display: block;
+  overflow: hidden;
+  color: var(--fm-muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes fm-nudge {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+/* --- In-game panel ------------------------------------------------------------------------ */
+.fm-panel {
+  position: absolute;
+  z-index: 13;
+  right: calc(max(10px, env(safe-area-inset-right, 0px)) + 64px);
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px) + var(--hud-build-dock-height, 0px));
+  display: flex;
+  flex-direction: column;
+  width: 376px;
+  height: min(600px, calc(100% - var(--hud-below-top-wrap, 52px) - var(--hud-build-dock-height, 0px) - 24px));
+  overflow: hidden;
+  border: 1px solid var(--fm-line);
+  border-radius: 14px;
+  background: var(--fm-bg);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+.fm-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 6px 6px 6px 14px;
+}
+.fm-panel__head > .fm-iconbtn:first-child:not([hidden]) {
+  margin-left: -8px;
+}
+.fm-scope .fm-panel__title {
+  display: -webkit-box;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.fm-panel__title .fm-icon {
+  margin-right: 5px;
+  vertical-align: -2px;
+  color: var(--fm-muted);
+}
+.fm-scope .fm-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--fm-muted);
+}
+.fm-scope .fm-iconbtn:hover {
+  background: rgba(148, 163, 184, 0.13);
+  color: var(--fm-text);
+}
+.fm-panel__main {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 14px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #3a4a63 transparent;
+  touch-action: pan-y;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fm-panel__foot {
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fm-line);
+}
+.fm-panel__foot:empty {
+  display: none;
+}
+.fm-panel__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+/* Reply box: text and button share a line, so the thread keeps the height. */
+.fm-panel__foot .fm-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.fm-panel__foot .fm-composer__row {
+  display: contents;
+}
+.fm-panel__foot .fm-composer .fm-btn {
+  grid-row: 1;
+  grid-column: 2;
+  min-height: 40px;
+}
+.fm-panel__foot .fm-composer :is(.fm-error, .fm-count) {
+  grid-column: 1 / -1;
+}
+.fm-scope .fm-notice {
+  margin: 0;
+  color: var(--fm-muted);
+  font-size: 13px;
+}
+.fm-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--fm-line);
+  background: var(--fm-bg);
+}
+.fm-scope .fm-tab {
+  min-height: 38px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fm-muted);
+  font-weight: 700;
+}
+.fm-scope .fm-tab[aria-selected="true"] {
+  border-color: var(--fm-link);
+  color: var(--fm-text);
+}
+.fm-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  margin-top: 8px;
+}
+.fm-scope .fm-section h3 {
+  margin: 0;
+  color: var(--fm-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fm-scope .fm-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
+}
+.fm-scope .fm-row:hover {
+  background: var(--fm-raised);
+}
+.fm-row__title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.fm-row__title > .fm-icon {
+  align-self: center;
+  color: var(--fm-muted);
+}
+.fm-row__title > span:not(.fm-flag) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fm-row[data-unread] .fm-row__title {
+  font-weight: 800;
+}
+.fm-row--notice:not([data-unread]) .fm-row__title {
+  color: var(--fm-muted);
+}
+.fm-row--notice[data-unread] .fm-row__title::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fm-new);
+}
+.fm-row--notice .fm-meta {
+  flex-wrap: nowrap;
+}
+.fm-row__in {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-row--notice time {
+  flex: none;
+}
+.fm-scope .fm-more {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  color: var(--fm-link);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+.fm-thread-head {
+  border-bottom: 1px solid var(--fm-line);
+}
+.fm-thread-head .fm-follow {
+  margin-left: auto;
+}
+.fm-post {
+  padding: 12px 0 6px;
+}
+.fm-post + .fm-post {
+  border-top: 1px solid rgba(42, 53, 71, 0.7);
+}
+.fm-post__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.fm-post__head b {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-post__head time {
+  flex: none;
+  color: var(--fm-muted);
+  font-size: 12.5px;
+}
+.fm-post__acts {
+  display: flex;
+  margin: 2px 0 0 -8px;
+}
+.fm-panel .fm-post .fm-body,
+.fm-panel .fm-post :is(.fm-gone, .fm-held, .fm-error) {
+  padding-left: 32px;
+}
+.fm-panel .fm-post__acts {
+  padding-left: 32px;
+}
+.fm-panel .fm-newline {
+  padding-top: 10px;
+}
+.fm-panel .fm-topic-form {
+  padding-top: 4px;
+}
+
+/* Narrow frames: a bottom sheet that leaves a strip of the game in view. */
+@media (max-width: 640px) {
+  .fm-panel {
+    right: 0;
+    bottom: var(--fm-keyboard, 0px);
+    left: 0;
+    width: auto;
+    height: min(78%, calc(100% - var(--hud-below-top-wrap, 52px) - var(--fm-keyboard, 0px)));
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .fm-panel__foot {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .fm-panel--typing .fm-panel__foot {
+    padding-bottom: 8px;
+  }
+  .fm-scope .fm-iconbtn {
+    width: 42px;
+    height: 42px;
+  }
+}
+/* With the keyboard up, or on a short phone, every pixel goes to the thread. */
+@media (max-width: 640px) and (max-height: 600px) {
+  .fm-panel {
+    height: calc(100% - var(--hud-below-top-wrap, 52px) - var(--fm-keyboard, 0px));
+  }
+}
+.fm-panel--typing {
+  bottom: calc(var(--fm-keyboard, 0px) + 6px);
+  height: calc(100% - var(--fm-keyboard, 0px) - 12px);
+}
+@media (max-width: 640px) {
+  .fm-panel--typing {
+    bottom: var(--fm-keyboard, 0px);
+  }
+}
+/* Landscape phones: a full-height side column. */
+@media (min-width: 641px) and (max-height: 480px) {
+  .fm-panel:not(.fm-panel--typing) {
+    bottom: 6px;
+    width: 340px;
+    height: calc(100% - 12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fm-nudge,
+  .fm-skeleton {
+    animation: none;
+  }
+}

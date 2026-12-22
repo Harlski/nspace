@@ -129,7 +129,7 @@ function attachDevProxyHandlers(proxy: EventEmitter): void {
   installDevApiProxyErrorHandler(proxy);
 }
 
-/** Dev/preview middleware: SPA entry for `/patchnotes`; map clean paths to Terms/Privacy MPA HTML. */
+/** Dev/preview middleware: SPA entry for `/patchnotes`; map clean paths to Terms/Privacy/Forum MPA HTML. */
 function patchnotesSpaFallbackPlugin(): Plugin {
   const rewrite = (req: { url?: string }): void => {
     const raw = req.url ?? "";
@@ -137,6 +137,10 @@ function patchnotesSpaFallbackPlugin(): Plugin {
     const q = raw.includes("?") ? raw.slice(raw.indexOf("?")) : "";
     if (pathOnly === "/patchnotes" || pathOnly === "/patchnotes/") {
       req.url = "/" + q;
+      return;
+    }
+    if (pathOnly === "/forum" || pathOnly.startsWith("/forum/")) {
+      req.url = "/forum.html" + q;
       return;
     }
     if (pathOnly === "/tacs" || pathOnly === "/tacs/") {
@@ -208,6 +212,7 @@ export default defineConfig({
         adminCosmeticPreview: resolve(__dirname, "adminCosmeticPreview.html"),
         tacs: resolve(__dirname, "tacs.html"),
         privacy: resolve(__dirname, "privacy.html"),
+        forum: resolve(__dirname, "forum.html"),
       },
       output: {
         entryFileNames: (chunk) =>

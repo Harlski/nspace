@@ -11,7 +11,8 @@ export type MainSiteNavPage =
   | "campaign"
   | "cosmetics"
   | "rooms"
-  | "advertise";
+  | "advertise"
+  | "forum";
 
 export type MainSiteNavAuthStatus = {
   signedIn: boolean;
@@ -45,6 +46,7 @@ const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
     label: "Site",
     labelKey: "nav.site",
     items: [
+      { page: "forum", href: "/forum", label: "Forum", labelKey: "forum.title" },
       { page: "stats", href: "/stats", label: "My Stats", labelKey: "nav.stats" },
       {
         page: "advertise",

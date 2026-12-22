@@ -52,6 +52,7 @@ import {
 import {
   addClient,
   broadcastRestartPendingNotice,
+  broadcastForumActivity,
   broadcastHeaderAnnouncement,
   broadcastRoomCatalogRefresh,
   broadcastShopAccessState,
@@ -179,6 +180,8 @@ import { adminSystemPageHtml } from "./adminSystemPage.js";
 import { adminSettingsPageHtml } from "./adminSettingsPage.js";
 import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
+import { registerForumRoutes } from "./forum/forumRoutes.js";
+import { initForumStore } from "./forum/forumStore.js";
 import { adminChatPageHtml } from "./adminChatPage.js";
 import { adminModerationPageHtml } from "./adminModerationPage.js";
 import { adminUserPageHtml } from "./adminUserPage.js";
@@ -389,6 +392,7 @@ import {
 import {
   adminClearPlayerUsername,
   adminSetUsernameOnTarget,
+  findWalletByCustomUsername,
   getEffectivePlayerDisplayName,
   getPlayerProfilePublicJson,
   getUsernamePromptStatus,
@@ -4297,6 +4301,23 @@ registerDirectInviteRoutes(app, {
 registerPlaySpaceTemplateAdminRoutes(app, requireSystemAdminWallet);
 registerTutorialTemplateAdminRoutes(app, requireSystemAdminWallet);
 registerTutorialRoutes(app, requireJwt, jwtAddressFromReq);
+registerForumRoutes(app, {
+  walletFromReq: (req) => {
+    const sub = jwtAddressFromReq(req);
+    return sub ? normalizeWalletId(sub) : null;
+  },
+  isAdmin,
+  isMuted: isChannelMuted,
+  needsUsername: walletRequiresUsername,
+  displayName: getEffectivePlayerDisplayName,
+  walletByName: findWalletByCustomUsername,
+  identiconDataUrl: nimiqIdenticonDataUrl,
+  notify: broadcastForumActivity,
+  tellTeam: (text) => void sendTelegramPlainText(text, "forum"),
+  onFeedbackThread: (wallet) => fireAchievementEvent(wallet, "feedback_submitted"),
+  adminPath: (wallet) => adminPlayerIdentity(wallet).profilePath,
+  siteUrl: PUBLIC_BASE_URL.replace(/\/$/, ""),
+});
 
 const server = createServer(app);
 
@@ -4305,6 +4326,7 @@ const wss = new WebSocketServer({ server, path: "/ws" });
 initCampaignStore();
 initCosmeticStore();
 initAchievementStore();
+initForumStore();
 seedShaperCatalog();
 startNimUsdRateRefresher();
 initTutorialTemplateStore();
@@ -4454,7 +4476,7 @@ wss.on("connection", (ws, req) => {
 
 const clientDist = path.join(__dirname, "../../client/dist");
 
-function sendTermsPrivacyPage(res: Response, htmlFileName: string): void {
+function sendStaticHtmlPage(res: Response, htmlFileName: string): void {
   const resolved = path.join(clientDist, htmlFileName);
   if (!fs.existsSync(resolved)) {
     res.status(404).type("text/plain").send(`${htmlFileName} not built (missing client/dist asset)`);
@@ -4465,10 +4487,13 @@ function sendTermsPrivacyPage(res: Response, htmlFileName: string): void {
 
 if (fs.existsSync(clientDist)) {
   app.get(["/tacs", "/tacs/"], (_req, res) => {
-    sendTermsPrivacyPage(res, "tacs.html");
+    sendStaticHtmlPage(res, "tacs.html");
   });
   app.get(["/privacy", "/privacy/"], (_req, res) => {
-    sendTermsPrivacyPage(res, "privacy.html");
+    sendStaticHtmlPage(res, "privacy.html");
+  });
+  app.get(["/forum", "/forum/*"], (_req, res) => {
+    sendStaticHtmlPage(res, "forum.html");
   });
   app.use(express.static(clientDist));
   app.get("*", (req, res) => {

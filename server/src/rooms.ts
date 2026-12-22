@@ -2108,6 +2108,12 @@ type OutMsg =
   /** Echo for RTT / latency HUD (see `clientPing` inbound). */
   | { type: "clientPong"; id: number }
   | {
+      /** Something in the forum concerns this player: refetch `GET /api/forum/summary`. */
+      type: "forumActivity";
+      /** Sent to everyone because a topic opened, so clients spread their refetch out. */
+      newThread: boolean;
+    }
+  | {
       /** Header Announcement: a short-lived line that takes over the header marquee. */
       type: "headerAnnouncement";
       id: string;
@@ -5168,6 +5174,18 @@ export function broadcastHeaderAnnouncement(a: {
     text: a.text,
     durationMs: a.durationMs,
   } satisfies OutMsg);
+}
+
+/** Nudge the players a forum change concerns; carries no content, the client refetches. */
+export function broadcastForumActivity(a: { wallets: ReadonlySet<string>; everyone: boolean }): void {
+  if (!a.everyone && a.wallets.size === 0) return;
+  for (const room of rooms.values()) {
+    for (const c of room.values()) {
+      const mine = a.wallets.has(compactAddress(c.address));
+      if (!mine && !a.everyone) continue;
+      wsSafeSend(c.ws, { type: "forumActivity", newThread: !mine } satisfies OutMsg);
+    }
+  }
 }
 
 /** Broadcast maintenance countdown to every connected game client (all rooms). */

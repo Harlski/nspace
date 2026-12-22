@@ -1,0 +1,631 @@
+/**
+ * The forum inside the game: a button above the Player Menu, a short "what's new" nudge, and a
+ * compact panel to read, reply and open a topic. Anything bigger opens `/forum` in a new tab, so
+ * the game keeps running.
+ *
+ * Non-modal on desktop: the player can keep walking and chatting with it open. On phones it is a
+ * bottom sheet that rides above the keyboard (CSS in `forum.css`).
+ */
+import "./forum.css";
+import { getSharedTranslator, t } from "@nspace/i18n";
+import {
+  createForumApi,
+  type ForumNotice,
+  type ForumPost,
+  type ForumSummary,
+  type ForumThread,
+  type ForumThreadPage,
+} from "./api.js";
+import {
+  avatar,
+  bodyEl,
+  categoryTag,
+  createComposer,
+  createTopicForm,
+  emptyState,
+  errorText,
+  forumThreadPath,
+  h,
+  icon,
+  likeButton,
+  noticeText,
+  skeleton,
+  statusTag,
+  threadFlag,
+  threadMeta,
+  threadTitle,
+  timeEl,
+  type Composer,
+} from "./view.js";
+import { quoteForReply } from "./text.js";
+import type { OverlayBackStack } from "../ui/overlayBackStack.js";
+
+/** Fallback for a missed socket nudge; live updates come through {@link ForumPanel.onActivity}. */
+const POLL_MS = 180_000;
+const NUDGE_MS = 8_000;
+/** A new topic reaches every client at once; spread their refetches over this window. */
+const SPREAD_MS = 8_000;
+
+type View = { name: "home"; tab: "you" | "latest" } | { name: "thread"; id: number; post?: number } | { name: "new" };
+
+export type ForumPanel = {
+  button: HTMLButtonElement;
+  open: () => void;
+  close: () => void;
+  isOpen: () => boolean;
+  /** Signed-in session token, or "" for guests: the button hides and nothing is fetched. */
+  setToken: (token: string) => void;
+  /** Socket nudge that something here concerns this player. */
+  onActivity: (a: { newThread: boolean }) => void;
+  /** An unread reply to a private message to the team. */
+  setPrivateUnread: (unread: boolean) => void;
+  /** Total worth showing outside the panel, e.g. on the Player Menu row. */
+  onUnreadChange: (fn: (unread: boolean) => void) => void;
+  destroy: () => void;
+};
+
+export function createForumPanel(o: {
+  parent: HTMLElement;
+  /** Where the button goes: directly above the Player Menu identicon. */
+  menuRoot: HTMLElement;
+  menuTriggerRow: HTMLElement | null;
+  openPrivate: () => void;
+  /** Shows a player's profile card on top of the panel. */
+  openProfile: (address: string, name: string) => void;
+  /** Lets the phone back button step back and close instead of leaving the game. */
+  overlayBack?: OverlayBackStack;
+}): ForumPanel {
+  let token = "";
+  const api = createForumApi(() => token);
+
+  // --- button and nudge ----------------------------------------------------------------------
+
+  const badge = h("span.fm-badge", { hidden: true });
+  const button = h("button.fm-hud-btn", { hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false" }, icon("forum", 22), badge);
+  const nudge = h("button.fm-nudge", { hidden: true });
+  const slot = h("div.fm-hud", null, nudge, button);
+  o.menuRoot.insertBefore(slot, o.menuTriggerRow);
+
+  const root = h("section.fm-panel.fm-scope", { hidden: true, role: "dialog", "aria-label": t("forum.title") });
+  const backBtn = h("button.fm-iconbtn", { onclick: () => goBack() }, icon("back"));
+  const heading = h("h2.fm-panel__title");
+  const fullLink = h("a.fm-iconbtn", { target: "_blank", rel: "noopener" }, icon("expand"));
+  const closeBtn = h("button.fm-iconbtn", { onclick: () => close() }, icon("close"));
+  const header = h("header.fm-panel__head", null, backBtn, heading, fullLink, closeBtn);
+  const main = h("div.fm-panel__main");
+  const foot = h("footer.fm-panel__foot");
+  root.append(header, main, foot);
+  o.parent.append(root);
+
+  let summary: ForumSummary | null = null;
+  let privateUnread = false;
+  let view: View = { name: "home", tab: "you" };
+  let backTo: View = view;
+  /** Bumped on every navigation so a slow response cannot draw over a newer view. */
+  let seq = 0;
+  let unreadChanged: (unread: boolean) => void = () => {};
+  /** What the player was last nudged about, so a refetch does not repeat itself. */
+  let nudgedNotice = 0;
+  let nudgedThread = 0;
+  let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
+  let spreadTimer: ReturnType<typeof setTimeout> | undefined;
+  let openThread: { refresh: () => Promise<void> } | null = null;
+
+  const isOpen = (): boolean => !root.hidden;
+
+  function syncBadge(): void {
+    const count = (summary?.unread ?? 0) + (privateUnread ? 1 : 0);
+    const fresh = summary?.newThreads.count ?? 0;
+    badge.hidden = !count && !fresh;
+    // A number is about you. A plain dot only says there is something new to read.
+    badge.textContent = count ? (count > 9 ? "9+" : String(count)) : "";
+    badge.classList.toggle("fm-badge--dot", !count);
+    const label = count
+      ? t("forum.button.unread", { count })
+      : fresh
+        ? t("forum.button.new", { count: fresh })
+        : t("forum.title");
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    unreadChanged(count > 0 || fresh > 0);
+  }
+
+  function showNudge(text: string, topic: string | null, go: () => void): void {
+    clearTimeout(nudgeTimer);
+    nudge.replaceChildren(h("span", null, text), ...(topic ? [h("small", null, topic)] : []));
+    nudge.onclick = () => {
+      hideNudge();
+      go();
+    };
+    nudge.hidden = false;
+    nudgeTimer = setTimeout(hideNudge, NUDGE_MS);
+  }
+  function hideNudge(): void {
+    clearTimeout(nudgeTimer);
+    nudge.hidden = true;
+  }
+
+  function maybeNudge(): void {
+    if (!summary || isOpen()) return;
+    const n = summary.notices.find((x) => !x.read);
+    const latest = summary.newThreads.latest;
+    if (n && n.at > nudgedNotice) {
+      nudgedNotice = n.at;
+      if (latest) nudgedThread = Math.max(nudgedThread, latest.id);
+      if (summary.unread > 1) showNudge(t("forum.button.unread", { count: summary.unread }), null, () => open());
+      else showNudge(noticeText(n), n.title, () => openAt({ name: "thread", id: n.threadId, post: n.postId ?? undefined }));
+    } else if (latest && latest.id > nudgedThread) {
+      nudgedThread = latest.id;
+      const { count } = summary.newThreads;
+      if (count > 1) showNudge(t("forum.button.new", { count }), null, () => open());
+      else showNudge(t("forum.nudge.topic", { title: latest.title }), null, () => openAt({ name: "thread", id: latest.id }));
+    }
+  }
+
+  async function refresh(opts: { nudge: boolean }): Promise<void> {
+    if (!token) return;
+    const asked = token;
+    const next = await api.summary().catch(() => null);
+    if (!next || asked !== token) return;
+    summary = next;
+    syncBadge();
+    if (opts.nudge) maybeNudge();
+  }
+
+  // --- navigation ----------------------------------------------------------------------------
+
+  function openAt(v: View): void {
+    root.hidden = false;
+    o.overlayBack?.push("forum", () => {
+      if (view.name === "home") {
+        close(true);
+        return false;
+      }
+      goBack();
+      return true;
+    });
+    button.setAttribute("aria-expanded", "true");
+    hideNudge();
+    syncKeyboard();
+    void show(v);
+  }
+
+  function open(): void {
+    openAt({ name: "home", tab: summary && !summary.unread && !summary.suggested.length ? "latest" : "you" });
+  }
+
+  function close(fromHistory = false): void {
+    if (!isOpen()) return;
+    if (!fromHistory) o.overlayBack?.dismiss("forum");
+    const hadFocus = root.contains(document.activeElement);
+    root.hidden = true;
+    seq++;
+    openThread = null;
+    main.replaceChildren();
+    foot.replaceChildren();
+    button.setAttribute("aria-expanded", "false");
+    if (hadFocus) button.focus({ preventScroll: true });
+    void refresh({ nudge: false });
+  }
+
+  function goBack(): void {
+    void show(view.name === "home" ? { name: "home", tab: "latest" } : backTo);
+  }
+
+  async function show(next: View): Promise<void> {
+    if (view.name === "home") backTo = view;
+    view = next;
+    openThread = null;
+    const mine = ++seq;
+    const stale = (): boolean => mine !== seq || !isOpen();
+    backBtn.hidden = next.name === "home";
+    backBtn.setAttribute("aria-label", t("forum.back"));
+    closeBtn.setAttribute("aria-label", t("common.close"));
+    fullLink.title = t("forum.openFull");
+    fullLink.setAttribute("aria-label", t("forum.openFull"));
+    fullLink.href = next.name === "thread" ? forumThreadPath(next.id) : next.name === "new" ? "/forum/new" : "/forum";
+    heading.textContent = next.name === "new" ? t("forum.newTopic") : next.name === "home" ? t("forum.title") : "";
+    main.scrollTop = 0;
+    try {
+      if (next.name === "home") await showHome(next.tab, stale);
+      else if (next.name === "thread") await showThread(next, stale);
+      else showNew();
+    } catch (err) {
+      if (stale()) return;
+      foot.replaceChildren();
+      main.replaceChildren(
+        emptyState(errorText(err), h("button.fm-btn", { onclick: () => void show(next) }, t("forum.retry")))
+      );
+    }
+  }
+
+  // --- home ----------------------------------------------------------------------------------
+
+  function row(th: ForumThread, why?: string): HTMLElement {
+    const flag = threadFlag(th);
+    return h(
+      "button.fm-row",
+      { onclick: () => void show({ name: "thread", id: th.id }), "data-unread": Boolean(th.unread || th.isNew) },
+      h("span.fm-row__title", null, ...threadTitle(th), flag),
+      h("span.fm-meta", null, ...threadMeta(th), statusTag(th.status), why ? h("span", null, why) : null)
+    );
+  }
+
+  function noticeRow(n: ForumNotice): HTMLElement {
+    return h(
+      "button.fm-row.fm-row--notice",
+      { onclick: () => void show({ name: "thread", id: n.threadId, post: n.postId ?? undefined }), "data-unread": !n.read },
+      h("span.fm-row__title", null, h("span", null, noticeText(n))),
+      h("span.fm-meta", null, h("span.fm-row__in", null, n.title), timeEl(n.at))
+    );
+  }
+
+  async function showHome(tab: "you" | "latest", stale: () => boolean): Promise<void> {
+    const tabBtn = (id: "you" | "latest", label: string): HTMLElement =>
+      h("button.fm-tab", { role: "tab", "aria-selected": String(id === tab), onclick: () => void show({ name: "home", tab: id }) }, label);
+    const tabs = h("div.fm-tabs", { role: "tablist" }, tabBtn("you", t("forum.tab.forYou")), tabBtn("latest", t("forum.tab.latest")));
+    const list = h("div.fm-list", null, skeleton(5));
+    main.replaceChildren(tabs, list);
+
+    const privateBtn = h(
+      "button.fm-linkbtn",
+      {
+        onclick: () => {
+          close();
+          o.openPrivate();
+        },
+        "data-unread": privateUnread,
+      },
+      icon("mail", 16),
+      t(privateUnread ? "forum.private.reply" : "forum.private.open")
+    );
+    foot.replaceChildren(
+      h(
+        "div.fm-panel__actions",
+        null,
+        privateBtn,
+        h("button.fm-btn.fm-btn--primary", { onclick: () => void show({ name: "new" }) }, icon("plus", 16), t("forum.newTopic"))
+      )
+    );
+
+    const latest = tab === "latest" ? await api.threads({ sort: "active" }) : null;
+    if (!latest) await refresh({ nudge: false });
+    if (stale()) return;
+    if (latest) {
+      list.replaceChildren(...latest.threads.map((th) => row(th)));
+      if (!latest.threads.length) list.append(emptyState(t("forum.empty.all")));
+      if (latest.pages > 1) list.append(h("a.fm-more", { href: "/forum", target: "_blank", rel: "noopener" }, t("forum.moreFull")));
+    } else {
+      renderForYou(list);
+    }
+    // They have now seen what is new, so the dot has done its job.
+    if (summary?.newThreads.count) {
+      summary.newThreads = { count: 0, latest: null };
+      syncBadge();
+      void api.markSeen().catch(() => {});
+    }
+  }
+
+  function renderForYou(list: HTMLElement): void {
+    if (!summary) {
+      list.replaceChildren(emptyState(t("forum.error.internal")));
+      return;
+    }
+    const unread = summary.notices.filter((n) => !n.read);
+    const notices = [...unread, ...summary.notices.filter((n) => n.read)].slice(0, Math.max(unread.length, 5));
+    const parts: HTMLElement[] = [];
+    if (notices.length) {
+      parts.push(
+        h(
+          "div.fm-section",
+          null,
+          h("h3", null, t("forum.section.updates")),
+          unread.length > 1 &&
+            h(
+              "button.fm-linkbtn",
+              {
+                onclick: async () => {
+                  await api.markSeen(true).catch(() => {});
+                  await refresh({ nudge: false });
+                  if (list.isConnected) renderForYou(list);
+                },
+              },
+              t("forum.markAllRead")
+            )
+        ),
+        ...notices.map(noticeRow)
+      );
+    }
+    if (summary.suggested.length) {
+      parts.push(
+        h("div.fm-section", null, h("h3", null, t("forum.section.suggested"))),
+        ...summary.suggested.map((th) => row(th, th.why === "popular" ? t("forum.why.popular") : undefined))
+      );
+    }
+    list.replaceChildren(...(parts.length ? parts : [emptyState(t("forum.empty.forYou"))]));
+  }
+
+  // --- thread --------------------------------------------------------------------------------
+
+  async function showThread(v: { id: number; post?: number }, stale: () => boolean): Promise<void> {
+    main.replaceChildren(skeleton(4));
+    foot.replaceChildren();
+    const first = await api.thread(v.id, v.post ? { post: v.post } : undefined);
+    if (stale()) return;
+
+    let page = first;
+    const th = first.thread;
+    heading.replaceChildren(...threadTitle(th));
+    const drawn = new Set<number>();
+    const posts = h("div.fm-posts");
+    let composer: Composer | null = null;
+
+    const postNode = (p: ForumPost): HTMLElement => {
+      drawn.add(p.id);
+      const note = h("p.fm-error", { role: "alert", hidden: true });
+      const openProfile = async (who: { id: string } | { name: string }): Promise<void> => {
+        note.hidden = true;
+        try {
+          const found = await api.player(who);
+          if (!stale()) o.openProfile(found.address, found.name);
+        } catch (err) {
+          note.textContent = errorText(err);
+          note.hidden = false;
+        }
+      };
+      return h(
+        "article.fm-post",
+        { id: `fm-post-${p.id}`, "data-state": p.state },
+        h(
+          "header.fm-post__head",
+          null,
+          h(
+            "button.fm-who",
+            { title: t("forum.viewProfile"), onclick: () => void openProfile({ id: p.author.id }) },
+            avatar(p.author, 24),
+            h("b", null, p.author.name)
+          ),
+          p.author.team && h("span.fm-team", null, t("forum.team")),
+          timeEl(p.createdAt)
+        ),
+        p.state === "deleted" ? h("p.fm-gone", null, t("forum.state.deleted")) : bodyEl(p.body, (name) => void openProfile({ name })),
+        note,
+        p.state === "held" && h("p.fm-held", null, t("forum.heldNote")),
+        p.state === "ok" &&
+          h(
+            "div.fm-post__acts",
+            null,
+            likeButton({
+              likes: p.likes,
+              liked: p.liked,
+              own: Boolean(p.author.me),
+              signedIn: api.signedIn(),
+              set: (on) => api.like(p.id, on),
+            }),
+            composer && h("button.fm-act", { onclick: () => composer!.insert(quoteForReply(p.author.name, p.body)) }, icon("reply", 16), t("forum.quote"))
+          )
+      );
+    };
+    const newLine = (): HTMLElement => h("div.fm-newline", null, h("span", null, t("forum.newFlag")));
+    const nodesFor = (pg: ForumThreadPage, markNew: boolean): HTMLElement[] =>
+      pg.posts
+        .filter((p) => !drawn.has(p.id))
+        .flatMap((p) => (markNew && p.id === pg.firstUnread ? [newLine(), postNode(p)] : [postNode(p)]));
+
+    const blocked = summary?.blocked ?? null;
+    if (blocked) foot.replaceChildren(h("p.fm-notice", null, t(`forum.error.${blocked}`)));
+    else if (th.locked && !summary?.admin) foot.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
+    else if (th.state === "ok") {
+      composer = createComposer({
+        draft: `reply-${th.id}`,
+        placeholder: t("forum.replyPlaceholder"),
+        sendLabel: t("forum.reply"),
+        send: async (text) => {
+          const w = await api.reply(th.id, text);
+          const latest = await api.thread(th.id, { post: w.postId });
+          if (stale()) return;
+          // Sent from an earlier page: jump to where the reply landed instead of leaving a gap.
+          if (latest.page > page.page) {
+            drawn.clear();
+            posts.replaceChildren();
+            low = latest.page;
+          }
+          page = latest;
+          posts.append(...nodesFor(latest, false));
+          syncPager();
+          setFollowing(true);
+          document.getElementById(`fm-post-${w.postId}`)?.scrollIntoView({ block: "end" });
+        },
+      });
+      foot.replaceChildren(composer.root);
+    }
+
+    // Loaded range is [low, page.page]; older pages load upwards, newer ones downwards.
+    let low = first.page;
+    const earlier = h("button.fm-more", null, t("forum.earlier"));
+    const later = h("button.fm-more", null, t("forum.later"));
+    const syncPager = (): void => {
+      earlier.hidden = low <= 1;
+      later.hidden = page.page >= page.pages;
+    };
+    earlier.addEventListener("click", async () => {
+      const older = await api.thread(th.id, { page: low - 1 }).catch(() => null);
+      if (!older || stale()) return;
+      const fromBottom = main.scrollHeight - main.scrollTop;
+      posts.prepend(...nodesFor(older, false));
+      low = older.page;
+      syncPager();
+      main.scrollTop = main.scrollHeight - fromBottom;
+    });
+    later.addEventListener("click", async () => {
+      const newer = await api.thread(th.id, { page: page.page + 1 }).catch(() => null);
+      if (!newer || stale()) return;
+      page = newer;
+      posts.append(...nodesFor(newer, false));
+      syncPager();
+      markRead();
+    });
+
+    const follow = h("button.fm-act.fm-follow", null, icon("bell", 16), h("span"));
+    let following = th.following;
+    const setFollowing = (on: boolean): void => {
+      following = on;
+      follow.setAttribute("aria-pressed", String(on));
+      follow.lastElementChild!.textContent = t(on ? "forum.following" : "forum.follow");
+    };
+    follow.addEventListener("click", async () => {
+      const on = !following;
+      setFollowing(on);
+      await api.follow(th.id, on).catch(() => setFollowing(!on));
+    });
+    setFollowing(following);
+
+    function markRead(): void {
+      const last = page.posts[page.posts.length - 1];
+      if (!last) return;
+      void api
+        .markRead(th.id, last.id)
+        .then(() => refresh({ nudge: false }))
+        .catch(() => {});
+    }
+
+    posts.append(...nodesFor(first, true));
+    main.replaceChildren(
+      h("div.fm-thread-head.fm-meta", null, categoryTag(th.category), statusTag(th.status), th.state === "ok" ? follow : null),
+      earlier,
+      posts,
+      later
+    );
+    syncPager();
+    const target = v.post ? document.getElementById(`fm-post-${v.post}`) : posts.querySelector(".fm-newline");
+    if (target) target.scrollIntoView({ block: "start" });
+    markRead();
+
+    openThread = {
+      refresh: async () => {
+        // Only at the end of the thread; further up, "Later posts" is still there to press.
+        if (page.page < page.pages) return;
+        const latest = await api.thread(th.id, { page: page.page }).catch(() => null);
+        if (!latest || stale()) return;
+        const atEnd = main.scrollHeight - main.scrollTop - main.clientHeight < 60;
+        page = latest;
+        posts.append(...nodesFor(latest, false));
+        syncPager();
+        if (atEnd) main.scrollTop = main.scrollHeight;
+        markRead();
+      },
+    };
+  }
+
+  // --- new topic -----------------------------------------------------------------------------
+
+  function showNew(): void {
+    foot.replaceChildren();
+    if (summary?.blocked) {
+      main.replaceChildren(emptyState(t(`forum.error.${summary.blocked}`)));
+      return;
+    }
+    main.replaceChildren(
+      createTopicForm({
+        api,
+        admin: summary?.admin ?? false,
+        category: null,
+        onOpenThread: (id) => void show({ name: "thread", id }),
+        onPosted: (w) => void show({ name: "thread", id: w.threadId }),
+      })
+    );
+  }
+
+  // --- input, keyboard, lifetime ---------------------------------------------------------------
+
+  button.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (isOpen()) close();
+    else open();
+  });
+  // Walking, building and shortcuts must not fire through the panel.
+  for (const type of ["pointerdown", "pointerup", "click", "dblclick", "wheel", "keyup", "contextmenu"] as const) {
+    root.addEventListener(type, (e) => e.stopPropagation());
+  }
+  root.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    if (view.name === "home") close();
+    else goBack();
+  });
+
+  /** How much of the game frame the on-screen keyboard covers, so the sheet can sit above it. */
+  function syncKeyboard(): void {
+    const vv = window.visualViewport;
+    if (!vv || !isOpen()) return;
+    const covered = Math.max(0, o.parent.getBoundingClientRect().bottom - (vv.offsetTop + vv.height));
+    root.style.setProperty("--fm-keyboard", `${Math.round(covered)}px`);
+    root.classList.toggle("fm-panel--typing", covered > 80);
+  }
+  window.visualViewport?.addEventListener("resize", syncKeyboard);
+  window.visualViewport?.addEventListener("scroll", syncKeyboard);
+
+  const poll = setInterval(() => {
+    if (!document.hidden) void refresh({ nudge: true });
+  }, POLL_MS);
+  const onVisible = (): void => {
+    if (!document.hidden) void refresh({ nudge: true });
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  const unsubscribe = getSharedTranslator().subscribe(() => {
+    root.setAttribute("aria-label", t("forum.title"));
+    syncBadge();
+    if (isOpen()) void show(view);
+  });
+  syncBadge();
+
+  return {
+    button,
+    open,
+    close: () => close(),
+    isOpen,
+    setToken(next) {
+      if (next === token) return;
+      token = next;
+      summary = null;
+      button.hidden = !token;
+      if (!token) {
+        close();
+        hideNudge();
+      }
+      syncBadge();
+      void refresh({ nudge: true });
+    },
+    onActivity({ newThread }) {
+      if (!token) return;
+      if (!newThread) {
+        void refresh({ nudge: true });
+        void openThread?.refresh();
+        return;
+      }
+      clearTimeout(spreadTimer);
+      spreadTimer = setTimeout(() => void refresh({ nudge: true }), Math.random() * SPREAD_MS);
+    },
+    setPrivateUnread(unread) {
+      if (privateUnread === unread) return;
+      privateUnread = unread;
+      syncBadge();
+    },
+    onUnreadChange(fn) {
+      unreadChanged = fn;
+      syncBadge();
+    },
+    destroy() {
+      clearInterval(poll);
+      clearTimeout(spreadTimer);
+      clearTimeout(nudgeTimer);
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.visualViewport?.removeEventListener("resize", syncKeyboard);
+      window.visualViewport?.removeEventListener("scroll", syncKeyboard);
+      root.remove();
+      slot.remove();
+    },
+  };
+}

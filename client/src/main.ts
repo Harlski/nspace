@@ -2824,6 +2824,7 @@ function enterGame(
     hud.setGuestToolbarMode(
       selfAddress.startsWith("guest:") || inviteLinkSlug !== null
     );
+    hud.setForumToken(selfAddress.startsWith("guest:") ? "" : token);
   };
   syncGuestToolbarMode();
   hud.onGetWalletOpen(() => {
@@ -6112,6 +6113,10 @@ function enterGame(
     }
     if (msg.type === "achievementCelebration") {
       game.showAchievementCelebration(msg.address);
+      return;
+    }
+    if (msg.type === "forumActivity") {
+      hud.onForumActivity(msg);
       return;
     }
     if (msg.type === "headerAnnouncement") {
