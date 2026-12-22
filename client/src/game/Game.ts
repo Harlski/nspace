@@ -330,6 +330,7 @@ import {
   VIEW_INTEREST_PADDING_TILES,
   type ViewInterestRect,
 } from "./interestChunks.js";
+import { isoCameraDistance, isoGroundHalfExtent } from "./isoCameraReach.js";
 import { nextResidentChunks } from "./meshResidency.js";
 import {
   BLOCK_SIZE,
@@ -1709,6 +1710,9 @@ export class Game {
   /** Skip residency recompute until the look-at moves this far (tiles). */
   private lastResidencyCheckX = Number.NaN;
   private lastResidencyCheckZ = Number.NaN;
+  /** Extents at the last recompute: zooming out must load more without moving. */
+  private lastResidencyHalfW = 0;
+  private lastResidencyHalfH = 0;
   private static readonly RESIDENCY_CHECK_MOVE_TILES = 2;
   /** Chebyshev pad (tiles) around camera→hint XZ segment for occlusion candidates. */
   private static readonly SIGNPOST_HINT_OCCL_TILE_PAD = 1;
@@ -4368,6 +4372,17 @@ export class Game {
       if (!this.mapOverviewUnlocked) {
         halfH = Math.min(halfH, NON_ADMIN_MAX_INTEREST_HALF_TILES);
         halfW = Math.min(halfW, NON_ADMIN_MAX_INTEREST_HALF_TILES);
+      } else if (!roomUsesSpatialInterest(this.roomBounds)) {
+        // The tilted view reaches further over the ground than its on-screen height.
+        // (Spatial rooms keep the rect they subscribe to on the server.)
+        const cam = this.camera;
+        const ground =
+          isoGroundHalfExtent(
+            Math.max(-cam.left, cam.right),
+            Math.max(-cam.bottom, cam.top)
+          ) + Game.RESIDENCY_CHECK_MOVE_TILES;
+        halfW = Math.max(halfW, ground);
+        halfH = Math.max(halfH, ground);
       }
     }
     return { centerX: cx, centerZ: cz, halfW, halfH };
@@ -5745,6 +5760,8 @@ export class Game {
       this.camera.bottom = f / -2;
     }
     this.camera.updateProjectionMatrix();
+    // The camera backs off as the view grows (see isoCameraDistance).
+    this.applyCameraPose();
   }
 
   /**
@@ -16444,12 +16461,18 @@ export class Game {
     ) {
       const mdx = rect.centerX - this.lastResidencyCheckX;
       const mdz = rect.centerZ - this.lastResidencyCheckZ;
-      if (mdx * mdx + mdz * mdz < moveThresh * moveThresh) {
+      // Zooming in keeps what is loaded until the next move, so zooming back out is free.
+      const grew =
+        rect.halfW - this.lastResidencyHalfW >= moveThresh ||
+        rect.halfH - this.lastResidencyHalfH >= moveThresh;
+      if (!grew && mdx * mdx + mdz * mdz < moveThresh * moveThresh) {
         return;
       }
     }
     this.lastResidencyCheckX = rect.centerX;
     this.lastResidencyCheckZ = rect.centerZ;
+    this.lastResidencyHalfW = rect.halfW;
+    this.lastResidencyHalfH = rect.halfH;
 
     const next = nextResidentChunks(this.meshResidentChunks, rect);
     const nextSig = this.chunkSetSignature(next);
@@ -18801,6 +18824,9 @@ export class Game {
       this.camera.up.copy(this.worldUp);
       const v = this.cameraOrbitOffsetScratch
         .copy(this.cameraOffsetBase)
+        .setLength(
+          isoCameraDistance(this.cameraOffsetBase.length(), -this.camera.bottom)
+        )
         .applyAxisAngle(this.worldUp, this.cameraOrbitYawRad);
       this.camera.position.set(
         this.cameraLookAt.x + v.x + this.cameraLookAhead.x,
