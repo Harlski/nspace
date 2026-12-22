@@ -92,6 +92,7 @@ import {
   formatDirectoryRankingHint,
   type DirectoryRankingClock,
 } from "./ui/directoryRankingHint.js";
+import { mountRoomCreateForm } from "./ui/roomCreateForm.js";
 import {
   HUB_ROOM_ID,
   CHAMBER_ROOM_ID,
@@ -1750,7 +1751,6 @@ function enterGame(
     "official";
   let roomsSelectedId: string | null = null;
   const MIN_BUILDS_FOR_PUBLIC = 50;
-  const PUBLIC_BUILD_GATE_CREATE_HINT = "You must build in this room first.";
 
   function publicBuildGateHint(score: number): string {
     return `Public rooms require ${MIN_BUILDS_FOR_PUBLIC} builds (${Math.max(0, score)}/${MIN_BUILDS_FOR_PUBLIC}).`;
@@ -1792,16 +1792,6 @@ function enterGame(
       return;
     }
     roomsEditPublicGateHint.hidden = true;
-  }
-
-  function onCreatePublicCheckboxAttempt(): void {
-    if (!roomsCreatePublicInput.checked) {
-      roomsCreatePublicGateHint.hidden = true;
-      return;
-    }
-    roomsCreatePublicInput.checked = false;
-    roomsCreatePublicGateHint.textContent = PUBLIC_BUILD_GATE_CREATE_HINT;
-    roomsCreatePublicGateHint.hidden = false;
   }
 
   function compactWallet(a: string): string {
@@ -2038,46 +2028,21 @@ function enterGame(
   const letterboxEl = hudRoot.querySelector(".letterbox") as HTMLElement;
   letterboxEl.appendChild(roomsModal);
 
-  const roomsCreateModal = document.createElement("div");
-  roomsCreateModal.className = "rooms-modal rooms-create-modal";
-  roomsCreateModal.hidden = true;
-  roomsCreateModal.setAttribute("role", "presentation");
-  roomsCreateModal.innerHTML = `
-    <div class="rooms-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="rooms-create-modal-title">
-      <button type="button" class="rooms-modal__close" id="rooms-create-modal-close" aria-label="Close">${nimiqIconUseMarkup("nq-close", { width: 20, height: 20, class: "rooms-modal__close-icon" })}</button>
-      <div class="rooms-modal__header">
-        <h2 class="rooms-modal__title" id="rooms-create-modal-title">Create a room</h2>
-      </div>
-      <div class="rooms-modal__body rooms-create-modal__body">
-        <button type="button" class="rooms-modal__back" id="rooms-create-modal-back">← Back</button>
-        <p class="rooms-modal__fineprint">New rooms get a random 6-character code (e.g. AB12CD). Max size 30×30 tiles.</p>
-        <label class="rooms-modal__label" for="rooms-create-name">Name</label>
-        <input class="rooms-modal__input rooms-modal__input--full" id="rooms-create-name" type="text" maxlength="48" autocomplete="off" placeholder="Your room name" required />
-        <div class="rooms-modal__create-grid">
-          <label class="rooms-modal__label" for="rooms-create-w">Width</label>
-          <label class="rooms-modal__label" for="rooms-create-h">Height</label>
-          <input class="rooms-modal__input rooms-modal__input--w" id="rooms-create-w" type="number" min="5" max="30" value="16" />
-          <input class="rooms-modal__input rooms-modal__input--w" id="rooms-create-h" type="number" min="5" max="30" value="16" />
-        </div>
-        <label class="rooms-modal__check">
-          <input type="checkbox" id="rooms-create-public" />
-          <span>Show in public room list</span>
-        </label>
-        <p class="rooms-modal__hint" id="rooms-create-public-gate-hint" hidden></p>
-        <div id="rooms-create-official-row" class="rooms-modal__create-official-row" hidden>
-          <label class="rooms-modal__check">
-            <input type="checkbox" id="rooms-create-official" />
-            <span>Create as official room (listed under Official rooms; does not use your personal room limit)</span>
-          </label>
-        </div>
-        <div class="rooms-modal__create-actions">
-          <button type="button" class="rooms-modal__btn rooms-modal__btn--primary" id="rooms-create-submit">Create &amp; enter</button>
-        </div>
-        <p class="rooms-modal__hint" id="rooms-create-hint" hidden></p>
-      </div>
-    </div>
-  `;
-  letterboxEl.appendChild(roomsCreateModal);
+  const roomCreateForm = mountRoomCreateForm({
+    parent: letterboxEl,
+    closeIconHtml: nimiqIconUseMarkup("nq-close", { width: 20, height: 20, class: "rooms-modal__close-icon" }),
+    minBuildsForPublic: MIN_BUILDS_FOR_PUBLIC,
+    onClose: () => closeRoomsCreateModal(),
+    onSubmit: ({ displayName, width, height, official }) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      pendingCreateRoomAwaiting = true;
+      // New rooms start private; the owner lists them from Edit once built up.
+      const sendCreate =
+        official && isAdmin(address) ? sendCreateOfficialRoom : sendCreateRoom;
+      sendCreate(ws, width, height, { displayName, isPublic: false });
+      return true;
+    },
+  });
 
   const roomsModalList = roomsModal.querySelector("#rooms-modal-list") as HTMLUListElement;
   const roomsModalCurrentLine = roomsModal.querySelector(
@@ -2108,39 +2073,6 @@ function enterGame(
   const roomsJoinPanel = roomsModal.querySelector("#rooms-join-panel") as HTMLDivElement;
   const roomsOpenJoinBtn = roomsModal.querySelector("#rooms-open-join") as HTMLButtonElement;
   const roomsOpenCreateBtn = roomsModal.querySelector("#rooms-open-create") as HTMLButtonElement;
-  const roomsCreateModalClose = roomsCreateModal.querySelector(
-    "#rooms-create-modal-close"
-  ) as HTMLButtonElement;
-  const roomsCreateModalBack = roomsCreateModal.querySelector(
-    "#rooms-create-modal-back"
-  ) as HTMLButtonElement;
-  const roomsCreateNameInput = roomsCreateModal.querySelector(
-    "#rooms-create-name"
-  ) as HTMLInputElement;
-  const roomsCreateWInput = roomsCreateModal.querySelector(
-    "#rooms-create-w"
-  ) as HTMLInputElement;
-  const roomsCreateHInput = roomsCreateModal.querySelector(
-    "#rooms-create-h"
-  ) as HTMLInputElement;
-  const roomsCreatePublicInput = roomsCreateModal.querySelector(
-    "#rooms-create-public"
-  ) as HTMLInputElement;
-  const roomsCreatePublicGateHint = roomsCreateModal.querySelector(
-    "#rooms-create-public-gate-hint"
-  ) as HTMLParagraphElement;
-  const roomsCreateOfficialRow = roomsCreateModal.querySelector(
-    "#rooms-create-official-row"
-  ) as HTMLDivElement;
-  const roomsCreateOfficialInput = roomsCreateModal.querySelector(
-    "#rooms-create-official"
-  ) as HTMLInputElement;
-  const roomsCreateSubmitBtn = roomsCreateModal.querySelector(
-    "#rooms-create-submit"
-  ) as HTMLButtonElement;
-  const roomsCreateHint = roomsCreateModal.querySelector(
-    "#rooms-create-hint"
-  ) as HTMLParagraphElement;
   const roomsEditBackBtn = roomsModal.querySelector("#rooms-edit-back") as HTMLButtonElement;
   const roomsEditCodeEl = roomsModal.querySelector("#rooms-edit-code") as HTMLElement;
   const roomsEditNameInput = roomsModal.querySelector("#rooms-edit-name") as HTMLInputElement;
@@ -2215,25 +2147,16 @@ function enterGame(
 
   function closeRoomsCreateModal(): void {
     pendingCreateRoomAwaiting = false;
-    roomsCreateSubmitBtn.disabled = false;
-    if (!roomsCreateModal.hidden) {
-      roomsCreateModal.hidden = true;
-    }
+    roomCreateForm.close();
   }
 
   function openRoomsCreateModal(): void {
-    roomsCreateNameInput.value = "";
-    roomsCreateWInput.value = "16";
-    roomsCreateHInput.value = "16";
-    roomsCreatePublicInput.checked = false;
-    roomsCreatePublicGateHint.hidden = true;
-    roomsCreatePublicGateHint.textContent = "";
-    roomsCreateOfficialInput.checked = false;
-    roomsCreateOfficialRow.hidden = !isAdmin(address);
-    roomsCreateHint.hidden = true;
-    roomsCreateHint.textContent = "";
-    roomsCreateSubmitBtn.disabled = false;
-    roomsCreateModal.hidden = false;
+    roomCreateForm.open({ canCreateOfficial: isAdmin(address) });
+    void import("./game/identiconTexture.js")
+      .then(({ identiconDataUrl }) => identiconDataUrl(address))
+      .then(roomCreateForm.setAvatar, () => {
+        /* the preview keeps its plain marker */
+      });
   }
 
   function ensureRoomsCatalogPreview(): void {
@@ -2477,7 +2400,7 @@ function enterGame(
     roomsEscHandler = (e: KeyboardEvent): void => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      if (!roomsCreateModal.hidden) {
+      if (roomCreateForm.isOpen()) {
         closeRoomsCreateModal();
         return;
       }
@@ -2492,7 +2415,7 @@ function enterGame(
     // Mobile / browser back button: mirror the Escape hierarchy so back steps
     // out of the create form or edit view before closing the whole modal.
     overlayBack.push("rooms", () => {
-      if (!roomsCreateModal.hidden) {
+      if (roomCreateForm.isOpen()) {
         closeRoomsCreateModal();
         return true;
       }
@@ -2612,58 +2535,11 @@ function enterGame(
 
   roomsOpenCreateBtn.addEventListener("click", () => openRoomsCreateModal());
 
-  roomsCreateModalClose.addEventListener("click", () => closeRoomsCreateModal());
-  roomsCreateModalBack.addEventListener("click", () => closeRoomsCreateModal());
-  roomsCreateModal.addEventListener("click", (e) => {
-    if (e.target === roomsCreateModal) closeRoomsCreateModal();
-  });
-
-  roomsCreateSubmitBtn.addEventListener("click", () => {
-    roomsCreateHint.hidden = true;
-    roomsCreateHint.textContent = "";
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const w = Number(roomsCreateWInput.value);
-    const h = Number(roomsCreateHInput.value);
-    if (!Number.isFinite(w) || !Number.isFinite(h)) {
-      roomsCreateHint.textContent = "Width and height must be numbers.";
-      roomsCreateHint.hidden = false;
-      return;
-    }
-    if (w < 5 || h < 5 || w > 30 || h > 30) {
-      roomsCreateHint.textContent = "Width and height must be between 5 and 30.";
-      roomsCreateHint.hidden = false;
-      return;
-    }
-    const nameRaw = roomsCreateNameInput.value.trim();
-    const asOfficial = isAdmin(address) && roomsCreateOfficialInput.checked;
-    if (!nameRaw) {
-      roomsCreateHint.textContent = "Enter a room name.";
-      roomsCreateHint.hidden = false;
-      return;
-    }
-    pendingCreateRoomAwaiting = true;
-    roomsCreateSubmitBtn.disabled = true;
-    roomsCreateHint.textContent = "Creating room…";
-    roomsCreateHint.hidden = false;
-    if (asOfficial) {
-      sendCreateOfficialRoom(ws, w, h, {
-        displayName: nameRaw,
-        isPublic: roomsCreatePublicInput.checked,
-      });
-    } else {
-      sendCreateRoom(ws, w, h, {
-        displayName: nameRaw,
-        isPublic: roomsCreatePublicInput.checked,
-      });
-    }
-  });
-
   roomsEditBackBtn.addEventListener("click", () => {
     roomsEditingRoomId = null;
     showRoomsView("list");
   });
 
-  roomsCreatePublicInput.addEventListener("change", onCreatePublicCheckboxAttempt);
   roomsEditPublicInput.addEventListener("change", onEditPublicCheckboxAttempt);
 
   roomsEditSaveBtn.addEventListener("click", () => {
@@ -3671,7 +3547,7 @@ function enterGame(
     roomMinimap.dispose();
     game.dispose();
     uninstallShell();
-    roomsCreateModal.remove();
+    roomCreateForm.dispose();
     roomsModal.remove();
     hud.destroy();
   }
@@ -7168,9 +7044,7 @@ function enterGame(
         String(msg.fromAddress).toUpperCase() === "SYSTEM"
       ) {
         pendingCreateRoomAwaiting = false;
-        roomsCreateSubmitBtn.disabled = false;
-        roomsCreateHint.textContent = msg.text;
-        roomsCreateHint.hidden = false;
+        roomCreateForm.fail(msg.text);
       }
       // Show chat bubble unless Admin Invisibility suppressBubble (log still below).
       if (!msg.suppressBubble) {

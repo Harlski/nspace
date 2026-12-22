@@ -569,6 +569,34 @@ export function defaultRoomDisplayName(ownerAddress: string): string {
   return `${walletDisplayName(ownerAddress)}'s room`;
 }
 
+/** Side limits (tiles) for rooms made from the create form. Mirrored in client `roomLayouts.ts`. */
+export const ROOM_SIDE_MIN_TILES = 5;
+export const ROOM_SIDE_MAX_TILES = 100;
+
+/**
+ * Whether a player room may gain floor at (x, z): neither side may grow past
+ * {@link ROOM_SIDE_MAX_TILES}. `extent` is the room's current extent, added floor included.
+ */
+export function playerRoomCanGrowTo(extent: RoomBounds, x: number, z: number): boolean {
+  const fits = (min: number, max: number, at: number): boolean =>
+    (at >= min && at <= max) ||
+    Math.max(max, at) - Math.min(min, at) + 1 <= ROOM_SIDE_MAX_TILES;
+  return fits(extent.minX, extent.maxX, x) && fits(extent.minZ, extent.maxZ, z);
+}
+
+function roomSideError(width: number, height: number): string | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height)) {
+    return "Width/height must be numbers.";
+  }
+  if (
+    Math.min(width, height) < ROOM_SIDE_MIN_TILES ||
+    Math.max(width, height) > ROOM_SIDE_MAX_TILES
+  ) {
+    return `Width/height must be between ${ROOM_SIDE_MIN_TILES} and ${ROOM_SIDE_MAX_TILES} tiles.`;
+  }
+  return null;
+}
+
 export function createRoomWithSize(
   widthTiles: number,
   heightTiles: number,
@@ -579,12 +607,8 @@ export function createRoomWithSize(
 ): { ok: true; id: string; bounds: RoomBounds } | { ok: false; reason: string } {
   const width = Math.floor(widthTiles);
   const height = Math.floor(heightTiles);
-  if (!Number.isFinite(width) || !Number.isFinite(height)) {
-    return { ok: false, reason: "Width/height must be numbers." };
-  }
-  if (width < 5 || height < 5 || width > 30 || height > 30) {
-    return { ok: false, reason: "Width/height must be between 5 and 30 tiles." };
-  }
+  const sideError = roomSideError(width, height);
+  if (sideError) return { ok: false, reason: sideError };
   const halfW = Math.floor(width / 2);
   const halfH = Math.floor(height / 2);
   const bounds: RoomBounds = {
@@ -615,12 +639,8 @@ export function createOfficialRoomWithSize(
 ): { ok: true; id: string; bounds: RoomBounds } | { ok: false; reason: string } {
   const width = Math.floor(widthTiles);
   const height = Math.floor(heightTiles);
-  if (!Number.isFinite(width) || !Number.isFinite(height)) {
-    return { ok: false, reason: "Width/height must be numbers." };
-  }
-  if (width < 5 || width > 30 || height < 5 || height > 30) {
-    return { ok: false, reason: "Width/height must be between 5 and 30 tiles." };
-  }
+  const sideError = roomSideError(width, height);
+  if (sideError) return { ok: false, reason: sideError };
   const halfW = Math.floor(width / 2);
   const halfH = Math.floor(height / 2);
   const bounds: RoomBounds = {

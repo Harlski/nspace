@@ -775,7 +775,7 @@ app.get("/api/player-profile/:address", (req, res) => {
           a.displayName.localeCompare(b.displayName) ||
           a.id.localeCompare(b.id)
       )
-      .slice(0, 3);
+      .slice(0, 10);
     const loadout = getPublicLoadoutForWallet(addr);
     pub.cosmeticLoadout = {
       aura: loadout.presetIds.aura ?? null,

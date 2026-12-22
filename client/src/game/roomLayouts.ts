@@ -38,6 +38,21 @@ const HUB_BOUNDS: RoomBounds = {
   maxZ: 12,
 };
 
+/** Side limits (tiles) in the create-room form. Must match server `roomLayouts.ts`. */
+export const ROOM_SIDE_MIN_TILES = 5;
+export const ROOM_SIDE_MAX_TILES = 100;
+
+/**
+ * Whether a player room may gain floor at (x, z): neither side may grow past
+ * {@link ROOM_SIDE_MAX_TILES}. `extent` is the room's current extent, added floor included.
+ */
+export function playerRoomCanGrowTo(extent: RoomBounds, x: number, z: number): boolean {
+  const fits = (min: number, max: number, at: number): boolean =>
+    (at >= min && at <= max) ||
+    Math.max(max, at) - Math.min(min, at) + 1 <= ROOM_SIDE_MAX_TILES;
+  return fits(extent.minX, extent.maxX, x) && fits(extent.minZ, extent.maxZ, z);
+}
+
 /** Max orthographic vertical extent when zoomed out in hub/commons (25×25). */
 export const HUB_MAX_ZOOM_FRUSTUM = 22.9;
 /** +100% zoom-out vs normal room cap while Telescope is held. */

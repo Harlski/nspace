@@ -6506,7 +6506,7 @@ export function createHud(
         a.displayName.localeCompare(b.displayName) ||
         a.id.localeCompare(b.id)
     );
-    renderProfileRooms(kind, rooms.slice(0, 3));
+    renderProfileRooms(kind, rooms.slice(0, 10));
     if (kind === "self") {
       await attachSelfWardrobePanel(openFor, tabAfter);
       return;

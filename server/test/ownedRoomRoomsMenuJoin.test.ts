@@ -18,6 +18,7 @@ import { addClient, getWalletCurrentRoomId } from "../src/rooms.js";
 
 const HOST = "NQ07 TESTOWNEDROOMMENUJOIN0000000001";
 const HOST_EDGE = "NQ07 TESTOWNEDROOMEDGEJOIN00000001";
+const HOST_TEN = "NQ07 TESTOWNEDROOMTENJOIN00000007";
 /** Distinct from Hub default spawn (-5, 0) and from a 9×9 room center (0, 0). */
 const JOIN_SPAWN = { x: 3, z: 3 } as const;
 const ADJACENT = { x: 2, z: 3 } as const;
@@ -308,6 +309,76 @@ test("Rooms browser join to 30x30 private room lands on edge Join Spawn", async 
   const dest = order.path?.at(-1);
   assert.equal(dest?.x, EDGE_SPAWN.x);
   assert.equal(dest?.z, EDGE_SPAWN.z - 1);
+
+  await cleanupRoom(sock, roomId);
+  sock.close();
+});
+
+test("a wallet can own ten 100x100 rooms and walk one corner to corner", async () => {
+  const sock = new FakeSocket();
+  addClient(CHAMBER_ROOM_ID, asWs(sock), HOST_TEN, {
+    x: CHAMBER_DEFAULT_SPAWN.x,
+    z: CHAMBER_DEFAULT_SPAWN.z,
+  });
+  const size = { widthTiles: 100, heightTiles: 100 };
+  const ids: string[] = [];
+  for (let i = 0; i < 10; i++) ids.push(await createPrivateOwnedRoom(sock, size));
+  assert.equal(new Set(ids).size, 10);
+  assert.deepEqual(lastOfType(sock, "welcome")?.roomBounds, {
+    minX: -50,
+    maxX: 49,
+    minZ: -50,
+    maxZ: 49,
+  });
+
+  await assert.rejects(createPrivateOwnedRoom(sock, size), /You can own at most 10 rooms\. Delete one to create another\./);
+
+  const last = ids[9]!;
+  await send(sock, { type: "updateRoom", roomId: last, joinSpawn: { x: -50, z: -50 } });
+  await send(sock, { type: "joinRoom", roomId: CHAMBER_ROOM_ID });
+  await send(sock, { type: "joinRoom", roomId: last });
+  sock.sent.length = 0;
+  await send(sock, { type: "moveTo", x: 49, z: 49 });
+  const order = lastOfType(sock, "moveOrder") as
+    | { path?: Array<{ x?: number; z?: number }> }
+    | undefined;
+  const dest = order?.path?.at(-1);
+  assert.deepEqual({ x: dest?.x, z: dest?.z }, { x: 49, z: 49 });
+
+  for (const id of ids) await cleanupRoom(sock, id);
+  sock.close();
+});
+
+test("an owner can build floor outward until a side reaches 100 tiles", async () => {
+  const sock = new FakeSocket();
+  addClient(CHAMBER_ROOM_ID, asWs(sock), HOST_TEN, {
+    x: CHAMBER_DEFAULT_SPAWN.x,
+    z: CHAMBER_DEFAULT_SPAWN.z,
+  });
+  // 98 wide: x runs -49..48, so two more columns fit.
+  const roomId = await createPrivateOwnedRoom(sock, { widthTiles: 98, heightTiles: 5 });
+  const rejoinAt = async (x: number): Promise<void> => {
+    await send(sock, { type: "updateRoom", roomId, joinSpawn: { x, z: 0 } });
+    await send(sock, { type: "joinRoom", roomId: CHAMBER_ROOM_ID });
+    await send(sock, { type: "joinRoom", roomId });
+  };
+  const place = async (x: number, z: number): Promise<boolean> => {
+    await new Promise((r) => setTimeout(r, 250));
+    sock.sent.length = 0;
+    await send(sock, { type: "placeExtraFloor", x, z, colorRgb: 0x3d5a4a });
+    return lastOfType(sock, "extraFloorDelta") !== undefined;
+  };
+  await rejoinAt(48);
+  assert.equal(await place(51, 0), false, "floor must touch existing floor");
+  assert.equal(await place(49, 0), true);
+  assert.equal(await place(50, 0), true);
+  assert.equal(await place(51, 0), false, "101 tiles wide");
+  assert.equal(await place(48, 3), true, "the other side still has room");
+
+  sock.sent.length = 0;
+  await send(sock, { type: "moveTo", x: 50, z: 0 });
+  const order = lastOfType(sock, "moveOrder") as { path?: Array<{ x?: number }> } | undefined;
+  assert.equal(order?.path?.at(-1)?.x, 50);
 
   await cleanupRoom(sock, roomId);
   sock.close();

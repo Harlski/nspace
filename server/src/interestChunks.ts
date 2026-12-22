@@ -2,7 +2,7 @@ import type { RoomBounds } from "./roomLayouts.js";
 
 /** Matches client walkable floor visual chunks ([client/src/game/Game.ts](../client/src/game/Game.ts)). */
 export const INTEREST_CHUNK_TILES = 32;
-/** Rooms at or above this tile count use spatial interest filtering. */
+/** Rooms above this tile count use spatial interest filtering; the largest player room (100×100) stays below it. */
 export const INTEREST_ROOM_TILE_THRESHOLD = 10_000;
 /** Matches client `VIEW_INTEREST_PADDING_TILES`. */
 const VIEW_INTEREST_PADDING_TILES = 16;
@@ -31,7 +31,7 @@ export type ViewInterestRect = {
 export function roomUsesSpatialInterest(bounds: RoomBounds): boolean {
   const w = bounds.maxX - bounds.minX + 1;
   const h = bounds.maxZ - bounds.minZ + 1;
-  return w * h >= INTEREST_ROOM_TILE_THRESHOLD;
+  return w * h > INTEREST_ROOM_TILE_THRESHOLD;
 }
 
 export function tileChunkCoord(tile: number): number {

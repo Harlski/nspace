@@ -21,6 +21,7 @@ import {
   PIXEL_ROOM_ID,
   getRoomBaseBounds,
 } from "./roomLayouts.js";
+import { isoGroundHalfExtent } from "./isoCameraReach.js";
 import { INTEREST_CHUNK_TILES } from "./interestChunks.js";
 
 function mountGame(): { game: Game; host: HTMLElement } {
@@ -78,6 +79,27 @@ describe("mesh residency in commons", () => {
     expect(bounds()).toEqual({ ...base, minZ: -20, maxZ: 50 });
     game.applyRoomFromWelcome({ roomId: HUB_ROOM_ID, roomBounds: base, doors: [] });
     expect(bounds()).toEqual(base);
+  });
+
+  it("keeps the view of a 100×100 player room inside the meshed area", () => {
+    const mounted = mountGame();
+    host = mounted.host;
+    Object.defineProperty(host, "clientWidth", { configurable: true, get: () => 1280 });
+    Object.defineProperty(host, "clientHeight", { configurable: true, get: () => 720 });
+    const { game } = mounted;
+    game.applyRoomFromWelcome({
+      roomId: "abc123",
+      roomBounds: { minX: -50, maxX: 49, minZ: -50, maxZ: 49 },
+      doors: [],
+    });
+    game.setZoomFrustumSize(1000);
+    game.resize();
+    const cam = game["camera"];
+    const reach = isoGroundHalfExtent(
+      Math.max(-cam.left, cam.right),
+      Math.max(-cam.bottom, cam.top)
+    );
+    expect(reach).toBeLessThanOrEqual(game.getClientResidencyRect().halfW);
   });
 
   it("meshes obstacles in the residency window but not far off-screen chunks", () => {

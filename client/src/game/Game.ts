@@ -305,6 +305,8 @@ import {
   HUB_MAX_ZOOM_FRUSTUM,
   HUB_ROOM_ID,
   PLAYER_ROOM_MAX_ZOOM_FRUSTUM,
+  ROOM_SIDE_MAX_TILES,
+  playerRoomCanGrowTo,
   usesPlayerRoomZoomCap,
   PUBLIC_DIRECTORY_ROOM_ID,
   CANVAS_ROOM_ID,
@@ -5371,6 +5373,9 @@ export class Game {
     // wilds: zones keep the normal view centered on the player. The 48-tile open zones
     // (Frostfell, Stormcrown) would otherwise fit the whole map at their usual zoom.
     if (isWildsRoomId(normalizeRoomId(this.roomId))) return false;
+    // Player rooms (up to 100×100) keep their fixed zoom-out; fitting the room would show
+    // ground past what is meshed around the player.
+    if (!this.mapOverviewUnlocked && usesPlayerRoomZoomCap(this.roomId)) return false;
     const b = this.roomBounds;
     const w = b.maxX - b.minX + 1;
     const h = b.maxZ - b.minZ + 1;
@@ -12467,7 +12472,15 @@ export class Game {
       if (isBaseTile(x, z, this.roomId)) return false;
     }
     if (this.extraFloorKeys.has(k)) return false;
-    return true;
+    return !this.floorTilePastRoomLimit(x, z);
+  }
+
+  /** Player rooms can be built outward only until a side reaches the size limit (server enforces). */
+  private floorTilePastRoomLimit(x: number, z: number): boolean {
+    return (
+      usesPlayerRoomZoomCap(this.roomId) &&
+      !playerRoomCanGrowTo(this.walkBounds, x, z)
+    );
   }
 
   private canPaintNoWalkFloorAt(x: number, z: number): boolean {
@@ -12507,7 +12520,16 @@ export class Game {
     if (this.streamObserverMode) return false;
     const tiles = floorBrushTiles(x, z, this.floorBrushSize);
     const hasValid = tiles.some((t) => this.canPaintFloorTileAt(t.x, t.z));
-    if (!hasValid) return false;
+    if (!hasValid) {
+      if (this.tileWithinPlaceRadius(x, z) && this.floorTilePastRoomLimit(x, z)) {
+        this.showFloatingText(
+          x,
+          z,
+          `Rooms can be up to ${ROOM_SIDE_MAX_TILES}×${ROOM_SIDE_MAX_TILES}`
+        );
+      }
+      return false;
+    }
     this.placeExtraFloorHandler(
       x,
       z,

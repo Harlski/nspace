@@ -61,6 +61,7 @@ import {
   isHubSpawnSafeZone,
   isBuiltinRoomId,
   isPlayerCreatedRoom,
+  playerRoomCanGrowTo,
   isWildsRoomId,
   listDeletedRoomDefinitions,
   listRoomDefinitions,
@@ -993,14 +994,14 @@ const PLACE_RADIUS_BLOCKS = Math.max(
 );
 
 /**
- * Max custom rooms a single wallet may create (default 3).
+ * Max custom rooms a single wallet may create (default 10).
  * Override with `MAX_OWNED_ROOMS_PER_PLAYER` (e.g. higher tiers for subscribers later).
  */
 const MAX_OWNED_ROOMS_PER_PLAYER = ((): number => {
   const raw = process.env.MAX_OWNED_ROOMS_PER_PLAYER;
-  if (raw === undefined || raw === "") return 3;
+  if (raw === undefined || raw === "") return 10;
   const n = Math.floor(Number(raw));
-  if (!Number.isFinite(n)) return 3;
+  if (!Number.isFinite(n)) return 10;
   return Math.max(1, Math.min(256, n));
 })();
 
@@ -4123,7 +4124,9 @@ function isWalkableForRoom(roomId: string, x: number, z: number): boolean {
 
 /** New extra tile must be outside the core grid and orthogonally adjacent to some walkable tile. */
 function canPlaceExtraFloor(roomId: string, x: number, z: number): boolean {
-  if (isPlayerCreatedRoom(roomId)) return false;
+  if (isPlayerCreatedRoom(roomId) && !playerRoomCanGrowTo(walkBounds(roomId), x, z)) {
+    return false;
+  }
   const ex = extraFloorMap(roomId);
   const br = baseRemovedReadonly(roomId);
   const nw = noWalkReadonly(roomId);
@@ -5671,7 +5674,10 @@ export function getRoomFloorColorMapForThumbnail(roomIdRaw: string): {
     defs.find((d) => d.id === roomId) ??
     listDeletedRoomDefinitions().find((d) => d.id === roomId);
   if (!def) return null;
-  const bounds = getRoomBaseBounds(roomId);
+  // Player rooms can be built outward, so show the floor their owners added too.
+  const bounds = isPlayerCreatedRoom(roomId)
+    ? walkBounds(roomId)
+    : getRoomBaseBounds(roomId);
   const baseColors = roomBaseFloorColors.get(roomId);
   const extraColors = roomExtraFloor.get(roomId);
   const removed = roomBaseFloorRemoved.get(roomId);

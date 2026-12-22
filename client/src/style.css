@@ -577,16 +577,6 @@ html.nspace-mobile-landscape .rooms-modal__catalog-tabs {
   overflow-y: auto;
 }
 
-.rooms-create-modal__body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.rooms-modal__create-official-row {
-  margin-top: 10px;
-}
-
 .rooms-modal__current-line {
   margin: -2px 0 10px;
   min-width: 0;
@@ -958,13 +948,6 @@ html.nspace-mobile-landscape .rooms-modal__catalog-tabs {
   box-sizing: border-box;
 }
 
-.rooms-modal__create-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 12px;
-  margin-bottom: 12px;
-}
-
 .rooms-modal__check {
   display: flex;
   align-items: center;
@@ -973,11 +956,6 @@ html.nspace-mobile-landscape .rooms-modal__catalog-tabs {
   color: rgba(226, 232, 240, 0.85);
   margin-bottom: 12px;
   cursor: pointer;
-}
-
-.rooms-modal__create-actions {
-  display: flex;
-  gap: 8px;
 }
 
 .rooms-modal__edit-actions {
@@ -1129,6 +1107,311 @@ html.nspace-mobile-landscape .rooms-modal__catalog-tabs {
   .rooms-modal__input--w {
     width: 100%;
     flex: 1 1 auto;
+  }
+}
+
+/* Create-room form: live floor preview beside the fields */
+.rooms-modal.rooms-create-modal {
+  /* Covers the whole play area on phones too, so the form fits without scrolling. */
+  inset: 0;
+  padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px))
+    max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+  align-items: center;
+  justify-content: center;
+  container: room-create / size;
+}
+
+.rooms-modal.rooms-create-modal .rooms-modal__dialog.room-create {
+  width: min(820px, 100%);
+  max-width: none;
+  max-height: 100%;
+  flex-direction: row;
+}
+
+.room-create__preview {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 380px;
+  background: radial-gradient(circle at 50% 45%, #1b2436, #0c111c 75%);
+}
+
+.room-create__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.room-create__stat {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f1f5ff;
+}
+
+.room-create__form {
+  flex: 0 0 360px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.room-create__form .rooms-modal__title {
+  padding-right: 40px;
+}
+
+.room-create__label {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.85);
+}
+
+.room-create__name {
+  display: block;
+  width: 100%;
+  height: 42px;
+  margin-top: 6px;
+  font-size: 16px;
+}
+
+.room-create__size {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.room-create__presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.room-create__preset {
+  padding: 8px 2px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e9f1ff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-create__preset span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.65);
+}
+
+.room-create__preset:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.room-create__preset[aria-pressed="true"] {
+  border-color: #60a5fa;
+  background: rgba(59, 130, 246, 0.22);
+}
+
+.room-create__side {
+  display: grid;
+  grid-template-columns: 52px 1fr 68px;
+  align-items: center;
+  gap: 10px;
+}
+
+.room-create__range {
+  width: 100%;
+  min-width: 0;
+  accent-color: #60a5fa;
+  cursor: pointer;
+}
+
+.room-create__number {
+  width: 100%;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-create__official {
+  margin: 0;
+}
+
+.room-create__official[hidden] {
+  display: none;
+}
+
+.room-create__note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(226, 232, 240, 0.72);
+}
+
+.room-create__status {
+  margin: 0;
+}
+
+.room-create__status--busy {
+  color: rgba(147, 197, 253, 0.95);
+}
+
+.room-create__submit {
+  flex-shrink: 0;
+  height: 44px;
+  margin-top: auto;
+  border-color: transparent;
+  background: #2563eb;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.room-create__submit:hover {
+  background: #3b74f0;
+}
+
+.room-create__submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.room-create :is(button, input):focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.room-create__preset,
+.room-create__submit {
+  white-space: nowrap;
+}
+
+.room-create :is(button, input) {
+  font-family: inherit;
+}
+
+.room-create__number {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.room-create__number::-webkit-inner-spin-button,
+.room-create__number::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+/* Narrow: preview on top, giving up its height first when space is short. */
+@container room-create (max-width: 700px) and (orientation: portrait) {
+  .rooms-modal.rooms-create-modal .rooms-modal__dialog.room-create {
+    flex-direction: column;
+  }
+
+  .room-create__preview {
+    flex: 0 1 240px;
+    min-height: 0;
+  }
+
+  .room-create__form {
+    flex: 0 0 auto;
+    max-height: 100%;
+    gap: 14px;
+  }
+
+  .room-create__preset {
+    font-size: 12px;
+  }
+}
+
+/* Small phones: the edge numbers already give the size. */
+@container room-create (max-height: 640px) and (orientation: portrait) {
+  .room-create__stat {
+    display: none;
+  }
+}
+
+/* Short: a phone on its side. */
+@container room-create (max-height: 460px) and (orientation: landscape) {
+  .room-create__preview {
+    min-height: 0;
+  }
+
+  .room-create__form {
+    flex-basis: min(340px, 58%);
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .room-create__form .rooms-modal__title {
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  .room-create .rooms-modal__close {
+    top: 4px;
+    right: 6px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .room-create__form .room-create__label[for="rooms-create-name"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .room-create__name {
+    height: 34px;
+    margin-top: 0;
+  }
+
+  .room-create__size {
+    gap: 6px;
+  }
+
+  .room-create__preset {
+    padding: 3px 0;
+    font-size: 12px;
+    line-height: 14px;
+  }
+
+  .room-create__preset span {
+    margin-top: 0;
+    font-size: 10px;
+  }
+
+  .room-create__number {
+    height: 30px;
+  }
+
+  .room-create__official {
+    font-size: 12px;
+  }
+
+  .room-create__note {
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
+  .room-create__submit {
+    height: 36px;
+  }
+
+  /* An error takes the note's place, so the button never moves off screen. */
+  .room-create__note:has(+ .room-create__status:not([hidden])) {
+    display: none;
   }
 }
 

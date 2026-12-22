@@ -599,7 +599,7 @@ export function createDynamicRoom(
   if (owned >= maxOwnedRoomsPerPlayer) {
     return {
       ok: false,
-      reason: `You can own at most ${maxOwnedRoomsPerPlayer} custom room(s). (Server limit: MAX_OWNED_ROOMS_PER_PLAYER)`,
+      reason: `You can own at most ${maxOwnedRoomsPerPlayer} ${maxOwnedRoomsPerPlayer === 1 ? "room" : "rooms"}. Delete one to create another.`,
     };
   }
   const id = generateUniqueRoomId(defaultRoomIds);
