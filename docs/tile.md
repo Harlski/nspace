@@ -28,10 +28,13 @@ Use these to match existing floor, highlight, and blocks:
 | Block (box)        | Footprint **`BLOCK_SIZE` (0.82)**, centered on tile; height = full / half / quarter of that                                 |
 | Block (hex)        | Hex prism with radius **≈ 0.47**, same xz center, **y = h/2**                                                              |
 
+**Instancing:** solid blocks (cube, ramp, hex, pyramid, sphere) are drawn from `InstancedMesh` batches keyed by chunk, stack layer, height and shape; orientation and radius scale live in the instance matrix and colour in the instance colour, so many colours do not add draw calls. Blocks with their own state (see-through, gates, signs, mineables, unlock pads, Sale Display feet) keep one mesh each. See `client/src/game/placedBlockInstancing.ts`.
+
 **Textured floors:** not in the default client today (planes are solid colors). If you add textures or custom floor meshes, follow [brainstorm/tile-artist-guide.md](brainstorm/tile-artist-guide.md).
 
 ## Code pointers (client)
 
 - Grid and snapping: `client/src/game/grid.ts`
 - Tile size / camera frustum constants: `client/src/game/constants.ts`
-- Floor planes, block sizes, camera offset: `client/src/game/Game.ts` (`BLOCK_SIZE`, `walkableFloorMeshes`, `cameraOffset`)
+- Floor planes, camera offset: `client/src/game/Game.ts` (`walkableFloorMeshes`, `cameraOffset`)
+- Block sizes and batching: `client/src/game/placedBlockInstancing.ts` (`BLOCK_SIZE`)

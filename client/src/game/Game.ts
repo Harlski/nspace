@@ -331,6 +331,22 @@ import {
   type ViewInterestRect,
 } from "./interestChunks.js";
 import { nextResidentChunks } from "./meshResidency.js";
+import {
+  BLOCK_SIZE,
+  PLACED_COLOR_SURFACE_METALNESS,
+  PLACED_COLOR_SURFACE_ROUGHNESS,
+  applyUpperStackLayerDepthBias,
+  canInstancePlacedBlock,
+  instancedBlockBatchKey,
+  instancedBlockEntrySig,
+  instancedBlockGeometry,
+  instancedBlockMaterial,
+  instancedBlockWorldBounds,
+  makeRampGeometry,
+  placedBlockHeight,
+  placedBlockStackRenderOrder,
+  setInstancedBlockMatrix,
+} from "./placedBlockInstancing.js";
 import { PlacedObjectMap } from "./placedObjectMap.js";
 import {
   type BlockStyleProps,
@@ -394,10 +410,6 @@ const MAX_BLOCK_STACK_LEVEL = 2;
 const WALKABLE_FLOOR_VISUAL_CHUNK_TILES = 32;
 /** World Y of the visible floor surface (slightly above y=0 to sit above void tint). */
 const WALKABLE_FLOOR_TOP_Y = 0.01;
-/** Shared with placed blocks so hue-ring colors read the same on floor tiles and objects. */
-const PLACED_COLOR_SURFACE_ROUGHNESS = 0.65;
-const PLACED_COLOR_SURFACE_METALNESS = 0.15;
-
 function readWebglRenderScale(): number {
   if (typeof location === "undefined") return 1;
   const query = new URLSearchParams(location.search);
@@ -1309,129 +1321,6 @@ function createChatBubbleSprite(
   return { sprite, texture: tex, width: w, height: h };
 }
 
-/** Placeholder isometric block (cube) - one tile footprint, sits on floor. */
-const BLOCK_SIZE = 0.82;
-
-const plainCubeInstanceGeometryCache = new Map<string, THREE.BoxGeometry>();
-const plainCubeInstanceMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
-
-function plainCubeObstacleHeight(meta: BlockStyleProps): number {
-  if (meta.quarter) return BLOCK_SIZE * 0.25;
-  if (meta.half) return BLOCK_SIZE * 0.5;
-  return BLOCK_SIZE;
-}
-
-/** Opaque plain cubes without overlays - safe to batch into InstancedMesh. */
-function canUsePlainCubeInstancing(meta: BlockStyleProps): boolean {
-  if (meta.gate) return false;
-  if (meta.unlockPad) return false;
-  if (!isPlainCubeTerrain(normalizeBlockPrismParts(meta))) return false;
-  if (meta.passable) return false;
-  if (meta.claimable) return false;
-  if (meta.signboardId) return false;
-  const rot = cubeRotationForPlainCube(normalizeBlockPrismParts(meta), meta);
-  if (rot.cubeRotX !== 0 || rot.cubeRotY !== 0 || rot.cubeRotZ !== 0) {
-    return false;
-  }
-  return true;
-}
-
-function plainCubeInstanceHeightKey(meta: BlockStyleProps): string {
-  if (meta.quarter) return "q";
-  if (meta.half) return "h";
-  return "f";
-}
-
-function plainCubeInstanceMaterialKey(meta: BlockStyleProps): string {
-  const color = resolveBlockColorRgb(meta);
-  return `${color}|${PLACED_COLOR_SURFACE_ROUGHNESS}|${PLACED_COLOR_SURFACE_METALNESS}`;
-}
-
-/** Lower stack layers render later so they win depth ties over upper layers at overlap. */
-function placedBlockStackRenderOrder(wyLevel: number): number {
-  const y = Math.max(0, Math.min(2, Math.floor(wyLevel)));
-  return 2 - y;
-}
-
-/** Bias upper-layer depth back so the block below keeps its color at contact overlap. */
-function applyUpperStackLayerDepthBias(
-  mat: THREE.MeshStandardMaterial,
-  wyLevel: number
-): void {
-  if (wyLevel <= 0) return;
-  mat.polygonOffset = true;
-  mat.polygonOffsetFactor = 2;
-  mat.polygonOffsetUnits = 3 + wyLevel * 2;
-}
-
-function getPlainCubeInstanceGeometry(
-  vis: number,
-  meta: BlockStyleProps
-): THREE.BoxGeometry {
-  const hVis = plainCubeObstacleHeight(meta) * vis;
-  const key = `${vis}|${hVis}`;
-  let geo = plainCubeInstanceGeometryCache.get(key);
-  if (!geo) {
-    geo = new THREE.BoxGeometry(BLOCK_SIZE * vis, hVis, BLOCK_SIZE * vis);
-    plainCubeInstanceGeometryCache.set(key, geo);
-  }
-  return geo;
-}
-
-function getPlainCubeInstanceMaterial(
-  meta: BlockStyleProps,
-  wyLevel: number
-): THREE.MeshStandardMaterial {
-  const key = `${plainCubeInstanceMaterialKey(meta)}|y${wyLevel}`;
-  let mat = plainCubeInstanceMaterialCache.get(key);
-  if (!mat) {
-    mat = new THREE.MeshStandardMaterial({
-      color: resolveBlockColorRgb(meta),
-      roughness: PLACED_COLOR_SURFACE_ROUGHNESS,
-      metalness: PLACED_COLOR_SURFACE_METALNESS,
-    });
-    if (wyLevel > 0) {
-      applyUpperStackLayerDepthBias(mat, wyLevel);
-    }
-    plainCubeInstanceMaterialCache.set(key, mat);
-  }
-  return mat;
-}
-
-function plainCubeInstanceBatchKey(
-  wx: number,
-  wz: number,
-  wyLevel: number,
-  vis: number,
-  meta: BlockStyleProps
-): string {
-  return `${tileChunkKey(wx, wz)}|${vis}|y${wyLevel}|${plainCubeInstanceHeightKey(meta)}|${plainCubeInstanceMaterialKey(meta)}`;
-}
-
-function plainCubeInstanceEntrySig(meta: BlockStyleProps, vis: number): string {
-  const rot = cubeRotationForPlainCube(normalizeBlockPrismParts(meta), meta);
-  return `${plainCubeInstanceHeightKey(meta)}|${plainCubeInstanceMaterialKey(meta)}|${JSON.stringify(rot)}|${vis}`;
-}
-
-function setPlainCubeInstanceMatrix(
-  dummy: THREE.Object3D,
-  wx: number,
-  wz: number,
-  wyLevel: number,
-  meta: BlockStyleProps,
-  vis: number
-): void {
-  const h = plainCubeObstacleHeight(meta);
-  dummy.position.set(wx, wyLevel * BLOCK_SIZE + (h * vis) / 2, wz);
-  dummy.rotation.set(0, 0, 0);
-  applyPlainCubeMeshRotation(
-    dummy.rotation,
-    cubeRotationForPlainCube(normalizeBlockPrismParts(meta), meta)
-  );
-  dummy.scale.set(1, 1, 1);
-  dummy.updateMatrix();
-}
-
 function tileKeyFromInstancedPick(
   obj: THREE.Object3D,
   instanceId: number | undefined
@@ -1439,7 +1328,7 @@ function tileKeyFromInstancedPick(
   if (!(obj instanceof THREE.InstancedMesh) || instanceId === undefined) {
     return null;
   }
-  const keys = obj.userData["plainCubeTileKeys"] as string[] | undefined;
+  const keys = obj.userData["instancedBlockTileKeys"] as string[] | undefined;
   return keys?.[instanceId] ?? null;
 }
 
@@ -2331,12 +2220,12 @@ export class Game {
   /** Subset of tile keys that block pathfinding (not passable). */
   private readonly blockingTileKeys = new Set<string>();
   private readonly blockMeshes = new Map<string, THREE.Group>();
-  /** Instanced plain opaque cubes (see `syncPlainCubeInstancedMeshes`). */
-  private readonly plainCubeInstancedMeshes: THREE.InstancedMesh[] = [];
-  private readonly plainCubeInstancedTileKeys = new Set<string>();
+  /** Instanced solid blocks (see `syncInstancedBlockMeshes`). */
+  private readonly instancedBlockMeshes: THREE.InstancedMesh[] = [];
+  private readonly instancedBlockTileKeys = new Set<string>();
   private readonly blockPickRootsBuf: THREE.Object3D[] = [];
-  private plainCubeInstanceRenderSig = "";
-  private readonly plainCubeInstanceDummy = new THREE.Object3D();
+  private instancedBlockRenderSig = "";
+  private readonly instancedBlockDummy = new THREE.Object3D();
   /** After "Move", next click on an empty tile relocates the object. */
   private repositionFrom: FloorTile | null = null;
   /** Destination tile + layer; remaining route is recomputed each frame from current position. */
@@ -3783,7 +3672,7 @@ export class Game {
       walkableFloorMeshCount: this.walkableFloorTiles.size,
       meshResidentChunkCount: this.meshResidentChunks.size,
       liveBlockMeshCount:
-        this.blockMeshes.size + this.plainCubeInstancedTileKeys.size,
+        this.blockMeshes.size + this.instancedBlockTileKeys.size,
       meshBuildPendingCount: this.meshBuildQueue.length,
       lastSceneMutation: this.lastSceneMutation
         ? {
@@ -3887,7 +3776,7 @@ export class Game {
     this.meshBuildQueue.length = 0;
     this.meshBuildQueueSet.clear();
     this.extraFloorKeysByChunk.clear();
-    this.disposePlainCubeInstancedMeshes();
+    this.disposeInstancedBlockMeshes();
     // Floor/door visuals are residency-incremental; clearing chunk residency alone
     // does not mark prior-room tiles as "left", so dispose them explicitly.
     this.walkableFloorTiles.clear();
@@ -5088,7 +4977,7 @@ export class Game {
   }
 
   /**
-   * Blocks that might sit on the camera→hint ray: plain-cube batches (few meshes)
+   * Blocks that might sit on the camera→hint ray: instanced batches (few meshes)
    * plus groups on floor tiles along the XZ segment (padded).
    */
   private collectSignpostHintOcclCandidates(
@@ -5096,7 +4985,7 @@ export class Game {
   ): THREE.Object3D[] {
     const set = this.signpostHintOcclCandSet;
     set.clear();
-    for (const im of this.plainCubeInstancedMeshes) {
+    for (const im of this.instancedBlockMeshes) {
       set.add(im);
     }
     const cam = this.signpostHintOcclCamW;
@@ -6497,7 +6386,7 @@ export class Game {
     const meta = this.getPlacedAt(st.x, st.z, st.y);
     const vis = this.blockVisualScale;
     const top =
-      st.y * BLOCK_SIZE + (meta ? plainCubeObstacleHeight(meta) : BLOCK_SIZE) * vis;
+      st.y * BLOCK_SIZE + (meta ? placedBlockHeight(meta) : BLOCK_SIZE) * vis;
     const bar = this.blockClaimBar;
     bar.position.set(st.x, top + 0.25 + this.pixelToWorldY(10), st.z);
     bar.quaternion.copy(this.camera.quaternion);
@@ -8771,12 +8660,26 @@ export class Game {
       const wx = parts[0]!;
       const wz = parts[1]!;
       const wyLevel = Number.isFinite(parts[2]) ? Math.floor(parts[2]!) : 0;
-      if (this.plainCubeInstancedTileKeys.has(this.selectedBlockKey)) {
-        const h = this.obstacleHeight(meta);
-        center.set(wx, wyLevel * BLOCK_SIZE + (h * vis) / 2, wz);
-        const foot = BLOCK_SIZE * vis;
-        const sy = h * vis + padding;
-        size = new THREE.Vector3(foot + padding, sy, foot + padding);
+      if (this.instancedBlockTileKeys.has(this.selectedBlockKey)) {
+        if (meta.pyramid) {
+          /** Pyramid base can scale past the tile; keep the selection box one tile so it stays predictable. */
+          const h = placedBlockHeight(meta);
+          center.set(wx, wyLevel * BLOCK_SIZE + (h * vis) / 2, wz);
+          const foot = BLOCK_SIZE * vis;
+          size = new THREE.Vector3(foot, h * vis, foot);
+        } else {
+          const box = instancedBlockWorldBounds(
+            this.instancedBlockDummy,
+            wx,
+            wz,
+            wyLevel,
+            meta,
+            vis
+          );
+          size = box.getSize(new THREE.Vector3());
+          box.getCenter(center);
+        }
+        size.addScalar(padding);
       } else if (meta.teleporter) {
         const pillarH = TERRAIN_TILE_DOOR_MARKER_HEIGHT + 0.01;
         center.set(wx, wyLevel * BLOCK_SIZE + pillarH / 2, wz);
@@ -14556,7 +14459,7 @@ export class Game {
     this.meshBuildQueue.length = 0;
     this.meshBuildQueueSet.clear();
     this.extraFloorKeysByChunk.clear();
-    this.disposePlainCubeInstancedMeshes();
+    this.disposeInstancedBlockMeshes();
     this.walkableFloorTiles.clear();
     this.disposeWalkableFloorVisualMeshes();
     for (const [, marker] of this.doorMarkerMeshes) {
@@ -15576,14 +15479,14 @@ export class Game {
       this.scene.remove(g);
       this.scene.add(g);
     }
-    for (const batch of this.plainCubeInstancedMeshes) {
+    for (const batch of this.instancedBlockMeshes) {
       this.scene.remove(batch);
       this.scene.add(batch);
     }
   }
 
   private hasRenderedBlockAtKey(k: string): boolean {
-    return this.blockMeshes.has(k) || this.plainCubeInstancedTileKeys.has(k);
+    return this.blockMeshes.has(k) || this.instancedBlockTileKeys.has(k);
   }
 
   private collectPlacedBlockPickRoots(): THREE.Object3D[] {
@@ -15591,7 +15494,7 @@ export class Game {
     for (const g of this.blockMeshes.values()) {
       this.blockPickRootsBuf.push(g);
     }
-    for (const m of this.plainCubeInstancedMeshes) {
+    for (const m of this.instancedBlockMeshes) {
       this.blockPickRootsBuf.push(m);
     }
     for (const m of this.teleporterMarkerMeshes.values()) {
@@ -15600,20 +15503,21 @@ export class Game {
     return this.blockPickRootsBuf;
   }
 
-  private disposePlainCubeInstancedMeshes(clearSig = true): void {
-    for (const mesh of this.plainCubeInstancedMeshes) {
+  private disposeInstancedBlockMeshes(clearSig = true): void {
+    for (const mesh of this.instancedBlockMeshes) {
       this.scene.remove(mesh);
+      mesh.dispose();
     }
-    this.plainCubeInstancedMeshes.length = 0;
-    this.plainCubeInstancedTileKeys.clear();
-    if (clearSig) this.plainCubeInstanceRenderSig = "";
+    this.instancedBlockMeshes.length = 0;
+    this.instancedBlockTileKeys.clear();
+    if (clearSig) this.instancedBlockRenderSig = "";
   }
 
   /**
-   * Plain-cube instancing entries for resident chunks. With `onlyChunks`, only
+   * Instancing entries for resident chunks. With `onlyChunks`, only
    * blocks in those chunks are read (via the chunk index), never the whole room.
    */
-  private collectPlainCubeInstancedEntries(
+  private collectInstancedBlockEntries(
     vis: number,
     onlyChunks?: ReadonlySet<string>
   ): {
@@ -15623,14 +15527,14 @@ export class Game {
     wyLevel: number;
     meta: BlockStyleProps;
   }[] {
-    type PlainCubeEntry = {
+    type InstancedBlockEntry = {
       tileKey: string;
       wx: number;
       wz: number;
       wyLevel: number;
       meta: BlockStyleProps;
     };
-    const entries: PlainCubeEntry[] = [];
+    const entries: InstancedBlockEntry[] = [];
     const source: Iterable<[string, BlockStyleProps]> = onlyChunks
       ? this.placedEntriesInChunks(onlyChunks)
       : this.placedObjects;
@@ -15640,7 +15544,7 @@ export class Game {
       const wz = parts[1]!;
       const wyLevel = Number.isFinite(parts[2]) ? Math.floor(parts[2]!) : 0;
       const meta = this.gateRepositionPlacedRenderMeta(wx, wz, wyLevel, metaRaw);
-      if (!canUsePlainCubeInstancing(meta)) continue;
+      if (!canInstancePlacedBlock(meta)) continue;
       if (
         this.meshResidentChunks.size > 0 &&
         !this.meshResidentChunks.has(tileChunkKey(wx, wz))
@@ -15673,7 +15577,7 @@ export class Game {
   }
 
 
-  private appendPlainCubeInstancedBatches(
+  private appendInstancedBlockBatches(
     entries: {
       tileKey: string;
       wx: number;
@@ -15694,7 +15598,7 @@ export class Game {
       }[]
     >();
     for (const entry of entries) {
-      const batchKey = plainCubeInstanceBatchKey(
+      const batchKey = instancedBlockBatchKey(
         entry.wx,
         entry.wz,
         entry.wyLevel,
@@ -15709,13 +15613,14 @@ export class Game {
       list.push(entry);
     }
 
-    const dummy = this.plainCubeInstanceDummy;
+    const dummy = this.instancedBlockDummy;
+    const color = new THREE.Color();
     for (const [batchKey, batchEntries] of byBatch) {
       if (batchEntries.length === 0) continue;
       const sample = batchEntries[0]!;
       const batch = new THREE.InstancedMesh(
-        getPlainCubeInstanceGeometry(vis, sample.meta),
-        getPlainCubeInstanceMaterial(sample.meta, sample.wyLevel),
+        instancedBlockGeometry(sample.meta, vis),
+        instancedBlockMaterial(sample.wyLevel),
         batchEntries.length
       );
       batch.castShadow = false;
@@ -15724,51 +15629,53 @@ export class Game {
       const tileKeys: string[] = new Array(batchEntries.length);
       for (let i = 0; i < batchEntries.length; i++) {
         const e = batchEntries[i]!;
-        setPlainCubeInstanceMatrix(dummy, e.wx, e.wz, e.wyLevel, e.meta, vis);
+        setInstancedBlockMatrix(dummy, e.wx, e.wz, e.wyLevel, e.meta, vis);
         batch.setMatrixAt(i, dummy.matrix);
+        batch.setColorAt(i, color.setHex(resolveBlockColorRgb(e.meta)));
         tileKeys[i] = e.tileKey;
-        this.plainCubeInstancedTileKeys.add(e.tileKey);
+        this.instancedBlockTileKeys.add(e.tileKey);
       }
       batch.instanceMatrix.needsUpdate = true;
-      batch.userData["plainCubeTileKeys"] = tileKeys;
-      batch.userData["plainCubeBatchKey"] = batchKey;
+      batch.userData["instancedBlockTileKeys"] = tileKeys;
+      batch.userData["instancedBlockBatchKey"] = batchKey;
       batch.computeBoundingSphere();
       this.scene.add(batch);
-      this.plainCubeInstancedMeshes.push(batch);
+      this.instancedBlockMeshes.push(batch);
       this.blockPhaseIn.track(batch);
     }
   }
 
-  /** Rebuild instanced-cube batches only in the given floor chunks. */
-  private rebuildPlainCubeInstancedForChunks(
+  /** Rebuild instanced block batches only in the given floor chunks. */
+  private rebuildInstancedBlocksForChunks(
     chunks: ReadonlySet<string>,
     vis: number
   ): boolean {
     const kept: THREE.InstancedMesh[] = [];
-    for (const mesh of this.plainCubeInstancedMeshes) {
-      const batchKey = mesh.userData["plainCubeBatchKey"] as string | undefined;
+    for (const mesh of this.instancedBlockMeshes) {
+      const batchKey = mesh.userData["instancedBlockBatchKey"] as string | undefined;
       const chunk = batchKey?.split("|")[0];
       if (chunk && chunks.has(chunk)) {
         this.scene.remove(mesh);
-        const tileKeys = mesh.userData["plainCubeTileKeys"] as
+        mesh.dispose();
+        const tileKeys = mesh.userData["instancedBlockTileKeys"] as
           | string[]
           | undefined;
         if (tileKeys) {
-          for (const tk of tileKeys) this.plainCubeInstancedTileKeys.delete(tk);
+          for (const tk of tileKeys) this.instancedBlockTileKeys.delete(tk);
         }
       } else {
         kept.push(mesh);
       }
     }
-    this.plainCubeInstancedMeshes.length = 0;
-    this.plainCubeInstancedMeshes.push(...kept);
+    this.instancedBlockMeshes.length = 0;
+    this.instancedBlockMeshes.push(...kept);
 
-    const entries = this.collectPlainCubeInstancedEntries(vis, chunks);
-    this.appendPlainCubeInstancedBatches(entries, vis);
+    const entries = this.collectInstancedBlockEntries(vis, chunks);
+    this.appendInstancedBlockBatches(entries, vis);
     return true;
   }
 
-  private syncPlainCubeInstancedMeshes(changedKeys?: ReadonlySet<string>): void {
+  private syncInstancedBlockMeshes(changedKeys?: ReadonlySet<string>): void {
     const vis = this.blockVisualScale;
     if (changedKeys && changedKeys.size > 0) {
       // Rebuild only the chunks that changed, however many keys arrived (a
@@ -15784,27 +15691,27 @@ export class Game {
       }
       if (
         chunks.size > 0 &&
-        this.rebuildPlainCubeInstancedForChunks(chunks, vis)
+        this.rebuildInstancedBlocksForChunks(chunks, vis)
       ) {
-        this.plainCubeInstanceRenderSig = "";
+        this.instancedBlockRenderSig = "";
         return;
       }
     }
 
     const sigParts: string[] = [];
-    const entries = this.collectPlainCubeInstancedEntries(vis);
+    const entries = this.collectInstancedBlockEntries(vis);
     for (const entry of entries) {
       sigParts.push(
-        `${entry.tileKey}|${plainCubeInstanceEntrySig(entry.meta, vis)}`
+        `${entry.tileKey}|${instancedBlockEntrySig(entry.meta, vis)}`
       );
     }
     sigParts.sort();
     const sig = sigParts.join(";");
-    if (sig === this.plainCubeInstanceRenderSig) return;
-    this.plainCubeInstanceRenderSig = sig;
+    if (sig === this.instancedBlockRenderSig) return;
+    this.instancedBlockRenderSig = sig;
 
-    this.disposePlainCubeInstancedMeshes(false);
-    this.appendPlainCubeInstancedBatches(entries, vis);
+    this.disposeInstancedBlockMeshes(false);
+    this.appendInstancedBlockBatches(entries, vis);
   }
 
   private disposeWalkableFloorVisualMeshes(): void {
@@ -16364,7 +16271,7 @@ export class Game {
         }
         continue;
       }
-      if (canUsePlainCubeInstancing(meta)) {
+      if (canInstancePlacedBlock(meta)) {
         if (g) {
           this.scene.remove(g);
           disposePlacedBlockGroupContents(g);
@@ -16456,7 +16363,7 @@ export class Game {
     if (occlIndexTouched) {
       this.invalidateSignpostHintOcclIndex();
     }
-    this.syncPlainCubeInstancedMeshes(keys);
+    this.syncInstancedBlockMeshes(keys);
     this.syncSaleDisplayFootVisibility();
     if (!this.streamPresentationActive) {
       this.refreshSelectionOutline();
@@ -16585,25 +16492,26 @@ export class Game {
     if (touched) this.invalidateSignpostHintOcclIndex();
 
     const kept: THREE.InstancedMesh[] = [];
-    for (const mesh of this.plainCubeInstancedMeshes) {
-      const batchKey = mesh.userData["plainCubeBatchKey"] as string | undefined;
+    for (const mesh of this.instancedBlockMeshes) {
+      const batchKey = mesh.userData["instancedBlockBatchKey"] as string | undefined;
       const chunk = batchKey?.split("|")[0];
       if (chunk && !this.meshResidentChunks.has(chunk)) {
         this.scene.remove(mesh);
-        const tileKeys = mesh.userData["plainCubeTileKeys"] as
+        mesh.dispose();
+        const tileKeys = mesh.userData["instancedBlockTileKeys"] as
           | string[]
           | undefined;
         if (tileKeys) {
-          for (const tk of tileKeys) this.plainCubeInstancedTileKeys.delete(tk);
+          for (const tk of tileKeys) this.instancedBlockTileKeys.delete(tk);
         }
       } else {
         kept.push(mesh);
       }
     }
-    if (kept.length !== this.plainCubeInstancedMeshes.length) {
-      this.plainCubeInstancedMeshes.length = 0;
-      this.plainCubeInstancedMeshes.push(...kept);
-      this.plainCubeInstanceRenderSig = "";
+    if (kept.length !== this.instancedBlockMeshes.length) {
+      this.instancedBlockMeshes.length = 0;
+      this.instancedBlockMeshes.push(...kept);
+      this.instancedBlockRenderSig = "";
     }
 
     for (const k of [...this.meshBuildQueueSet]) {
@@ -16909,31 +16817,6 @@ export class Game {
     return root;
   }
 
-  /** Wedge with low edge at −X and high edge at +X, then rotated by `rampDir` (0–3). */
-  private makeRampGeometry(
-    hLogical: number,
-    rampDir: number,
-    vis: number
-  ): THREE.BufferGeometry {
-    const h = hLogical * vis;
-    const b = BLOCK_SIZE * 0.5 * vis;
-    const pos = new Float32Array([
-      -b, 0, -b, -b, 0, b, b, 0, b, b, 0, -b, b, h, b, b, h, -b,
-    ]);
-    const idx = [
-      0, 2, 1, 0, 3, 2, 0, 1, 4, 0, 4, 5, 0, 5, 3, 1, 2, 4, 3, 5, 2, 2, 3, 5, 2,
-      5, 4,
-    ];
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geom.setIndex(idx);
-    geom.applyMatrix4(
-      new THREE.Matrix4().makeRotationY((-(rampDir & 3) * Math.PI) / 2)
-    );
-    geom.computeVertexNormals();
-    return geom;
-  }
-
   /**
    * Signposts render as a rough wooden sign (variant picked from the signboard id,
    * see signpostModel.ts) instead of the passable half block the server stores.
@@ -17064,7 +16947,7 @@ export class Game {
       applyUpperStackLayerDepthBias(mat, floorLayer);
     }
     if (meta.ramp && !unlockedPad) {
-      const geom = this.makeRampGeometry(h, meta.rampDir, vis);
+      const geom = makeRampGeometry(h, meta.rampDir, vis);
       const mesh = new THREE.Mesh(geom, mat);
       mesh.position.y = -hVis / 2;
       mesh.castShadow = false;
