@@ -100,7 +100,34 @@ function toNimiqUserFriendlyForIdenticon(addr: string): string {
   return chunks.join(" ");
 }
 
+/** Identicons never change, and drawing one blocks the event loop for several ms. */
+const IDENTICON_CACHE_MAX = 1000;
+const identiconCache = new Map<string, Promise<string>>();
+let lastDraw: Promise<unknown> = Promise.resolve();
+
+/** Draw one identicon per turn of the event loop, so a list of new wallets does not stall it. */
+function drawIdenticon(key: string): Promise<string> {
+  const draw = lastDraw
+    .then(() => new Promise((resolve) => setImmediate(resolve)))
+    .then(() => IdenticonsClass.toDataUrl(key));
+  lastDraw = draw.catch(() => {});
+  return draw;
+}
+
 /** SVG as `data:image/svg+xml;base64,...` - matches Nimiq wallet / in-game identicons. */
 export async function nimiqIdenticonDataUrl(address: string): Promise<string> {
-  return IdenticonsClass.toDataUrl(toNimiqUserFriendlyForIdenticon(address));
+  const key = toNimiqUserFriendlyForIdenticon(address);
+  let identicon = identiconCache.get(key);
+  if (identicon) {
+    // Re-insert so the oldest entry is the least recently used.
+    identiconCache.delete(key);
+  } else {
+    identicon = drawIdenticon(key);
+    identicon.catch(() => identiconCache.delete(key));
+  }
+  identiconCache.set(key, identicon);
+  if (identiconCache.size > IDENTICON_CACHE_MAX) {
+    identiconCache.delete(identiconCache.keys().next().value!);
+  }
+  return identicon;
 }

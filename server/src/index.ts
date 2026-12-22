@@ -84,7 +84,6 @@ import { flushPersistWorldStateSync } from "./worldPersistence.js";
 import {
   flushEventLogSync,
   getEventsForSession,
-  listEventRecordsForUtcDay,
   listRecentPlayerAddresses,
   listSessionsForPlayer,
 } from "./eventLog.js";
@@ -92,6 +91,7 @@ import {
   buildAmbientCastSnapshot,
   utcDayKey,
 } from "./ambientCast/snapshot.js";
+import { ambientCastJoinsForDay } from "./ambientCast/dayJoins.js";
 import {
   fetchAnalyticsStatsV2,
   fetchEventLogAnalyticsSnapshot,
@@ -379,8 +379,14 @@ import {
   sanitizeNewsMessagesList,
   type HeaderMarqueeSettings,
 } from "./headerMarqueeSettingsStore.js";
-import { getTopLoginStreaks } from "./loginStreakStore.js";
-import { getAdminSystemSnapshot, reportSlowWork, startAdminSystemMonitor } from "./adminSystemMonitor.js";
+import { getMarqueeLeaderboard } from "./headerMarqueeLeaderboard.js";
+import {
+  getAdminSystemSnapshot,
+  reportSlowWork,
+  startAdminSystemMonitor,
+  trackOpenRequest,
+} from "./adminSystemMonitor.js";
+import { cpuRecordingState, startCpuRecording } from "./stallProfiler.js";
 import { probePaymentIntentService } from "./paymentIntentProbe.js";
 import { probePayoutService } from "./payoutServiceProbe.js";
 import { probeAnalyticsService } from "./analyticsServiceProbe.js";
@@ -437,7 +443,6 @@ import {
 } from "./adminPlayerOps.js";
 import { listRoomsOwnedBy } from "./roomRegistry.js";
 import { nimiqIdenticonDataUrl } from "./nimiqIdenticonServer.js";
-import { walletDisplayName } from "./walletDisplayName.js";
 
 function analyticsDayStartUtcMs(dayStr: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayStr.trim());
@@ -537,14 +542,18 @@ app.use((req, res, next) => {
 });
 
 // Measure synchronous dispatch only. Express route templates exclude URLs,
-// wallet values and query strings. Async continuations are covered by CPU samples.
-app.use((req, _res, next) => {
+// wallet values and query strings. For work after an await, stall lines name the open requests.
+app.use((req, res, next) => {
+  const route = (): string => {
+    const path = req.route?.path;
+    return typeof path === "string" ? path : "middleware";
+  };
   const started = performance.now();
+  res.once("close", trackOpenRequest(route));
   try {
     next();
   } finally {
-    const route = req.route?.path;
-    reportSlowWork(typeof route === "string" ? "HTTP " + route : "HTTP middleware", started);
+    reportSlowWork("HTTP " + route(), started);
   }
 });
 
@@ -633,10 +642,10 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/ambient-cast", (_req, res) => {
+app.get("/api/ambient-cast", async (_req, res) => {
   try {
     const day = utcDayKey();
-    const records = listEventRecordsForUtcDay(day);
+    const records = await ambientCastJoinsForDay(day);
     const snapshot = buildAmbientCastSnapshot({ day, records });
     res.setHeader("Cache-Control", "public, max-age=60");
     res.json(snapshot);
@@ -2753,6 +2762,12 @@ app.get("/api/admin/system/snapshot", requireSystemAdminWallet, async (_req, res
   }
 });
 
+/** Record a minute of CPU samples to name the code behind stalls. Starting it briefly blocks the loop. */
+app.post("/api/admin/system/cpu-recording", requireSystemAdminWallet, async (_req, res) => {
+  const started = await startCpuRecording();
+  res.status(started ? 202 : 409).json(cpuRecordingState());
+});
+
 /**
  * Send the stats report for the rolling last 24 hours to Telegram, on demand from `/admin/system`.
  * `preview=1` returns the built report without sending.
@@ -2938,47 +2953,16 @@ app.put("/api/admin/header-marquee", requireSystemAdminWallet, (req, res) => {
   res.json(patchHeaderMarqueeSettings(patch));
 });
 
-function disambiguateMarqueeLeaderboardLabels(
-  wallets: string[],
-  labels: string[]
-): string[] {
-  const countBy = new Map<string, number>();
-  for (const l of labels) {
-    countBy.set(l, (countBy.get(l) ?? 0) + 1);
-  }
-  return labels.map((label, i) => {
-    if ((countBy.get(label) ?? 0) <= 1) return label;
-    const w = wallets[i];
-    return w ? `${label} (${walletDisplayName(w)})` : label;
-  });
-}
-
 app.get("/api/header-marquee", async (_req, res) => {
   try {
     const settings = getHeaderMarqueeSettings();
-    const top =
+    const leaderboard =
       settings.bannerEnabled && settings.loginStreakLeaderboardEnabled
-        ? getTopLoginStreaks(10)
+        ? await getMarqueeLeaderboard()
         : [];
     const newsMessages = settings.newsMessageEnabled
       ? sanitizeNewsMessagesList(settings.newsMessages)
       : [];
-    const rawLabels = top.map((row) => getEffectivePlayerDisplayName(row.wallet));
-    const displayLabels = disambiguateMarqueeLeaderboardLabels(
-      top.map((r) => r.wallet),
-      rawLabels
-    );
-    const leaderboard = [];
-    for (let i = 0; i < top.length; i++) {
-      const row = top[i]!;
-      const identicon = await nimiqIdenticonDataUrl(row.wallet);
-      leaderboard.push({
-        walletId: row.wallet,
-        displayLabel: displayLabels[i] ?? rawLabels[i] ?? "",
-        streakDays: row.streakDays,
-        identicon,
-      });
-    }
     const visible = headerMarqueePublicVisible(
       settings,
       leaderboard.length > 0,

@@ -183,11 +183,6 @@ export function eventLogFileForUtcDay(day: string): string {
   return path.join(getLogDir(), `events-${safe}.jsonl`);
 }
 
-/** Parse all records from a single UTC day file (empty if missing). */
-export function listEventRecordsForUtcDay(day: string): EventRecord[] {
-  return parseLines(eventLogFileForUtcDay(day));
-}
-
 
 function formatLunaToNim(amountLuna: string): string | null {
   if (!/^\d+$/.test(amountLuna)) return null;
