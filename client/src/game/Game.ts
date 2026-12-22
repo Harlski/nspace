@@ -102,7 +102,12 @@ import {
 } from "./noWalkFloorCue.js";
 import { FogOfWarPass } from "./fogOfWar.js";
 import { forEachPaddedTileOnSegment } from "./signpostHintOcclusion.js";
-import { buildSignpostModel, signpostVariantForId } from "./signpostModel.js";
+import { OverviewBatches } from "./overviewBatches.js";
+import {
+  buildSignpostModel,
+  createSignpostMaterial,
+  signpostVariantForId,
+} from "./signpostModel.js";
 // worldcup: seasonal soccer rendering (feature-flagged, deletable)
 import type { BallWire, WorldcupPortalWire } from "../net/ws.js";
 import {
@@ -174,6 +179,8 @@ type CatalogPreviewWindow = RoomBounds & {
 const LAYOUT_PREVIEW_DEFAULT_TUNE = { x: 0, y: 1.5, z: 0.3 };
 /** Ortho stream camera sits above look-at; height only matters for near/far clipping. */
 const STREAM_CAMERA_HEIGHT = 100;
+/** Warm "you can read this" glow on signpost planks. */
+const SIGNPOST_GLOW_COLOR = 0xffb347;
 /** Top-down stream overview: identicon footprint spans this many floor tiles (1 tile at spotlight zoom). */
 const STREAM_TOPDOWN_AVATAR_TILE_SPAN = 3;
 import {
@@ -1420,7 +1427,7 @@ function blockGroupWorldBoundsForSelectionOutline(
 function disposePlacedBlockGroupContents(g: THREE.Object3D): void {
   g.traverse((child: THREE.Object3D) => {
     if (child instanceof THREE.Mesh) {
-      child.geometry.dispose();
+      if (!child.geometry.userData.shared) child.geometry.dispose();
       (child.material as THREE.Material).dispose();
     } else if (child instanceof THREE.Points) {
       child.geometry.dispose();
@@ -1714,6 +1721,9 @@ export class Game {
   private lastResidencyHalfW = 0;
   private lastResidencyHalfH = 0;
   private static readonly RESIDENCY_CHECK_MOVE_TILES = 2;
+  /** Zoom at which map-wide batches take over, and below which they stop again. */
+  private static readonly OVERVIEW_BATCH_ON_FRUSTUM = 60;
+  private static readonly OVERVIEW_BATCH_OFF_FRUSTUM = 50;
   /** Chebyshev pad (tiles) around camera→hint XZ segment for occlusion candidates. */
   private static readonly SIGNPOST_HINT_OCCL_TILE_PAD = 1;
   /**
@@ -2230,6 +2240,11 @@ export class Game {
   private readonly blockPickRootsBuf: THREE.Object3D[] = [];
   private instancedBlockRenderSig = "";
   private readonly instancedBlockDummy = new THREE.Object3D();
+  /** Map-wide stand-ins for the per-chunk batches while zoomed far out. */
+  private overviewBatchesOn = false;
+  private readonly overviewBlocks: OverviewBatches;
+  private readonly overviewFloor: OverviewBatches;
+  private readonly overviewSigns: OverviewBatches;
   /** After "Move", next click on an empty tile relocates the object. */
   private repositionFrom: FloorTile | null = null;
   /** Destination tile + layer; remaining route is recomputed each frame from current position. */
@@ -2834,6 +2849,13 @@ export class Game {
     );
 
     const aspect = 16 / 9;
+    this.overviewBlocks = new OverviewBatches(this.scene);
+    this.overviewFloor = new OverviewBatches(this.scene);
+    const farSignMaterial = createSignpostMaterial();
+    farSignMaterial.emissive.setHex(SIGNPOST_GLOW_COLOR);
+    farSignMaterial.emissiveIntensity = 0.05;
+    this.overviewSigns = new OverviewBatches(this.scene, farSignMaterial);
+
     this.camera = new THREE.OrthographicCamera(
       (this.frustumSize * aspect) / -2,
       (this.frustumSize * aspect) / 2,
@@ -14377,6 +14399,9 @@ export class Game {
 
   dispose(): void {
     this.endWorldcupStick();
+    this.overviewBlocks.clear();
+    this.overviewFloor.clear();
+    this.overviewSigns.clear();
     this.clearPendingBuildPlace();
     this.clearPlacementPreview();
     this.clearAttentionMarkerPickCues();
@@ -16858,7 +16883,7 @@ export class Game {
     const id = meta.signboardId ?? "";
     const variant =
       interactive && id ? signpostVariantForId(id) : ("pair" as const);
-    const { group: sign, plankMats } = buildSignpostModel(u, variant, { ghost });
+    const { mesh: sign, material: signMat } = buildSignpostModel(u, variant, { ghost });
     const foot = -hVis / 2;
     sign.position.y = foot;
     /* Face the default isometric camera (+X/+Z). */
@@ -16866,11 +16891,10 @@ export class Game {
     g.add(sign);
     if (interactive) {
       /* Readable-sign cue: planks breathe a warm glow (stronger on hover). */
-      for (const m of plankMats) {
-        m.emissive.setHex(0xffb347);
-        m.emissiveIntensity = 0.12;
-      }
-      g.userData.signpostGlowMats = plankMats;
+      signMat.emissive.setHex(SIGNPOST_GLOW_COLOR);
+      signMat.emissiveIntensity = 0.12;
+      g.userData.signpostGlowMat = signMat;
+      g.userData.signpostMesh = sign;
       /* Soft pulsing ring at the post's foot: "you can hover / tap this". */
       const ringMat = new THREE.MeshBasicMaterial({
         color: 0xffb347,
@@ -18367,7 +18391,7 @@ export class Game {
       const hintGroups = this.signpostHintGroupsBuf;
       hintGroups.length = 0;
       for (const g of this.blockMeshes.values()) {
-        if (g.userData.signpostHintSprite || g.userData.signpostGlowMats) {
+        if (g.userData.signpostHintSprite || g.userData.signpostGlowMat) {
           hintGroups.push(g);
         }
       }
@@ -18377,14 +18401,12 @@ export class Game {
     if (hintGroups.length === 0) return false;
 
     /* Signpost models: board glow + foot ring instead of the floating note icon. */
+    const ringsVisible = !this.overviewBatchesOn;
     for (const g of hintGroups) {
-      const glowMats = g.userData.signpostGlowMats as
-        | THREE.MeshStandardMaterial[]
+      const glowMat = g.userData.signpostGlowMat as
+        | THREE.MeshStandardMaterial
         | undefined;
-      if (!glowMats) continue;
-      const setGlow = (v: number): void => {
-        for (const m of glowMats) m.emissiveIntensity = v;
-      };
+      if (!glowMat) continue;
       const ring = g.userData.signpostGlowRing as THREE.Mesh | undefined;
       const meshKey = g.userData.tileKey as string | undefined;
       const floorK = meshKey ? this.floorTileKeyFromBlockMeshKey(meshKey) : null;
@@ -18394,13 +18416,15 @@ export class Game {
       const near = Math.max(0, Math.min(1, (12 - dist) / 8));
       const wave = 0.5 + 0.5 * Math.sin(t * 2.2 + g.position.x * 0.7);
       if (build) {
-        setGlow(hovered ? 0.3 : 0);
+        glowMat.emissiveIntensity = hovered ? 0.3 : 0;
         if (ring) ring.visible = false;
         continue;
       }
-      setGlow(hovered ? 0.55 : (0.06 + 0.14 * wave) * (0.4 + 0.6 * near));
+      glowMat.emissiveIntensity = hovered
+        ? 0.55
+        : (0.06 + 0.14 * wave) * (0.4 + 0.6 * near);
       if (ring) {
-        ring.visible = floorK !== null;
+        ring.visible = floorK !== null && ringsVisible;
         const rm = ring.material as THREE.MeshBasicMaterial;
         rm.opacity = hovered ? 0.75 : (0.12 + 0.28 * wave) * (0.35 + 0.65 * near);
         const sc = hovered ? 1.08 : 0.94 + 0.1 * wave;
@@ -18705,6 +18729,7 @@ export class Game {
     }
 
     if (this.renderDirty || renderNow < this.continuousRenderUntilMono || this.continuousRenderForced) {
+      this.syncOverviewBatches();
       if (this.fogOfWar.getEnabled()) {
         this.fogOfWar.render(this.renderer, this.scene, this.camera);
       } else {
@@ -18713,6 +18738,30 @@ export class Game {
       }
       this.renderDirty = false;
     }
+  }
+
+  /** Swap per-chunk batches for map-wide ones when most chunks are on screen anyway. */
+  private syncOverviewBatches(): void {
+    const threshold = this.overviewBatchesOn
+      ? Game.OVERVIEW_BATCH_OFF_FRUSTUM
+      : Game.OVERVIEW_BATCH_ON_FRUSTUM;
+    // The room-entry animation moves the per-chunk batches themselves.
+    const on = this.frustumSize >= threshold && this.blockPhaseIn.isIdle();
+    this.overviewBatchesOn = on;
+    this.overviewBlocks.update(on ? this.instancedBlockMeshes : null);
+    // Rooms with one floor batch already patch it in place.
+    this.overviewFloor.update(
+      on && !this.floorVisualUseSingleBatch() ? this.walkableFloorVisualMeshes : null
+    );
+    let signs: THREE.Mesh[] | null = null;
+    if (on) {
+      signs = [];
+      for (const g of this.signpostHintGroupsBuf) {
+        const sign = g.userData.signpostMesh as THREE.Mesh | undefined;
+        if (sign && g.parent) signs.push(sign);
+      }
+    }
+    this.overviewSigns.update(signs);
   }
 
   /** Canonical corner yaw in [0, 2π) nearest to `yawRad` (any real angle). */

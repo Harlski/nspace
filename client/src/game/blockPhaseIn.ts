@@ -116,6 +116,10 @@ export class BlockPhaseIn {
   private animStartMs = 0;
   private animEndMs = 0;
 
+  isIdle(): boolean {
+    return this.state === "idle";
+  }
+
   isHolding(): boolean {
     return this.state === "holding";
   }

@@ -4,9 +4,12 @@
  *  - "pair":  two hand-cut planks, top one pointed, post leaning slightly
  *  - "notch": angled + V-notched top plank, short broken lower plank, stones at the foot
  *  - "slab":  one thick slab with four corner nails on a stubby post
+ * The parts are baked into one mesh per sign: they are far too small to deserve a draw
+ * call each. Colours are per vertex, and `signGlow` marks the plank faces that glow.
  * Each group has its feet at y = 0 and its readable face toward +Z; the post stands behind.
  */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 export type SignpostVariant = "pair" | "notch" | "slab";
 
@@ -47,21 +50,13 @@ function rng(seed: number): () => number {
 type Ctx = {
   g: THREE.Group;
   u: number;
-  ghost: boolean;
-  /** Plank faces; the caller makes them glow for the "readable sign" cue. */
+  /** Plank faces: they glow for the "readable sign" cue. */
   plankMats: THREE.MeshStandardMaterial[];
 };
 
-function mat(ctx: Ctx, color: number, rough = 0.95): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: rough,
-    metalness: 0,
-    flatShading: true,
-    transparent: ctx.ghost,
-    opacity: ctx.ghost ? 0.5 : 1,
-    depthWrite: !ctx.ghost,
-  });
+/** Carries a part's colour until it is baked. */
+function mat(color: number): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color });
 }
 
 type PlankOpts = {
@@ -127,10 +122,10 @@ function plank(
   const geo = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false });
   geo.translate(0, 0, -d / 2);
   const g = new THREE.Group();
-  const face = mat(ctx, color);
+  const face = mat(color);
   ctx.plankMats.push(face);
   g.add(new THREE.Mesh(geo, face));
-  const grain = mat(ctx, o.grainColor ?? C.grain);
+  const grain = mat(o.grainColor ?? C.grain);
   const n = o.grain ?? 2;
   for (let i = 0; i < n; i++) {
     const gw = w * (0.18 + r() * 0.3);
@@ -145,7 +140,7 @@ function nail(ctx: Ctx, x: number, y: number, z: number): void {
   const u = ctx.u;
   const m = new THREE.Mesh(
     new THREE.BoxGeometry(u * 0.024, u * 0.024, u * 0.014),
-    mat(ctx, C.nail, 0.6)
+    mat(C.nail)
   );
   m.position.set(x, y, z);
   ctx.g.add(m);
@@ -170,7 +165,7 @@ function post(
     pos.setX(i, pos.getX(i) + (r() - 0.5) * u * 0.012);
   }
   geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, mat(ctx, color));
+  const m = new THREE.Mesh(geo, mat(color));
   m.position.set(x, h / 2, z);
   m.rotation.z = lean;
   ctx.g.add(m);
@@ -187,7 +182,7 @@ function stones(ctx: Ctx, z: number): void {
   spots.forEach(([x, dz, sz], i) => {
     const m = new THREE.Mesh(
       new THREE.DodecahedronGeometry(u * sz, 0),
-      mat(ctx, i % 2 ? C.stone : C.stone2)
+      mat(i % 2 ? C.stone : C.stone2)
     );
     m.position.set(u * x, u * sz * 0.55, z + u * dz);
     m.rotation.set(i, i * 2, 0);
@@ -256,21 +251,88 @@ function buildSlab(ctx: Ctx): void {
   for (const [x, y] of nails) nail(ctx, u * x, u * y, d / 2 + u * 0.006);
 }
 
+/** Baked geometry per size and variant, shared by every such sign. Never disposed. */
+const bakedGeometry = new Map<string, THREE.BufferGeometry>();
+
+function signpostGeometry(u: number, variant: SignpostVariant): THREE.BufferGeometry {
+  const key = `${u}|${variant}`;
+  const cached = bakedGeometry.get(key);
+  if (cached) return cached;
+  const ctx: Ctx = { g: new THREE.Group(), u, plankMats: [] };
+  if (variant === "notch") buildNotch(ctx);
+  else if (variant === "slab") buildSlab(ctx);
+  else buildPair(ctx);
+  ctx.g.updateMatrixWorld(true);
+  const parts: THREE.BufferGeometry[] = [];
+  ctx.g.traverse((o: THREE.Object3D) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const material = o.material as THREE.MeshStandardMaterial;
+    const part = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    part.applyMatrix4(o.matrixWorld);
+    part.deleteAttribute("uv");
+    part.clearGroups();
+    const n = part.getAttribute("position").count;
+    const colors = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) material.color.toArray(colors, i * 3);
+    part.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    part.setAttribute(
+      "signGlow",
+      new THREE.BufferAttribute(
+        new Float32Array(n).fill(ctx.plankMats.includes(material) ? 1 : 0),
+        1
+      )
+    );
+    parts.push(part);
+    o.geometry.dispose();
+    material.dispose();
+  });
+  const merged = mergeGeometries(parts);
+  if (!merged) throw new Error("signpost parts do not merge");
+  merged.userData.shared = true;
+  bakedGeometry.set(key, merged);
+  return merged;
+}
+
+/** Vertex-coloured wood whose emissive only shows where `signGlow` is 1. */
+export function createSignpostMaterial(ghost = false): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.95,
+    metalness: 0,
+    flatShading: true,
+    transparent: ghost,
+    opacity: ghost ? 0.5 : 1,
+    depthWrite: !ghost,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute float signGlow;\nvarying float vSignGlow;"
+      )
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSignGlow = signGlow;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vSignGlow;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vSignGlow;"
+      );
+  };
+  material.customProgramCacheKey = () => "signpost";
+  return material;
+}
+
 /** Builds one signpost variant. `u` = one block width in world units. */
 export function buildSignpostModel(
   u: number,
   variant: SignpostVariant,
   opts: { ghost?: boolean } = {}
-): { group: THREE.Group; plankMats: THREE.MeshStandardMaterial[] } {
-  const ctx: Ctx = { g: new THREE.Group(), u, ghost: Boolean(opts.ghost), plankMats: [] };
-  if (variant === "notch") buildNotch(ctx);
-  else if (variant === "slab") buildSlab(ctx);
-  else buildPair(ctx);
-  for (const o of ctx.g.children) {
-    o.castShadow = false;
-    o.receiveShadow = false;
-  }
-  return { group: ctx.g, plankMats: ctx.plankMats };
+): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial } {
+  const material = createSignpostMaterial(opts.ghost);
+  const mesh = new THREE.Mesh(signpostGeometry(u, variant), material);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return { mesh, material };
 }
 
 /** Tallest point of any variant, as a fraction of `u` (hint/bubble clearance). */

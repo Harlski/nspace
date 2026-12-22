@@ -30,6 +30,8 @@ Use these to match existing floor, highlight, and blocks:
 
 **Instancing:** solid blocks (cube, ramp, hex, pyramid, sphere) are drawn from `InstancedMesh` batches keyed by chunk, stack layer, height and shape; orientation and radius scale live in the instance matrix and colour in the instance colour, so many colours do not add draw calls. Blocks with their own state (see-through, gates, signs, mineables, unlock pads, Sale Display feet) keep one mesh each. See `client/src/game/placedBlockInstancing.ts`.
 
+**Far zoom-out:** once the view is about 60 tiles tall, almost every chunk is on screen, so the per-chunk floor and block batches and the signposts are drawn as map-wide merged batches instead. The per-chunk meshes stay in the scene, hidden, and remain the source for picking, chunk loading and edits. The pulsing ring at a signpost's foot is not drawn at that distance. See `client/src/game/overviewBatches.ts`.
+
 **Textured floors:** not in the default client today (planes are solid colors). If you add textures or custom floor meshes, follow [brainstorm/tile-artist-guide.md](brainstorm/tile-artist-guide.md).
 
 ## Code pointers (client)

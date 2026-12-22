@@ -88,4 +88,19 @@ describe("admin map overview zoom in the Commons", () => {
     game.setZoomFrustumSize(20);
     expect(game["meshResidentChunks"].size).toBe(wide);
   });
+
+  it("uses map-wide batches only far out, without flapping at the edge", () => {
+    const game = mountCommons();
+    const onAt = (zoom: number): boolean => {
+      game.setZoomFrustumSize(zoom);
+      game.requestRender();
+      game.tick(1 / 60);
+      return game["overviewBatchesOn"];
+    };
+    expect(onAt(22.9)).toBe(false);
+    expect(onAt(55)).toBe(false);
+    expect(onAt(OVERVIEW_ZOOM)).toBe(true);
+    expect(onAt(55)).toBe(true);
+    expect(onAt(45)).toBe(false);
+  });
 });
