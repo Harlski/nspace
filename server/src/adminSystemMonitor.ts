@@ -3,7 +3,12 @@
  * and a small ring buffer of lines (WS metrics + periodic samples).
  */
 
-import { observeStall, recentStallProfiles } from "./stallProfiler.js";
+import {
+  cpuRecordingState,
+  noteStall,
+  recentStallProfiles,
+  type CpuRecordingState,
+} from "./stallProfiler.js";
 import {
   monitorEventLoopDelay,
   PerformanceObserver,
@@ -83,6 +88,38 @@ function gcSummaryForWindow(windowStartPerf: number, windowEndPerf: number): str
     .sort((a, b) => a[0] - b[0])
     .map(([kind, n]) => `${n} ${gcKindLabel(kind)}`);
   return `gc ${Math.round(totalMs)} ms in window: ${parts.join(", ")}`;
+}
+
+/**
+ * Requests open around a stall. `reportSlowWork` only times the synchronous part of a
+ * handler, so work after an `await` would otherwise block the loop without a name.
+ */
+type OpenRequest = { route: () => string; start: number; end: number };
+const requestRing: OpenRequest[] = [];
+const REQUEST_RING_CAP = 500;
+const REQUEST_LABELS_MAX = 4;
+
+/** Track a request from dispatch until the returned function is called. `route` must be a template, never a URL. */
+export function trackOpenRequest(route: () => string): () => void {
+  const request: OpenRequest = { route, start: performance.now(), end: Infinity };
+  requestRing.push(request);
+  if (requestRing.length > REQUEST_RING_CAP) requestRing.shift();
+  return () => {
+    request.end = performance.now();
+    // Keep the name only, not the request object behind it.
+    const name = route();
+    request.route = () => name;
+  };
+}
+
+/** Distinct routes open at any point in the window, newest first. */
+export function openRequestsInWindow(windowStartPerf: number, windowEndPerf: number): string[] {
+  const routes = new Set<string>();
+  for (let i = requestRing.length - 1; i >= 0 && routes.size < REQUEST_LABELS_MAX; i--) {
+    const request = requestRing[i]!;
+    if (request.start <= windowEndPerf && request.end >= windowStartPerf) routes.add(request.route());
+  }
+  return [...routes];
 }
 
 export type AdminSystemLogLevel = "info" | "warn" | "error";
@@ -225,6 +262,7 @@ export function getAdminSystemSnapshot(): {
   lagSeries: AdminSystemLagPoint[];
   memSeries: AdminSystemMemPoint[];
   stallProfiles: ReturnType<typeof recentStallProfiles>;
+  cpuRecording: CpuRecordingState;
   worldSaves: WorldSaveSample[];
   logs: AdminSystemLogLine[];
 } {
@@ -244,6 +282,7 @@ export function getAdminSystemSnapshot(): {
     lagSeries: [...lagSeries],
     memSeries: [...memSeries],
     stallProfiles: recentStallProfiles(),
+    cpuRecording: cpuRecordingState(),
     worldSaves: [...worldSaves],
     logs: [...logRing],
   };
@@ -268,10 +307,12 @@ function startEventLoopStallProbe(): void {
     const nowPerf = performance.now();
     const lateMs = Math.round(nowPerf - lastTickPerf - STALL_PROBE_MS);
     if (lateMs >= STALL_LOG_MS) {
-      observeStall(lateMs, nowPerf - lastTickPerf);
+      noteStall(lateMs, nowPerf - lastTickPerf);
       drainGcEntries();
       const gcSummary = gcSummaryForWindow(lastTickPerf, nowPerf);
-      const msg = `[event-loop] stall ${lateMs} ms ending at ${new Date(now).toISOString()} (${gcSummary})`;
+      const open = openRequestsInWindow(lastTickPerf, nowPerf);
+      const requests = open.length ? `; open requests: ${open.join(", ")}` : "";
+      const msg = `[event-loop] stall ${lateMs} ms ending at ${new Date(now).toISOString()} (${gcSummary}${requests})`;
       console.warn(msg);
       appendAdminSystemLog("warn", msg);
     }

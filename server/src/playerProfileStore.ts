@@ -252,12 +252,17 @@ function getRow(key: string): Row {
 export function getEffectivePlayerDisplayName(
   normalizedAddress: string
 ): string {
-  const key = profileWalletKey(normalizedAddress);
-  if (!key) return "";
-  const r = getRow(key);
-  const c = r.customUsername?.trim();
-  if (c) return c;
-  return walletDisplayName(key);
+  return getEffectivePlayerDisplayNames([normalizedAddress])[0]!;
+}
+
+/** Labels for several wallets, in order, from a single read of the store. */
+export function getEffectivePlayerDisplayNames(normalizedAddresses: string[]): string[] {
+  const { profiles } = readStore();
+  return normalizedAddresses.map((address) => {
+    const key = profileWalletKey(address);
+    if (!key) return "";
+    return rowEnsure(profiles[key]).customUsername?.trim() || walletDisplayName(key);
+  });
 }
 
 export function playerHasCustomUsername(normalizedAddress: string): boolean {

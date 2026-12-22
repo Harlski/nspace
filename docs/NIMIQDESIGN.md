@@ -65,7 +65,7 @@ The Main Menu **Ambient Cast** must not publish wallet addresses. Instead:
 2. Encodes them as an opaque **`ac1_…` Face Token** ([server/src/ambientCast/faceToken.ts](../server/src/ambientCast/faceToken.ts)).
 3. Client renders via `Identicons._svgTemplate` from those features ([client/src/ambientCast/faceToken.ts](../client/src/ambientCast/faceToken.ts)) — **do not** run Face Tokens through `toNimiqUserFriendlyForIdenticon` (chunk formatting would corrupt the token).
 
-Public API: **`GET /api/ambient-cast`** → `{ day, refreshedAt, faces: [{ token }] }`.
+Public API: **`GET /api/ambient-cast`** → `{ day, refreshedAt, faces: [{ token }] }`. The server reads only the Event Log lines added since the last request ([dayJoins.ts](../server/src/ambientCast/dayJoins.ts)).
 
 ## Quick checklist when adding a new identicon call site
 

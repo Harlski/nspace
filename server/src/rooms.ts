@@ -4,7 +4,7 @@ import {
 } from "./npcWandering.js";
 import { reportSlowWork } from "./adminSystemMonitor.js";
 import { randomBytes, randomInt } from "node:crypto";
-import type { WebSocket } from "ws";
+import type { RawData, WebSocket } from "ws";
 import {
   isValidTeleporterLandingHint,
   resolveTeleporterLanding,
@@ -10768,7 +10768,9 @@ export function addClient(
   directInviteOnLobbyConnect(conn, roomId, address);
   reportSlowWork("client join", joinStart);
 
-  ws.on("message", async (raw) => {
+  /** Names slow work by message type. Types come from the client, so only plain words are used. */
+  let messageLabel = "WS message";
+  const onMessage = async (raw: RawData): Promise<void> => {
     const rawInBytes = utf8ByteLengthOfWsData(raw);
     let data: unknown;
     try {
@@ -10784,6 +10786,7 @@ export function addClient(
     const msg = data as Record<string, unknown>;
     const inType = typeof msg.type === "string" ? msg.type : "unknown";
     recordGameWsInbound(inType, rawInBytes);
+    if (/^[A-Za-z]{1,40}$/.test(inType)) messageLabel = "WS " + inType;
 
     if (msg.type === "clientPing") {
       const id = Number((msg as { id?: unknown }).id);
@@ -16555,6 +16558,12 @@ export function addClient(
       });
       return;
     }
+  };
+  ws.on("message", (raw) => {
+    const started = performance.now();
+    messageLabel = "WS message";
+    void onMessage(raw);
+    reportSlowWork(messageLabel, started);
   });
 
   ws.on("close", () => {

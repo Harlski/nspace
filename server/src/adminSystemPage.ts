@@ -118,14 +118,42 @@ export function adminSystemPageHtml(): string {
         return "-";
       }
     }
-    function profileSummary(profiles) {
-      if (!profiles || !profiles.length) return "";
-      var last = profiles[profiles.length - 1];
-      var top = last.hotStacks[0];
-      var detail = top ? top.stack + " (" + top.samples + "/" + last.samples + " samples)"
-        : "No server function identified";
-      return "<p class='sys-hint'><strong>Latest sampled stall</strong> " +
-        esc(utcTime(last.t)) + " · " + esc(num(last.delayMs, 0)) + " ms · " + esc(detail) + "</p>";
+    function recordingSummary(recording, profiles) {
+      if (!recording || !recording.last) return "";
+      var count = recording.last.stalls;
+      var text = esc(utcTime(recording.last.t)) + " · " +
+        (count ? count + (count === 1 ? " stall" : " stalls") : "no stalls");
+      if (count && profiles && profiles.length) {
+        var worst = profiles.reduce(function (a, b) { return b.delayMs > a.delayMs ? b : a; });
+        var top = worst.hotStacks[0];
+        text += " · worst " + esc(num(worst.delayMs, 0)) + " ms · " +
+          esc(top ? top.stack + " (" + top.samples + "/" + worst.samples + " samples)"
+            : "no server function identified");
+      }
+      return "<p class='sys-hint'><strong>Last recording</strong> " + text + "</p>";
+    }
+    function recordButton(recording, now) {
+      var left = recording && recording.endsAt ? Math.max(1, Math.ceil((recording.endsAt - now) / 1000)) : 0;
+      return "<button type='button' id='sys-record'" + (left ? " disabled" : "") + ">" +
+        (left ? "Recording, " + left + " s left" : "Record stalls for 60 s") + "</button>";
+    }
+    async function startRecording() {
+      var btn = document.getElementById("sys-record");
+      btn.disabled = true;
+      try {
+        var r = await fetch("/api/admin/system/cpu-recording", {
+          method: "POST",
+          headers: { authorization: "Bearer " + readAuthToken() },
+          cache: "no-store",
+        });
+        if (!r.ok) {
+          btn.textContent = "Could not start recording";
+          return;
+        }
+        await load();
+      } catch (e) {
+        btn.textContent = "Network error";
+      }
     }
     function worldSaveSummary(samples) {
       if (!samples || !samples.length) return "";
@@ -467,11 +495,12 @@ export function adminSystemPageHtml(): string {
           "<div class='sys-section'><h2>Event loop delay (max per " +
           esc(String((j.sampling && j.sampling.intervalMs) || 5000)) +
           " ms sample)</h2>" +
-          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples with recent CPU samples, stall timings and world saves to investigate spikes.</p>" +
+          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples with stall timings, open requests and world saves to investigate spikes. Record stalls to see which code ran during each one. Starting a recording pauses the server for a moment, usually under half a second.</p>" +
           barChartHtml(j.lagSeries, "maxMs", "") +
           worldSaveSummary(j.worldSaves) +
-          profileSummary(j.stallProfiles) +
-          "<div class='sys-actions'><button type='button' id='sys-lag-download'>Download event loop report</button></div>" +
+          recordingSummary(j.cpuRecording, j.stallProfiles) +
+          "<div class='sys-actions'><button type='button' id='sys-lag-download'>Download event loop report</button>" +
+          recordButton(j.cpuRecording, j.now) + "</div>" +
           "</div>" +
           "<div class='sys-section'><h2>Resident set (RSS), MiB</h2>" +
           "<p class='sys-hint'>Memory trend from the same sampling interval.</p>" +
@@ -498,13 +527,14 @@ export function adminSystemPageHtml(): string {
           renderLog(j.logs) +
           "</div>";
         wireStatsButtons();
+        document.getElementById("sys-record").addEventListener("click", startRecording);
         document.getElementById("sys-lag-download").addEventListener("click", function () {
           // Export only performance telemetry. The rest of the snapshot includes private service data.
           var report = {
             capturedAt: new Date(j.now).toISOString(),
             node: p.node, uptimeSec: j.uptimeSec, sampling: j.sampling,
             lagSeries: j.lagSeries, memSeries: j.memSeries, worldSaves: j.worldSaves,
-            stallProfiles: j.stallProfiles,
+            cpuRecording: j.cpuRecording, stallProfiles: j.stallProfiles,
             events: j.logs.filter(function (line) {
               return line.msg.startsWith("[slow-work] ") || line.msg.startsWith("[event-loop] stall ");
             })
