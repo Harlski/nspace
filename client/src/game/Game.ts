@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type { PlayerState } from "../types.js";
+import { VoxelTextLayer } from "../voxelText/layer.js";
+import type { VoxelTextSpec } from "../voxelText/spec.js";
 import { formatAvatarNameLabel, nameplatePlayerLevel } from "./avatarNameLabel.js";
 import {
   syncCosmeticLoadoutVfx,
@@ -569,26 +571,30 @@ const TAG_PARTICIPANT_MARKER_SCALE = 0.78;
 const TAG_BOOST_PAD_COLOR = 0x22c55e;
 const TAG_HOLDER_MOSQUITO_SCREEN_PX = 56;
 const TAG_STUNG_HALO_COLOR = 0xff2a2a;
-export type VoxelTextSpec = {
-  id: string;
-  text: string;
-  roomId: string;
+/** What a screen point rests on: the floor plane, or a face of a placed block. */
+export type SurfaceHit = {
+  kind: "floor" | "top" | "side";
   x: number;
   y: number;
   z: number;
-  yawDeg: number;
-  unit: number;
-  letterSpacing: number;
-  color: number;
-  emissive: number;
-  emissiveIntensity: number;
-  zTween: boolean;
-  zTweenAmp: number;
-  zTweenSpeed: number;
+  /** World normal, horizontal and unit length for `side`. */
+  nx: number;
+  nz: number;
+  /** From the camera's pick ray origin. */
+  distance: number;
 };
 
-const VOXEL_TEXT_MOVE_STEP = 0.5;
-const VOXEL_TEXT_ROTATE_STEP_RAD = Math.PI / 12;
+/**
+ * Takes over primary pointer input on the world while set (camera orbit, two-finger
+ * gestures and right-click stay with the game). Each handler returns true to consume.
+ */
+export type CanvasPointerTool = {
+  pointerDown: (e: PointerEvent) => boolean;
+  pointerMove: (e: PointerEvent) => boolean;
+  pointerUp: (e: PointerEvent, cancelled: boolean) => boolean;
+  /** A second finger landed: drop whatever the first one was doing. */
+  cancel: () => void;
+};
 
 type InspectorTilePreviewPort = {
   canvas: HTMLCanvasElement;
@@ -665,58 +671,6 @@ const INSPECTOR_BILLBOARD_PREVIEW_SCALE = 0.6;
 const DOCK_STRIP_BILLBOARD_THUMB_SCALE = 0.48;
 /** Fixed raster size for dock tool / terrain-shape PNG thumbnails (HUD `<img>`). */
 const DOCK_STRIP_THUMB_PX = 128;
-const VOXEL_TEXT_MIN_UNIT = 0.05;
-const VOXEL_TEXT_DEFAULT_Z_TWEEN_AMP = 0.18;
-const VOXEL_TEXT_DEFAULT_Z_TWEEN_SPEED = 1.4;
-const VOXEL_GLYPH_UNKNOWN: readonly string[] = [
-  "11111",
-  "00001",
-  "00010",
-  "00100",
-  "00100",
-  "00000",
-  "00100",
-];
-const VOXEL_FONT_5X7: Record<string, readonly string[]> = {
-  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
-  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
-  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
-  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
-  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-  G: ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
-  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
-  I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
-  J: ["00001", "00001", "00001", "00001", "10001", "10001", "01110"],
-  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
-  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
-  N: ["10001", "10001", "11001", "10101", "10011", "10001", "10001"],
-  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-  Q: ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
-  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
-  W: ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
-  X: ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
-  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-  Z: ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
-  "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
-  "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-  "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
-  "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
-  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-  "5": ["11111", "10000", "10000", "11110", "00001", "00001", "11110"],
-  "6": ["01110", "10000", "10000", "11110", "10001", "10001", "01110"],
-  "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
-};
-
 /** y=0 ground plane (world). */
 const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
@@ -2129,11 +2083,9 @@ export class Game {
   private readonly teleporterMarkerMeshes = new Map<string, THREE.Mesh>();
   /** Sorted `tileKey` list for active teleporter tiles; `null` = not yet synced. */
   private teleporterPortalFloorSig: string | null = null;
-  /** Decorative voxel text meshes keyed by object id. */
-  private readonly voxelTextMeshes = new Map<string, THREE.InstancedMesh>();
-  private readonly voxelTextSpecs = new Map<string, VoxelTextSpec>();
-  private activeVoxelTextId: string | null = null;
-  private readonly voxelGlyphCache = new Map<string, readonly string[]>();
+  /** Voxel texts of the current room. */
+  readonly voxelTexts = new VoxelTextLayer();
+  private canvasPointerTool: CanvasPointerTool | null = null;
   /** Top-only footprint for instanced visuals - avoids vertical box faces at tile seams. */
   private readonly walkableFloorTileTopGeom = new THREE.PlaneGeometry(1, 1);
   private floorTileQuadSize = DEFAULT_FLOOR_TILE_QUAD;
@@ -3237,7 +3189,7 @@ export class Game {
 
     this.rebuildDoorKeys();
     this.syncWalkableFloorMeshes();
-    this.syncVoxelWordSign();
+    this.scene.add(this.voxelTexts.mesh);
     void ensureAchievementCelebrationTexture().then((tex) => {
       this.achievementCelebrationTexture = tex;
     });
@@ -3855,7 +3807,7 @@ export class Game {
     if (!roomUsesSpatialInterest(msg.roomBounds)) {
       this.syncWalkableFloorMeshes();
     }
-    this.syncVoxelWordSign();
+    this.voxelTexts.setAll([]);
     this.refreshPathLine();
     this.syncPlacementRangeHints();
     this.markSceneMutation("applyRoomFromWelcome");
@@ -5898,6 +5850,10 @@ export class Game {
     // worldcup: releasing the floating-joystick finger stops the player (no tap-to-move).
     if (this.worldcupStick && this.worldcupStick.pointerId === e.pointerId) {
       this.endWorldcupStick();
+      this.releaseTouchPointerId(e.pointerId);
+      return;
+    }
+    if (e.button !== 2 && this.canvasPointerTool?.pointerUp(e, isCancel)) {
       this.releaseTouchPointerId(e.pointerId);
       return;
     }
@@ -13396,6 +13352,11 @@ export class Game {
       return;
     }
 
+    if (this.canvasPointerTool?.pointerMove(e)) {
+      this.hidePointerHoverVisuals();
+      return;
+    }
+
     if (!this.shouldShowPointerTileHover()) {
       if (this.teleporterDestPickHandler) {
         this.hideDefaultTileHoverOutline();
@@ -13624,6 +13585,7 @@ export class Game {
       }
       this.touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touchPointers.size >= 2) {
+        this.canvasPointerTool?.cancel();
         this.clearPendingPrimaryWalk();
         this.clearPendingBuildPlace();
         this.cancelPrefabPlacePreview();
@@ -13639,6 +13601,12 @@ export class Game {
       }
     }
     if (!this.selfMesh) return;
+
+    if (this.canvasPointerTool?.pointerDown(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
 
     if (
       e.button === 0 &&
@@ -14511,7 +14479,7 @@ export class Game {
     }
     this.doorMarkerMeshes.clear();
     this.clearTeleporterMarkers();
-    this.clearVoxelWordSign();
+    this.voxelTexts.dispose();
     this.walkableFloorTileTopGeom.dispose();
     this.walkableFloorSolidMaterial.dispose();
     this.walkableFloorPortalMaterial.dispose();
@@ -15974,254 +15942,105 @@ export class Game {
     }
   }
 
-  private clearVoxelWordSign(): void {
-    for (const [, mesh] of this.voxelTextMeshes) {
-      this.scene.remove(mesh);
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
-    }
-    this.voxelTextMeshes.clear();
-  }
-
-  private glyphRows5x7(ch: string): readonly string[] {
-    const c = ch.toUpperCase();
-    const cached = this.voxelGlyphCache.get(c);
-    if (cached) return cached;
-    const rows = VOXEL_FONT_5X7[c] ?? VOXEL_GLYPH_UNKNOWN;
-    this.voxelGlyphCache.set(c, rows);
-    return rows;
-  }
-
-  private syncVoxelWordSign(): void {
-    this.clearVoxelWordSign();
-    const currentRoom = normalizeRoomId(this.roomId);
-    for (const [id, spec] of this.voxelTextSpecs) {
-      if (normalizeRoomId(spec.roomId) !== currentRoom) continue;
-      const chars = spec.text.toUpperCase().split("");
-      const glyphW = 5;
-      const glyphH = 7;
-      const unit = spec.unit;
-      const spacing = spec.letterSpacing;
-      const totalCols = chars.length * glyphW + Math.max(0, chars.length - 1) * spacing;
-      const totalWorldW = totalCols * unit;
-      const startX = spec.x - totalWorldW / 2 + unit / 2;
-      const startZ = spec.z;
-
-      let count = 0;
-      for (const ch of chars) {
-        const g = this.glyphRows5x7(ch);
-        for (let r = 0; r < glyphH; r++) {
-          const row = g[r] ?? "";
-          for (let c = 0; c < glyphW; c++) {
-            if (row[c] === "1") count += 1;
-          }
-        }
-      }
-      if (count === 0) continue;
-
-      const geo = new THREE.BoxGeometry(unit, unit, unit);
-      const mat = new THREE.MeshStandardMaterial({
-        color: spec.color,
-        roughness: 0.35,
-        metalness: 0.05,
-        emissive: spec.emissive,
-        emissiveIntensity: spec.emissiveIntensity,
-      });
-      const mesh = new THREE.InstancedMesh(geo, mat, count);
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion().setFromAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        THREE.MathUtils.degToRad(spec.yawDeg)
-      );
-      const scale = new THREE.Vector3(1, 1, 1);
-      const centerX = startX + totalWorldW / 2 - unit / 2;
-      const center = new THREE.Vector3(centerX, 0, startZ);
-      const pos = new THREE.Vector3();
-      const rotated = new THREE.Vector3();
-      let i = 0;
-      for (let ci = 0; ci < chars.length; ci++) {
-        const g = this.glyphRows5x7(chars[ci] ?? " ");
-        const xColOffset = ci * (glyphW + spacing);
-        for (let r = 0; r < glyphH; r++) {
-          const row = g[r] ?? "";
-          for (let c = 0; c < glyphW; c++) {
-            if (row[c] !== "1") continue;
-            const wx = startX + (xColOffset + c) * unit;
-            const wy = spec.y + (glyphH - 1 - r) * unit;
-            rotated.set(wx, 0, startZ).sub(center).applyQuaternion(q).add(center);
-            pos.set(rotated.x, wy, rotated.z);
-            m.compose(pos, q, scale);
-            mesh.setMatrixAt(i, m);
-            i += 1;
-          }
-        }
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      this.scene.add(mesh);
-      this.voxelTextMeshes.set(id, mesh);
-    }
-  }
-
-  private voxelTweenPhase(id: string): number {
-    let h = 0;
-    for (let i = 0; i < id.length; i += 1) {
-      h = (h * 31 + id.charCodeAt(i)) | 0;
-    }
-    const p = (Math.abs(h) % 6283) / 1000;
-    return p;
-  }
-
-  private updateVoxelTextTween(): void {
-    const t = this.doorPulseTime;
-    for (const [id, spec] of this.voxelTextSpecs) {
-      const mesh = this.voxelTextMeshes.get(id);
-      if (!mesh) continue;
-      if (!spec.zTween) {
-        mesh.position.z = 0;
-        continue;
-      }
-      const amp = Math.max(0, spec.zTweenAmp);
-      const speed = Math.max(0, spec.zTweenSpeed);
-      const phase = this.voxelTweenPhase(id);
-      mesh.position.z = Math.sin(t * speed + phase) * amp;
-    }
-  }
-
-  getVoxelTextIds(roomId?: string): string[] {
-    const rid = roomId ? normalizeRoomId(roomId) : null;
-    const out: string[] = [];
-    for (const [id, spec] of this.voxelTextSpecs) {
-      if (!rid || normalizeRoomId(spec.roomId) === rid) out.push(id);
-    }
-    out.sort();
-    return out;
-  }
-
-  getVoxelTextSpec(id: string): VoxelTextSpec | null {
-    const s = this.voxelTextSpecs.get(id);
-    return s ? { ...s } : null;
-  }
-
   setVoxelTextsForRoom(roomId: string, specs: readonly VoxelTextSpec[]): void {
     const rid = normalizeRoomId(roomId);
-    for (const [key, existing] of this.voxelTextSpecs) {
-      if (normalizeRoomId(existing.roomId) === rid) this.voxelTextSpecs.delete(key);
+    if (rid !== normalizeRoomId(this.roomId)) return;
+    this.voxelTexts.setAll(specs.filter((s) => normalizeRoomId(s.roomId) === rid));
+    this.requestRender(80);
+  }
+
+  setCanvasPointerTool(tool: CanvasPointerTool | null): void {
+    if (this.canvasPointerTool === tool) return;
+    this.canvasPointerTool?.cancel();
+    this.canvasPointerTool = tool;
+    if (tool) this.hidePointerHoverVisuals();
+  }
+
+  private hidePointerHoverVisuals(): void {
+    this.tileHighlight.visible = false;
+    this.blockTopHighlight.visible = false;
+    this.hideDefaultTileHoverOutline();
+    this.clearPlacementPreview();
+    this.clearGateNeighborFloorHints();
+    this.signboardHoverHandler?.(null);
+  }
+
+  /** Exact point under a screen position, on the nearest block face or else the floor plane. */
+  pickSurfaceAt(clientX: number, clientY: number): SurfaceHit | null {
+    const rc = this.pickRayAt(clientX, clientY);
+    if (!rc) return null;
+    const m = new THREE.Matrix4();
+    const normalMatrix = new THREE.Matrix3();
+    for (const hit of rc.intersectObjects(this.collectPlacedBlockPickRoots(), true)) {
+      if (!hit.face || !hit.object.visible) continue;
+      let o: THREE.Object3D | null = hit.object;
+      let isBlock = tileKeyFromInstancedPick(hit.object, hit.instanceId) !== null;
+      while (!isBlock && o) {
+        isBlock = typeof o.userData["tileKey"] === "string";
+        o = o.parent;
+      }
+      if (!isBlock) continue;
+      m.copy(hit.object.matrixWorld);
+      if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
+        hit.object.getMatrixAt(hit.instanceId, m);
+        m.premultiply(hit.object.matrixWorld);
+      }
+      const n = hit.face.normal.clone().applyMatrix3(normalMatrix.getNormalMatrix(m)).normalize();
+      const { x, y, z } = hit.point;
+      const flat = Math.hypot(n.x, n.z);
+      return n.y > 0.5 || flat < 1e-3
+        ? { kind: "top", x, y, z, nx: 0, nz: 0, distance: hit.distance }
+        : { kind: "side", x, y, z, nx: n.x / flat, nz: n.z / flat, distance: hit.distance };
     }
-    for (const spec of specs) {
-      const clean: VoxelTextSpec = {
-        ...spec,
-        id: spec.id.trim(),
-        text: spec.text.trim().toUpperCase(),
-        roomId: normalizeRoomId(spec.roomId),
-        letterSpacing: Math.max(0, spec.letterSpacing),
-        unit: Math.max(VOXEL_TEXT_MIN_UNIT, spec.unit),
-        zTween: Boolean(spec.zTween),
-        zTweenAmp: Math.max(0, spec.zTweenAmp ?? VOXEL_TEXT_DEFAULT_Z_TWEEN_AMP),
-        zTweenSpeed: Math.max(0, spec.zTweenSpeed ?? VOXEL_TEXT_DEFAULT_Z_TWEEN_SPEED),
-      };
-      if (!clean.id || normalizeRoomId(clean.roomId) !== rid) continue;
-      this.voxelTextSpecs.set(clean.id, clean);
+    const p = this.pickHorizontalPlaneAt(clientX, clientY, 0);
+    return p
+      ? { kind: "floor", x: p.x, y: 0, z: p.z, nx: 0, nz: 0, distance: Infinity }
+      : null;
+  }
+
+  /** Point where the view line through a screen position crosses height `y`. */
+  pickHorizontalPlaneAt(
+    clientX: number,
+    clientY: number,
+    y: number
+  ): { x: number; z: number } | null {
+    const ray = this.pickRayAt(clientX, clientY)?.ray;
+    if (!ray || Math.abs(ray.direction.y) < 1e-6) return null;
+    // Whole line, not just ahead of the origin: the orthographic camera may sit below `y`.
+    const t = (y - ray.origin.y) / ray.direction.y;
+    return { x: ray.origin.x + ray.direction.x * t, z: ray.origin.z + ray.direction.z * t };
+  }
+
+  /** A build step is waiting for its own click (move, teleporter target, prefab, panel pick). */
+  isAwaitingBuildPick(): boolean {
+    return (
+      this.repositionFrom !== null ||
+      this.teleporterDestPickHandler !== null ||
+      this.buildFloorPickHandler !== null ||
+      this.objectPrefabPlaceActive ||
+      this.objectPrefabSaveActive
+    );
+  }
+
+  /** Tiles a player's voxel text may stand over (mirrors the server's check). */
+  voxelTextSpotAllowed(x: number, z: number): boolean {
+    if (this.hubNoBuildTile(x, z)) return false;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (
+          isWalkableTile(
+            x + dx,
+            z + dz,
+            this.extraFloorKeys,
+            this.roomId,
+            this.removedBaseFloorKeys.size > 0 ? this.removedBaseFloorKeys : undefined
+          )
+        ) {
+          return true;
+        }
+      }
     }
-    if (this.activeVoxelTextId && !this.voxelTextSpecs.has(this.activeVoxelTextId)) {
-      const ids = this.getVoxelTextIds();
-      this.activeVoxelTextId = ids[0] ?? null;
-    }
-    if (!this.activeVoxelTextId) {
-      const ids = this.getVoxelTextIds();
-      this.activeVoxelTextId = ids[0] ?? null;
-    }
-    this.syncVoxelWordSign();
-  }
-
-  upsertVoxelText(spec: VoxelTextSpec): void {
-    const clean: VoxelTextSpec = {
-      ...spec,
-      id: spec.id.trim(),
-      text: spec.text.trim().toUpperCase(),
-      roomId: normalizeRoomId(spec.roomId),
-      letterSpacing: Math.max(0, spec.letterSpacing),
-      unit: Math.max(VOXEL_TEXT_MIN_UNIT, spec.unit),
-      zTween: Boolean(spec.zTween),
-      zTweenAmp: Math.max(0, spec.zTweenAmp ?? VOXEL_TEXT_DEFAULT_Z_TWEEN_AMP),
-      zTweenSpeed: Math.max(0, spec.zTweenSpeed ?? VOXEL_TEXT_DEFAULT_Z_TWEEN_SPEED),
-    };
-    if (!clean.id) return;
-    this.voxelTextSpecs.set(clean.id, clean);
-    if (!this.activeVoxelTextId) this.activeVoxelTextId = clean.id;
-    this.syncVoxelWordSign();
-  }
-
-  updateVoxelText(id: string, patch: Partial<VoxelTextSpec>): void {
-    const cur = this.voxelTextSpecs.get(id);
-    if (!cur) return;
-    const next: VoxelTextSpec = {
-      ...cur,
-      ...patch,
-      id,
-      text: (patch.text ?? cur.text).trim().toUpperCase(),
-      roomId: normalizeRoomId(patch.roomId ?? cur.roomId),
-      letterSpacing: Math.max(0, patch.letterSpacing ?? cur.letterSpacing),
-      unit: Math.max(VOXEL_TEXT_MIN_UNIT, patch.unit ?? cur.unit),
-      zTween: Boolean(patch.zTween ?? cur.zTween),
-      zTweenAmp: Math.max(
-        0,
-        patch.zTweenAmp ?? cur.zTweenAmp ?? VOXEL_TEXT_DEFAULT_Z_TWEEN_AMP
-      ),
-      zTweenSpeed: Math.max(
-        0,
-        patch.zTweenSpeed ?? cur.zTweenSpeed ?? VOXEL_TEXT_DEFAULT_Z_TWEEN_SPEED
-      ),
-    };
-    this.voxelTextSpecs.set(id, next);
-    this.syncVoxelWordSign();
-  }
-
-  removeVoxelText(id: string): void {
-    if (!this.voxelTextSpecs.delete(id)) return;
-    if (this.activeVoxelTextId === id) {
-      const ids = this.getVoxelTextIds();
-      this.activeVoxelTextId = ids[0] ?? null;
-    }
-    this.syncVoxelWordSign();
-  }
-
-  setActiveVoxelText(id: string | null): void {
-    if (!id) {
-      this.activeVoxelTextId = null;
-      return;
-    }
-    if (this.voxelTextSpecs.has(id)) this.activeVoxelTextId = id;
-  }
-
-  getActiveVoxelTextId(): string | null {
-    return this.activeVoxelTextId;
-  }
-
-  moveVoxelWord(dx: number, dz: number): void {
-    const id = this.activeVoxelTextId;
-    if (!id) return;
-    const cur = this.voxelTextSpecs.get(id);
-    if (!cur) return;
-    this.updateVoxelText(id, { x: cur.x + dx, z: cur.z + dz });
-  }
-
-  rotateVoxelWord(deltaYawRad: number): void {
-    const id = this.activeVoxelTextId;
-    if (!id) return;
-    const cur = this.voxelTextSpecs.get(id);
-    if (!cur) return;
-    this.updateVoxelText(id, {
-      yawDeg: cur.yawDeg + THREE.MathUtils.radToDeg(deltaYawRad),
-    });
-  }
-
-  voxelWordMoveStep(): number {
-    return VOXEL_TEXT_MOVE_STEP;
-  }
-
-  voxelWordRotateStepRad(): number {
-    return VOXEL_TEXT_ROTATE_STEP_RAD;
+    return false;
   }
 
   /** Gate move: draw the source block with frozen opening while `repositionGatePlacedVisualFreeze` is set. */
@@ -18517,7 +18336,6 @@ export class Game {
 
     this.doorPulseTime += dt;
     this.mineableSparkleAnimTime += dt;
-    this.updateVoxelTextTween();
     this.updateAttentionMarkerMotion();
     this.pulseMosquitoBoostPads();
     this.pulseMosquitoStungHalo();
@@ -18682,6 +18500,9 @@ export class Game {
     }
     this.updateTypingIndicatorAnimation();
     this.updateFloatingTexts();
+    if (this.voxelTexts.update(dt, this.camera, this.blockPhaseIn.isHolding())) {
+      visualActive = true;
+    }
     if (this.lateFrameHooks.size > 0) {
       this.camera.updateMatrixWorld();
       for (const hook of this.lateFrameHooks) {

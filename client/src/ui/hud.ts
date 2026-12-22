@@ -587,11 +587,16 @@ export function createHud(
   onPortalEnter: (fn: () => void) => void;
   triggerPortalEnter: () => void;
   isTeleporterModeActive: () => boolean;
+  /** Layer above the world for panels that follow things in it. */
+  getOverlayHost: () => HTMLElement;
+  isVoxelTextModeActive: () => boolean;
+  /** Picks the Text build tool, or goes back to blocks. */
+  selectVoxelTextTool: (on: boolean) => void;
   /** worldcup: build-dock "Ball" prop is the active placement tool (seasonal soccer). */
   isWorldcupBallModeActive: () => boolean;
   onBuildToolSelect: (
     fn: (
-      tool: "block" | "signpost" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
     ) => void
   ) => void;
   deactivateTeleporterMode: () => void;
@@ -2229,6 +2234,17 @@ export function createHud(
       '<path d="M15 19 L33 18.4 M18 23 L28 22.6 M16 37 L30 37.6" stroke="#6e4a2a" stroke-width="1.6" stroke-linecap="round"/>' +
       '<rect x="31" y="18" width="3" height="3" fill="#2a2a2e"/>' +
       '<rect x="30" y="36" width="3" height="3" fill="#2a2a2e"/>' +
+    "</svg>"
+  )}`;
+  const voxelTextToolLabel = (): string => t("voxelText.title");
+  /** Build hotbar slot icon for voxel text: a block letter with a lit side. */
+  const VOXEL_TEXT_SLOT_ICON_URL = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<ellipse cx="33" cy="57" rx="19" ry="3.5" fill="#000" opacity=".28"/>' +
+      '<path d="M22 9h20v8h8v38H40V41H24v14H14V17h8z" transform="translate(4 -3)" fill="#b45309"/>' +
+      '<path d="M22 9h20v8h8v38H40V41H24v14H14V17h8z" fill="#fbbf24"/>' +
+      '<path d="M24 19h16v12H24z" fill="#7c3a06"/>' +
+      '<path d="M22 9h20v3H22zM14 17h8v3h-8zM42 17h8v3h-8z" fill="#fde68a"/>' +
     "</svg>"
   )}`;
   signpostDialog.innerHTML = `
@@ -7546,6 +7562,7 @@ export function createHud(
           <select id="tile-inspector-tool" class="tile-inspector__tool-select" aria-label="Placement tool">
             <option value="block" selected>Cube</option>
             <option value="signpost">Signpost</option>
+            <option value="voxel-text">Text</option>
             <option value="billboard">Billboard</option>
             <option value="teleporter">Teleporter</option>
             <option value="gate">Gate</option>
@@ -8251,7 +8268,7 @@ export function createHud(
       hudPlayMode === "floor" ||
       (hudPlayMode === "build" && buildEditKindSelect.value === "room");
     const selection = isBuildObjectSelectionActive();
-    const rotate = buildDockRotateApplicable();
+    const rotate = buildDockRotateApplicable() && !voxelTextModeActive;
     const prefabTouchPlace =
       !roomEdit &&
       prefabToolActive &&
@@ -8352,6 +8369,7 @@ export function createHud(
         tool:
           | "block"
           | "signpost"
+          | "voxel-text"
           | "teleporter"
           | "billboard"
           | "gate"
@@ -8415,6 +8433,7 @@ export function createHud(
     const selection = buildDockClaimSelectionApplicable();
     const blockTool =
       !signpostModeActive &&
+      !voxelTextModeActive &&
       !teleporterModeActive &&
       !gateModeActive &&
       !unlockPadModeActive &&
@@ -8523,6 +8542,7 @@ export function createHud(
     "payment_intent";
   let unlockPadSettingsRoomId = "";
   let signpostModeActive = false;
+  let voxelTextModeActive = false;
   let prefabToolActive = false;
   let prefabPlaceRotateHandler: ((delta: -1 | 1) => void) | null = null;
   let prefabPlaceConfirmHandler: (() => void) | null = null;
@@ -8635,11 +8655,11 @@ export function createHud(
   };
   const BUILD_DOCK_TOOLS: Record<
     BuildDockCategoryId,
-    Array<"block" | "signpost" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab">
+    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab">
   > = {
     terrain: ["block"],
     buildings: ["teleporter", "gate", "unlock-pad", "attention-marker"],
-    props: ["signpost", "billboard", "sale-display"],
+    props: ["signpost", "voxel-text", "billboard", "sale-display"],
     prefab: [],
   };
   let buildDockCategory: BuildDockCategoryId = "terrain";
@@ -8782,6 +8802,7 @@ export function createHud(
     const curTool = tileInspectorToolSelect.value as
       | "block"
       | "signpost"
+      | "voxel-text"
       | "teleporter"
       | "billboard"
       | "gate"
@@ -9253,6 +9274,7 @@ export function createHud(
   type BhbToolId =
     | "block"
     | "signpost"
+    | "voxel-text"
     | "teleporter"
     | "billboard"
     | "gate"
@@ -9475,6 +9497,8 @@ export function createHud(
       try {
         if (r.tool === "signpost") {
           img.src = SIGNPOST_SLOT_ICON_URL;
+        } else if (r.tool === "voxel-text") {
+          img.src = VOXEL_TEXT_SLOT_ICON_URL;
         } else if (g && r.tool === "block" && r.shape) {
           const u = g.getTerrainDockShapeThumbnailDataUrls([r.shape]).get(r.shape);
           if (u) img.src = u;
@@ -9540,11 +9564,12 @@ export function createHud(
       show = !floorColorPickerColumn.hidden && !floorShapeColorRow.hidden;
       css = floorHexLabel.textContent?.trim() || rgbToCssHex(floorColorRgb);
     } else {
-      /* Signposts are always wood; color does nothing for them. */
+      /* Signposts are always wood, and text has its own panel: color does nothing for them. */
       show =
         !hueDock.hidden &&
         !prefabToolActive &&
-        tileInspectorToolSelect.value !== "signpost";
+        tileInspectorToolSelect.value !== "signpost" &&
+        tileInspectorToolSelect.value !== "voxel-text";
       try {
         css = rgbToCssHex(getActiveBlockColorRgb());
       } catch {
@@ -9627,9 +9652,12 @@ export function createHud(
     bhbDecorateSlots();
     renderBhbRecents();
     syncBhbColor();
-    /* Nothing to configure for a signpost (text is asked on placement). */
+    /* Signposts ask for their message on placement; text has its own panel. */
     const nothingToTune =
-      !room && tileInspectorToolSelect.value === "signpost" && !worldcupBallModeActive;
+      !room &&
+      (tileInspectorToolSelect.value === "signpost" ||
+        tileInspectorToolSelect.value === "voxel-text") &&
+      !worldcupBallModeActive;
     bhbMoreBtn.hidden = nothingToTune;
     if (nothingToTune && bhbOptionsOpen) setBhbOptionsOpen(false);
     syncBhbColor();
@@ -9997,10 +10025,11 @@ export function createHud(
   }
 
   function toolLabelDock(
-    t: "block" | "signpost" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
   ): string {
     if (t === "block") return "Cube";
     if (t === "signpost") return "Signpost";
+    if (t === "voxel-text") return voxelTextToolLabel();
     if (t === "teleporter") return "Teleporter";
     if (t === "gate") return "Gate";
     if (t === "unlock-pad") return "Unlock Pad";
@@ -10022,6 +10051,7 @@ export function createHud(
     const tool = tileInspectorToolSelect.value as
       | "block"
       | "signpost"
+      | "voxel-text"
       | "teleporter"
       | "billboard"
       | "gate"
@@ -10041,7 +10071,7 @@ export function createHud(
   }
 
   function categoryForToolDock(
-    tool: "block" | "signpost" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
   ): BuildDockCategoryId {
     if (tool === "prefab") return "prefab";
     for (const c of BUILD_DOCK_CATEGORY_ORDER) {
@@ -10647,6 +10677,7 @@ export function createHud(
     const cur = tileInspectorToolSelect.value as
       | "block"
       | "signpost"
+      | "voxel-text"
       | "teleporter"
       | "billboard"
       | "gate"
@@ -10784,6 +10815,7 @@ export function createHud(
         tid === "unlock-pad" ||
         tid === "billboard" ||
         tid === "signpost" ||
+        tid === "voxel-text" ||
         tid === "attention-marker";
       if (isDockPreviewTool) {
         const wrap = document.createElement("span");
@@ -10893,6 +10925,7 @@ export function createHud(
         tid !== "unlock-pad" &&
         tid !== "billboard" &&
         tid !== "signpost" &&
+        tid !== "voxel-text" &&
         tid !== "attention-marker"
       ) {
         continue;
@@ -10906,7 +10939,9 @@ export function createHud(
       if (img && tid === "signpost") {
         /* Drawn icon: the 3D bake is unreadable at slot size. */
         img.src = SIGNPOST_SLOT_ICON_URL;
-      } else if (img) {
+      } else if (img && tid === "voxel-text") {
+        img.src = VOXEL_TEXT_SLOT_ICON_URL;
+      } else if (img && tid !== "signpost" && tid !== "voxel-text") {
         thumbRows.push({ tid, img });
       }
     }
@@ -10938,6 +10973,7 @@ export function createHud(
     const tool = tileInspectorToolSelect.value as
       | "block"
       | "signpost"
+      | "voxel-text"
       | "teleporter"
       | "billboard"
       | "gate"
@@ -11797,6 +11833,7 @@ export function createHud(
   function buildDockContextBlockParamsAllowed(): boolean {
     if (
       signpostModeActive ||
+      voxelTextModeActive ||
       teleporterModeActive ||
       gateModeActive ||
       unlockPadModeActive ||
@@ -11858,6 +11895,7 @@ export function createHud(
     const tool = buildDockContextTool();
     const minimalInspector =
       signpostModeActive ||
+      voxelTextModeActive ||
       teleporterModeActive ||
       gateModeActive ||
       unlockPadModeActive ||
@@ -12043,7 +12081,7 @@ export function createHud(
   let signpostPlaceHandler: ((x: number, z: number, message: string) => void) | null = null;
 
   function activateBuildTool(
-    tool: "block" | "signpost" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
   ): void {
     const toolChanging = tileInspectorToolSelect.value !== tool;
     if (toolChanging && isBuildObjectSelectionActive()) {
@@ -12053,6 +12091,7 @@ export function createHud(
       setBarPopoverOpen(false);
     }
     signpostModeActive = tool === "signpost";
+    voxelTextModeActive = tool === "voxel-text";
     teleporterModeActive = tool === "teleporter";
     gateModeActive = tool === "gate";
     unlockPadModeActive = tool === "unlock-pad";
@@ -12079,6 +12118,7 @@ export function createHud(
       tileInspectorRoot.classList.toggle(
         "tile-inspector--minimal",
         signpostModeActive ||
+        voxelTextModeActive ||
           teleporterModeActive ||
           gateModeActive ||
           unlockPadModeActive ||
@@ -14203,6 +14243,7 @@ export function createHud(
     const tool:
       | "block"
       | "signpost"
+      | "voxel-text"
       | "teleporter"
       | "billboard"
       | "gate"
@@ -14210,8 +14251,8 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "prefab" =
-      raw === "signpost"
-        ? "signpost"
+      raw === "signpost" || raw === "voxel-text"
+        ? raw
         : raw === "teleporter"
           ? "teleporter"
           : raw === "gate"
@@ -14665,6 +14706,7 @@ export function createHud(
       tileInspectorRoot.classList.toggle(
         "tile-inspector--minimal",
         signpostModeActive ||
+        voxelTextModeActive ||
           teleporterModeActive ||
           gateModeActive ||
           unlockPadModeActive ||
@@ -18900,6 +18942,16 @@ export function createHud(
     isSignpostModeActive(): boolean {
       return signpostModeActive;
     },
+    getOverlayHost(): HTMLElement {
+      return ui;
+    },
+    isVoxelTextModeActive(): boolean {
+      return voxelTextModeActive;
+    },
+    selectVoxelTextTool(on: boolean) {
+      bhbPinnedCategory = null;
+      activateBuildTool(on ? "voxel-text" : "block");
+    },
     isBillboardModeActive(): boolean {
       return billboardModeActive;
     },
@@ -19106,7 +19158,7 @@ export function createHud(
     },
     onBuildToolSelect(
       fn: (
-        tool: "block" | "signpost" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
       ) => void
     ) {
       buildToolChangeHandler = fn;

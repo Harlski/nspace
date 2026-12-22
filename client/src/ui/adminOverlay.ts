@@ -1,12 +1,8 @@
-import type {
-  Game,
-  InspectorPreviewLayoutProfileId,
-  VoxelTextSpec,
-} from "../game/Game.js";
+import type { Game, InspectorPreviewLayoutProfileId } from "../game/Game.js";
 
 const DEV_ENABLED = import.meta.env.VITE_ADMIN_ENABLED === "true";
 
-type TabId = "layout" | "fog" | "camera" | "avatar" | "voxel" | "watch";
+type TabId = "layout" | "fog" | "camera" | "avatar" | "watch";
 
 export function installAdminOverlay(
   hudRoot: HTMLElement,
@@ -24,21 +20,17 @@ export function installAdminOverlay(
     getAuthToken?: () => string | null;
     /** Open or clear a Mining Challenge on this admin's own wallet. */
     onMiningChallengeSelf?: (action: "open" | "clear") => void;
-    onSetVoxelText?: (spec: VoxelTextSpec) => void;
-    onRemoveVoxelText?: (roomId: string, id: string) => void;
     /** Re-run build-dock thumbnail strip after inspector preview layout tweaks. */
     onInspectorPreviewLayoutChange?: () => void;
   }
 ): {
   destroy: () => void;
-  isVoxelEditorOpen: () => boolean;
   setMiningChallengeNotice: (text: string) => void;
 } {
   const enabled = Boolean(opts.enabled) || DEV_ENABLED;
   if (!enabled) {
     return {
       destroy: () => {},
-      isVoxelEditorOpen: () => false,
       setMiningChallengeNotice: () => {},
     };
   }
@@ -47,7 +39,6 @@ export function installAdminOverlay(
   if (!frame) {
     return {
       destroy: () => {},
-      isVoxelEditorOpen: () => false,
       setMiningChallengeNotice: () => {},
     };
   }
@@ -72,7 +63,6 @@ export function installAdminOverlay(
       <button type="button" class="admin-overlay-tab" data-tab="fog" role="tab" aria-selected="false">Fog</button>
       <button type="button" class="admin-overlay-tab" data-tab="camera" role="tab" aria-selected="false">Camera</button>
       <button type="button" class="admin-overlay-tab" data-tab="avatar" role="tab" aria-selected="false">Avatar</button>
-      <button type="button" class="admin-overlay-tab" data-tab="voxel" role="tab" aria-selected="false">Voxel Text</button>
       <button type="button" class="admin-overlay-tab" data-tab="watch" role="tab" aria-selected="false" id="admin-tab-watch" hidden>Watch</button>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="layout">
@@ -149,52 +139,6 @@ export function installAdminOverlay(
         <span class="admin-overlay-range-val" id="avatar-rz-val">0°</span>
       </label>
       <button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" id="avatar-reset">Reset orientation &amp; scale</button>
-    </div>
-    <div class="admin-overlay-tab-panel" data-panel="voxel" hidden>
-      <p class="admin-overlay-hint">Create and edit voxel text signs in-world.</p>
-      <label class="admin-overlay-field"><span>Object</span>
-        <select class="admin-overlay-input" id="voxel-id"></select>
-      </label>
-      <div style="display:flex; gap:6px; margin-bottom:8px;">
-        <button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" id="voxel-refresh">Refresh</button>
-        <button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" id="voxel-new">New</button>
-        <button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" id="voxel-delete">Delete</button>
-      </div>
-      <label class="admin-overlay-field"><span>Text</span>
-        <input type="text" class="admin-overlay-input" id="voxel-text" />
-      </label>
-      <label class="admin-overlay-field"><span>Room ID</span>
-        <input type="text" class="admin-overlay-input" id="voxel-room" />
-      </label>
-      <label class="admin-overlay-field"><span>X</span>
-        <input type="number" class="admin-overlay-input" id="voxel-x" step="0.1" />
-      </label>
-      <label class="admin-overlay-field"><span>Y</span>
-        <input type="number" class="admin-overlay-input" id="voxel-y" step="0.1" />
-      </label>
-      <label class="admin-overlay-field"><span>Z</span>
-        <input type="number" class="admin-overlay-input" id="voxel-z" step="0.1" />
-      </label>
-      <label class="admin-overlay-field"><span>Yaw (deg)</span>
-        <input type="number" class="admin-overlay-input" id="voxel-yaw" step="1" />
-      </label>
-      <label class="admin-overlay-field"><span>Unit size</span>
-        <input type="number" class="admin-overlay-input" id="voxel-unit" min="0.05" step="0.0125" />
-      </label>
-      <label class="admin-overlay-field"><span>Letter spacing</span>
-        <input type="number" class="admin-overlay-input" id="voxel-spacing" min="0" step="0.1" />
-      </label>
-      <label class="admin-overlay-field"><span>Color (#RRGGBB)</span>
-        <input type="text" class="admin-overlay-input" id="voxel-color" value="#e2f3ff" />
-      </label>
-      <label class="admin-overlay-field"><span>Emissive (#RRGGBB)</span>
-        <input type="text" class="admin-overlay-input" id="voxel-emissive" value="#3b82f6" />
-      </label>
-      <label class="admin-overlay-field"><span>Emissive intensity</span>
-        <input type="number" class="admin-overlay-input" id="voxel-emissive-intensity" min="0" step="0.01" />
-      </label>
-      <button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" id="voxel-toggle-z-tween">Toggle Z Tween</button>
-      <button type="button" class="admin-overlay-btn" id="voxel-apply">Apply voxel text</button>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="watch" hidden>
       <p class="admin-overlay-hint">Movement Watch shows players' click destinations, Click Intervals, and authoritative paths (admin-only side channel). Rejected clicks linger ~5s with a reason. Click Interval is the seconds since that player's previous marker.</p>
@@ -392,19 +336,6 @@ export function installAdminOverlay(
   const inspectorPreviewPanZVal = $(
     "inspector-preview-pan-z-val"
   ) as HTMLSpanElement;
-  const voxelId = $("voxel-id") as HTMLSelectElement;
-  const voxelText = $("voxel-text") as HTMLInputElement;
-  const voxelRoom = $("voxel-room") as HTMLInputElement;
-  const voxelX = $("voxel-x") as HTMLInputElement;
-  const voxelY = $("voxel-y") as HTMLInputElement;
-  const voxelZ = $("voxel-z") as HTMLInputElement;
-  const voxelYaw = $("voxel-yaw") as HTMLInputElement;
-  const voxelUnit = $("voxel-unit") as HTMLInputElement;
-  const voxelSpacing = $("voxel-spacing") as HTMLInputElement;
-  const voxelColor = $("voxel-color") as HTMLInputElement;
-  const voxelEmissive = $("voxel-emissive") as HTMLInputElement;
-  const voxelEmissiveIntensity = $("voxel-emissive-intensity") as HTMLInputElement;
-  const voxelToggleZTween = $("voxel-toggle-z-tween") as HTMLButtonElement;
 
   const syncFloorTileFields = (): void => {
     const s = game.getFloorTileQuadSize();
@@ -436,66 +367,6 @@ export function installAdminOverlay(
     inspectorPreviewPanZ.value = String(row.panZ);
     inspectorPreviewPanXVal.textContent = row.panX.toFixed(2);
     inspectorPreviewPanZVal.textContent = row.panZ.toFixed(2);
-  };
-
-  const parseHexColor = (raw: string, fallback: number): number => {
-    const v = raw.trim().replace(/^#/, "");
-    if (!/^[0-9a-fA-F]{6}$/.test(v)) return fallback;
-    return Number.parseInt(v, 16);
-  };
-
-  const formatHexColor = (n: number): string =>
-    `#${Math.max(0, Math.min(0xffffff, Math.floor(n))).toString(16).padStart(6, "0")}`;
-  const numOr = (raw: string, fallback: number): number => {
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : fallback;
-  };
-
-  const syncVoxelSelect = (): void => {
-    const currentRoomId = game.getRoomId();
-    const ids = game.getVoxelTextIds(currentRoomId);
-    const selected = game.getActiveVoxelTextId();
-    voxelId.innerHTML = "";
-    for (const id of ids) {
-      const opt = document.createElement("option");
-      opt.value = id;
-      opt.textContent = id;
-      voxelId.appendChild(opt);
-    }
-    const next = selected && ids.includes(selected) ? selected : ids[0] ?? "";
-    if (next) {
-      voxelId.value = next;
-      game.setActiveVoxelText(next);
-    }
-  };
-
-  const syncVoxelFields = (): void => {
-    voxelRoom.value = game.getRoomId();
-    syncVoxelSelect();
-    const id = voxelId.value;
-    if (!id) {
-      voxelToggleZTween.textContent = "Toggle Z Tween";
-      return;
-    }
-    const spec = game.getVoxelTextSpec(id);
-    if (!spec) {
-      voxelToggleZTween.textContent = "Toggle Z Tween";
-      return;
-    }
-    voxelText.value = spec.text;
-    voxelRoom.value = spec.roomId;
-    voxelX.value = String(spec.x);
-    voxelY.value = String(spec.y);
-    voxelZ.value = String(spec.z);
-    voxelYaw.value = String(spec.yawDeg);
-    voxelUnit.value = String(spec.unit);
-    voxelSpacing.value = String(spec.letterSpacing);
-    voxelColor.value = formatHexColor(spec.color);
-    voxelEmissive.value = formatHexColor(spec.emissive);
-    voxelEmissiveIntensity.value = String(spec.emissiveIntensity);
-    voxelToggleZTween.textContent = spec.zTween
-      ? "Disable Z Tween"
-      : "Enable Z Tween";
   };
 
   const syncAvatarFields = (): void => {
@@ -541,7 +412,6 @@ export function installAdminOverlay(
       syncBlockVisualFields();
       syncInspectorPreviewFields();
     }
-    if (id === "voxel") syncVoxelFields();
   };
 
   tabButtons.forEach((btn) => {
@@ -563,7 +433,6 @@ export function installAdminOverlay(
     syncFloorTileFields();
     syncBlockVisualFields();
     syncInspectorPreviewFields();
-    syncVoxelFields();
     setTab("layout");
     setStatus(`Frustum: ${game.getZoomFrustumSize().toFixed(1)} · Fog: ${game.getFogOfWarEnabled() ? "on" : "off"}`);
   };
@@ -674,117 +543,6 @@ export function installAdminOverlay(
     syncInspectorPreviewFields();
   });
 
-  voxelId.addEventListener("change", () => {
-    game.setActiveVoxelText(voxelId.value || null);
-    syncVoxelFields();
-  });
-
-  $("voxel-refresh").addEventListener("click", () => {
-    syncVoxelFields();
-    setStatus(`Voxel text list refreshed for room "${game.getRoomId()}"`);
-  });
-
-  $("voxel-new").addEventListener("click", () => {
-    const ts = Date.now().toString(36);
-    const id = `text-${ts.slice(-4)}`;
-    const currentRoomId = game.getRoomId();
-    const next: VoxelTextSpec = {
-      id,
-      text: "NEW",
-      roomId: currentRoomId,
-      x: 0,
-      y: 0.55,
-      z: 0,
-      yawDeg: 0,
-      unit: 0.1875,
-      letterSpacing: 1,
-      color: 0xe2f3ff,
-      emissive: 0x3b82f6,
-      emissiveIntensity: 0.08,
-      zTween: false,
-      zTweenAmp: 0.18,
-      zTweenSpeed: 1.4,
-    };
-    game.upsertVoxelText(next);
-    opts.onSetVoxelText?.(next);
-    game.setActiveVoxelText(id);
-    syncVoxelFields();
-    setStatus(`Created voxel text "${id}"`);
-  });
-
-  $("voxel-delete").addEventListener("click", () => {
-    const id = voxelId.value.trim();
-    if (!id) return;
-    const prev = game.getVoxelTextSpec(id);
-    if (!prev) return;
-    game.removeVoxelText(id);
-    opts.onRemoveVoxelText?.(prev.roomId, id);
-    syncVoxelFields();
-    setStatus(`Deleted voxel text "${id}"`);
-  });
-
-  $("voxel-apply").addEventListener("click", () => {
-    const id = voxelId.value.trim();
-    if (!id) {
-      setStatus("Select or create a voxel text object first", true);
-      return;
-    }
-    const prev = game.getVoxelTextSpec(id);
-    if (!prev) {
-      setStatus(`Voxel text "${id}" not found`, true);
-      return;
-    }
-    const next: VoxelTextSpec = {
-      ...prev,
-      text: voxelText.value.trim().toUpperCase() || prev.text,
-      roomId: voxelRoom.value.trim() || prev.roomId,
-      x: numOr(voxelX.value, prev.x),
-      y: numOr(voxelY.value, prev.y),
-      z: numOr(voxelZ.value, prev.z),
-      yawDeg: numOr(voxelYaw.value, prev.yawDeg),
-      unit: numOr(voxelUnit.value, prev.unit),
-      letterSpacing: numOr(voxelSpacing.value, prev.letterSpacing),
-      color: parseHexColor(voxelColor.value, prev.color),
-      emissive: parseHexColor(voxelEmissive.value, prev.emissive),
-      emissiveIntensity: numOr(
-        voxelEmissiveIntensity.value,
-        prev.emissiveIntensity
-      ),
-      zTween: prev.zTween,
-      zTweenAmp: prev.zTweenAmp,
-      zTweenSpeed: prev.zTweenSpeed,
-    };
-    game.updateVoxelText(id, next);
-    opts.onSetVoxelText?.(next);
-    syncVoxelFields();
-    setStatus(`Updated voxel text "${id}"`);
-  });
-
-  voxelToggleZTween.addEventListener("click", () => {
-    const id = voxelId.value.trim();
-    if (!id) {
-      setStatus("Select or create a voxel text object first", true);
-      return;
-    }
-    const prev = game.getVoxelTextSpec(id);
-    if (!prev) {
-      setStatus(`Voxel text "${id}" not found`, true);
-      return;
-    }
-    const next: VoxelTextSpec = {
-      ...prev,
-      zTween: !prev.zTween,
-      zTweenAmp: prev.zTweenAmp > 0 ? prev.zTweenAmp : 0.18,
-      zTweenSpeed: prev.zTweenSpeed > 0 ? prev.zTweenSpeed : 1.4,
-    };
-    game.updateVoxelText(id, next);
-    opts.onSetVoxelText?.(next);
-    syncVoxelFields();
-    setStatus(
-      `Voxel text "${id}" Z tween ${next.zTween ? "enabled" : "disabled"}`
-    );
-  });
-
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== "`" || e.repeat) return;
     const t = document.activeElement;
@@ -797,13 +555,6 @@ export function installAdminOverlay(
   return {
     setMiningChallengeNotice(text: string) {
       reportMiningChallengeNotice(text);
-    },
-    isVoxelEditorOpen() {
-      if (panel.hidden) return false;
-      const active = panel.querySelector<HTMLButtonElement>(
-        ".admin-overlay-tab--active"
-      );
-      return active?.dataset.tab === "voxel";
     },
     destroy() {
       window.removeEventListener("keydown", onKey);

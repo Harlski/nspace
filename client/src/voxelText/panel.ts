@@ -1,0 +1,675 @@
+/** Editor panel, room list and floating toolbar for voxel text. DOM only: no game state here. */
+import { t } from "@nspace/i18n";
+import {
+  attachPaletteSvPickerHandlers,
+  createPaletteSvPicker,
+  setPaletteSvPickerRgb,
+} from "../ui/paletteSvPicker.js";
+import { layoutVoxelText } from "./font.js";
+import {
+  VOXEL_TEXT_FACINGS,
+  VOXEL_TEXT_FILLS,
+  VOXEL_TEXT_MAX_CHARS,
+  VOXEL_TEXT_MAX_Y,
+  VOXEL_TEXT_MIN_UNIT,
+  VOXEL_TEXT_MOTIONS,
+  VOXEL_TEXT_ROOM_CAP,
+  maxUnitFor,
+  sanitizeVoxelTextContent,
+  voxelTextSizeInVoxels,
+  type VoxelTextFields,
+  type VoxelTextSpec,
+} from "./spec.js";
+import {
+  VOXEL_TEXT_LOOKS,
+  VOXEL_TEXT_SWATCHES,
+  cssHex,
+  styleCssBackground,
+  type VoxelTextStyle,
+} from "./styles.js";
+
+export type VoxelTextPanelTab = "edit" | "list";
+
+export type VoxelTextListRow = {
+  spec: VoxelTextSpec;
+  editable: boolean;
+  mine: boolean;
+  /** Tiles from the player, rounded. */
+  distance: number;
+};
+
+export type VoxelTextPanelState = {
+  visible: boolean;
+  /** Id of the selected text; null while writing a new one. */
+  selectedId: string | null;
+  fields: VoxelTextFields;
+  /** Bottom of the text above the ground (selected) or above what it is placed on (new). */
+  height: number;
+  isAdmin: boolean;
+  snap: boolean;
+  canUndo: boolean;
+  rows: VoxelTextListRow[];
+  mineCount: number;
+  /** How many texts this player may have here; null when only the room's limit applies. */
+  mineCap: number | null;
+  dragging: boolean;
+};
+
+export type VoxelTextPanelHandlers = {
+  onText: (raw: string) => void;
+  onStyle: (style: Partial<VoxelTextStyle>) => void;
+  onFields: (patch: Partial<VoxelTextFields>) => void;
+  onHeight: (h: number) => void;
+  onSnap: (on: boolean) => void;
+  onRotate: (deg: number) => void;
+  /** Pointer drag on the toolbar's height handle, in screen pixels since it began (up is positive). */
+  onHeightDrag: (dyPx: number, phase: "start" | "move" | "end") => void;
+  onDuplicate: () => void;
+  onDelete: (id: string) => void;
+  onDone: () => void;
+  onUndo: () => void;
+  onSelect: (id: string) => void;
+  onGoTo: (id: string) => void;
+  onClose: () => void;
+};
+
+const SYMBOLS = ["♥", "★", "←", "→", "↑", "↓"];
+
+const icon = (d: string): string =>
+  `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  text: icon('<path d="M4 7V4h16v3M12 4v16M9 20h6"/>'),
+  close: icon('<path d="M6 6l12 12M18 6 6 18"/>'),
+  undo: icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
+  ccw: icon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),
+  cw: icon('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
+  height: icon('<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>'),
+  copy: icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>'),
+  trash: icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+  check: icon('<path d="m5 13 4 4L19 7"/>'),
+  walk: icon('<circle cx="12" cy="10" r="3"/><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/>'),
+} as const;
+
+type Slider = {
+  set: (v: number, max?: number) => void;
+  setEnabled: (on: boolean) => void;
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  parent?: HTMLElement
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = className;
+  parent?.appendChild(e);
+  return e;
+}
+
+function button(className: string, label: string, html: string, parent?: HTMLElement): HTMLButtonElement {
+  const b = el("button", className, parent);
+  b.type = "button";
+  b.setAttribute("aria-label", label);
+  b.title = label;
+  b.innerHTML = html;
+  return b;
+}
+
+/** Option groups, one shown at a time so the panel never needs to scroll. */
+const GROUPS = ["color", "shape", "motion", "position"] as const;
+type Group = (typeof GROUPS)[number];
+
+/** Row of buttons where one is on. */
+function choice<T extends string>(
+  parent: HTMLElement,
+  className: string,
+  options: readonly { value: T; label: string; swatch?: string }[],
+  onPick: (v: T) => void
+): (value: T | null) => void {
+  const root = el("div", className, parent);
+  const buttons = options.map((o) => {
+    const b = el("button", "vtext__chip", root);
+    b.type = "button";
+    if (o.swatch) el("span", "vtext__chip-dot", b).style.background = o.swatch;
+    b.append(o.label);
+    b.addEventListener("click", () => onPick(o.value));
+    return b;
+  });
+  return (value) =>
+    options.forEach((o, i) => buttons[i]!.setAttribute("aria-pressed", String(o.value === value)));
+}
+
+function slider(
+  parent: HTMLElement,
+  label: string,
+  range: { min: number; max: number; step: number },
+  format: (v: number) => string,
+  onInput: (v: number) => void
+): Slider {
+  const root = el("label", "vtext__slider", parent);
+  el("span", "vtext__slider-name", root).textContent = label;
+  const input = el("input", "vtext__range", root);
+  input.type = "range";
+  input.min = String(range.min);
+  input.max = String(range.max);
+  input.step = String(range.step);
+  const out = el("output", "vtext__slider-value", root);
+  const paint = (): void => {
+    const lo = Number(input.min);
+    const hi = Number(input.max);
+    const v = Number(input.value);
+    input.style.setProperty("--fill", `${hi > lo ? ((v - lo) / (hi - lo)) * 100 : 0}%`);
+    out.textContent = format(v);
+  };
+  input.addEventListener("input", () => {
+    paint();
+    onInput(Number(input.value));
+  });
+  return {
+    setEnabled: (on) => {
+      input.disabled = !on;
+      root.classList.toggle("vtext__slider--off", !on);
+    },
+    set: (v, max) => {
+      if (max !== undefined) input.max = String(max);
+      input.value = String(v);
+      paint();
+    },
+  };
+}
+
+/** Draws a text's voxels small, in its own colors. */
+export function drawVoxelTextPreview(canvas: HTMLCanvasElement, spec: VoxelTextFields): void {
+  const { cols, rows } = voxelTextSizeInVoxels(spec.text, spec.letterSpacing);
+  const W = canvas.width;
+  const H = canvas.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, W, H);
+  const s = Math.min((W - 14) / cols, (H - 8) / rows, 5);
+  if (spec.fill === "rainbow") {
+    const g = ctx.createLinearGradient(0, 0, W, 0);
+    ["#ff6b6b", "#fbbf24", "#4ade80", "#38bdf8", "#a78bfa", "#f472b6"].forEach((c, i) =>
+      g.addColorStop(i / 5, c)
+    );
+    ctx.fillStyle = g;
+  } else if (spec.fill === "gradient") {
+    const g = ctx.createLinearGradient(0, (H - rows * s) / 2, 0, (H + rows * s) / 2);
+    g.addColorStop(0, cssHex(spec.color));
+    g.addColorStop(1, cssHex(spec.color2));
+    ctx.fillStyle = g;
+  } else {
+    ctx.fillStyle = cssHex(spec.color);
+  }
+  const bottom = (H + rows * s) / 2;
+  layoutVoxelText(spec.text, spec.letterSpacing, (x, y, w, h) => {
+    ctx.fillRect(W / 2 + x * s, bottom - (y + h) * s, w * s, h * s);
+  });
+}
+
+function authorLabel(row: VoxelTextListRow): string {
+  if (row.mine) return t("voxelText.list.you");
+  if (row.spec.ownerName) return row.spec.ownerName;
+  const a = row.spec.ownerAddress;
+  return a ? `${a.slice(0, 4)}…${a.slice(-4)}` : t("voxelText.list.unknownAuthor");
+}
+
+export type VoxelTextPanel = ReturnType<typeof createVoxelTextPanel>;
+
+export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandlers) {
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  let state: VoxelTextPanelState | null = null;
+  let tab: VoxelTextPanelTab = "edit";
+  let group: Group = "color";
+  let styling = false;
+  let colorSlot: "color" | "color2" = "color";
+  let pickerOpen = false;
+  let listFilter: "all" | "mine" = "all";
+  let shownFor: string | null | undefined;
+  let listKey = "";
+
+  const root = el("section", "vtext", host);
+  root.hidden = true;
+  root.setAttribute("aria-label", t("voxelText.title"));
+  // Clicks and typing in the panel must never reach the world or its shortcuts.
+  for (const type of ["pointerdown", "wheel", "contextmenu"] as const) {
+    root.addEventListener(type, (e) => e.stopPropagation());
+  }
+
+  /* ---- head ---- */
+  const head = el("header", "vtext__head", root);
+  el("span", "vtext__icon", head).innerHTML = ICONS.text;
+  const tabs = el("div", "vtext__tabs", head);
+  tabs.setAttribute("role", "tablist");
+  const tabButtons = (["edit", "list"] as const).map((id) => {
+    const b = el("button", "vtext__tab", tabs);
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.addEventListener("click", () => setTab(id));
+    return b;
+  }) as [HTMLButtonElement, HTMLButtonElement];
+  const undoBtn = button("vtext__icon-btn", t("voxelText.undo"), ICONS.undo, head);
+  undoBtn.addEventListener("click", on.onUndo);
+  button("vtext__icon-btn", t("voxelText.close"), ICONS.close, head).addEventListener(
+    "click",
+    on.onClose
+  );
+
+  /* ---- edit tab ---- */
+  const editPane = el("div", "vtext__pane", root);
+  const inputWrap = el("div", "vtext__input-wrap", editPane);
+  const input = el("textarea", "vtext__input", inputWrap);
+  input.rows = 2;
+  input.spellcheck = false;
+  input.autocapitalize = "characters";
+  input.setAttribute("autocomplete", "off");
+  input.maxLength = 80;
+  input.placeholder = t("voxelText.placeholder");
+  input.setAttribute("aria-label", t("voxelText.placeholder"));
+  const counter = el("span", "vtext__count", inputWrap);
+  const syncCount = (): void => {
+    const n = [...input.value.replace(/\n/g, "")].length;
+    counter.textContent = `${n}/${VOXEL_TEXT_MAX_CHARS}`;
+    counter.classList.toggle("vtext__count--over", n > VOXEL_TEXT_MAX_CHARS);
+  };
+  input.addEventListener("input", () => {
+    syncCount();
+    on.onText(input.value);
+  });
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
+      e.preventDefault();
+      input.blur();
+    }
+  });
+  const symbols = el("div", "vtext__symbols", editPane);
+  for (const s of SYMBOLS) {
+    const b = el("button", "vtext__symbol", symbols);
+    b.type = "button";
+    b.textContent = s;
+    b.setAttribute("aria-label", t("voxelText.insertSymbol", { symbol: s }));
+    b.addEventListener("click", () => {
+      const at = input.selectionStart ?? input.value.length;
+      input.setRangeText(s, at, input.selectionEnd ?? at, "end");
+      syncCount();
+      on.onText(input.value);
+    });
+  }
+  el("span", "vtext__symbols-hint", symbols).textContent = t("voxelText.newLineHint");
+
+  const message = el("p", "vtext__message", editPane);
+  message.setAttribute("role", "status");
+  message.hidden = true;
+  const more = el("div", "vtext__more", editPane);
+  const setGroup = choice(
+    more,
+    "vtext__seg",
+    GROUPS.map((v) => ({ value: v, label: t(`voxelText.${v}`) })),
+    (v) => {
+      group = v;
+      render();
+    }
+  );
+  const groupBox = el("div", "vtext__groups", more);
+  const groups = {} as Record<Group, HTMLElement>;
+  for (const g of GROUPS) groups[g] = el("div", "vtext__section", groupBox);
+
+  const lookNames = VOXEL_TEXT_LOOKS.map((l) => ({
+    value: l.id,
+    label: t(`voxelText.look.${l.id}`),
+    swatch: styleCssBackground(l.style),
+  }));
+  const setLook = choice(groups.color, "vtext__looks", lookNames, (id) => {
+    on.onStyle({ ...VOXEL_TEXT_LOOKS.find((l) => l.id === id)!.style });
+  });
+
+  const colors = groups.color;
+  const setFill = choice(
+    colors,
+    "vtext__seg",
+    VOXEL_TEXT_FILLS.map((v) => ({ value: v, label: t(`voxelText.fill.${v}`) })),
+    (fill) => on.onStyle({ fill })
+  );
+  const slots = el("div", "vtext__slots", colors);
+  const slotButtons = (["color", "color2"] as const).map((key) => {
+    const b = el("button", "vtext__slot", slots);
+    b.type = "button";
+    const dot = el("span", "vtext__slot-dot", b);
+    b.append(t(key === "color" ? "voxelText.colorTop" : "voxelText.colorBottom"));
+    b.addEventListener("click", () => {
+      colorSlot = key;
+      render();
+    });
+    return { key, b, dot };
+  });
+  const pickColor = (rgb: number): void => {
+    on.onStyle(colorSlot === "color2" ? { color2: rgb } : { color: rgb, emissive: rgb });
+  };
+  const swatches = el("div", "vtext__swatches", colors);
+  const swatchButtons = VOXEL_TEXT_SWATCHES.map((rgb) => {
+    const b = button("vtext__swatch", cssHex(rgb), "", swatches);
+    b.style.background = cssHex(rgb);
+    b.addEventListener("click", () => pickColor(rgb));
+    return { rgb, b };
+  });
+  const customBtn = button("vtext__swatch vtext__swatch--custom", t("voxelText.customColor"), "", swatches);
+  const picker = createPaletteSvPicker({ ariaLabel: t("voxelText.customColor") });
+  // Takes the swatches' place while open.
+  const pickerRow = el("div", "vtext__picker", colors);
+  pickerRow.appendChild(picker.wrap);
+  const pickerBack = button("vtext__icon-btn", t("voxelText.swatches"), ICONS.check, pickerRow);
+  const pickerApi = attachPaletteSvPickerHandlers(picker, pickColor);
+  const togglePicker = (): void => {
+    pickerOpen = !pickerOpen;
+    if (pickerOpen && state) {
+      pickerApi.setHsv(setPaletteSvPickerRgb(picker, state.fields[colorSlot]), false);
+    }
+    render();
+  };
+  customBtn.addEventListener("click", togglePicker);
+  pickerBack.addEventListener("click", togglePicker);
+
+  const shape = groups.shape;
+  const percent = (v: number): string => `${Math.round(v * 100)}%`;
+  const size = slider(
+    shape,
+    t("voxelText.size"),
+    { min: VOXEL_TEXT_MIN_UNIT, max: 0.25, step: 0.005 },
+    // Letter height in tiles says more than the size of one voxel.
+    (v) => (v * 7).toFixed(1),
+    (unit) => on.onFields({ unit })
+  );
+  const spacing = slider(
+    shape,
+    t("voxelText.spacing"),
+    { min: 0, max: 4, step: 1 },
+    String,
+    (letterSpacing) => on.onFields({ letterSpacing })
+  );
+  const glow = slider(shape, t("voxelText.glow"), { min: 0, max: 2, step: 0.05 }, percent, (v) =>
+    on.onStyle({ emissiveIntensity: v })
+  );
+
+  const motion = groups.motion;
+  const setMotion = choice(
+    motion,
+    "vtext__motions",
+    VOXEL_TEXT_MOTIONS.map((v) => ({ value: v, label: t(`voxelText.motion.${v}`) })),
+    (v) => on.onFields({ motion: v })
+  );
+  const speed = slider(motion, t("voxelText.speed"), { min: 0.2, max: 6, step: 0.1 }, (v) => v.toFixed(1), (v) =>
+    on.onFields({ motionSpeed: v })
+  );
+  const strength = slider(motion, t("voxelText.strength"), { min: 0.05, max: 1, step: 0.05 }, percent, (v) =>
+    on.onFields({ motionAmp: v })
+  );
+
+  const place = groups.position;
+  const setFacing = choice(
+    place,
+    "vtext__seg",
+    VOXEL_TEXT_FACINGS.map((v) => ({ value: v, label: t(`voxelText.facing.${v}`) })),
+    (v) => on.onFields({ facing: v })
+  );
+  const turn = slider(place, t("voxelText.turn"), { min: 0, max: 345, step: 15 }, (v) => `${v}°`, (v) =>
+    on.onFields({ yawDeg: v })
+  );
+  const height = slider(
+    place,
+    t("voxelText.height"),
+    { min: 0, max: VOXEL_TEXT_MAX_Y, step: 0.05 },
+    (v) => v.toFixed(1),
+    on.onHeight
+  );
+  const snapRow = el("label", "vtext__toggle", place);
+  const snap = el("input", "vtext__checkbox", snapRow);
+  snap.type = "checkbox";
+  snapRow.append(t("voxelText.snap"));
+  snap.addEventListener("change", () => on.onSnap(snap.checked));
+
+  const foot = el("footer", "vtext__foot", editPane);
+  const hint = el("span", "vtext__hint", foot);
+  // Phones show the words or the options, so the room stays in view (hidden by CSS elsewhere).
+  const styleBtn = el("button", "vtext__secondary", foot);
+  styleBtn.type = "button";
+  styleBtn.addEventListener("click", () => {
+    styling = !styling;
+    render();
+  });
+  const doneBtn = el("button", "vtext__primary", foot);
+  doneBtn.type = "button";
+  doneBtn.textContent = t("voxelText.done");
+  doneBtn.addEventListener("click", on.onDone);
+
+  /* ---- list tab ---- */
+  const listPane = el("div", "vtext__pane vtext__pane--list", root);
+  const tools = el("div", "vtext__list-tools", listPane);
+  const search = el("input", "vtext__search", tools);
+  search.type = "search";
+  search.placeholder = t("voxelText.list.search");
+  search.setAttribute("aria-label", t("voxelText.list.search"));
+  search.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") search.blur();
+  });
+  search.addEventListener("input", () => renderList(true));
+  const setFilter = choice(
+    tools,
+    "vtext__seg",
+    [
+      { value: "all", label: t("voxelText.list.all") },
+      { value: "mine", label: t("voxelText.list.mine") },
+    ],
+    (v) => {
+      listFilter = v;
+      renderList(true);
+    }
+  );
+  const list = el("ul", "vtext__list", listPane);
+  const empty = el("p", "vtext__empty", listPane);
+
+  /* ---- toolbar over the selected text ---- */
+  const bar = el("div", "vtext-bar", host);
+  bar.hidden = true;
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", t("voxelText.title"));
+  bar.addEventListener("pointerdown", (e) => e.stopPropagation());
+  button("vtext-bar__btn", t("voxelText.turnLeft"), ICONS.ccw, bar).addEventListener("click", () =>
+    on.onRotate(-15)
+  );
+  button("vtext-bar__btn", t("voxelText.turnRight"), ICONS.cw, bar).addEventListener("click", () =>
+    on.onRotate(15)
+  );
+  const lift = button("vtext-bar__btn vtext-bar__btn--drag", t("voxelText.dragHeight"), ICONS.height, bar);
+  let liftFrom: { id: number; y: number } | null = null;
+  lift.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    lift.setPointerCapture(e.pointerId);
+    liftFrom = { id: e.pointerId, y: e.clientY };
+    on.onHeightDrag(0, "start");
+  });
+  lift.addEventListener("pointermove", (e) => {
+    if (liftFrom?.id === e.pointerId) on.onHeightDrag(liftFrom.y - e.clientY, "move");
+  });
+  const endLift = (e: PointerEvent): void => {
+    if (liftFrom?.id !== e.pointerId) return;
+    liftFrom = null;
+    on.onHeightDrag(0, "end");
+  };
+  lift.addEventListener("pointerup", endLift);
+  lift.addEventListener("pointercancel", endLift);
+  button("vtext-bar__btn", t("voxelText.duplicate"), ICONS.copy, bar).addEventListener(
+    "click",
+    on.onDuplicate
+  );
+  button("vtext-bar__btn vtext-bar__btn--danger", t("voxelText.delete"), ICONS.trash, bar).addEventListener(
+    "click",
+    () => state?.selectedId && on.onDelete(state.selectedId)
+  );
+  button("vtext-bar__btn vtext-bar__btn--ok", t("voxelText.done"), ICONS.check, bar).addEventListener(
+    "click",
+    on.onDone
+  );
+
+  function setTab(next: VoxelTextPanelTab): void {
+    tab = next;
+    render();
+  }
+
+  function renderList(force = false): void {
+    if (!state || tab !== "list") return;
+    const q = search.value.trim().toUpperCase();
+    const rows = state.rows.filter(
+      (r) =>
+        (listFilter === "all" || r.mine) &&
+        (!q || r.spec.text.includes(q) || authorLabel(r).toUpperCase().includes(q))
+    );
+    const key = JSON.stringify([
+      state.selectedId,
+      rows.map((r) => [r.spec.id, r.spec.text, r.spec.fill, r.spec.color, r.spec.color2, r.editable, r.distance]),
+    ]);
+    if (!force && key === listKey) return;
+    listKey = key;
+    setFilter(listFilter);
+    empty.hidden = rows.length > 0;
+    empty.textContent = t(state.rows.length === 0 ? "voxelText.list.empty" : "voxelText.list.noMatch");
+    list.replaceChildren(...rows.map(listRow));
+  }
+
+  function listRow(r: VoxelTextListRow): HTMLElement {
+    const li = el("li", "vtext__row");
+    li.classList.toggle("vtext__row--on", r.spec.id === state?.selectedId);
+    const words = r.spec.text.replace(/\n/g, " ");
+    const main = el("button", "vtext__row-main", li);
+    main.type = "button";
+    main.disabled = !r.editable;
+    main.title = r.editable ? t("voxelText.list.edit") : t("voxelText.list.notYours");
+    main.setAttribute("aria-label", `${words}. ${main.title}`);
+    const canvas = el("canvas", "vtext__row-preview", main);
+    canvas.width = 176;
+    canvas.height = 56;
+    drawVoxelTextPreview(canvas, r.spec);
+    const info = el("span", "vtext__row-info", main);
+    el("span", "vtext__row-text", info).textContent = words;
+    el("span", "vtext__row-author", info).textContent =
+      `${authorLabel(r)} · ${t("voxelText.list.distance", { count: r.distance })}`;
+    main.addEventListener("click", () => {
+      on.onSelect(r.spec.id);
+      setTab("edit");
+    });
+    button("vtext__icon-btn", t("voxelText.list.goTo"), ICONS.walk, li).addEventListener("click", () =>
+      on.onGoTo(r.spec.id)
+    );
+    if (r.editable) {
+      button("vtext__icon-btn vtext__icon-btn--danger", t("voxelText.delete"), ICONS.trash, li).addEventListener(
+        "click",
+        () => on.onDelete(r.spec.id)
+      );
+    }
+    return li;
+  }
+
+  function render(): void {
+    if (!state) return;
+    const s = state;
+    root.hidden = !s.visible;
+    if (!s.visible) {
+      bar.hidden = true;
+      return;
+    }
+    root.classList.toggle("vtext--dragging", s.dragging);
+    tabButtons[0].textContent = t(s.selectedId ? "voxelText.tab.edit" : "voxelText.tab.write");
+    tabButtons[1].textContent = t("voxelText.tab.list", { count: s.rows.length });
+    tabButtons[1].title = `${s.rows.length}/${VOXEL_TEXT_ROOM_CAP}`;
+    tabButtons.forEach((b, i) => b.setAttribute("aria-selected", String((i === 0) === (tab === "edit"))));
+    undoBtn.disabled = !s.canUndo;
+    editPane.hidden = tab !== "edit";
+    listPane.hidden = tab !== "list";
+    if (tab === "list") {
+      renderList();
+      return;
+    }
+
+    const f = s.fields;
+    setGroup(group);
+    for (const g of GROUPS) groups[g].hidden = g !== group;
+    // While typing, the box keeps the player's own spelling and cursor.
+    if (shownFor !== s.selectedId || document.activeElement !== input) {
+      if (shownFor !== s.selectedId || sanitizeVoxelTextContent(input.value) !== f.text) {
+        input.value = f.text;
+      }
+      shownFor = s.selectedId;
+      syncCount();
+    }
+    const active = VOXEL_TEXT_LOOKS.find(
+      ({ style }) =>
+        style.fill === f.fill &&
+        (style.fill === "rainbow" || (style.color === f.color && style.emissive === f.emissive)) &&
+        (style.fill !== "gradient" || style.color2 === f.color2)
+    );
+    setLook(active?.id ?? null);
+    setFill(f.fill);
+    if (f.fill !== "gradient") colorSlot = "color";
+    slots.hidden = f.fill !== "gradient";
+    if (f.fill === "rainbow") pickerOpen = false;
+    swatches.hidden = f.fill === "rainbow" || pickerOpen;
+    pickerRow.hidden = !pickerOpen;
+    for (const { key, b, dot } of slotButtons) {
+      b.setAttribute("aria-pressed", String(key === colorSlot));
+      dot.style.background = cssHex(f[key]);
+    }
+    const current = f[colorSlot];
+    for (const { rgb, b } of swatchButtons) b.setAttribute("aria-pressed", String(rgb === current));
+    size.set(f.unit, Math.max(f.unit, maxUnitFor(f.text, f.letterSpacing, s.isAdmin)));
+    spacing.set(f.letterSpacing, Math.max(4, f.letterSpacing));
+    glow.set(f.emissiveIntensity, Math.max(2, f.emissiveIntensity));
+    setMotion(f.motion);
+    // Dimmed rather than hidden, so the panel keeps its shape.
+    speed.setEnabled(f.motion !== "none");
+    strength.setEnabled(f.motion !== "none" && f.motion !== "spin");
+    speed.set(f.motionSpeed);
+    strength.set(f.motionAmp);
+    setFacing(f.facing);
+    turn.setEnabled(f.facing !== "camera");
+    turn.set(Math.round(f.yawDeg) % 360);
+    height.set(s.height);
+    snap.checked = s.snap;
+    doneBtn.hidden = !s.selectedId;
+    root.classList.toggle("vtext--styling", styling);
+    styleBtn.textContent = t(styling ? "voxelText.backToWords" : "voxelText.style");
+    const full = s.mineCap !== null && s.mineCount >= s.mineCap;
+    hint.textContent = s.selectedId
+      ? t(coarse ? "voxelText.hint.moveTouch" : "voxelText.hint.move")
+      : full
+        ? t("voxelText.error.player_limit", { count: s.mineCap ?? 0 })
+        : f.text
+          ? t(coarse ? "voxelText.hint.placeTouch" : "voxelText.hint.place")
+          : t("voxelText.hint.type");
+    hint.classList.toggle("vtext__hint--warn", !s.selectedId && full);
+  }
+
+  return {
+    root,
+    bar,
+    render(next: VoxelTextPanelState): void {
+      state = next;
+      render();
+    },
+    setTab,
+    setMessage(text: string | null): void {
+      message.textContent = text ?? "";
+      message.hidden = !text;
+    },
+    focusInput(): void {
+      input.focus({ preventScroll: true });
+    },
+    blurInput(): void {
+      input.blur();
+    },
+    dispose(): void {
+      root.remove();
+      bar.remove();
+    },
+  };
+}

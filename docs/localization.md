@@ -22,7 +22,7 @@
 
 - **`/admin/*`** and admin-only overlays: English only; no catalog requirement.
 - **Legal page bodies:** English; legal / ack **chrome** may use catalog keys.
-- **User-authored** content (chat, usernames, signboards, voxels, player campaign fields) and **third-party** chrome (Nimiq Hub, Pay SDK): not localized by product catalogs.
+- **User-authored** content (chat, usernames, signboards, voxel text, player campaign fields) and **third-party** chrome (Nimiq Hub, Pay SDK): not localized by product catalogs.
 - **Draft translations:** Alternate-locale strings (`tr`, `pt-BR`, `vi`, `es`, `fil`) are agent drafts pending native review.
 
 ## Ongoing feature rule

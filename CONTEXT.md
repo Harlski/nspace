@@ -381,6 +381,11 @@ The editor dialog for **Set** - room chooser plus floor layout to pick a Landing
 confirmation with no tile pick). Same flow for the current Room and other Rooms.
 _Avoid_: dest preview modal, teleport menu, coords dialog.
 
+**Voxel Text**:
+Words built from small voxels that a player places in a Room with the build menu's **Text** tool.
+It stands at any spot rather than on a tile, never blocks walking, and belongs to its author.
+_Avoid_: voxel label, 3D sign, signpost (a separate object you open to read).
+
 ## Sessions
 
 **Hourly Activity Digest**:

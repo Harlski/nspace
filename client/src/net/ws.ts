@@ -14,6 +14,11 @@ import {
   resolveBlockColorRgb,
 } from "../game/blockStyle.js";
 import { resolveWebSocketOrigin } from "./apiBase.js";
+import type {
+  VoxelTextErrorCode,
+  VoxelTextFields,
+  VoxelTextSpec,
+} from "../voxelText/spec.js";
 
 export type ObstacleTile = {
   x: number;
@@ -168,24 +173,6 @@ export type BillboardState = {
   createdAt: number;
 };
 
-export type VoxelTextSpec = {
-  id: string;
-  text: string;
-  roomId: string;
-  x: number;
-  y: number;
-  z: number;
-  yawDeg: number;
-  unit: number;
-  letterSpacing: number;
-  color: number;
-  emissive: number;
-  emissiveIntensity: number;
-  zTween: boolean;
-  zTweenAmp: number;
-  zTweenSpeed: number;
-};
-
 export type RoomBounds = {
   minX: number;
   maxX: number;
@@ -323,6 +310,10 @@ export type ServerMessage =
       }>;
       billboards?: BillboardState[];
       voxelTexts?: VoxelTextSpec[];
+      /** May change everyone's voxel text here, not only their own. */
+      managesVoxelText?: boolean;
+      /** Texts this player may have here; null when only the room's limit applies. */
+      voxelTextOwnLimit?: number | null;
       /** Real players online across all rooms (NPCs excluded). */
       onlinePlayerCount?: number;
       /**
@@ -599,7 +590,20 @@ export type ServerMessage =
       roomId: string;
       billboards: BillboardState[];
     }
-  | { type: "voxelTexts"; roomId: string; texts: VoxelTextSpec[] }
+  | {
+      type: "voxelTextDelta";
+      roomId: string;
+      upsert?: VoxelTextSpec[];
+      remove?: string[];
+    }
+  | {
+      /** Answer to this client's own voxel text command, matched by `ref`. */
+      type: "voxelTextResult";
+      ref: number;
+      ok: boolean;
+      spec?: VoxelTextSpec;
+      code?: VoxelTextErrorCode;
+    }
   | {
       type: "chat";
       from: string;
@@ -1982,14 +1986,16 @@ export function sendCancelDirectInvite(ws: WebSocket): void {
   ws.send(JSON.stringify({ type: "cancelDirectInvite" }));
 }
 
-export function sendSetVoxelText(ws: WebSocket, spec: VoxelTextSpec): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "setVoxelText", ...spec }));
-}
+export type VoxelTextCommand =
+  | { type: "placeVoxelText"; ref: number; fields: VoxelTextFields }
+  | { type: "updateVoxelText"; ref: number; id: string; fields: Partial<VoxelTextFields> }
+  | { type: "removeVoxelText"; ref: number; id: string };
 
-export function sendRemoveVoxelText(ws: WebSocket, roomId: string, id: string): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "removeVoxelText", roomId, id }));
+/** False when the connection is down (nothing was sent). */
+export function sendVoxelTextCommand(ws: WebSocket, cmd: VoxelTextCommand): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(cmd));
+  return true;
 }
 
 export function sendAchievementSignal(

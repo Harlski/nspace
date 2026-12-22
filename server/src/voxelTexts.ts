@@ -1,73 +1,52 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizeVoxelTextSpec, type VoxelTextSpec } from "./voxelTextSpec.js";
+
+export type { VoxelTextSpec } from "./voxelTextSpec.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
-const VOXEL_TEXT_FILE = path.join(DATA_DIR, "voxel-texts.json");
-
-export type VoxelTextSpec = {
-  id: string;
-  text: string;
-  roomId: string;
-  x: number;
-  y: number;
-  z: number;
-  yawDeg: number;
-  unit: number;
-  letterSpacing: number;
-  color: number;
-  emissive: number;
-  emissiveIntensity: number;
-  zTween: boolean;
-  zTweenAmp: number;
-  zTweenSpeed: number;
-};
-
-type PersistedVoxelTexts = {
-  voxelTexts: VoxelTextSpec[];
-};
-
-let voxelTexts: VoxelTextSpec[] = [];
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** Bumped when old files need rewriting; the previous file is kept as `.v<n>.bak`. */
+const FILE_VERSION = 2;
 const SAVE_DEBOUNCE_MS = 300;
 
-function ensureDataDir(): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function storeFile(): string {
+  return process.env.VOXEL_TEXT_STORE_FILE
+    ? path.resolve(process.env.VOXEL_TEXT_STORE_FILE)
+    : path.join(__dirname, "..", "data", "voxel-texts.json");
 }
 
-function normalizeSpec(spec: VoxelTextSpec): VoxelTextSpec {
-  const id = String(spec.id ?? "").trim();
-  const text = String(spec.text ?? "").trim().toUpperCase();
-  return {
-    id,
-    text,
-    roomId: String(spec.roomId ?? "").trim().toLowerCase(),
-    x: Number(spec.x),
-    y: Number(spec.y),
-    z: Number(spec.z),
-    yawDeg: Number(spec.yawDeg),
-    unit: Math.max(0.05, Number(spec.unit)),
-    letterSpacing: Math.max(0, Number(spec.letterSpacing)),
-    color: Math.max(0, Math.min(0xffffff, Math.floor(Number(spec.color)))),
-    emissive: Math.max(0, Math.min(0xffffff, Math.floor(Number(spec.emissive)))),
-    emissiveIntensity: Math.max(0, Number(spec.emissiveIntensity)),
-    zTween: Boolean(spec.zTween),
-    zTweenAmp: Math.max(0, Number(spec.zTweenAmp ?? 0.18)),
-    zTweenSpeed: Math.max(0, Number(spec.zTweenSpeed ?? 1.4)),
-  };
+type PersistedVoxelTexts = {
+  version?: number;
+  voxelTexts?: unknown[];
+};
+
+/** room id → text id → spec. Specs are replaced, never mutated, so they can be shared freely. */
+const byRoom = new Map<string, Map<string, VoxelTextSpec>>();
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function normalizeRoomKey(roomId: string): string {
+  return String(roomId).trim().toLowerCase();
+}
+
+function put(spec: VoxelTextSpec): void {
+  let room = byRoom.get(spec.roomId);
+  if (!room) byRoom.set(spec.roomId, (room = new Map()));
+  room.set(spec.id, spec);
 }
 
 function persistNow(): void {
-  ensureDataDir();
-  const payload: PersistedVoxelTexts = { voxelTexts };
-  const tmp = `${VOXEL_TEXT_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(payload), "utf8");
-  fs.renameSync(tmp, VOXEL_TEXT_FILE);
+  const file = storeFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const voxelTexts: VoxelTextSpec[] = [];
+  for (const room of byRoom.values()) voxelTexts.push(...room.values());
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ version: FILE_VERSION, voxelTexts }), "utf8");
+  fs.renameSync(tmp, file);
 }
 
 function scheduleSave(): void {
-  if (saveTimer) clearTimeout(saveTimer);
+  if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
@@ -79,64 +58,63 @@ function scheduleSave(): void {
 }
 
 export function loadVoxelTexts(): void {
-  if (!fs.existsSync(VOXEL_TEXT_FILE)) {
-    voxelTexts = [
-      {
-        id: "space-sign",
-        text: "SPACE",
-        roomId: "hub",
-        x: 0,
-        y: 0.55,
-        z: -10.5,
-        yawDeg: 0,
-        unit: 0.1875,
-        letterSpacing: 1,
-        color: 0xe2f3ff,
-        emissive: 0x3b82f6,
-        emissiveIntensity: 0.08,
-        zTween: false,
-        zTweenAmp: 0.18,
-        zTweenSpeed: 1.4,
-      },
-    ];
+  byRoom.clear();
+  const file = storeFile();
+  if (!fs.existsSync(file)) {
+    // A fresh install greets players with one sign in the Commons.
+    const seed = normalizeVoxelTextSpec({
+      id: "space-sign",
+      text: "SPACE",
+      roomId: "hub",
+      x: 0,
+      y: 0.55,
+      z: -10.5,
+      unit: 0.1875,
+      emissive: 0x3b82f6,
+      emissiveIntensity: 0.08,
+    });
+    if (seed) put(seed);
     scheduleSave();
-    console.log("[voxelTexts] No existing data file, seeded defaults");
     return;
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(VOXEL_TEXT_FILE, "utf8")) as PersistedVoxelTexts;
-    const next: VoxelTextSpec[] = [];
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as PersistedVoxelTexts;
+    let skipped = 0;
+    let count = 0;
     for (const item of raw.voxelTexts ?? []) {
-      const s = normalizeSpec(item);
-      if (!s.id || !s.text || !s.roomId) continue;
-      if (
-        !Number.isFinite(s.x) ||
-        !Number.isFinite(s.y) ||
-        !Number.isFinite(s.z) ||
-        !Number.isFinite(s.yawDeg) ||
-        !Number.isFinite(s.unit) ||
-        !Number.isFinite(s.letterSpacing) ||
-        !Number.isFinite(s.emissiveIntensity) ||
-        !Number.isFinite(s.zTweenAmp) ||
-        !Number.isFinite(s.zTweenSpeed)
-      ) {
+      const spec = normalizeVoxelTextSpec(item);
+      if (!spec) {
+        skipped += 1;
         continue;
       }
-      next.push(s);
+      put(spec);
+      count += 1;
     }
-    voxelTexts = next;
-    console.log(`[voxelTexts] Loaded ${voxelTexts.length} voxel text objects`);
+    const version = Number(raw.version ?? 1);
+    if (version < FILE_VERSION) {
+      const backup = `${file}.v${version}.bak`;
+      if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
+      scheduleSave();
+      console.log(`[voxelTexts] Upgraded ${count} texts from v${version} (kept ${path.basename(backup)})`);
+    }
+    console.log(
+      `[voxelTexts] Loaded ${count} voxel text objects${skipped ? `, skipped ${skipped} invalid` : ""}`
+    );
   } catch (err) {
+    // Later saves replace the file, so keep a copy of whatever was there.
     console.error("[voxelTexts] Failed to load:", err);
-    voxelTexts = [];
+    try {
+      fs.copyFileSync(file, `${file}.unreadable-${Date.now()}.bak`);
+    } catch {
+      /* nothing readable to keep */
+    }
   }
 }
 
 export function flushVoxelTextsSync(): void {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
   try {
     persistNow();
   } catch (err) {
@@ -145,41 +123,40 @@ export function flushVoxelTextsSync(): void {
 }
 
 export function getVoxelTextsForRoom(roomId: string): VoxelTextSpec[] {
-  const rid = String(roomId).trim().toLowerCase();
-  return voxelTexts.filter((v) => v.roomId === rid).map((v) => ({ ...v }));
+  const room = byRoom.get(normalizeRoomKey(roomId));
+  return room ? [...room.values()] : [];
 }
 
-export function upsertVoxelText(spec: VoxelTextSpec): VoxelTextSpec | null {
-  const s = normalizeSpec(spec);
-  if (!s.id || !s.text || !s.roomId) return null;
-  if (
-    !Number.isFinite(s.x) ||
-    !Number.isFinite(s.y) ||
-    !Number.isFinite(s.z) ||
-    !Number.isFinite(s.yawDeg) ||
-    !Number.isFinite(s.unit) ||
-    !Number.isFinite(s.letterSpacing) ||
-    !Number.isFinite(s.emissiveIntensity) ||
-    !Number.isFinite(s.zTweenAmp) ||
-    !Number.isFinite(s.zTweenSpeed)
-  ) {
-    return null;
-  }
-  const idx = voxelTexts.findIndex((v) => v.id === s.id && v.roomId === s.roomId);
-  if (idx >= 0) voxelTexts[idx] = s;
-  else voxelTexts.push(s);
+export function countVoxelTextsForRoom(roomId: string): number {
+  return byRoom.get(normalizeRoomKey(roomId))?.size ?? 0;
+}
+
+export function countVoxelTextsByOwner(roomId: string, ownerAddress: string): number {
+  const room = byRoom.get(normalizeRoomKey(roomId));
+  if (!room) return 0;
+  let n = 0;
+  for (const spec of room.values()) if (spec.ownerAddress === ownerAddress) n += 1;
+  return n;
+}
+
+export function getVoxelText(roomId: string, id: string): VoxelTextSpec | null {
+  return byRoom.get(normalizeRoomKey(roomId))?.get(id) ?? null;
+}
+
+export function saveVoxelText(spec: VoxelTextSpec): void {
+  put(spec);
   scheduleSave();
-  return { ...s };
 }
 
 export function removeVoxelText(roomId: string, id: string): boolean {
-  const rid = String(roomId).trim().toLowerCase();
-  const key = String(id).trim();
-  const before = voxelTexts.length;
-  voxelTexts = voxelTexts.filter((v) => !(v.roomId === rid && v.id === key));
-  if (voxelTexts.length !== before) {
-    scheduleSave();
-    return true;
-  }
-  return false;
+  const rid = normalizeRoomKey(roomId);
+  const room = byRoom.get(rid);
+  if (!room?.delete(id)) return false;
+  if (room.size === 0) byRoom.delete(rid);
+  scheduleSave();
+  return true;
+}
+
+export function clearVoxelTextsForRoom(roomId: string): void {
+  if (byRoom.delete(normalizeRoomKey(roomId))) scheduleSave();
 }

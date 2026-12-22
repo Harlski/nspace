@@ -191,8 +191,7 @@ import {
   sendPaintNoWalkFloor,
   sendClearNoWalkFloor,
   sendRemoveObstacleAt,
-  sendRemoveVoxelText,
-  sendSetVoxelText,
+  sendVoxelTextCommand,
   sendSetGateAuthorizedAddresses,
   sendSetObstacleProps,
   sendCampaignImpressions,
@@ -211,6 +210,7 @@ import {
 import { mergeStateDeltaPlayer } from "./net/mergeStateDeltaPlayer.js";
 import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
+import { createVoxelTextEditor } from "./voxelText/editor.js";
 import type { SaleDisplayEditHandlers } from "./ui/saleDisplayPanels.js";
 import type { SaleDisplayWire } from "./cosmetics/saleDisplayTypes.js";
 import { toggleWalkPathTile } from "./cosmetics/saleDisplayWalkPath.js";
@@ -1302,6 +1302,9 @@ function enterGame(
       /** The three.js scene, for headless capture scripts (hide a label, inspect objects). */
       scene: () => game.scene,
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
+      /** Canvas position of a world point, to aim clicks in capture scripts. */
+      screenOf: (x: number, y: number, z: number) => game.getWorldScreenPosition(x, y, z),
+      voxelTexts: () => game.voxelTexts.list(),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
       /** Screenshot helper: open the checkout on a fake item at a given design + phase. */
@@ -2875,20 +2878,29 @@ function enterGame(
         sendMiningChallengeSelf(ws, action);
       }
     },
-    onSetVoxelText: (spec) => {
-      if (!ws) return;
-      sendSetVoxelText(ws, spec);
-    },
-    onRemoveVoxelText: (roomId, id) => {
-      if (!ws) return;
-      sendRemoveVoxelText(ws, roomId, id);
-    },
     onInspectorPreviewLayoutChange: () => {
       hud.refreshBuildDockToolStrip();
     },
   });
 
   const saleDisplayPanels = createSaleDisplayPanels(hudRoot);
+
+  const voxelTextEditor = createVoxelTextEditor({
+    game,
+    host: hud.getOverlayHost(),
+    viewer: () => ({
+      address: selfAddress.replace(/\s+/g, ""),
+      name: selfPlayerState()?.displayName ?? "",
+      isAdmin: isAdmin(selfAddress),
+    }),
+    send: (cmd) => ws !== null && sendVoxelTextCommand(ws, cmd),
+    isToolActive: () => hud.isVoxelTextModeActive(),
+    selectTool: () => hud.selectVoxelTextTool(true),
+    leaveTool: () => hud.selectVoxelTextTool(false),
+    walkToTile: (x, z) => {
+      if (ws?.readyState === WebSocket.OPEN) sendMoveTo(ws, x, z, 0);
+    },
+  });
 
   function makeSaleDisplayEditHandlers(
     socket: WebSocket
@@ -3654,6 +3666,7 @@ function enterGame(
     ws = null;
     adminOverlay.destroy();
     saleDisplayPanels.destroy();
+    voxelTextEditor.dispose();
     persistLastSessionRoomHint();
     roomMinimap.dispose();
     game.dispose();
@@ -4211,13 +4224,17 @@ function enterGame(
             : " Selected block: D delete, R rotate ramp, Ctrl+tap selected block to stack higher."
           : " Selected block: D delete, R rotate ramp."
         : "";
-      hud.setStatus(
-        touchUi
-          ? mobilePortrait
-            ? `Build - tap block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-            : `Build - tap a block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-          : `Build mode - click empty floor or a block top to place, a block side (or Shift+click) to edit (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-      );
+      if (hud.isVoxelTextModeActive()) {
+        hud.setStatus(t(touchUi ? "voxelText.statusTouch" : "voxelText.status"));
+      } else {
+        hud.setStatus(
+          touchUi
+            ? mobilePortrait
+              ? `Build - tap block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
+              : `Build - tap a block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
+            : `Build mode - click empty floor or a block top to place, a block side (or Shift+click) to edit (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
+        );
+      }
       hud.setBuildBlockBarState({
         visible: true,
         ...barStyle,
@@ -4284,6 +4301,7 @@ function enterGame(
     tool:
       | "block"
       | "signpost"
+      | "voxel-text"
       | "teleporter"
       | "billboard"
       | "gate"
@@ -4347,6 +4365,7 @@ function enterGame(
       hud.applyBillboardModalDraft(d);
     }
     syncBuildHud();
+    voxelTextEditor.syncMode();
   });
 
   game.setObjectPrefabBboxStatsHandler((stats) => {
@@ -6568,7 +6587,10 @@ function enterGame(
       game.setAttentionMarkers(msg.attentionMarkers ?? []);
       game.setSaleDisplays(msg.saleDisplays ?? []);
       game.setBillboards(msg.billboards ?? []);
-      game.setVoxelTextsForRoom(msg.roomId, msg.voxelTexts ?? []);
+      voxelTextEditor.enterRoom(msg.roomId, msg.voxelTexts ?? [], {
+        managesAll: msg.managesVoxelText === true,
+        ownLimit: msg.voxelTextOwnLimit ?? null,
+      });
       syncTutorialAttentionCue(msg.roomId);
       // worldcup: render any balls present in this room
       game.applyWorldcupBalls(msg.balls ?? []);
@@ -7699,8 +7721,12 @@ function enterGame(
     if (msg.type === "billboards") {
       game.setBillboards(msg.billboards, { refreshRotationContent: false });
     }
-    if (msg.type === "voxelTexts") {
-      game.setVoxelTextsForRoom(msg.roomId, msg.texts);
+    if (msg.type === "voxelTextDelta") {
+      voxelTextEditor.applyDelta(msg.roomId, msg.upsert ?? [], msg.remove ?? []);
+      return;
+    }
+    if (msg.type === "voxelTextResult") {
+      voxelTextEditor.applyResult(msg.ref, msg);
       return;
     }
   };
@@ -8333,6 +8359,10 @@ function enterGame(
       if (isPaletteHueHexPopoverTyping() && e.key !== "Escape") {
         return;
       }
+      if (voxelTextEditor.handleKey(e)) {
+        e.preventDefault();
+        return;
+      }
       if (
         game.getBuildMode() &&
         !inFormField &&
@@ -8382,75 +8412,6 @@ function enterGame(
             e.preventDefault();
             return;
           }
-        }
-      }
-      if (e.altKey) {
-        if (!adminOverlay.isVoxelEditorOpen()) return;
-        const syncActiveVoxelText = (): void => {
-          const activeId = game.getActiveVoxelTextId();
-          if (!activeId || !ws) return;
-          const spec = game.getVoxelTextSpec(activeId);
-          if (!spec) return;
-          sendSetVoxelText(ws, spec);
-        };
-        const k = e.key;
-        const step = game.voxelWordMoveStep();
-        const active = game.getActiveVoxelTextId() ?? "none";
-        if (e.shiftKey && (k === "ArrowUp" || k === "ArrowDown")) {
-          e.preventDefault();
-          const id = game.getActiveVoxelTextId();
-          if (!id) return;
-          const cur = game.getVoxelTextSpec(id);
-          if (!cur) return;
-          const nextY = cur.y + (k === "ArrowUp" ? step : -step);
-          game.updateVoxelText(id, { y: nextY });
-          syncActiveVoxelText();
-          hud.setStatus(
-            `Voxel text "${active}" moved ${k === "ArrowUp" ? "+Z" : "-Z"}`
-          );
-          return;
-        }
-        if (k === "ArrowUp") {
-          e.preventDefault();
-          game.moveVoxelWord(0, -step);
-          syncActiveVoxelText();
-          hud.setStatus(`Voxel text "${active}" moved up`);
-          return;
-        }
-        if (k === "ArrowDown") {
-          e.preventDefault();
-          game.moveVoxelWord(0, step);
-          syncActiveVoxelText();
-          hud.setStatus(`Voxel text "${active}" moved down`);
-          return;
-        }
-        if (k === "ArrowLeft") {
-          e.preventDefault();
-          game.moveVoxelWord(-step, 0);
-          syncActiveVoxelText();
-          hud.setStatus(`Voxel text "${active}" moved left`);
-          return;
-        }
-        if (k === "ArrowRight") {
-          e.preventDefault();
-          game.moveVoxelWord(step, 0);
-          syncActiveVoxelText();
-          hud.setStatus(`Voxel text "${active}" moved right`);
-          return;
-        }
-        if (k === "q" || k === "Q") {
-          e.preventDefault();
-          game.rotateVoxelWord(-game.voxelWordRotateStepRad());
-          syncActiveVoxelText();
-          hud.setStatus(`Voxel text "${active}" rotated CCW`);
-          return;
-        }
-        if (k === "e" || k === "E") {
-          e.preventDefault();
-          game.rotateVoxelWord(game.voxelWordRotateStepRad());
-          syncActiveVoxelText();
-          hud.setStatus(`Voxel text "${active}" rotated CW`);
-          return;
         }
       }
       if (e.key === "Enter") {

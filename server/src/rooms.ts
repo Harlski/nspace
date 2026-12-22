@@ -552,12 +552,21 @@ import {
   otherPresentWalletsFromOccupants,
 } from "./miningPixelAchievementEvaluator.js";
 import {
+  clearVoxelTextsForRoom,
+  countVoxelTextsForRoom,
   getVoxelTextsForRoom,
   loadVoxelTexts,
-  removeVoxelText,
-  upsertVoxelText,
   type VoxelTextSpec,
 } from "./voxelTexts.js";
+import {
+  deleteVoxelText,
+  placeVoxelText,
+  updateVoxelText,
+  voxelTextOwnLimit,
+  type VoxelTextActor,
+  type VoxelTextErrorCode,
+  type VoxelTextResult,
+} from "./voxelTextActions.js";
 import { loadMazeRecords, recordMazeCompletion } from "./mazeRecords.js";
 import { isAdmin } from "./config.js";
 import {
@@ -964,6 +973,8 @@ const DEBUG_MOVEMENT =
   String(process.env.NSPACE_DEBUG_MOVEMENT ?? "").toLowerCase() === "true";
 const RATE_CHAT_MS = 800;
 const RATE_PLACE_MS = 200;
+const VOXEL_TEXT_COMMAND_BURST = 24;
+const VOXEL_TEXT_COMMANDS_PER_SEC = 8;
 const RATE_PUBLISH_DESIGN_MS = 1200;
 const RATE_DESIGN_STAMP_MS = 800;
 const ARRIVE_EPS = 0.04;
@@ -1189,6 +1200,8 @@ interface ClientConn {
   lastMoveToAt: number;
   lastChatAt: number;
   lastPlaceAt: number;
+  /** Refilling allowance for voxel text commands (live edits send several a second). */
+  voxelTextBudget: { tokens: number; at: number };
   lastPublishDesignAt?: number;
   lastDesignStampAt?: number;
   /** Whisper: normalized wallet of the last person this connection whispered with (send or receive); target for `/r`. */
@@ -1472,6 +1485,57 @@ export function canPlaceBlocksInRoom(roomId: string, address: string): boolean {
   return canEditRoomContent(roomId, address);
 }
 
+/** Admins, a wallet room's owner and the official rooms' builders may change anyone's voxel text. */
+function managesVoxelTextInRoom(roomId: string, address: string): boolean {
+  if (isAdmin(address)) return true;
+  const id = normalizeRoomId(roomId);
+  if (!canPlaceBlocksInRoom(id, address)) return false;
+  return (
+    isWalletOwnedRoomOwner(id, address) ||
+    id === CHAMBER_ROOM_ID ||
+    isTutorialRuntimeRoomId(id) ||
+    isTutorialStagingRoomId(id)
+  );
+}
+
+function voxelTextActorFor(conn: ClientConn, roomId: string): VoxelTextActor {
+  const id = normalizeRoomId(roomId);
+  const address = compactAddress(conn.address);
+  const hasFloor = (x: number, z: number): boolean =>
+    isWalkableTile(x, z, extraFloorMap(id), id, baseRemovedReadonly(id));
+  return {
+    roomId: id,
+    address,
+    name: conn.displayName.trim() || walletDisplayName(conn.address),
+    isAdmin: isAdmin(conn.address),
+    canBuild: canPlaceBlocksInRoom(id, conn.address),
+    managesRoom: managesVoxelTextInRoom(id, conn.address),
+    muted: isChannelMuted(address),
+    isSharedRoom: !isPlayerCreatedRoom(id),
+    spotAllowed: (x, z) => {
+      if (id === HUB_ROOM_ID && isHubSpawnSafeZone(x, z)) return false;
+      // One tile of overhang, so text can hang on the outer face of an edge block.
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) if (hasFloor(x + dx, z + dz)) return true;
+      }
+      return false;
+    },
+  };
+}
+
+function takeVoxelTextCommandToken(conn: ClientConn): boolean {
+  const b = conn.voxelTextBudget;
+  const now = Date.now();
+  b.tokens = Math.min(
+    VOXEL_TEXT_COMMAND_BURST,
+    b.tokens + ((now - b.at) / 1000) * VOXEL_TEXT_COMMANDS_PER_SEC
+  );
+  b.at = now;
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
 /** Teleporter destination rooms: editors' rooms, plus Free Play Field for admins. */
 export function canTeleporterDestinationRoom(
   roomId: string,
@@ -1623,6 +1687,10 @@ type OutMsg =
         createdAt: number;
       }>;
       voxelTexts: VoxelTextSpec[];
+      /** Viewer may change everyone's voxel text in this room, not only their own. */
+      managesVoxelText: boolean;
+      /** Texts this viewer may have here; null when only the room's limit applies. */
+      voxelTextOwnLimit: number | null;
       /** Real players online across all rooms (NPCs excluded). */
       onlinePlayerCount: number;
       /**
@@ -1848,7 +1916,20 @@ type OutMsg =
         createdAt: number;
       }>;
     }
-  | { type: "voxelTexts"; roomId: string; texts: VoxelTextSpec[] }
+  | {
+      type: "voxelTextDelta";
+      roomId: string;
+      upsert?: VoxelTextSpec[];
+      remove?: string[];
+    }
+  | {
+      /** Answer to the sender of a voxel text command, matched by `ref`. */
+      type: "voxelTextResult";
+      ref: number;
+      ok: boolean;
+      spec?: VoxelTextSpec;
+      code?: VoxelTextErrorCode;
+    }
   | {
       type: "chat";
       from: string;
@@ -3839,7 +3920,7 @@ export function getRoomBuildScore(roomIdRaw: string): number {
   if (placed) score += placed.size;
   score += getSignboardsForRoom(roomId).length;
   score += getBillboardsForRoom(roomId).length;
-  score += getVoxelTextsForRoom(roomId).length;
+  score += countVoxelTextsForRoom(roomId);
   const extra = roomExtraFloor.get(roomId);
   if (extra) score += extra.size;
   const baseColors = roomBaseFloorColors.get(roomId);
@@ -6065,7 +6146,8 @@ const WORLD_MUTATION_BLOCKED_MSG_TYPES: ReadonlySet<string> = new Set([
   "setSaleDisplayWalk",
   "updateBillboard",
   "updateSignboard",
-  "setVoxelText",
+  "placeVoxelText",
+  "updateVoxelText",
   "removeVoxelText",
   "removeSignboard",
   "updateRoom",
@@ -8305,6 +8387,8 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       attentionMarkers: listRoomAttentionMarkers(targetRoomId),
       billboards: billboardsWire,
       voxelTexts: getVoxelTextsForRoom(targetRoomId),
+      managesVoxelText: managesVoxelTextInRoom(targetRoomId, address),
+      voxelTextOwnLimit: voxelTextOwnLimit(voxelTextActorFor(conn, targetRoomId)),
       onlinePlayerCount: countOnlineRealPlayers(),
       ...(normalizeRoomId(targetRoomId) === PUBLIC_DIRECTORY_ROOM_ID
         ? { directoryRanking: directoryRankingWire() }
@@ -9569,6 +9653,7 @@ function directInviteMaybeTeardown(slug: string): void {
   if (!invite) return;
   closeInvite(slug);
   clearPlaySpaceLayout(invite.lobbyRoomId);
+  clearVoxelTextsForRoom(invite.lobbyRoomId);
   rooms.delete(invite.lobbyRoomId);
 }
 
@@ -10420,6 +10505,7 @@ export function addClient(
     lastMoveToAt: 0,
     lastChatAt: 0,
     lastPlaceAt: 0,
+    voxelTextBudget: { tokens: VOXEL_TEXT_COMMAND_BURST, at: Date.now() },
     player,
     pathQueue: [],
     pathMove: null,
@@ -10571,6 +10657,8 @@ export function addClient(
       attentionMarkers: listRoomAttentionMarkers(roomId),
       billboards: joinBillboardsWire,
       voxelTexts: getVoxelTextsForRoom(roomId),
+      managesVoxelText: managesVoxelTextInRoom(roomId, address),
+      voxelTextOwnLimit: voxelTextOwnLimit(voxelTextActorFor(conn, roomId)),
       onlinePlayerCount: countOnlineRealPlayers(),
       ...(normalizeRoomId(roomId) === PUBLIC_DIRECTORY_ROOM_ID
         ? { directoryRanking: directoryRankingWire() }
@@ -16312,56 +16400,66 @@ export function addClient(
       return;
     }
 
-    if (msg.type === "setVoxelText") {
-      if (!canPlaceBlocksInRoom(currentRoomId, address) || !isAdmin(address)) {
-        wsSafeSend(ws, { type: "error", code: "admin_required" });
+    if (
+      msg.type === "placeVoxelText" ||
+      msg.type === "updateVoxelText" ||
+      msg.type === "removeVoxelText"
+    ) {
+      const ref = Math.floor(Number(msg.ref)) || 0;
+      const id = String(msg.id ?? "");
+      const fields = (msg.fields && typeof msg.fields === "object" ? msg.fields : {}) as Record<
+        string,
+        unknown
+      >;
+      const actor = voxelTextActorFor(conn, currentRoomId);
+      const result: VoxelTextResult = !takeVoxelTextCommandToken(conn)
+        ? { ok: false, code: "rate_limited" }
+        : msg.type === "placeVoxelText"
+          ? placeVoxelText(actor, fields)
+          : msg.type === "updateVoxelText"
+            ? updateVoxelText(actor, id, fields)
+            : deleteVoxelText(actor, id);
+      wsSafeSend(ws, {
+        type: "voxelTextResult",
+        ref,
+        ok: result.ok,
+        ...(result.ok ? { spec: result.spec } : { code: result.code }),
+      } satisfies OutMsg);
+      if (!result.ok) {
+        if (result.blockedText !== undefined) {
+          logGameplayEvent(conn.sessionId, address, currentRoomId, "voxel_text_blocked", {
+            text: result.blockedText,
+          });
+        }
         return;
       }
-      const next: VoxelTextSpec = {
-        id: String(msg.id ?? "").trim(),
-        text: String(msg.text ?? "").trim(),
-        roomId: String(msg.roomId ?? currentRoomId).trim().toLowerCase(),
-        x: Number(msg.x),
-        y: Number(msg.y),
-        z: Number(msg.z),
-        yawDeg: Number(msg.yawDeg),
-        unit: Number(msg.unit),
-        letterSpacing: Number(msg.letterSpacing),
-        color: Number(msg.color),
-        emissive: Number(msg.emissive),
-        emissiveIntensity: Number(msg.emissiveIntensity),
-        zTween: Boolean(msg.zTween),
-        zTweenAmp: Number(msg.zTweenAmp),
-        zTweenSpeed: Number(msg.zTweenSpeed),
-      };
-      const saved = upsertVoxelText(next);
-      if (!saved) {
-        wsSafeSend(ws, { type: "error", code: "invalid_voxel_text" });
-        return;
-      }
-      broadcast(saved.roomId, {
-        type: "voxelTexts",
-        roomId: saved.roomId,
-        texts: getVoxelTextsForRoom(saved.roomId),
+      const spec = result.spec;
+      const removed = msg.type === "removeVoxelText";
+      broadcast(currentRoomId, {
+        type: "voxelTextDelta",
+        roomId: spec.roomId,
+        ...(removed ? { remove: [spec.id] } : { upsert: [spec] }),
       });
-      return;
-    }
-
-    if (msg.type === "removeVoxelText") {
-      if (!canPlaceBlocksInRoom(currentRoomId, address) || !isAdmin(address)) {
-        wsSafeSend(ws, { type: "error", code: "admin_required" });
-        return;
+      // Live edits arrive many times a second: log only what changes the words.
+      if (msg.type !== "updateVoxelText" || fields.text !== undefined) {
+        logGameplayEvent(
+          conn.sessionId,
+          address,
+          currentRoomId,
+          removed
+            ? "remove_voxel_text"
+            : msg.type === "placeVoxelText"
+              ? "place_voxel_text"
+              : "update_voxel_text",
+          {
+            voxelTextId: spec.id,
+            text: spec.text,
+            x: Math.round(spec.x),
+            z: Math.round(spec.z),
+            ownerAddress: spec.ownerAddress,
+          }
+        );
       }
-      const rid = String(msg.roomId ?? currentRoomId).trim().toLowerCase();
-      const id = String(msg.id ?? "").trim();
-      if (!id) return;
-      const removed = removeVoxelText(rid, id);
-      if (!removed) return;
-      broadcast(rid, {
-        type: "voxelTexts",
-        roomId: rid,
-        texts: getVoxelTextsForRoom(rid),
-      });
       return;
     }
 

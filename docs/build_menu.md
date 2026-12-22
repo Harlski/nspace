@@ -20,20 +20,26 @@ Build mode shows a single compact **hotbar** centered at the bottom (desktop and
 |---|---|---|
 | `bhb-bar` | `.bhb-bar` (`buildBottomDockPanel`) | The hotbar strip; height drives `--hud-build-dock-height` |
 | `bhb-cat` / `bhb-menu` | `.bhb-cat`, `.bhb-menu` | Category switcher: **Objects** (Blocks, Interactive, Display, Prefabs) and **Room** (Floor, Room settings). Entries the player can't use in this room are **not shown** (Objects need `allowPlaceBlocks`, Floor needs `allowExtraFloor`, Room settings needs background-hue or deployables rights). With one entry left the switcher becomes a plain label |
-| `bhb-tools` | `.bhb-tools` (`buildBottomDockTools`) | Icon slots (tool cards restyled); number badge = hotkey |
+| `bhb-tools` | `.bhb-tools` (`buildBottomDockTools`) | Icon slots (tool cards restyled); number badge = hotkey. Slots **wrap and never scroll sideways**; only a long prefab list scrolls, downward |
 | `bhb-recent` | `.bhb-recent` | Up to two recently used tools/shapes from other categories, under a **Recent** caption. Picking one keeps the current category open (`bhbPinnedCategory`); the recent slot shows as active |
 | `bhb-color` | `.bhb-color` | Current block or floor color; opens options |
 | `bhb-more` / `bhb-options` | `.bhb-more`, `.bhb-options` | Options popover holding `.bhb-context` (the former context column). Closes when you click the world; stays open for **Room settings** and **prefab capture** |
 | `bhb-pill` | `.bhb-pill` | Rotate, walk-through, gate permissions, delete, prefab Place/Cancel, admin Gold, Deselect. Anchored via `hud.setBuildSelectionAnchor` (main loop, `game.getTileViewportPosition`) |
 | `bhb-satellite` | `.bhb-satellite` | Live GL preview; shown only for **Prefabs** |
 
-**Categories** (`BUILD_DOCK_CATEGORY_LABEL` in `hud.ts`; internal ids unchanged): Blocks = `terrain` (Cube, Hex, Pyramid, Sphere, Ramp) · Interactive = `buildings` (Teleporter, Gate, Unlock Pad, Attention Marker) · Display = `props` (Signpost, Billboard, Sale Display, seasonal Ball) · Prefabs = `prefab` (**+** Create and **Library** are always offered; Library shows an empty state until prefabs exist). Admin-only tools are unchanged.
+**Categories** (`BUILD_DOCK_CATEGORY_LABEL` in `hud.ts`; internal ids unchanged): Blocks = `terrain` (Cube, Hex, Pyramid, Sphere, Ramp) · Interactive = `buildings` (Teleporter, Gate, Unlock Pad, Attention Marker) · Display = `props` (Signpost, Text, Billboard, Sale Display, seasonal Ball) · Prefabs = `prefab` (**+** Create and **Library** are always offered; Library shows an empty state until prefabs exist). Admin-only tools are unchanged.
 
 **Floor tools** (Floor tab): Floor paint always; **No-walk** only when `welcome.allowNoWalkFloorPaint` (same ACL as `setNoWalkFloor`); **Spawn** only when the player may set Join Spawn. Hidden tools are left out of the strip, not shown disabled. `main.ts` `syncHudRoomBuildPerms` → `hud.setRoomBuildPerms({ noWalk, joinSpawn, roomSettings })`.
 
 **Signpost:** drawn client-side as a rough wooden sign, one of three variants (pointed plank pair, notched marker with stones, thick slab) picked from a hash of the signboard id so every player sees the same one ([`client/src/game/signpostModel.ts`](../client/src/game/signpostModel.ts), used by `Game.makeSignpostModelGroup`); the post stands behind the planks. The server still stores a passable half block. The hover ghost and slot icon use the same look; color and options are hidden for this tool. Text is entered in the **New signpost** card (`.signpost-compose`), a compact top-anchored card on desktop and mobile.
 
 **Reading signs:** placed signposts have no floating note icon; the board breathes a warm glow and a soft ring pulses at the post's foot (`updateSignpostHintSprites`, `userData.signpostGlowMat` / `signpostGlowRing`), both brighter on hover. Hovering (mouse) or tapping (touch) shows a speech bubble just above the sign (`.sign-bubble`, positioned each frame by `main.ts` `syncSignBubbleAnchor` → `hud.setSignBubbleAnchor`). On touch the bubble has **Open** for the full sign card (author, edit); the world context menu's **Read sign** still opens it too.
+
+**Narrow screens (≤ 640px):** the slots take a full-width row and the category, recents, color, options and close controls sit in a row below them. The admin button is hidden while the hotbar is open, because it would cover the close button.
+
+**Text** (tool `voxel-text`, [`client/src/voxelText/`](../client/src/voxelText/)): replaces the old admin-overlay voxel tab. `editor.ts` runs the tool (ghost, click to place, drag, room entry), `panel.ts` draws the panel (`.vtext`) and the toolbar above the selected text (`.vtext-bar`), `store.ts` applies edits at once and rolls back if the server refuses, `layer.ts` draws all texts of a room in **one draw call** with motion in the shader. Panel options are split over four tabs (**Color / Size / Motion / Place**) so that nothing in them scrolls; only the **In this room** list does. On phones **Style** / **Words** switches between the options and the text box. Placement is free: text is not an obstacle, takes no tile and does not affect walking.
+
+*Keys:* **Shift+Enter** new line · **R** / **Shift+R** rotate · arrows nudge · **PageUp / PageDown** height · **Ctrl+D** duplicate · **D** / **Delete** delete · **Ctrl+Z** undo · **Esc** deselects.
 
 **Prefab library** (`prefabDockPicker.ts`, `.prefab-lib`): same card style as the signpost card: icon header + close, **All / Mine** and size chips, tile grid with amber selected state, footer count (“N in build bar”) and **Done**. Bottom sheet on narrow screens.
 
