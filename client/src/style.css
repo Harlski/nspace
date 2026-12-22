@@ -14950,6 +14950,7 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
 
 .admin-overlay-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 10px;
 }

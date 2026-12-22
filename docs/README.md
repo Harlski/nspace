@@ -32,6 +32,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 
 | Document | Contents |
 |----------|----------|
+| [holiday-dressing.md](holiday-dressing.md) | Temporary seasonal decorations: dates, admin switch, adding a season, removing it |
 | [live-service-implementation.md](live-service-implementation.md) | Split SPA + API, Docker services, env vars, persistence — **as run today** |
 | [deploy-github-docker.md](deploy-github-docker.md) | GitHub Actions → VPS; SSH keys and secrets |
 | [docker-deployment.md](docker-deployment.md) | Compose, volumes, **payout** sidecar (default), **analytics** sidecar (default), optional **payment-intent** sidecar (profile `payment`), common operations |

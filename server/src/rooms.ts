@@ -1,3 +1,4 @@
+import { currentHolidayState, type HolidayState } from "./holidayCalendar.js";
 import {
   advanceWanderer, allowsWanderers, NPC_REST_MS, pickNpcSpawn, planWander, type Wanderer,
 } from "./npcWandering.js";
@@ -1717,6 +1718,8 @@ type OutMsg =
       roomBackgroundHueDeg?: number | null;
       /** Dynamic rooms: solid black / white / gray sky; overrides hue when non-null. */
       roomBackgroundNeutral?: RoomBackgroundNeutral | null;
+      /** Seasonal decorations; null = none right now, omitted = this room never has any. */
+      holiday?: HolidayState | null;
       /** Dynamic rooms: tile used for default visitor spawn (custom or room center). */
       roomJoinSpawn?: { x: number; z: number; customized: boolean };
       /** True when this connection arrived through a teleporter and can step back onto it. */
@@ -2212,6 +2215,10 @@ type OutMsg =
       message?: string;
       /** Monotonic per-process; higher values supersede older notices on the client. */
       seq: number;
+    }
+  | {
+      type: "holidayState";
+      holiday: HolidayState | null;
     }
   | {
       type: "shopAccess";
@@ -5352,6 +5359,28 @@ function shopAccessWire(address?: string | null): { shopOpen: boolean; shaperRea
   };
 }
 
+/** Rooms that dress up for the holidays: where everyone arrives, and the Commons. */
+const HOLIDAY_ROOM_IDS: ReadonlySet<string> = new Set([CHAMBER_ROOM_ID, HUB_ROOM_ID]);
+
+function holidayStateForRoom(roomId: string): HolidayState | null | undefined {
+  return HOLIDAY_ROOM_IDS.has(normalizeRoomId(roomId)) ? currentHolidayState() : undefined;
+}
+
+let lastHolidaySent: string | null = null;
+
+/** Tell players already in a dressed room when a season starts, ends or is switched by an admin. */
+export function syncHolidayState(): void {
+  const holiday = currentHolidayState();
+  const sig = JSON.stringify(holiday);
+  if (sig === lastHolidaySent) return;
+  lastHolidaySent = sig;
+  for (const roomId of HOLIDAY_ROOM_IDS) {
+    for (const c of rooms.get(roomId)?.values() ?? []) {
+      wsSafeSend(c.ws, { type: "holidayState", holiday } satisfies OutMsg);
+    }
+  }
+}
+
 /** Live Shop / The Shaper flags after an admin runtime toggle (no reconnect). */
 export function broadcastShopAccessState(): void {
   for (const room of rooms.values()) {
@@ -8405,6 +8434,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       allowRoomBackgroundHueEdit,
       roomBackgroundHueDeg: welcomeBgState.hueDeg,
       roomBackgroundNeutral: welcomeBgState.neutral,
+      holiday: holidayStateForRoom(targetRoomId),
       ...joinSpawnWelcomeExtras(targetRoomId, address),
       allowNoWalkFloorPaint: canPaintNoWalkFloorInRoom(targetRoomId, address),
       saleDisplays: listSaleDisplaysWire(targetRoomId, {
@@ -10676,6 +10706,7 @@ export function addClient(
       streamObserver: streamObserver || undefined,
       roomBackgroundHueDeg: joinWelcomeBgState.hueDeg,
       roomBackgroundNeutral: joinWelcomeBgState.neutral,
+      holiday: holidayStateForRoom(roomId),
       ...joinSpawnWelcomeExtras(roomId, address),
       allowNoWalkFloorPaint: canPaintNoWalkFloorInRoom(roomId, address),
       saleDisplays: listSaleDisplaysWire(roomId, {

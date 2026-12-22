@@ -148,6 +148,16 @@ export function adminSettingsPageHtml(): string {
             "</div>"
           );
         }
+        var holidayMode = String(j.holidayMode || "auto");
+        function holidayRadio(value, label, desc) {
+          return (
+            "<div class='set-row'>" +
+            "<input type='radio' name='holiday-mode' id='holiday-mode-" + value + "' value='" + value + "' " +
+            (holidayMode === value ? "checked " : "") + "/>" +
+            "<label for='holiday-mode-" + value + "'><strong>" + label + "</strong> - " + desc + "</label>" +
+            "</div>"
+          );
+        }
         panel.innerHTML =
           "<div class='set-panel'>" +
           "<h2>Usernames</h2>" +
@@ -265,6 +275,17 @@ export function adminSettingsPageHtml(): string {
           "<span id='save-hall-msg' class='ok' hidden></span>" +
           "</div></div>" +
           "<div class='set-panel'>" +
+          "<h2>Holiday decorations</h2>" +
+          holidayRadio("auto", "Automatic", "Christmas Dec 1 - 27, New Year Dec 28 - Jan 3 with fireworks on Dec 31 and Jan 1 (UTC). Nothing the rest of the year.") +
+          holidayRadio("off", "Off", "no decorations, whatever the date.") +
+          holidayRadio("christmas", "Christmas now", "show it on any date.") +
+          holidayRadio("new-year", "New Year now", "show it with fireworks on any date.") +
+          "<p class='set-hint'>Drawn over the trees and walls already in the Hub and the Commons. Nothing is placed or saved in the rooms, and nobody can bump into it. Players there see a change right away.</p>" +
+          "<div class='set-actions'>" +
+          "<button type='button' id='save-holiday-btn'>Save</button>" +
+          "<span id='save-holiday-msg' class='ok' hidden></span>" +
+          "</div></div>" +
+          "<div class='set-panel'>" +
           "<h2>Mining Challenge</h2>" +
           "<div class='set-row'>" +
           "<input type='checkbox' id='mining-challenge-enabled' " +
@@ -365,6 +386,14 @@ export function adminSettingsPageHtml(): string {
         if (saveHallBtn && hallCb && hallMsg) {
           saveHallBtn.addEventListener("click", function () {
             saveSettings(token, { publicRoomsHallEnabled: hallCb.checked }, hallMsg);
+          });
+        }
+        var saveHolidayBtn = document.getElementById("save-holiday-btn");
+        var holidayMsg = document.getElementById("save-holiday-msg");
+        if (saveHolidayBtn && holidayMsg) {
+          saveHolidayBtn.addEventListener("click", function () {
+            var picked = document.querySelector("input[name='holiday-mode']:checked");
+            if (picked) saveSettings(token, { holidayMode: picked.value }, holidayMsg);
           });
         }
         var saveMiningBtn = document.getElementById("save-mining-btn");

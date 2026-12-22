@@ -211,6 +211,7 @@ import {
 import { mergeStateDeltaPlayer } from "./net/mergeStateDeltaPlayer.js";
 import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
+import { mountHolidayDressing } from "./holiday/index.js";
 import { createVoxelTextEditor } from "./voxelText/editor.js";
 import type { SaleDisplayEditHandlers } from "./ui/saleDisplayPanels.js";
 import type { SaleDisplayWire } from "./cosmetics/saleDisplayTypes.js";
@@ -1078,6 +1079,7 @@ function enterGame(
   });
 
   const game = new Game(canvasHost);
+  const holiday = mountHolidayDressing(game);
   // The Shaper's Atelier: Hexley's vendor menu (opened from Hexley, the mirror and "Details & buy").
   const shaperVendor = createShaperVendorPanel(document.body, {
     tryOn: (slot, presetId, label) => game.tryOnAtelierPreset(slot, presetId, label),
@@ -3541,6 +3543,7 @@ function enterGame(
     }
     ws = null;
     adminOverlay.destroy();
+    holiday.destroy();
     saleDisplayPanels.destroy();
     voxelTextEditor.dispose();
     persistLastSessionRoomHint();
@@ -6036,6 +6039,10 @@ function enterGame(
       }
       return;
     }
+    if (msg.type === "holidayState") {
+      holiday.show(msg.holiday);
+      return;
+    }
     if (msg.type === "shopAccess") {
       applySessionShopAccess({
         shopOpen: msg.shopOpen,
@@ -6278,6 +6285,7 @@ function enterGame(
         hueDeg: msg.roomBackgroundHueDeg,
         neutral: msg.roomBackgroundNeutral,
       });
+      holiday.show(msg.holiday);
       game.setSelf(msg.self.address, msg.self.displayName);
       selfAddress = msg.self.address;
       syncGuestToolbarMode();

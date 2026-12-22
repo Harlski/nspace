@@ -45,7 +45,18 @@ export type AdminRuntimeSettings = {
   shaperMode: ShaperModeSetting | null;
   /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
   publicRoomsHallEnabled: boolean;
+  /**
+   * Holiday decorations: `auto` follows the calendar in `holidayCalendar.ts`, `off` hides
+   * them, a theme name shows that theme on any date.
+   */
+  holidayMode: HolidayModeSetting;
 };
+
+export type HolidayModeSetting = "auto" | "off" | "christmas" | "new-year";
+
+export function parseHolidayModeSetting(v: unknown): HolidayModeSetting | null {
+  return v === "auto" || v === "off" || v === "christmas" || v === "new-year" ? v : null;
+}
 
 export type ShaperModeSetting = "off" | "admin" | "on";
 
@@ -62,6 +73,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   miningChallengeAdminSelfCheck: true,
   shaperMode: null,
   publicRoomsHallEnabled: true,
+  holidayMode: "auto",
 };
 
 type StoreFile = { settings: AdminRuntimeSettings };
@@ -107,6 +119,8 @@ function readStore(): StoreFile {
     merged.shaperMode = parseShaperModeSetting((s as AdminRuntimeSettings).shaperMode);
     merged.publicRoomsHallEnabled =
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
+    merged.holidayMode =
+      parseHolidayModeSetting((s as AdminRuntimeSettings).holidayMode) ?? DEFAULTS.holidayMode;
     return { settings: merged };
   } catch {
     return { settings: { ...DEFAULTS } };
@@ -147,6 +161,10 @@ export function isPublicRoomsHallEnabled(): boolean {
   return hotSettings().publicRoomsHallEnabled;
 }
 
+export function getHolidayModeSetting(): HolidayModeSetting {
+  return hotSettings().holidayMode;
+}
+
 export function getAdminRuntimeSettings(): AdminRuntimeSettings {
   return { ...readStore().settings };
 }
@@ -182,6 +200,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.publicRoomsHallEnabled !== undefined) {
     next.publicRoomsHallEnabled = Boolean(patch.publicRoomsHallEnabled);
+  }
+  if (patch.holidayMode !== undefined) {
+    next.holidayMode = parseHolidayModeSetting(patch.holidayMode) ?? cur.holidayMode;
   }
   writeStore({ settings: next });
   if (patch.streamObserverAddresses !== undefined) {

@@ -1,8 +1,9 @@
 import type { Game, InspectorPreviewLayoutProfileId } from "../game/Game.js";
+import { mountHolidayAdminControl } from "../holiday/adminControl.js";
 
 const DEV_ENABLED = import.meta.env.VITE_ADMIN_ENABLED === "true";
 
-type TabId = "layout" | "fog" | "camera" | "avatar" | "watch";
+type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "holiday";
 
 export function installAdminOverlay(
   hudRoot: HTMLElement,
@@ -64,6 +65,7 @@ export function installAdminOverlay(
       <button type="button" class="admin-overlay-tab" data-tab="camera" role="tab" aria-selected="false">Camera</button>
       <button type="button" class="admin-overlay-tab" data-tab="avatar" role="tab" aria-selected="false">Avatar</button>
       <button type="button" class="admin-overlay-tab" data-tab="watch" role="tab" aria-selected="false" id="admin-tab-watch" hidden>Watch</button>
+      <button type="button" class="admin-overlay-tab" data-tab="holiday" role="tab" aria-selected="false" id="admin-tab-holiday" hidden>Holiday</button>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="layout">
       <p class="admin-overlay-hint">Floor tile overlap - scale on shared 1×1 quads to hide subpixel blue seams. Persists locally.</p>
@@ -162,6 +164,7 @@ export function installAdminOverlay(
       </div>
       <p class="admin-overlay-hint" id="mining-self-status"></p>
     </div>
+    <div class="admin-overlay-tab-panel" data-panel="holiday" id="admin-holiday-panel" hidden></div>
     <div class="admin-overlay-status" id="admin-status"></div>
   `;
 
@@ -188,6 +191,8 @@ export function installAdminOverlay(
   watchTabBtn.hidden = !allowMovementWatch;
   let reportMiningChallengeNotice = (_text: string): void => {};
   if (allowMovementWatch) {
+    $("admin-tab-holiday").hidden = false;
+    mountHolidayAdminControl($("admin-holiday-panel"), () => opts.getAuthToken?.() ?? null);
     let pref = false;
     try {
       pref = localStorage.getItem("NSPACE_MOVEMENT_WATCH") === "1";

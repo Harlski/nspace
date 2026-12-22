@@ -1,4 +1,5 @@
 import { Game } from "./game/Game.js";
+import { mountHolidayDressing } from "./holiday/index.js";
 
 /** Same session-token keys the main-site admin pages use (shared per-origin). */
 const AUTH_KEYS = ["nspace_analytics_auth_token", "nspace_pending_payouts_token"];
@@ -97,6 +98,8 @@ async function main(): Promise<void> {
   game.setSignboards(snapshot.signboards ?? []);
   game.setBillboards(snapshot.billboards ?? []);
   game.setVoxelTextsForRoom(snapshot.roomId, snapshot.voxelTexts ?? []);
+  // `?holiday=christmas` tries a look on any room, on any date.
+  mountHolidayDressing(game).show(null);
   game.resize();
 
   hideStatus();

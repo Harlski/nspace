@@ -1,3 +1,4 @@
+import type { HolidayState } from "../holiday/theme.js";
 import type { WildsServerMsg } from "../wilds/types.js";
 import type { PlayerState } from "../types.js";
 import type { CosmeticGalleryWire } from "../cosmetics/galleryTypes.js";
@@ -337,6 +338,8 @@ export type ServerMessage =
       roomBackgroundHueDeg?: number | null;
       /** Dynamic rooms: solid black / white / gray; overrides hue when non-null. */
       roomBackgroundNeutral?: RoomBackgroundNeutral | null;
+      /** Seasonal decorations; null = none right now, omitted = this room never has any. */
+      holiday?: HolidayState | null;
       /** Dynamic rooms: default visitor spawn tile (custom or geometric center). */
       roomJoinSpawn?: { x: number; z: number; customized: boolean };
       /** Wallet rooms + Tutorial Room: client may send `updateRoom` with `joinSpawn`. */
@@ -852,6 +855,10 @@ export type ServerMessage =
       etaSeconds: number;
       message?: string;
       seq: number;
+    }
+  | {
+      type: "holidayState";
+      holiday: HolidayState | null;
     }
   | {
       type: "shopAccess";

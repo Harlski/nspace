@@ -1642,6 +1642,26 @@ export type StreamPanDebugInfo = {
   tune: StreamPanTune;
 };
 
+export type GameOverlayView = {
+  roomId: string;
+  scene: THREE.Scene;
+  camera: THREE.OrthographicCamera;
+  /** Where the camera looks. */
+  lookAt: Readonly<THREE.Vector3>;
+  /** Height of the drawing buffer in pixels. */
+  bufferHeight: number;
+  /** False while blocks are still being built or growing in. */
+  settled: boolean;
+  /** Changes whenever placed blocks or the chunks on screen do. */
+  blocksSig: string;
+  /** Chunks that have meshes right now. */
+  residentChunks: ReadonlySet<string>;
+  blockKeysInChunk: (chunkKey: string) => ReadonlySet<string>;
+  block: (key: string) => Readonly<BlockStyleProps> | undefined;
+  /** Draw one more frame. */
+  requestFrame: () => void;
+};
+
 export class Game {
   readonly scene: THREE.Scene;
   readonly camera: THREE.OrthographicCamera;
@@ -3246,6 +3266,26 @@ export class Game {
   /** Right-click / touch long-press hook; return true to consume (skips the built-in menus). */
   setWorldContextInterceptor(fn: ((clientX: number, clientY: number) => boolean) | null): void {
     this.worldContextInterceptor = fn;
+  }
+
+  /**
+   * Read-only look at the room for optional visual layers that draw over it (with
+   * `addFrameHook`). They add their own objects to `scene` and must not touch the rest.
+   */
+  overlayView(): GameOverlayView {
+    return {
+      roomId: this.roomId,
+      scene: this.scene,
+      camera: this.camera,
+      lookAt: this.cameraLookAt,
+      bufferHeight: this.renderer.domElement.height,
+      settled: this.meshBuildQueue.length === 0 && this.blockPhaseIn.isIdle(),
+      blocksSig: `${this.minimapRevision}|${this.lastMeshResidencyChunkSig}`,
+      residentChunks: this.meshResidentChunks,
+      blockKeysInChunk: (ck) => this.placedObjects.keysInChunk(ck),
+      block: (key) => this.placedObjects.get(key),
+      requestFrame: () => this.requestRender(),
+    };
   }
 
   /** Hide the local player's name tag (it can cover ground markers under the avatar). */

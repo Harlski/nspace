@@ -59,6 +59,7 @@ import {
   broadcastShopAccessState,
   evictShaperVisitorsWithoutAccess,
   applyPublicRoomsHallSetting,
+  syncHolidayState,
   deliverAchievementUnlocksForWallet,
   notifyCosmeticUnlockGranted,
   canTeleporterDestinationRoom,
@@ -357,6 +358,8 @@ import {
 } from "./feedbackTicketStore.js";
 import {
   getAdminRuntimeSettings,
+  parseHolidayModeSetting,
+  type HolidayModeSetting,
   patchAdminRuntimeSettings,
   parseShaperModeSetting,
   type ShaperModeSetting,
@@ -2822,6 +2825,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     miningChallengeAdminSelfCheck?: boolean;
     shaperMode?: ShaperModeSetting | null;
     publicRoomsHallEnabled?: boolean;
+    holidayMode?: HolidayModeSetting;
   } = {};
   if (
     body &&
@@ -2866,11 +2870,20 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     }
     patch.shaperMode = mode;
   }
+  if (body && Object.prototype.hasOwnProperty.call(body, "holidayMode")) {
+    const mode = parseHolidayModeSetting(body.holidayMode);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_holiday_mode" });
+      return;
+    }
+    patch.holidayMode = mode;
+  }
   const next =
     Object.keys(patch).length > 0
       ? patchAdminRuntimeSettings(patch)
       : getAdminRuntimeSettings();
   if (patch.publicRoomsHallEnabled !== undefined) applyPublicRoomsHallSetting();
+  if (patch.holidayMode !== undefined) syncHolidayState();
   let shaperMoved = 0;
   if (
     Object.prototype.hasOwnProperty.call(patch, "shopEnabled") ||
@@ -4410,6 +4423,7 @@ setInterval(() => {
   } catch (e) {
     console.error("[campaigns] expiry tick", e);
   }
+  syncHolidayState();
 }, 60_000);
 startAdminSystemMonitor();
 startGameWsMetricsFlushTimer();
