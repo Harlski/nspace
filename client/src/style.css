@@ -24920,6 +24920,10 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   line-height: 1.35;
 }
 
+.vtext__hint[hidden] ~ button {
+  flex: 1 1 0;
+}
+
 .vtext__hint--warn {
   color: #fca5a5;
 }
@@ -25111,6 +25115,115 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   color: #fbbf24;
 }
 
+/* X / Y / Z sliders: the handle springs back to the middle, arrows point where it goes. */
+.vtext__axes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vtext__axis {
+  --axis: #f87171;
+  display: grid;
+  grid-template-columns: 14px 28px 1fr 28px 44px;
+  align-items: center;
+  gap: 4px;
+}
+
+.vtext__axis--y {
+  --axis: #4ade80;
+}
+
+.vtext__axis--z {
+  --axis: #60a5fa;
+}
+
+.vtext__axis-name {
+  color: var(--axis);
+  font-weight: 700;
+}
+
+.vtext__axis-step {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--axis);
+  touch-action: none;
+}
+
+.vtext__axis-step:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.vtext__axis-track {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 26px;
+  overflow: hidden;
+  border-radius: 8px;
+  background:
+    linear-gradient(var(--axis), var(--axis)) center / 2px 8px no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.16)) center / calc(100% - 20px) 3px no-repeat;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.vtext__axis-track--on {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.vtext__axis-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--axis);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transition: transform 0.14s ease-out;
+}
+
+.vtext__axis-track--on .vtext__axis-thumb {
+  transition: none;
+}
+
+.vtext__move-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vtext__move-tools .vtext__icon-btn {
+  flex: 1 1 0;
+  max-width: 44px;
+  min-width: 0;
+}
+
+.vtext__move-tools .vtext__icon-btn--delete {
+  color: #f87171;
+}
+
+.vtext__move-tools .vtext__secondary {
+  margin-left: auto;
+}
+
+/* Phones, text selected: only the sliders and one row of buttons, so the room stays in view. */
+.vtext--moving .vtext__head,
+.vtext--moving .vtext__input-wrap,
+.vtext--moving .vtext__symbols,
+.vtext--moving .vtext__more,
+.vtext--moving .vtext__foot {
+  display: none !important;
+}
+
+.hud.hud--voxel-text-moving .hud-build-bottom-dock.bhb {
+  visibility: hidden;
+}
+
 @media (pointer: coarse) {
   .vtext-bar__btn {
     width: 44px;
@@ -25125,6 +25238,17 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   .vtext__slot,
   .vtext__tab {
     min-height: 38px;
+  }
+  .vtext__axis {
+    grid-template-columns: 14px 40px 1fr 40px 46px;
+  }
+  .vtext__axis-step,
+  .vtext__axis-track {
+    height: 36px;
+  }
+  .vtext__axis-thumb {
+    width: 24px;
+    height: 24px;
   }
   .vtext__slider {
     min-height: 36px;
@@ -25156,6 +25280,9 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
     top: auto;
     bottom: calc(var(--hud-build-dock-height, 56px) + 14px + env(safe-area-inset-bottom, 0px));
     width: auto;
+  }
+  .vtext.vtext--moving {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   }
   .vtext__secondary {
     display: block;
@@ -25191,6 +25318,14 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   }
   .vtext:not(.vtext--styling) .vtext__more {
     display: none;
+  }
+  .vtext.vtext--moving {
+    top: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    width: 340px;
+  }
+  .vtext--moving.vtext--styling .vtext__pane:not(.vtext__pane--list) {
+    display: flex;
   }
   .vtext__head {
     padding: 3px 6px 3px 10px;

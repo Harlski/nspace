@@ -9,7 +9,8 @@ import {
   voxelTextTiles,
   type VoxelTextSpec,
 } from "./spec.js";
-import { VoxelTextStore } from "./store.js";
+import { createVoxelTextPanel, type VoxelTextPanelHandlers } from "./panel.js";
+import { VoxelTextStore, fieldsOf } from "./store.js";
 import type { VoxelTextCommand } from "../net/ws.js";
 
 function spec(over: Partial<VoxelTextSpec> = {}): VoxelTextSpec {
@@ -244,5 +245,66 @@ describe("VoxelTextStore", () => {
     expect(store.get("a")?.x).toBe(0);
     expect(store.place(spec(), me)).toBeNull();
     expect(errors).toEqual(["offline", "offline"]);
+  });
+});
+
+describe("axis sliders", () => {
+  const plain = { sign: 1, angle: 0 } as const;
+  const setup = (compact: boolean) => {
+    const host = document.createElement("div");
+    document.body.replaceChildren(host);
+    const match = vi.spyOn(window, "matchMedia").mockImplementation(
+      (q: string) =>
+        ({
+          matches: compact && q.includes("max-width"),
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList
+    );
+    const steps: [string, number][] = [];
+    const handlers = new Proxy({} as VoxelTextPanelHandlers, {
+      get: (_t, key) => (key === "onStep" ? (a: string, d: number) => steps.push([a, d]) : () => {}),
+    });
+    const panel = createVoxelTextPanel(host, handlers);
+    match.mockRestore();
+    const show = (selectedId: string | null): void =>
+      panel.render({
+        visible: true,
+        selectedId,
+        fields: { ...fieldsOf(spec()), text: "HI" },
+        height: 1,
+        isAdmin: false,
+        snap: false,
+        canUndo: false,
+        rows: [],
+        mineCount: 0,
+        mineCap: null,
+        dragging: false,
+        axes: { x: plain, y: { sign: 1, angle: -90 }, z: { sign: -1, angle: -30 } },
+      });
+    return { host, show, steps, moving: () => host.classList.contains("hud--voxel-text-moving") };
+  };
+
+  it("step the way they point on screen, not the way the axis counts", () => {
+    const { host, show, steps } = setup(false);
+    show("a");
+    for (const axis of ["x", "z"]) {
+      const track = host.querySelector(`.vtext__axis--${axis} .vtext__axis-track`)!;
+      track.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    }
+    expect(steps).toEqual([["x", 1], ["z", -1]]);
+  });
+
+  it("replace the panel on phones only while a text is selected", () => {
+    const phone = setup(true);
+    phone.show(null);
+    expect(phone.moving()).toBe(false);
+    phone.show("a");
+    expect(phone.moving()).toBe(true);
+    phone.show(null);
+    expect(phone.moving()).toBe(false);
+    const desktop = setup(false);
+    desktop.show("a");
+    expect(desktop.moving()).toBe(false);
   });
 });

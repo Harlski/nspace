@@ -8,7 +8,7 @@ import type { CanvasPointerTool, Game, SurfaceHit } from "../game/Game.js";
 import type { VoxelTextCommand } from "../net/ws.js";
 import { VoxelTextGizmo, type GizmoMark } from "./gizmo.js";
 import { cameraFacingYaw } from "./layer.js";
-import { createVoxelTextPanel } from "./panel.js";
+import { createVoxelTextPanel, type VoxelTextAxis, type VoxelTextAxisView } from "./panel.js";
 import {
   VOXEL_TEXT_FILLS,
   VOXEL_TEXT_FACINGS,
@@ -28,9 +28,15 @@ import { VOXEL_TEXT_LOOKS } from "./styles.js";
 
 const GHOST_ID = "ghost";
 const DRAG_START_PX = 5;
+/** How far from a text a fingertip may land and still pick it. */
+const TOUCH_SLOP_PX = 14;
 const STYLE_STORAGE_KEY = "nspace.voxelTextStyle";
 const NUDGE = 0.1;
 const NUDGE_FAST = 0.5;
+/** One tap on a slider's arrow. */
+const AXIS_STEP = 0.05;
+const SNAP_XZ = 0.5;
+const SNAP_Y = 0.25;
 
 export type VoxelTextViewer = {
   address: string;
@@ -61,6 +67,8 @@ type Drag = {
   offsetZ: number;
   from: { x: number; y: number; z: number };
   moved: boolean;
+  /** Began beside the text (touch), so the finger doesn't cover it; a tap there deselects. */
+  beside: boolean;
 };
 
 type Press = { pointerId: number; startX: number; startY: number; touch: boolean };
@@ -151,6 +159,9 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
   let drag: Drag | null = null;
   let press: Press | null = null;
   let heightDrag: { y: number; pxPerTile: number } | null = null;
+  let slide: { id: string; x: number; y: number; z: number } | null = null;
+  /** Camera turn the sliders were last drawn for. */
+  let axesYaw = NaN;
   let renderQueued = false;
   let messageTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -175,9 +186,14 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
         drag.id = to;
         layer.setFrozen(to, true);
       }
+      if (slide?.id === from) {
+        slide.id = to;
+        layer.setFrozen(to, true);
+      }
     },
     onRemoved: (id) => {
       if (drag?.id === id) drag = null;
+      if (slide?.id === id) slide = null;
       if (selectedId === id) select(null);
       if (hoverId === id) hoverId = null;
     },
@@ -219,6 +235,9 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     },
     onRotate: (deg) => rotate(deg),
     onHeightDrag: (dy, phase) => dragHeight(dy, phase),
+    onSlide: (axis, delta, phase) => slideAxis(axis, delta, phase),
+    onStep: (axis, dir) => stepAxis(axis, dir),
+    onPlace: () => placeInView(),
     onDuplicate: () => duplicate(),
     onDelete: (id) => store.remove(id),
     onDone: () => select(null),
@@ -298,13 +317,16 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       mineCount: specs.filter(isMine).length,
       mineCap: deps.viewer().isAdmin ? null : mineCap,
       dragging: drag?.moved === true,
+      axes: axisViews(cur ?? f),
     });
   }
 
   function select(id: string | null): void {
     if (selectedId === id) return;
     if (selectedId) store.flush(selectedId);
+    if (slide) endSlide();
     selectedId = id;
+    if (id) panel.showMove();
     clearGhost();
     hoverId = null;
     showMessage(null);
@@ -420,6 +442,62 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     }
   }
 
+  /* ---------------- axis sliders ---------------- */
+
+  /** Which way each axis runs on screen from the camera's current turn. */
+  function axisViews(at: { x: number; y: number; z: number }): Record<VoxelTextAxis, VoxelTextAxisView> {
+    axesYaw = cameraFacingYaw(game.camera);
+    const o = game.getWorldScreenPosition(at.x, at.y, at.z);
+    const view = (dx: number, dz: number): VoxelTextAxisView => {
+      const p = game.getWorldScreenPosition(at.x + dx, at.y, at.z + dz);
+      if (!o || !p) return { sign: 1, angle: 0 };
+      const sx = p.x - o.x;
+      const sy = p.y - o.y;
+      // Straight up and down the screen: the right end is up, like the height slider.
+      const sign = (Math.abs(sx) > Math.abs(sy) * 0.05 ? sx > 0 : sy < 0) ? 1 : -1;
+      return { sign, angle: THREE.MathUtils.radToDeg(Math.atan2(sy * sign, sx * sign)) };
+    };
+    return { x: view(1, 0), y: { sign: 1, angle: -90 }, z: view(0, 1) };
+  }
+
+  function axisTarget(cur: VoxelTextSpec, axis: VoxelTextAxis, value: number): { x?: number; y?: number; z?: number } {
+    if (!snap) return { [axis]: value };
+    if (axis !== "y") return { [axis]: round(value, SNAP_XZ) };
+    return { y: round(value - bottomOffset(cur), SNAP_Y) + bottomOffset(cur) };
+  }
+
+  function slideAxis(axis: VoxelTextAxis, delta: number, phase: "start" | "move" | "end"): void {
+    const cur = selected();
+    if (phase === "end") {
+      endSlide();
+      return;
+    }
+    if (!cur) return;
+    if (phase === "start") {
+      slide = { id: cur.id, x: cur.x, y: cur.y, z: cur.z };
+      layer.setFrozen(cur.id, true);
+    } else if (slide) {
+      const to = axisTarget(cur, axis, slide[axis] + delta);
+      if (to[axis] !== cur[axis]) moveTo(cur, to);
+    }
+  }
+
+  function endSlide(): void {
+    if (!slide) return;
+    const { id } = slide;
+    slide = null;
+    layer.setFrozen(id, false);
+    store.flush(id);
+    game.requestRenderFor(80);
+  }
+
+  function stepAxis(axis: VoxelTextAxis, dir: 1 | -1): void {
+    const cur = selected();
+    if (!cur) return;
+    const step = !snap ? AXIS_STEP : axis === "y" ? SNAP_Y : SNAP_XZ;
+    moveTo(cur, axisTarget(cur, axis, cur[axis] + dir * step));
+  }
+
   function pxPerTileUp(s: { x: number; y: number; z: number }): number {
     const a = game.getWorldScreenPosition(s.x, s.y, s.z);
     const b = game.getWorldScreenPosition(s.x, s.y + 1, s.z);
@@ -474,6 +552,38 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     if (ghostAt && draft.text) showGhost(ghostAt.surface);
   }
 
+  /**
+   * Phones: places the new text in view, clear of the minimap and the move bar. Tries the best
+   * spot first, then rings around it, since the middle may be protected ground or a wall.
+   */
+  function placeInView(): void {
+    if (!draft.text) return;
+    const view = game.renderer.domElement.getBoundingClientRect();
+    const upright = view.height > view.width;
+    const cx = view.left + view.width * (upright ? 0.5 : 0.62);
+    const cy = view.top + view.height * (upright ? 0.42 : 0.62);
+    const reach = Math.min(view.width, view.height) * 0.42;
+    for (let ring = 0; ring <= 4; ring++) {
+      const n = ring === 0 ? 1 : 8;
+      for (let i = 0; i < n; i++) {
+        // Down first: that is where the minimap and buttons are not.
+        const a = Math.PI / 2 + (i / n) * Math.PI * 2;
+        const r = (reach * ring) / 4;
+        const spot = game.pickSurfaceAt(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        if (spot && spot.kind !== "side" && placeAt(spot)) return;
+      }
+    }
+    showMessage(t("voxelText.noSpotInView"));
+  }
+
+  function placeAt(surface: SurfaceHit): boolean {
+    const f = fieldsAt(surface);
+    if (!spotValid(f)) return false;
+    clearGhost();
+    if (place(f)) draft = { ...draft, text: "" };
+    return true;
+  }
+
   /* ---------------- pointer ---------------- */
 
   function pickEditable(clientX: number, clientY: number): { spec: VoxelTextSpec; y: number } | null {
@@ -488,7 +598,20 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     return spec && { spec, y: hit.point.y };
   }
 
-  function beginDrag(e: PointerEvent, spec: VoxelTextSpec, planeY: number): void {
+  /** Like `pickEditable`, but a fingertip may land just beside a small text. */
+  function pickByTouch(clientX: number, clientY: number): ReturnType<typeof pickEditable> {
+    const hit = pickEditable(clientX, clientY);
+    // With words ready to place, a near miss is a place to put them.
+    if (hit || (active && !selectedId && draft.text)) return hit;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const near = pickEditable(clientX + Math.cos(a) * TOUCH_SLOP_PX, clientY + Math.sin(a) * TOUCH_SLOP_PX);
+      if (near) return near;
+    }
+    return null;
+  }
+
+  function beginDrag(e: PointerEvent, spec: VoxelTextSpec, planeY: number, beside = false): void {
     const p = game.pickHorizontalPlaneAt(e.clientX, e.clientY, planeY);
     drag = {
       id: spec.id,
@@ -500,6 +623,7 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       offsetZ: p ? spec.z - p.z : 0,
       from: { x: spec.x, y: spec.y, z: spec.z },
       moved: false,
+      beside,
     };
     try {
       (e.target as Element | null)?.setPointerCapture?.(e.pointerId);
@@ -565,7 +689,9 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
   const tool: CanvasPointerTool = {
     pointerDown(e) {
       if (!active && game.isAwaitingBuildPick()) return false;
-      const hit = pickEditable(e.clientX, e.clientY);
+      // Only with the Text tool: elsewhere a near miss must still reach the block below.
+      const pick = active && e.pointerType === "touch" ? pickByTouch : pickEditable;
+      const hit = pick(e.clientX, e.clientY);
       if (hit) {
         if (!active) deps.selectTool();
         syncMode();
@@ -576,6 +702,11 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
         return true;
       }
       if (!active) return false;
+      const cur = selected();
+      if (cur && e.pointerType === "touch") {
+        beginDrag(e, cur, cur.y, true);
+        return true;
+      }
       press = {
         pointerId: e.pointerId,
         startX: e.clientX,
@@ -618,7 +749,9 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     },
     pointerUp(e, cancelled) {
       if (drag?.pointerId === e.pointerId) {
+        const tappedBeside = drag.beside && !drag.moved && !cancelled;
         endDrag(cancelled);
+        if (tappedBeside) select(null);
         setCursor("grab");
         return true;
       }
@@ -636,13 +769,7 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       }
       const surface = game.pickSurfaceAt(e.clientX, e.clientY);
       if (!surface) return true;
-      const f = fieldsAt(surface);
-      if (!spotValid(f)) {
-        showMessage(errorText("bad_spot"));
-        return true;
-      }
-      clearGhost();
-      if (place(f)) draft = { ...draft, text: "" };
+      if (!placeAt(surface)) showMessage(errorText("bad_spot"));
       return true;
     },
     cancel() {
@@ -686,7 +813,8 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
 
   function placeToolbar(): void {
     const c = active && selectedId ? layer.corners(selectedId) : null;
-    const show = c !== null && !drag?.moved;
+    // Phones have these buttons in the move bar; there nothing should cover the text.
+    const show = c !== null && !drag?.moved && !panel.isCompact();
     panel.bar.hidden = !show;
     if (!show) return;
     let minX = Infinity;
@@ -721,7 +849,9 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       if (ghostAt) marks.push({ id: GHOST_ID, look: ghostAt.valid ? "ghost" : "invalid" });
       if (building && hoverId) marks.push({ id: hoverId, look: "hover" });
       const wasVisible = gizmo.lines.visible;
-      if (marks.length || wasVisible) gizmo.update(layer, marks);
+      const axes = marks.length > 0 && !!selectedId && panel.showsAxes();
+      if (axes && Math.abs(cameraFacingYaw(game.camera) - axesYaw) > 0.02) queueRender();
+      if (marks.length || wasVisible) gizmo.update(layer, marks, axes);
       if (building) placeToolbar();
       return wasVisible !== gizmo.lines.visible;
     },

@@ -1,9 +1,12 @@
-/** Outline of the selected / hovered text, with lines to the ground that show where it stands. */
+/**
+ * Outline of the selected / hovered text, with lines to the ground that show where it stands
+ * and, while the axis sliders are up, colored lines for the directions they move it.
+ */
 import * as THREE from "three";
 import type { VoxelTextLayer } from "./layer.js";
 
 const BOX_EDGES = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
-const MAX_POINTS = (BOX_EDGES.length + 6) * 2;
+const MAX_POINTS = (BOX_EDGES.length + 6) * 2 + 6;
 const GROUND_Y = 0.03;
 
 const COLORS = {
@@ -12,6 +15,14 @@ const COLORS = {
   hover: new THREE.Color(0xffffff),
   invalid: new THREE.Color(0xf87171),
 } as const;
+
+/** Same colors as the sliders (`.vtext__axis--*` in style.css). */
+const AXES = [
+  { dir: new THREE.Vector3(1, 0, 0), color: new THREE.Color(0xf87171) },
+  { dir: new THREE.Vector3(0, 1, 0), color: new THREE.Color(0x4ade80) },
+  { dir: new THREE.Vector3(0, 0, 1), color: new THREE.Color(0x60a5fa) },
+] as const;
+const AXIS_REACH = 1.6;
 
 export type GizmoMark = { id: string; look: keyof typeof COLORS };
 
@@ -40,9 +51,17 @@ export class VoxelTextGizmo {
     this.lines.visible = false;
   }
 
-  update(layer: VoxelTextLayer, marks: readonly GizmoMark[]): void {
+  update(layer: VoxelTextLayer, marks: readonly GizmoMark[], axes = false): void {
     this.count = 0;
     for (const m of marks.slice(0, 2)) this.addMark(layer, m);
+    const picked = axes ? marks.find((m) => m.look === "selected") : undefined;
+    const c = picked && layer.corners(picked.id);
+    if (c) {
+      const mid = c.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(c.length);
+      for (const { dir, color } of AXES) {
+        for (const s of [-AXIS_REACH, AXIS_REACH]) this.push(mid.clone().addScaledVector(dir, s), color, 1);
+      }
+    }
     this.lines.visible = this.count > 0;
     if (!this.count) return;
     const g = this.lines.geometry;

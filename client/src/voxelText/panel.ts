@@ -30,6 +30,16 @@ import {
 
 export type VoxelTextPanelTab = "edit" | "list";
 
+export const VOXEL_TEXT_AXES = ["x", "y", "z"] as const;
+export type VoxelTextAxis = (typeof VOXEL_TEXT_AXES)[number];
+/** How an axis runs on screen now, so sliding right always moves the text right (or up). */
+export type VoxelTextAxisView = {
+  /** 1 when the axis grows toward the slider's right end, else -1. */
+  sign: 1 | -1;
+  /** Direction of the slider's right end on screen, clockwise degrees from "right". */
+  angle: number;
+};
+
 export type VoxelTextListRow = {
   spec: VoxelTextSpec;
   editable: boolean;
@@ -53,6 +63,7 @@ export type VoxelTextPanelState = {
   /** How many texts this player may have here; null when only the room's limit applies. */
   mineCap: number | null;
   dragging: boolean;
+  axes: Record<VoxelTextAxis, VoxelTextAxisView>;
 };
 
 export type VoxelTextPanelHandlers = {
@@ -64,6 +75,12 @@ export type VoxelTextPanelHandlers = {
   onRotate: (deg: number) => void;
   /** Pointer drag on the toolbar's height handle, in screen pixels since it began (up is positive). */
   onHeightDrag: (dyPx: number, phase: "start" | "move" | "end") => void;
+  /** Slider drag: tiles moved along the axis since it began. */
+  onSlide: (axis: VoxelTextAxis, delta: number, phase: "start" | "move" | "end") => void;
+  /** One small step along the axis. */
+  onStep: (axis: VoxelTextAxis, dir: 1 | -1) => void;
+  /** Place the new text in the part of the room that is in view. */
+  onPlace: () => void;
   onDuplicate: () => void;
   onDelete: (id: string) => void;
   onDone: () => void;
@@ -86,11 +103,13 @@ const ICONS = {
   height: icon('<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>'),
   copy: icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>'),
   trash: icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+  arrow: icon('<path d="M5 12h14M13 6l6 6-6 6"/>'),
   check: icon('<path d="m5 13 4 4L19 7"/>'),
   walk: icon('<circle cx="12" cy="10" r="3"/><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/>'),
 } as const;
 
 type Slider = {
+  root: HTMLElement;
   set: (v: number, max?: number) => void;
   setEnabled: (on: boolean) => void;
 };
@@ -166,6 +185,7 @@ function slider(
     onInput(Number(input.value));
   });
   return {
+    root,
     setEnabled: (on) => {
       input.disabled = !on;
       root.classList.toggle("vtext__slider--off", !on);
@@ -174,6 +194,129 @@ function slider(
       if (max !== undefined) input.max = String(max);
       input.value = String(v);
       paint();
+    },
+  };
+}
+
+/** Tiles covered by dragging a slider across its full length. */
+const SLIDE_SPAN_TILES = 6;
+const STEP_REPEAT_DELAY_MS = 350;
+const STEP_REPEAT_MS = 70;
+
+type AxisSlider = { set: (value: number, view: VoxelTextAxisView) => void };
+
+/**
+ * Moves the text relative to where it is: the handle returns to the middle when let go, so the
+ * reach is unlimited, small moves stay precise, and touching the track never makes it jump.
+ */
+function axisSlider(
+  parent: HTMLElement,
+  axis: VoxelTextAxis,
+  on: Pick<VoxelTextPanelHandlers, "onSlide" | "onStep">
+): AxisSlider {
+  let view: VoxelTextAxisView = { sign: 1, angle: 0 };
+  const root = el("div", `vtext__axis vtext__axis--${axis}`, parent);
+  const name = axis.toUpperCase();
+  el("span", "vtext__axis-name", root).textContent = name;
+
+  const stepButton = (end: 1 | -1): HTMLButtonElement => {
+    const b = button("vtext__axis-step", "", ICONS.arrow, root);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const step = (): void => on.onStep(axis, (end * view.sign) as 1 | -1);
+    const stop = (): void => clearTimeout(timer);
+    const repeat = (): void => {
+      if (!b.isConnected || b.offsetParent === null) return;
+      step();
+      timer = setTimeout(repeat, STEP_REPEAT_MS);
+    };
+    b.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      stop();
+      step();
+      timer = setTimeout(repeat, STEP_REPEAT_DELAY_MS);
+    });
+    for (const type of ["pointerup", "pointercancel", "pointerleave"] as const) {
+      b.addEventListener(type, stop);
+    }
+    b.addEventListener("contextmenu", (e) => e.preventDefault());
+    // Keyboard and screen readers click without a pointer.
+    b.addEventListener("click", (e) => {
+      if (e.detail === 0) step();
+    });
+    return b;
+  };
+
+  const less = stepButton(-1);
+  const track = el("div", "vtext__axis-track", root);
+  track.tabIndex = 0;
+  track.setAttribute("role", "slider");
+  track.setAttribute("aria-label", t("voxelText.moveAxis", { axis: name }));
+  const thumb = el("span", "vtext__axis-thumb", track);
+  const more = stepButton(1);
+  const out = el("output", "vtext__slider-value", root);
+
+  let from: { id: number; x: number; tilesPerPx: number; reach: number; sign: 1 | -1 } | null = null;
+  track.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || from) return;
+    e.preventDefault();
+    track.focus({ preventScroll: true });
+    track.setPointerCapture(e.pointerId);
+    const w = Math.max(80, track.clientWidth);
+    from = {
+      id: e.pointerId,
+      x: e.clientX,
+      tilesPerPx: SLIDE_SPAN_TILES / w,
+      reach: w / 2 - 14,
+      sign: view.sign,
+    };
+    track.classList.add("vtext__axis-track--on");
+    on.onSlide(axis, 0, "start");
+  });
+  track.addEventListener("pointermove", (e) => {
+    if (from?.id !== e.pointerId) return;
+    const dx = e.clientX - from.x;
+    thumb.style.transform = `translateX(${Math.max(-from.reach, Math.min(from.reach, dx))}px)`;
+    on.onSlide(axis, dx * from.tilesPerPx * from.sign, "move");
+  });
+  const end = (e: PointerEvent): void => {
+    if (from?.id !== e.pointerId) return;
+    from = null;
+    track.classList.remove("vtext__axis-track--on");
+    thumb.style.transform = "";
+    on.onSlide(axis, 0, "end");
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+    track.addEventListener(type, end);
+  }
+  track.addEventListener("keydown", (e) => {
+    const dir =
+      e.key === "ArrowRight" || e.key === "ArrowUp"
+        ? 1
+        : e.key === "ArrowLeft" || e.key === "ArrowDown"
+          ? -1
+          : 0;
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    on.onStep(axis, (dir * view.sign) as 1 | -1);
+  });
+
+  return {
+    set: (value, next) => {
+      view = next;
+      const label = (sign: 1 | -1): string =>
+        t(sign > 0 ? "voxelText.axisMore" : "voxelText.axisLess", { axis: name });
+      for (const [b, end2] of [[less, -1], [more, 1]] as const) {
+        const text = label((end2 * view.sign) as 1 | -1);
+        if (b.title !== text) {
+          b.title = text;
+          b.setAttribute("aria-label", text);
+        }
+        (b.firstElementChild as SVGElement).style.transform =
+          `rotate(${Math.round(view.angle + (end2 < 0 ? 180 : 0))}deg)`;
+      }
+      out.textContent = value.toFixed(2);
+      track.setAttribute("aria-valuenow", value.toFixed(2));
     },
   };
 }
@@ -218,6 +361,10 @@ export type VoxelTextPanel = ReturnType<typeof createVoxelTextPanel>;
 
 export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandlers) {
   const coarse = window.matchMedia("(pointer: coarse)").matches;
+  /** Same limits as the phone layouts in style.css. */
+  const compactQuery = window.matchMedia("(max-width: 640px), (max-height: 560px)");
+  /** Phones: a selected text shows the slim move bar until the player asks for the options. */
+  let moveView = true;
   let state: VoxelTextPanelState | null = null;
   let tab: VoxelTextPanelTab = "edit";
   let group: Group = "color";
@@ -301,6 +448,39 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
   const message = el("p", "vtext__message", editPane);
   message.setAttribute("role", "status");
   message.hidden = true;
+
+  // Lives in the "Place" options on large screens and in the move bar on phones.
+  const axesBox = el("div", "vtext__axes", editPane);
+  const axes = {} as Record<VoxelTextAxis, AxisSlider>;
+  for (const a of VOXEL_TEXT_AXES) axes[a] = axisSlider(axesBox, a, on);
+
+  const moveTools = el("div", "vtext__move-tools", editPane);
+  const moveUndo = button("vtext__icon-btn", t("voxelText.undo"), ICONS.undo, moveTools);
+  moveUndo.addEventListener("click", on.onUndo);
+  button("vtext__icon-btn", t("voxelText.turnLeft"), ICONS.ccw, moveTools).addEventListener("click", () =>
+    on.onRotate(-15)
+  );
+  button("vtext__icon-btn", t("voxelText.turnRight"), ICONS.cw, moveTools).addEventListener("click", () =>
+    on.onRotate(15)
+  );
+  button("vtext__icon-btn", t("voxelText.duplicate"), ICONS.copy, moveTools).addEventListener(
+    "click",
+    on.onDuplicate
+  );
+  button("vtext__icon-btn vtext__icon-btn--delete", t("voxelText.delete"), ICONS.trash, moveTools).addEventListener(
+    "click",
+    () => state?.selectedId && on.onDelete(state.selectedId)
+  );
+  const textButton = (className: string, label: string, parent: HTMLElement, fn: () => void): HTMLButtonElement => {
+    const b = el("button", className, parent);
+    b.type = "button";
+    b.textContent = label;
+    b.addEventListener("click", fn);
+    return b;
+  };
+  textButton("vtext__secondary", t("voxelText.list.edit"), moveTools, () => setMoveView(false));
+  textButton("vtext__primary", t("voxelText.done"), moveTools, on.onDone);
+
   const more = el("div", "vtext__more", editPane);
   const setGroup = choice(
     more,
@@ -437,10 +617,9 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     styling = !styling;
     render();
   });
-  const doneBtn = el("button", "vtext__primary", foot);
-  doneBtn.type = "button";
-  doneBtn.textContent = t("voxelText.done");
-  doneBtn.addEventListener("click", on.onDone);
+  const moveBtn = textButton("vtext__secondary", t("voxelText.move"), foot, () => setMoveView(true));
+  const placeBtn = textButton("vtext__primary", t("voxelText.placeHere"), foot, on.onPlace);
+  const doneBtn = textButton("vtext__primary", t("voxelText.done"), foot, on.onDone);
 
   /* ---- list tab ---- */
   const listPane = el("div", "vtext__pane vtext__pane--list", root);
@@ -512,6 +691,17 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     on.onDone
   );
 
+  function setMoveView(next: boolean): void {
+    moveView = next;
+    input.blur();
+    render();
+  }
+
+  /** The slim phone bar is up: sliders only, build bar hidden, room in view. */
+  function isMoving(): boolean {
+    return !!state?.visible && !!state.selectedId && tab === "edit" && moveView && compactQuery.matches;
+  }
+
   function setTab(next: VoxelTextPanelTab): void {
     tab = next;
     render();
@@ -574,6 +764,10 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     if (!state) return;
     const s = state;
     root.hidden = !s.visible;
+    const compact = compactQuery.matches;
+    const moving = isMoving();
+    root.classList.toggle("vtext--moving", moving);
+    host.classList.toggle("hud--voxel-text-moving", moving);
     if (!s.visible) {
       bar.hidden = true;
       return;
@@ -634,8 +828,21 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     turn.setEnabled(f.facing !== "camera");
     turn.set(Math.round(f.yawDeg) % 360);
     height.set(s.height);
+    // A placed text has the three sliders instead; a new one only has a height to choose.
+    height.root.hidden = s.selectedId !== null;
+    const axesHome = compact ? editPane : place;
+    if (axesBox.parentElement !== axesHome) axesHome.insertBefore(axesBox, compact ? moveTools : snapRow);
+    axesBox.hidden = compact ? !moving : !s.selectedId;
+    axes.x.set(f.x, s.axes.x);
+    axes.y.set(s.height, s.axes.y);
+    axes.z.set(f.z, s.axes.z);
+    moveTools.hidden = !moving;
+    moveUndo.disabled = !s.canUndo;
     snap.checked = s.snap;
     doneBtn.hidden = !s.selectedId;
+    moveBtn.hidden = !compact || !s.selectedId;
+    placeBtn.hidden = !compact || !!s.selectedId || !f.text;
+    hint.hidden = compact && s.selectedId !== null;
     root.classList.toggle("vtext--styling", styling);
     styleBtn.textContent = t(styling ? "voxelText.backToWords" : "voxelText.style");
     const full = s.mineCap !== null && s.mineCount >= s.mineCap;
@@ -649,9 +856,19 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     hint.classList.toggle("vtext__hint--warn", !s.selectedId && full);
   }
 
+  const onLayoutChange = (): void => render();
+  compactQuery.addEventListener("change", onLayoutChange);
+
   return {
     root,
     bar,
+    /** A text was picked: phones start with the move bar. */
+    showMove(): void {
+      moveView = true;
+    },
+    isCompact: (): boolean => compactQuery.matches,
+    /** The axis sliders are on screen. */
+    showsAxes: (): boolean => !!state?.visible && !!state.selectedId && axesBox.offsetParent !== null,
     render(next: VoxelTextPanelState): void {
       state = next;
       render();
@@ -668,6 +885,8 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
       input.blur();
     },
     dispose(): void {
+      compactQuery.removeEventListener("change", onLayoutChange);
+      host.classList.remove("hud--voxel-text-moving");
       root.remove();
       bar.remove();
     },

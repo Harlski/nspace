@@ -847,9 +847,15 @@
   "voxelText.error.offline": "Not connected. Try again in a moment.",
   "voxelText.status": "Text - type, then click to place it. Click your own text to change it (B or Build off to exit)",
   "voxelText.statusTouch": "Text - type, then tap to place it. Tap your own text to change it (Build off to exit)",
-  "voxelText.hint.placeTouch": "Tap in the room to place it",
+  "voxelText.hint.placeTouch": "Tap a spot, or press Place",
   "voxelText.hint.moveTouch": "Drag it to move. Drag the arrows for height",
   "voxelText.swatches": "Back to swatches",
   "voxelText.style": "Style",
-  "voxelText.backToWords": "Words"
+  "voxelText.backToWords": "Words",
+  "voxelText.move": "Move",
+  "voxelText.placeHere": "Place",
+  "voxelText.noSpotInView": "No free spot here. Walk somewhere else and try again.",
+  "voxelText.moveAxis": "Move along {axis}",
+  "voxelText.axisMore": "{axis} plus",
+  "voxelText.axisLess": "{axis} minus"
 }
