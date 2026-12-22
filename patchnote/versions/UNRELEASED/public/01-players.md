@@ -5,4 +5,4 @@
 
 ---
 
-- [PERF] The server no longer pauses for a moment each time someone opens the main menu or the top banner refreshes, so walking and mining stay smoother.
+_(Draft — not published.)_

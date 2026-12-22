@@ -5,4 +5,4 @@
 
 ---
 
-- [PERF] Fewer short freezes while playing, most noticeably later in the day.
+_(Draft — not published.)_
