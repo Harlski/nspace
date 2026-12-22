@@ -67,6 +67,7 @@ type Drag = {
   offsetZ: number;
   from: { x: number; y: number; z: number };
   moved: boolean;
+  valid: boolean;
   /** Began beside the text (touch), so the finger doesn't cover it; a tap there deselects. */
   beside: boolean;
 };
@@ -136,8 +137,8 @@ export type VoxelTextEditor = ReturnType<typeof createVoxelTextEditor>;
 export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
   const { game } = deps;
   const layer = game.voxelTexts;
-  const gizmo = new VoxelTextGizmo();
-  game.scene.add(gizmo.lines);
+  const gizmo = new VoxelTextGizmo((x, y, z) => game.surfaceYBelow(x, y, z));
+  game.scene.add(gizmo.group);
 
   let roomId = "";
   let managesAll = false;
@@ -562,6 +563,7 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     const upright = view.height > view.width;
     const cx = view.left + view.width * (upright ? 0.5 : 0.62);
     const cy = view.top + view.height * (upright ? 0.42 : 0.62);
+    let sunk: SurfaceHit | null = null;
     const reach = Math.min(view.width, view.height) * 0.42;
     for (let ring = 0; ring <= 4; ring++) {
       const n = ring === 0 ? 1 : 8;
@@ -570,9 +572,18 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
         const a = Math.PI / 2 + (i / n) * Math.PI * 2;
         const r = (reach * ring) / 4;
         const spot = game.pickSurfaceAt(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-        if (spot && spot.kind !== "side" && placeAt(spot)) return;
+        if (!spot || spot.kind === "side") continue;
+        const f = fieldsAt(spot);
+        if (!spotValid(f)) continue;
+        // Taller blocks next to the spot would swallow part of the text.
+        const clear = voxelTextTiles(f).every(
+          (tile) => game.surfaceYBelow(tile.x, VOXEL_TEXT_MAX_Y + 10, tile.z) <= spot.y + 0.1
+        );
+        if (clear && placeAt(spot)) return;
+        sunk ??= spot;
       }
     }
+    if (sunk && placeAt(sunk)) return;
     showMessage(t("voxelText.noSpotInView"));
   }
 
@@ -623,6 +634,7 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       offsetZ: p ? spec.z - p.z : 0,
       from: { x: spec.x, y: spec.y, z: spec.z },
       moved: false,
+      valid: true,
       beside,
     };
     try {
@@ -657,6 +669,7 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     next.y = tidy(next.y);
     next.z = tidy(next.z);
     const valid = spotValid({ ...cur, ...next });
+    d.valid = valid;
     layer.setTint(d.id, valid ? "none" : "invalid");
     if (valid) store.edit(d.id, next);
     else {
@@ -845,7 +858,9 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
     () => {
       syncMode();
       const marks: GizmoMark[] = [];
-      if (active && selectedId) marks.push({ id: selectedId, look: "selected" });
+      if (active && selectedId) {
+        marks.push({ id: selectedId, look: drag && !drag.valid ? "invalid" : "selected" });
+      }
       if (ghostAt) marks.push({ id: GHOST_ID, look: ghostAt.valid ? "ghost" : "invalid" });
       if (building && hoverId) marks.push({ id: hoverId, look: "hover" });
       const wasVisible = gizmo.lines.visible;

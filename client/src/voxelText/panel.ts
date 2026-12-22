@@ -449,7 +449,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
   message.setAttribute("role", "status");
   message.hidden = true;
 
-  // Lives in the "Place" options on large screens and in the move bar on phones.
+  // Up whenever a text is selected; on phones only in the move bar.
   const axesBox = el("div", "vtext__axes", editPane);
   const axes = {} as Record<VoxelTextAxis, AxisSlider>;
   for (const a of VOXEL_TEXT_AXES) axes[a] = axisSlider(axesBox, a, on);
@@ -773,6 +773,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
       return;
     }
     root.classList.toggle("vtext--dragging", s.dragging);
+    root.classList.toggle("vtext--selected", s.selectedId !== null);
     tabButtons[0].textContent = t(s.selectedId ? "voxelText.tab.edit" : "voxelText.tab.write");
     tabButtons[1].textContent = t("voxelText.tab.list", { count: s.rows.length });
     tabButtons[1].title = `${s.rows.length}/${VOXEL_TEXT_ROOM_CAP}`;
@@ -828,10 +829,8 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     turn.setEnabled(f.facing !== "camera");
     turn.set(Math.round(f.yawDeg) % 360);
     height.set(s.height);
-    // A placed text has the three sliders instead; a new one only has a height to choose.
+    // A placed text has the X / Y / Z sliders instead; a new one only has a height to choose.
     height.root.hidden = s.selectedId !== null;
-    const axesHome = compact ? editPane : place;
-    if (axesBox.parentElement !== axesHome) axesHome.insertBefore(axesBox, compact ? moveTools : snapRow);
     axesBox.hidden = compact ? !moving : !s.selectedId;
     axes.x.set(f.x, s.axes.x);
     axes.y.set(s.height, s.axes.y);

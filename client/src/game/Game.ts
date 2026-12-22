@@ -16034,14 +16034,7 @@ export class Game {
     const m = new THREE.Matrix4();
     const normalMatrix = new THREE.Matrix3();
     for (const hit of rc.intersectObjects(this.collectPlacedBlockPickRoots(), true)) {
-      if (!hit.face || !hit.object.visible) continue;
-      let o: THREE.Object3D | null = hit.object;
-      let isBlock = tileKeyFromInstancedPick(hit.object, hit.instanceId) !== null;
-      while (!isBlock && o) {
-        isBlock = typeof o.userData["tileKey"] === "string";
-        o = o.parent;
-      }
-      if (!isBlock) continue;
+      if (!hit.face || !hit.object.visible || !this.isPlacedBlockHit(hit)) continue;
       m.copy(hit.object.matrixWorld);
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
         hit.object.getMatrixAt(hit.instanceId, m);
@@ -16058,6 +16051,25 @@ export class Game {
     return p
       ? { kind: "floor", x: p.x, y: 0, z: p.z, nx: 0, nz: 0, distance: Infinity }
       : null;
+  }
+
+  /** Height of the block top (or the floor, 0) straight below a point. */
+  surfaceYBelow(x: number, y: number, z: number): number {
+    const down = new THREE.Raycaster(new THREE.Vector3(x, y, z), new THREE.Vector3(0, -1, 0));
+    for (const hit of down.intersectObjects(this.collectPlacedBlockPickRoots(), true)) {
+      if (hit.object.visible && this.isPlacedBlockHit(hit)) return Math.max(0, hit.point.y);
+    }
+    return 0;
+  }
+
+  /** Pick roots also hold labels, glows and the like; those are not something to stand on. */
+  private isPlacedBlockHit(hit: THREE.Intersection): boolean {
+    if (!hit.face) return false;
+    if (tileKeyFromInstancedPick(hit.object, hit.instanceId) !== null) return true;
+    for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
+      if (typeof o.userData["tileKey"] === "string") return true;
+    }
+    return false;
   }
 
   /** Point where the view line through a screen position crosses height `y`. */

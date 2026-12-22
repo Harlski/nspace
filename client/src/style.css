@@ -25304,6 +25304,31 @@ html .hud.hud--build-bottom-dock-visible .bhb-options .palette-sv-picker__hue {
   }
 }
 
+/* Low windows (small laptops): room for the sliders without the panel running off the screen. */
+@media (min-width: 641px) and (min-height: 561px) and (max-height: 660px) {
+  .vtext--selected {
+    top: calc(40px + env(safe-area-inset-top, 0px));
+  }
+  .vtext--selected .vtext__symbols {
+    display: none;
+  }
+  .vtext--selected .vtext__pane {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .vtext--selected .vtext__input {
+    min-height: 44px;
+    padding-top: 6px;
+  }
+  .vtext--selected .vtext__axes {
+    gap: 2px;
+  }
+  .vtext--selected .vtext__axis-step,
+  .vtext--selected .vtext__axis-track {
+    height: 22px;
+  }
+}
+
 /* Short screens (phones on their side): just the words, or words left and options right. */
 @media (max-height: 560px) and (min-width: 641px) {
   .vtext {
