@@ -4,13 +4,17 @@ import {
 } from "./mainSiteTypography.js";
 import { analyticsTopbarCss, analyticsTopbarHtml } from "./analyticsTopbar.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
-import { playerStatsCss, playerStatsSharedScript } from "./playerStatsPage.js";
+import {
+  playerShareCardScript,
+  playerStatsCss,
+  playerStatsSharedScript,
+} from "./playerStatsPage.js";
 
 /**
  * `/admin/user/:profile` — admin player page.
  *
  * Shows the player's own `/stats` layout (hero, earnings, activity, achievements,
- * payouts; shared renderers from `playerStatsPage.ts`) plus admin-only cards:
+ * payouts, share card; shared renderers from `playerStatsPage.ts`) plus admin-only cards:
  * moderation (chat mute, mining restriction, mining challenge, username, tutorial),
  * chat drill-down (original text, who saw it, surrounding conversation), login
  * history, and identity. Admin-only cards use a violet accent and an "Admin" tag.
@@ -44,6 +48,7 @@ export function adminUserPageHtml(): string {
   </div>
   <script>
 ${playerStatsSharedScript()}
+${playerShareCardScript()}
 ${adminPlayerScript()}
   </script>
 </body>
@@ -325,6 +330,7 @@ function adminPlayerScript(): string {
   function heroActions() {
     return "<div class='ap-hero-actions'>" +
       "<button type='button' class='ps-btn ps-btn--sm' id='apCopyWallet'>Copy wallet</button>" +
+      (stats ? "<a class='ps-btn ps-btn--sm' href='#psShare'>Share card</a>" : "") +
       "<a class='ps-btn ps-btn--sm' href='#apChat'>Chat</a>" +
       "<a class='ps-btn ps-btn--sm' href='#apMod'>Moderate</a>" +
       "</div>";
@@ -485,8 +491,9 @@ function adminPlayerScript(): string {
       return;
     }
     var opts = { admin: true };
-    el.innerHTML = "<div class='ps'>" + psEarningsHtml(stats, opts) + psActivityHtml(stats, opts) + psAchievementsAndPayoutsHtml(stats, opts) + "</div>";
+    el.innerHTML = "<div class='ps'>" + psEarningsHtml(stats, opts) + psActivityHtml(stats, opts) + psAchievementsAndPayoutsHtml(stats, opts) + psShareHtml(opts) + "</div>";
     wireChart(stats.earnings);
+    wireShare(stats, opts);
   }
 
   /* ---------- Chat drill-down ---------- */

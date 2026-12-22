@@ -55,6 +55,7 @@ export function playerStatsPageHtml(translator: Translator): string {
   <div id="wrap"></div>
   <script>
 ${playerStatsSharedScript()}
+${playerShareCardScript()}
 ${playerStatsScript(msSigningHexSpinner)}
   </script>
 </body>
@@ -467,7 +468,219 @@ export function playerStatsSharedScript(): string {
   `;
 }
 
-/** Inline script for `/stats` only (sign-in, last-visit baseline, share card). */
+/** Share card section (canvas card, share, X, copy, download). Needs `playerStatsSharedScript`. Used by `/stats` and the admin player page. */
+export function playerShareCardScript(): string {
+  return `
+    /* ---------- Share card ---------- */
+    var cardIdentImg = null;
+    var showNimOnCard = true;
+
+    /** opts: { admin: bool }. Admin cards are about someone else, so the invite text names the player. */
+    function psShareHtml(opts) {
+      return "<section class='ps-card' id='psShare' aria-labelledby='psShareH'><h2 id='psShareH'>" + (opts.admin ? "Share player card" : "Share &amp; invite friends") + "</h2>" +
+        "<div class='ps-share'><canvas id='psCard' width='1200' height='630' aria-label='" + (opts.admin ? "Shareable stats card for this player" : "Your shareable stats card") + "'></canvas>" +
+        "<div class='ps-share__actions'>" +
+        "<button type='button' class='ps-btn ps-btn--primary' id='psShareBtn'>Share card</button>" +
+        "<a class='ps-btn' id='psXBtn' target='_blank' rel='noopener noreferrer'>Post on X</a>" +
+        "<button type='button' class='ps-btn' id='psCopyBtn'>Copy invite text</button>" +
+        "<button type='button' class='ps-btn' id='psDlBtn'>Download image</button>" +
+        "<label class='ps-share__opt'><input type='checkbox' id='psShowNim'" + (showNimOnCard ? " checked" : "") + "/> Show NIM earned on the card</label>" +
+        "<div class='ps-share__msg' id='psShareMsg' aria-live='polite'></div>" +
+        "</div></div></section>";
+    }
+    function inviteUrl() {
+      return location.origin + "/";
+    }
+    function inviteText(s, opts) {
+      var parts = [];
+      var nim = s.earnings ? lunaToNim(s.earnings.totalLuna) : 0;
+      if (showNimOnCard && nim > 0) parts.push((opts.admin ? "earned " : "I've earned ") + fmtNim(nim) + " NIM");
+      parts.push((opts.admin ? "reached Level " : "I'm Level ") + s.level.level);
+      var a = s.activity;
+      if (a.blocksMined > 0) parts.push("mined " + fmtCompact(a.blocksMined) + " blocks");
+      else if (a.pixelsPainted > 0) parts.push("painted " + fmtCompact(a.pixelsPainted) + " pixels");
+      var lead = parts.length > 2 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts.join(" and ");
+      if (opts.admin) lead = String(s.displayName || "This player") + " has " + lead;
+      return lead + " in Nimiq Space, a free multiplayer world where you earn NIM by playing. Come hang out:";
+    }
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+    function drawCard(s) {
+      var c = document.getElementById("psCard");
+      if (!c) return;
+      var ctx = c.getContext("2d");
+      var W = c.width, H = c.height;
+      var bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, "#101a2b");
+      bg.addColorStop(1, "#0a0f17");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+      // Isometric tile motif
+      ctx.save();
+      ctx.globalAlpha = 0.07;
+      ctx.strokeStyle = "#e9b213";
+      ctx.lineWidth = 2;
+      for (var gx = -2; gx < 14; gx++) {
+        for (var gy = 0; gy < 10; gy++) {
+          var cx = 760 + gx * 70 - gy * 70 + (gy % 2) * 0, cy = -40 + gx * 35 + gy * 35;
+          if (cx < 640 || cx > W + 80) continue;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 35); ctx.lineTo(cx + 70, cy); ctx.lineTo(cx, cy + 35); ctx.lineTo(cx - 70, cy); ctx.closePath();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      var font = "Mulish, Muli, -apple-system, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "#e9b213";
+      ctx.font = "800 30px " + font;
+      ctx.fillText("NIMIQ", 72, 92);
+      var nw = ctx.measureText("NIMIQ ").width;
+      ctx.fillStyle = "#c8d4e4";
+      ctx.fillText("SPACE", 72 + nw, 92);
+
+      if (cardIdentImg && cardIdentImg.complete && cardIdentImg.naturalWidth) {
+        ctx.drawImage(cardIdentImg, 72, 136, 132, 132);
+      }
+      ctx.fillStyle = "#e6edf3";
+      ctx.font = "800 54px " + font;
+      var name = String(s.displayName || "Player");
+      while (ctx.measureText(name).width > 520 && name.length > 4) name = name.slice(0, -2);
+      if (name !== String(s.displayName || "Player")) name += "\\u2026";
+      ctx.fillText(name, 230, 196);
+      ctx.font = "700 28px " + font;
+      ctx.fillStyle = "#9fb0c7";
+      var sub = "Level " + s.level.level + (s.streakDays > 1 ? "  \\u00b7  " + s.streakDays + "-day streak" : "");
+      ctx.fillText(sub, 232, 244);
+
+      // Headline stat
+      var nim = s.earnings ? lunaToNim(s.earnings.totalLuna) : 0;
+      var a = s.activity;
+      var headLabel, headValue;
+      if (showNimOnCard && nim > 0) { headLabel = "NIM EARNED BY PLAYING"; headValue = fmtNim(nim); }
+      else { headLabel = "ACHIEVEMENT POINTS"; headValue = fmtInt(s.level.points); }
+      ctx.fillStyle = "#9fb0c7";
+      ctx.font = "700 22px " + font;
+      ctx.fillText(headLabel, 72, 340);
+      ctx.fillStyle = "#e9b213";
+      ctx.font = "800 92px " + font;
+      ctx.fillText(headValue, 68, 428);
+
+      // Three supporting stats
+      var picks = [
+        ["Blocks mined", a.blocksMined], ["Pixels painted", a.pixelsPainted], ["Tiles explored", a.tilesExplored],
+        ["Rooms visited", a.roomsVisited], ["Goals scored", a.goalsScored], ["Blocks placed", a.blocksPlaced],
+        ["Achievements", s.achievements.completed]
+      ].filter(function (p) { return p[1] > 0; }).slice(0, 3);
+      for (var i = 0; i < picks.length; i++) {
+        var x = 72 + i * 250, y = 478;
+        roundRect(ctx, x, y, 230, 92, 14);
+        ctx.fillStyle = "rgba(255,255,255,0.05)";
+        ctx.fill();
+        ctx.fillStyle = "#e6edf3";
+        ctx.font = "800 36px " + font;
+        ctx.fillText(fmtCompact(picks[i][1]), x + 20, y + 46);
+        ctx.fillStyle = "#9fb0c7";
+        ctx.font = "600 19px " + font;
+        ctx.fillText(String(picks[i][0]), x + 20, y + 76);
+      }
+
+      // Call to action
+      roundRect(ctx, 860, 500, 268, 70, 35);
+      ctx.fillStyle = "#e9b213";
+      ctx.fill();
+      ctx.fillStyle = "#1b1503";
+      ctx.font = "800 26px " + font;
+      var cta = "Play free \\u2192";
+      ctx.fillText(cta, 994 - ctx.measureText(cta).width / 2, 544);
+      ctx.fillStyle = "#c8d4e4";
+      ctx.font = "700 24px " + font;
+      var host = location.host || "nimiq.space";
+      ctx.fillText(host, 994 - ctx.measureText(host).width / 2, 476);
+    }
+    function cardBlob() {
+      return new Promise(function (resolve) {
+        var c = document.getElementById("psCard");
+        if (!c || !c.toBlob) { resolve(null); return; }
+        try { c.toBlob(function (b) { resolve(b); }, "image/png"); } catch (e) { resolve(null); }
+      });
+    }
+    function flash(msg) {
+      var el = document.getElementById("psShareMsg");
+      if (!el) return;
+      el.textContent = msg;
+      setTimeout(function () { if (el.textContent === msg) el.textContent = ""; }, 2600);
+    }
+    function wireShare(s, opts) {
+      function refreshX() {
+        var x = document.getElementById("psXBtn");
+        if (x) x.href = "https://x.com/intent/tweet?text=" + encodeURIComponent(inviteText(s, opts)) + "&url=" + encodeURIComponent(inviteUrl());
+      }
+      var redraw = function () { drawCard(s); refreshX(); };
+      if (s.identicon) {
+        cardIdentImg = new Image();
+        cardIdentImg.onload = redraw;
+        cardIdentImg.src = s.identicon;
+      }
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(redraw);
+      redraw();
+
+      document.getElementById("psShowNim").addEventListener("change", function (ev) {
+        showNimOnCard = !!ev.target.checked;
+        redraw();
+      });
+      document.getElementById("psCopyBtn").addEventListener("click", function () {
+        var text = inviteText(s, opts) + " " + inviteUrl();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { flash("Copied. Paste it anywhere."); }, function () { flash(text); });
+        } else {
+          flash(text);
+        }
+      });
+      document.getElementById("psDlBtn").addEventListener("click", async function () {
+        var b = await cardBlob();
+        if (!b) { flash("Could not create the image."); return; }
+        var url = URL.createObjectURL(b);
+        var link = document.createElement("a");
+        link.href = url;
+        link.download = "nimiq-space-stats.png";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      });
+      document.getElementById("psShareBtn").addEventListener("click", async function () {
+        var text = inviteText(s, opts);
+        var url = inviteUrl();
+        var b = await cardBlob();
+        var file = null;
+        try { if (b) file = new File([b], "nimiq-space-stats.png", { type: "image/png" }); } catch (e) { file = null; }
+        try {
+          if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], text: text + " " + url });
+            return;
+          }
+          if (navigator.share) {
+            await navigator.share({ text: text, url: url });
+            return;
+          }
+        } catch (e) {
+          if (e && e.name === "AbortError") return;
+        }
+        window.open(document.getElementById("psXBtn").href, "_blank", "noopener");
+      });
+    }
+  `;
+}
+
+/** Inline script for `/stats` only (sign-in, last-visit baseline). */
 function playerStatsScript(msSigningHexSpinner: string): string {
   return `
     var MS_SIGNING_HEX_SPINNER = ${msSigningHexSpinner};
@@ -479,8 +692,6 @@ function playerStatsScript(msSigningHexSpinner: string): string {
 
     var lastStats = null;
     var lastLoadAt = 0;
-    var cardIdentImg = null;
-    var showNimOnCard = true;
 
     function readAuthToken() {
       if (typeof window.__nsHydrateMainSiteAuth === "function") window.__nsHydrateMainSiteAuth();
@@ -626,211 +837,12 @@ function playerStatsScript(msSigningHexSpinner: string): string {
         psHeroHtml(s, opts) +
         psEarningsHtml(s, opts) +
         psActivityHtml(s, opts) +
-        psAchievementsAndPayoutsHtml(s, opts);
-      html += "<section class='ps-card' id='psShare' aria-labelledby='psShareH'><h2 id='psShareH'>Share &amp; invite friends</h2>" +
-        "<div class='ps-share'><canvas id='psCard' width='1200' height='630' aria-label='Your shareable stats card'></canvas>" +
-        "<div class='ps-share__actions'>" +
-        "<button type='button' class='ps-btn ps-btn--primary' id='psShareBtn'>Share card</button>" +
-        "<a class='ps-btn' id='psXBtn' target='_blank' rel='noopener noreferrer'>Post on X</a>" +
-        "<button type='button' class='ps-btn' id='psCopyBtn'>Copy invite text</button>" +
-        "<button type='button' class='ps-btn' id='psDlBtn'>Download image</button>" +
-        "<label class='ps-share__opt'><input type='checkbox' id='psShowNim'" + (showNimOnCard ? " checked" : "") + "/> Show NIM earned on the card</label>" +
-        "<div class='ps-share__msg' id='psShareMsg' aria-live='polite'></div>" +
-        "</div></div></section>";
+        psAchievementsAndPayoutsHtml(s, opts) +
+        psShareHtml(opts);
       html += "</div>";
       document.getElementById("wrap").innerHTML = html;
       wireChart(s.earnings);
-      wireShare(s);
-    }
-
-    /* ---------- Share card ---------- */
-    function inviteUrl() {
-      return location.origin + "/";
-    }
-    function inviteText(s) {
-      var parts = [];
-      var nim = s.earnings ? lunaToNim(s.earnings.totalLuna) : 0;
-      if (showNimOnCard && nim > 0) parts.push("I've earned " + fmtNim(nim) + " NIM");
-      parts.push("I'm Level " + s.level.level);
-      var a = s.activity;
-      if (a.blocksMined > 0) parts.push("mined " + fmtCompact(a.blocksMined) + " blocks");
-      else if (a.pixelsPainted > 0) parts.push("painted " + fmtCompact(a.pixelsPainted) + " pixels");
-      var lead = parts.length > 2 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts.join(" and ");
-      return lead + " in Nimiq Space, a free multiplayer world where you earn NIM by playing. Come hang out:";
-    }
-    function roundRect(ctx, x, y, w, h, r) {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.arcTo(x + w, y, x + w, y + h, r);
-      ctx.arcTo(x + w, y + h, x, y + h, r);
-      ctx.arcTo(x, y + h, x, y, r);
-      ctx.arcTo(x, y, x + w, y, r);
-      ctx.closePath();
-    }
-    function drawCard(s) {
-      var c = document.getElementById("psCard");
-      if (!c) return;
-      var ctx = c.getContext("2d");
-      var W = c.width, H = c.height;
-      var bg = ctx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0, "#101a2b");
-      bg.addColorStop(1, "#0a0f17");
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-      // Isometric tile motif
-      ctx.save();
-      ctx.globalAlpha = 0.07;
-      ctx.strokeStyle = "#e9b213";
-      ctx.lineWidth = 2;
-      for (var gx = -2; gx < 14; gx++) {
-        for (var gy = 0; gy < 10; gy++) {
-          var cx = 760 + gx * 70 - gy * 70 + (gy % 2) * 0, cy = -40 + gx * 35 + gy * 35;
-          if (cx < 640 || cx > W + 80) continue;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy - 35); ctx.lineTo(cx + 70, cy); ctx.lineTo(cx, cy + 35); ctx.lineTo(cx - 70, cy); ctx.closePath();
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-
-      var font = "Mulish, Muli, -apple-system, 'Segoe UI', Roboto, sans-serif";
-      ctx.fillStyle = "#e9b213";
-      ctx.font = "800 30px " + font;
-      ctx.fillText("NIMIQ", 72, 92);
-      var nw = ctx.measureText("NIMIQ ").width;
-      ctx.fillStyle = "#c8d4e4";
-      ctx.fillText("SPACE", 72 + nw, 92);
-
-      if (cardIdentImg && cardIdentImg.complete && cardIdentImg.naturalWidth) {
-        ctx.drawImage(cardIdentImg, 72, 136, 132, 132);
-      }
-      ctx.fillStyle = "#e6edf3";
-      ctx.font = "800 54px " + font;
-      var name = String(s.displayName || "Player");
-      while (ctx.measureText(name).width > 520 && name.length > 4) name = name.slice(0, -2);
-      if (name !== String(s.displayName || "Player")) name += "\\u2026";
-      ctx.fillText(name, 230, 196);
-      ctx.font = "700 28px " + font;
-      ctx.fillStyle = "#9fb0c7";
-      var sub = "Level " + s.level.level + (s.streakDays > 1 ? "  \\u00b7  " + s.streakDays + "-day streak" : "");
-      ctx.fillText(sub, 232, 244);
-
-      // Headline stat
-      var nim = s.earnings ? lunaToNim(s.earnings.totalLuna) : 0;
-      var a = s.activity;
-      var headLabel, headValue;
-      if (showNimOnCard && nim > 0) { headLabel = "NIM EARNED BY PLAYING"; headValue = fmtNim(nim); }
-      else { headLabel = "ACHIEVEMENT POINTS"; headValue = fmtInt(s.level.points); }
-      ctx.fillStyle = "#9fb0c7";
-      ctx.font = "700 22px " + font;
-      ctx.fillText(headLabel, 72, 340);
-      ctx.fillStyle = "#e9b213";
-      ctx.font = "800 92px " + font;
-      ctx.fillText(headValue, 68, 428);
-
-      // Three supporting stats
-      var picks = [
-        ["Blocks mined", a.blocksMined], ["Pixels painted", a.pixelsPainted], ["Tiles explored", a.tilesExplored],
-        ["Rooms visited", a.roomsVisited], ["Goals scored", a.goalsScored], ["Blocks placed", a.blocksPlaced],
-        ["Achievements", s.achievements.completed]
-      ].filter(function (p) { return p[1] > 0; }).slice(0, 3);
-      for (var i = 0; i < picks.length; i++) {
-        var x = 72 + i * 250, y = 478;
-        roundRect(ctx, x, y, 230, 92, 14);
-        ctx.fillStyle = "rgba(255,255,255,0.05)";
-        ctx.fill();
-        ctx.fillStyle = "#e6edf3";
-        ctx.font = "800 36px " + font;
-        ctx.fillText(fmtCompact(picks[i][1]), x + 20, y + 46);
-        ctx.fillStyle = "#9fb0c7";
-        ctx.font = "600 19px " + font;
-        ctx.fillText(String(picks[i][0]), x + 20, y + 76);
-      }
-
-      // Call to action
-      roundRect(ctx, 860, 500, 268, 70, 35);
-      ctx.fillStyle = "#e9b213";
-      ctx.fill();
-      ctx.fillStyle = "#1b1503";
-      ctx.font = "800 26px " + font;
-      var cta = "Play free \\u2192";
-      ctx.fillText(cta, 994 - ctx.measureText(cta).width / 2, 544);
-      ctx.fillStyle = "#c8d4e4";
-      ctx.font = "700 24px " + font;
-      var host = location.host || "nimiq.space";
-      ctx.fillText(host, 994 - ctx.measureText(host).width / 2, 476);
-    }
-    function cardBlob() {
-      return new Promise(function (resolve) {
-        var c = document.getElementById("psCard");
-        if (!c || !c.toBlob) { resolve(null); return; }
-        try { c.toBlob(function (b) { resolve(b); }, "image/png"); } catch (e) { resolve(null); }
-      });
-    }
-    function flash(msg) {
-      var el = document.getElementById("psShareMsg");
-      if (!el) return;
-      el.textContent = msg;
-      setTimeout(function () { if (el.textContent === msg) el.textContent = ""; }, 2600);
-    }
-    function wireShare(s) {
-      function refreshX() {
-        var x = document.getElementById("psXBtn");
-        if (x) x.href = "https://x.com/intent/tweet?text=" + encodeURIComponent(inviteText(s)) + "&url=" + encodeURIComponent(inviteUrl());
-      }
-      var redraw = function () { drawCard(s); refreshX(); };
-      if (s.identicon) {
-        cardIdentImg = new Image();
-        cardIdentImg.onload = redraw;
-        cardIdentImg.src = s.identicon;
-      }
-      if (document.fonts && document.fonts.ready) document.fonts.ready.then(redraw);
-      redraw();
-
-      document.getElementById("psShowNim").addEventListener("change", function (ev) {
-        showNimOnCard = !!ev.target.checked;
-        redraw();
-      });
-      document.getElementById("psCopyBtn").addEventListener("click", function () {
-        var text = inviteText(s) + " " + inviteUrl();
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function () { flash("Copied. Paste it anywhere."); }, function () { flash(text); });
-        } else {
-          flash(text);
-        }
-      });
-      document.getElementById("psDlBtn").addEventListener("click", async function () {
-        var b = await cardBlob();
-        if (!b) { flash("Could not create the image."); return; }
-        var url = URL.createObjectURL(b);
-        var link = document.createElement("a");
-        link.href = url;
-        link.download = "nimiq-space-stats.png";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-      });
-      document.getElementById("psShareBtn").addEventListener("click", async function () {
-        var text = inviteText(s);
-        var url = inviteUrl();
-        var b = await cardBlob();
-        var file = null;
-        try { if (b) file = new File([b], "nimiq-space-stats.png", { type: "image/png" }); } catch (e) { file = null; }
-        try {
-          if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], text: text + " " + url });
-            return;
-          }
-          if (navigator.share) {
-            await navigator.share({ text: text, url: url });
-            return;
-          }
-        } catch (e) {
-          if (e && e.name === "AbortError") return;
-        }
-        window.open(document.getElementById("psXBtn").href, "_blank", "noopener");
-      });
+      wireShare(s, opts);
     }
 
     /* ---------- Load ---------- */
