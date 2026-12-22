@@ -68,6 +68,13 @@ const ROOM_TILE_PX = 4;
 const ROOM_DETAIL_MAX_TILES = 128;
 const VOID_COLOR = "#0b1120";
 
+const toggleIcon = (paths: string): string =>
+  `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const HIDE_MAP_ICON = toggleIcon('<path d="M6 12h12"/>');
+const SHOW_MAP_ICON = toggleIcon(
+  '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>'
+);
+
 const PIXEL_BOUNDS = getRoomBaseBounds(PIXEL_ROOM_ID);
 
 /** Rooms without a map: the Maze (it would show the route and exit), the Wilds, and soccer. */
@@ -138,13 +145,13 @@ export function createRoomMinimap(
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "room-minimap__toggle";
-  toggle.textContent = "Map";
   const canvas = document.createElement("canvas");
   canvas.className = "room-minimap__canvas";
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "Room map");
-  root.append(toggle, canvas);
-  parent.appendChild(root);
+  root.append(canvas, toggle);
+  // First in the top-right stack, so "Return to Hub" sits under the map.
+  parent.prepend(root);
 
   // `tilePx` px per tile; the display canvas scales it.
   const board = document.createElement("canvas");
@@ -435,7 +442,10 @@ export function createRoomMinimap(
     root.hidden = roomId === null;
     root.classList.toggle("room-minimap--collapsed", collapsed);
     toggle.setAttribute("aria-expanded", String(!collapsed));
-    toggle.title = collapsed ? "Show map" : "Hide map";
+    const toggleLabel = collapsed ? "Show map" : "Hide map";
+    toggle.title = toggleLabel;
+    toggle.setAttribute("aria-label", toggleLabel);
+    toggle.innerHTML = collapsed ? SHOW_MAP_ICON : HIDE_MAP_ICON;
     if (running()) {
       if (isPixel) seedImplicitBoard();
       boardDirty = true;

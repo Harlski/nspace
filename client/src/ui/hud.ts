@@ -15375,26 +15375,17 @@ export function createHud(
       if (ui.contains(buildModeStrip)) {
         ui.removeChild(buildModeStrip);
       }
-      if (topBar.contains(returnHomeBtn)) {
-        topBar.removeChild(returnHomeBtn);
-      }
-      payRightRail.replaceChildren(returnHomeBtn, buildModeStrip);
+      payRightRail.replaceChildren(buildModeStrip);
       mountPayPreviewSatellite(mode);
       return;
     }
 
     payRightRail.hidden = true;
-    if (payRightRail.contains(returnHomeBtn)) {
-      payRightRail.removeChild(returnHomeBtn);
-    }
     if (payRightRail.contains(buildModeStrip)) {
       payRightRail.removeChild(buildModeStrip);
     }
     if (ui.contains(buildModeStrip)) {
       ui.removeChild(buildModeStrip);
-    }
-    if (!topBar.contains(returnHomeBtn)) {
-      topBar.insertBefore(returnHomeBtn, topActions);
     }
     if (!topBar.contains(buildModeStrip)) {
       topBar.insertBefore(buildModeStrip, topActions);

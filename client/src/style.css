@@ -2852,7 +2852,7 @@ html.nspace-mobile-play-host .hud-status-sub--empty {
   padding: 0;
 }
 
-/* Landscape Pay: right action rail (Return Home, Build, preview) */
+/* Landscape Pay: right action rail (Build, preview) */
 html.nspace-mobile-landscape .hud-pay-right-rail {
   position: absolute;
   top: var(--hud-below-top-wrap);
@@ -2876,23 +2876,6 @@ html.nspace-mobile-landscape .hud-pay-right-rail {
 
 html.nspace-mobile-landscape .hud-pay-right-rail > * {
   pointer-events: auto;
-}
-
-html.nspace-mobile-landscape .hud-pay-right-rail > .hud-return-home {
-  position: relative;
-  top: auto;
-  right: auto;
-  left: auto;
-  bottom: auto;
-  margin: 0;
-  width: 100%;
-  min-height: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 5px 6px;
-  font-size: 11px;
-  box-sizing: border-box;
 }
 
 html.nspace-mobile-landscape .hud-pay-right-rail > .hud-build-mode-strip {
@@ -2934,7 +2917,6 @@ html.nspace-mobile-landscape .hud-top {
 }
 
 html.nspace-mobile-landscape .hud-top > .hud-top-actions {
-  pointer-events: auto;
   margin-right: 6px;
 }
 
@@ -4795,9 +4777,14 @@ button.hud-brand:focus-visible {
   align-items: flex-end;
 }
 
-/* Top-right stack: no edge collapse control */
+/* Top-right stack (map, Return to Hub): the gaps around its items stay clickable world. */
 .hud .hud-top {
   padding-right: max(8px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+
+.hud .hud-top > * {
+  pointer-events: auto;
 }
 
 .hud-top-actions {
@@ -5761,12 +5748,6 @@ button.hud-brand:focus-visible {
     box-sizing: border-box;
     overflow: visible;
     pointer-events: none;
-  }
-
-  .hud-top > .hud-return-home,
-  .hud-top > .hud-top-actions {
-    pointer-events: auto;
-    margin-right: calc(8px + env(safe-area-inset-right, 0px));
   }
 
   .hud-top-actions {
@@ -22036,39 +22017,45 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   color: #4ade80;
 }
 
-/* Room minimap (client/src/ui/roomMinimap.ts): whole room + view outline. */
+/* Room minimap (client/src/ui/roomMinimap.ts): whole room + view outline.
+   First item of the top-right `.hud-top` stack; "Return to Hub" follows it. */
 .room-minimap {
-  position: absolute;
-  /* Below the top bar and the top-right "Return to Hub" button. */
-  top: calc(var(--hud-below-top-wrap, 52px) + 46px);
-  right: calc(var(--hud-mode-sidebar-width, 0px) + max(10px, env(safe-area-inset-right, 0px)));
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  pointer-events: auto;
+  position: relative;
+  flex: 0 0 auto;
+  margin-top: 8px;
 }
 
 .room-minimap[hidden] {
   display: none;
 }
 
+/* Sits in the map's corner, and stays in that spot when the map is hidden. */
 .room-minimap__toggle {
-  padding: 3px 10px;
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: 6px;
   background: rgba(15, 23, 42, 0.88);
   box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.35);
   color: #e2e8f0;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
   cursor: pointer;
 }
 
 .room-minimap__toggle:hover {
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.75);
+}
+
+@media (pointer: coarse) {
+  .room-minimap__toggle {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 .room-minimap__canvas {
@@ -22087,8 +22074,8 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   display: none;
 }
 
-.hud.hud--stream-cinema .room-minimap {
-  display: none;
+.room-minimap--collapsed .room-minimap__toggle {
+  position: static;
 }
 
 .room-minimap--zoomable .room-minimap__canvas {
@@ -22097,13 +22084,6 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 
 .room-minimap--zoomed .room-minimap__canvas {
   cursor: zoom-out;
-}
-
-/* Portrait phones stack the Build button under "Return to Hub". */
-html.nspace-mobile-portrait
-  .hud:has(.hud-top > .hud-build-mode-strip:not([hidden]))
-  .room-minimap {
-  top: calc(var(--hud-below-top-wrap, 52px) + 72px);
 }
 
 /* The Bag opens in the same corner; the map comes back when it closes. */

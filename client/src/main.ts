@@ -1152,7 +1152,7 @@ function enterGame(
   void syncTelescopeUnlockFromAchievements();
   // Room minimap (all rooms): whole room + current view outline.
   const roomMinimap = createRoomMinimap(
-    (canvasHost.parentElement?.querySelector(":scope > .hud") as HTMLElement | null) ??
+    (canvasHost.parentElement?.querySelector(":scope > .hud > .hud-top") as HTMLElement | null) ??
       hudRoot,
     () => {
       const self = game.getSelfPosition();
