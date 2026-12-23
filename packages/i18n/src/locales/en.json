@@ -918,6 +918,7 @@
   "land.notice.linked": "This is your live room. Tap Edit room to change it.",
   "land.notice.notHere": "That can't be used on this map yet.",
   "land.notice.notSelling": "Land here is not for sale right now.",
+  "land.notice.tooMuchLand": "One player can own up to {max} tiles here. You have {owned}.",
   "land.notice.guest": "Sign in to buy land.",
   "land.notice.bad_size": "Land is 5 to 30 tiles per side.",
   "land.notice.no_land": "Someone was faster. This land is taken.",

@@ -259,7 +259,7 @@ export function adminSettingsPageHtml(): string {
           (j.landMode
             ? " Overrides deploy env <code>LAND_ENABLED</code> (" + shaperLabel[landEnv] + ")."
             : " Not set here yet: following deploy env <code>LAND_ENABLED</code> (" + shaperLabel[landEnv] + ").") +
-          " Prices, and which rooms sell land: <a href='/admin/rooms' style='color:#7ab8ff'>Rooms</a>. Late payments: <a href='/admin/land' style='color:#7ab8ff'>Land</a>.</p>" +
+          " Prices, sold land and late payments: <a href='/admin/land' style='color:#7ab8ff'>Land</a>.</p>" +
           "<div class='set-actions'>" +
           "<button type='button' id='save-land-btn'>Save</button>" +
           "<span id='save-land-msg' class='ok' hidden></span>" +

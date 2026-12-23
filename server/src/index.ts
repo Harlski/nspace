@@ -71,6 +71,9 @@ import {
   setLandPricing,
   checkLandPricing,
   getLandPricing,
+  getLandAdminRooms,
+  applyLandDefaults,
+  renameLandZone,
   setRoomLand,
   applyLandMode,
   getLandLateOrders,
@@ -196,7 +199,7 @@ import { adminSystemPageHtml } from "./adminSystemPage.js";
 import { adminSettingsPageHtml } from "./adminSettingsPage.js";
 import { adminLandPageHtml } from "./adminLandPage.js";
 import { reportBotScript } from "./roomBots.js";
-import { LAND_ROOM_ID, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
+import { LAND_ROOM_ID, changePricing, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
 import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
@@ -377,6 +380,7 @@ import {
   type HolidayModeSetting,
   patchAdminRuntimeSettings,
   parseLandModeSetting,
+  getLandDefaults,
   parseShaperModeSetting,
   type LandModeSetting,
   type ShaperModeSetting,
@@ -2843,6 +2847,37 @@ function shaperSettingsWire(): {
 function landSettingsWire(): { landModeEffective: LandMode; landModeEnv: LandMode } {
   return { landModeEffective: landMode(), landModeEnv: landModeFromEnv() };
 }
+
+/** land: everything `/admin/land` shows. Names, prices and sales are saved through `PUT /api/admin/rooms/:id`. */
+app.get("/api/admin/land", requireSystemAdminWallet, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ mode: landMode(), defaults: getLandDefaults(), ...getLandAdminRooms() });
+});
+
+/** land: the price for every room that has none of its own. */
+app.put("/api/admin/land/defaults", requireSystemAdminWallet, (req, res) => {
+  const next = changePricing(getLandDefaults(), req.body, Date.now());
+  if ("error" in next) {
+    res.status(400).json(next);
+    return;
+  }
+  patchAdminRuntimeSettings({ landDefaults: next });
+  applyLandDefaults();
+  res.json({ ok: true });
+});
+
+app.put("/api/admin/land/:roomId/zones/:zoneId", requireSystemAdminWallet, (req, res) => {
+  const name = (req.body as { name?: unknown } | null)?.name;
+  const problem =
+    typeof name === "string"
+      ? renameLandZone(String(req.params.roomId), Number(req.params.zoneId), name)
+      : "Send a name.";
+  if (problem) {
+    res.status(400).json({ error: problem });
+    return;
+  }
+  res.json({ ok: true });
+});
 
 /** land: payments that arrived after the land had gone to someone else. */
 app.get("/api/admin/land/late", requireSystemAdminWallet, (_req, res) => {

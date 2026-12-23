@@ -348,6 +348,7 @@ import {
   type WildsZoneDef,
 } from "./wilds/index.js";
 // land: shared map of player-owned zones (feature-flagged pilot - grep "land")
+import { getLandDefaults } from "./adminRuntimeSettingsStore.js";
 import {
   canEnterLand,
   LAND_ROOM_ID,
@@ -362,6 +363,7 @@ import {
   type LandEditProblem,
   type LandHost,
   type LandLateOrder,
+  type LandAdminView,
   type LandOutMsg,
   type LandPricingView,
 } from "./land/index.js";
@@ -8358,6 +8360,34 @@ export function setLandPricing(roomId: string, raw: unknown, by: string): string
   return landWorld(roomId)?.setPricing(raw, by) ?? null;
 }
 
+/** land: every room with land, for `/admin/land`, and the official rooms that could sell theirs. */
+export function getLandAdminRooms(): {
+  rooms: Array<LandAdminView & { id: string; name: string; isPublic: boolean; online: number; canStop: boolean }>;
+  addable: Array<{ id: string; name: string }>;
+} {
+  const defs = listRoomDefinitions();
+  return {
+    rooms: defs.flatMap((d) => {
+      const world = landWorld(d.id);
+      if (!world) return [];
+      const online = [...roomOf(d.id).values()].filter((c) => !c.streamObserver).length;
+      return [{ id: d.id, name: d.displayName, isPublic: d.isPublic, online, canStop: d.id !== LAND_ROOM_ID, ...world.adminView() }];
+    }),
+    addable: defs.filter((d) => d.isOfficial && !isLandRoomId(d.id)).map((d) => ({ id: d.id, name: d.displayName })),
+  };
+}
+
+/** land: tell every room that follows the default price. */
+export function applyLandDefaults(): void {
+  for (const world of landWorlds.values()) world.defaultPricingChanged();
+}
+
+/** land: returns what is wrong, or null once saved. */
+export function renameLandZone(roomId: string, zoneId: number, name: string): string | null {
+  const world = landWorld(roomId);
+  return world ? world.adminRename(zoneId, name) : "This room has no land.";
+}
+
 const LAND_IS_OFF = "Land is off. Set it to Admin only or On in Settings first.";
 
 /**
@@ -8500,6 +8530,7 @@ const landHostFor = (landRoomId: string): LandHost => ({
   // Admins and the room's builders shape an official room as before. The first map's plaza stays bare.
   mayBuildOnPlaza: (address) =>
     landRoomId !== LAND_ROOM_ID && (isAdmin(address) || isDynamicRoomBuilder(landRoomId, address)),
+  defaultPricing: getLandDefaults,
   blocks: () => placedMap(landRoomId),
   floor: () => extraFloorMap(landRoomId),
   noWalk: () => noWalkReadonly(landRoomId) ?? new Set<string>(),

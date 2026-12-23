@@ -60,8 +60,6 @@ export function adminRoomsPageHtml(): string {
     .room-row { display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
     .room-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.82rem; color: #c8d4e4; }
     .room-field .room-inline input[type="number"] { width: 4.2rem; }
-    .room-field .room-inline input[data-land='price'] { width: 7rem; }
-    .room-inline[hidden] { display: none; }
     .room-toggle { display: inline-flex; gap: 0.4rem; align-items: center; font-size: 0.82rem; color: #c8d4e4; }
     .room-builders { display: flex; flex-direction: column; gap: 0.3rem; }
     .room-builder-list { display: flex; flex-direction: column; gap: 0.25rem; }
@@ -307,33 +305,9 @@ export function adminRoomsPageHtml(): string {
       return true;
     }
 
-    // Rooms with land: what a tile costs, and an optional discount while nobody buys.
-    function landPricingHtml(p) {
-      if (!p) return "";
-      function num(key, value, min, max, label) {
-        return "<input type='number' data-land='" + key + "' value='" + value + "' min='" + min + "' max='" + max + "' step='" + (key === "price" ? "any" : "1") + "' aria-label='" + label + "'/>";
-      }
-      var now = "Players pay now: " + nimText(p.nowLuna) + " per tile";
-      if (p.discountOn) now += " (" + (p.nowPercentOff ? p.nowPercentOff + "% off, " : "") + p.waitedDays + (p.waitedDays === 1 ? " day" : " days") + " without a sale)";
-      return "<div class='room-field' data-land-pricing><label>Land price</label>" +
-        "<div class='room-inline'>" + num("price", p.priceLuna / LUNA_PER_NIM, 0.00001, 1000000, "NIM per tile") + "<span>NIM per tile</span></div>" +
-        "<div class='room-row'><label class='room-toggle' style='text-transform:none;letter-spacing:0'><input type='checkbox' data-land='on' " + (p.discountOn ? "checked" : "") + "/> Lower the price while nobody buys</label></div>" +
-        "<div class='room-inline' data-land-discount" + (p.discountOn ? "" : " hidden") + "><span>Every</span>" + num("days", p.everyDays, 1, 365, "Days without a sale") +
-        "<span>days without a sale, take off</span>" + num("step", p.stepPercent, 1, 90, "Percent off per step") +
-        "<span>%, at most</span>" + num("max", p.maxPercent, 1, 90, "Largest discount in percent") + "<span>%. A sale brings back the full price.</span></div>" +
-        "<div class='status' style='margin:0'>" + esc(now) + "</div></div>";
-    }
-
-    function landPricingFrom(card, p) {
-      function val(key) { return Number(card.querySelector("[data-land='" + key + "']").value); }
-      var next = {
-        priceLuna: Math.round(val("price") * LUNA_PER_NIM),
-        discountOn: card.querySelector("[data-land='on']").checked,
-        everyDays: val("days"),
-        stepPercent: val("step"),
-        maxPercent: val("max"),
-      };
-      return Object.keys(next).some(function (k) { return next[k] !== p[k]; }) ? next : null;
+    function landPricingHtml(room) {
+      if (!room.landPricing) return "";
+      return "<div class='status' style='margin:0'>Land: " + nimText(room.landPricing.nowLuna) + " per tile. <a href='/admin/land?room=" + encodeURIComponent(room.id) + "' style='color:#7ab8ff'>Price and sold land</a></div>";
     }
 
     function cardHtml(room) {
@@ -362,7 +336,7 @@ export function adminRoomsPageHtml(): string {
           "</select>" +
         "</div></div>" +
         landSalesHtml(room) +
-        landPricingHtml(room.landPricing) +
+        landPricingHtml(room) +
         ownerTransferHtml(room) +
         builderListHtml(room) +
         "<div class='room-row'><button class='btn' data-save>Save changes</button><span class='room-card-status' data-card-status></span></div>" +
@@ -658,10 +632,6 @@ export function adminRoomsPageHtml(): string {
       if (room.builderEditable) patch.builderAddresses = (room.builderAddresses || []).slice();
       var landEl = card.querySelector("[data-field='landSales']");
       if (landEl && landEl.checked !== room.landSales) patch.landSales = landEl.checked;
-      if (room.landPricing) {
-        var pricing = landPricingFrom(card, room.landPricing);
-        if (pricing) patch.landPricing = pricing;
-      }
       if (!room.isBuiltin && !room.isOfficial && room.pendingOwnerAddress) {
         var curOwner = walletCompact(room.ownerAddress || "");
         if (room.pendingOwnerAddress !== curOwner) patch.ownerAddress = room.pendingOwnerAddress;
@@ -836,10 +806,6 @@ export function adminRoomsPageHtml(): string {
       var statusEl = card.querySelector("[data-card-status]");
       var saveBtn = card.querySelector("[data-save]");
       if (saveBtn) saveBtn.addEventListener("click", function () { void saveRoom(card, room, statusEl); });
-      var discountEl = card.querySelector("[data-land='on']");
-      if (discountEl) discountEl.addEventListener("change", function () {
-        card.querySelector("[data-land-discount]").hidden = !discountEl.checked;
-      });
       bindBuilderCombo(card, room, statusEl);
       bindOwnerCombo(card, room, statusEl);
       var ownerClearBtn = card.querySelector("[data-owner-clear]");

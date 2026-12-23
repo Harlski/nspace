@@ -74,6 +74,31 @@ export type LandPricingView = Omit<LandPricing, "since"> & {
   nowPercentOff: number;
   /** Days since the last sale (or since the discount was turned on). */
   waitedDays: number;
+  /** The room has no price of its own and follows the default. */
+  usesDefault: boolean;
+};
+
+/** One room with land, for `/admin/land`. */
+export type LandAdminView = {
+  plaza: LandRect;
+  selling: boolean;
+  pricing: LandPricingView;
+  zones: Array<{
+    id: number;
+    owner: string;
+    ownerName: string;
+    name: string;
+    tiles: number;
+    parts: LandRect[];
+    hue: number;
+    liveRooms: number;
+    since: number | null;
+  }>;
+  sales: {
+    count: number;
+    luna: number;
+    latest: Array<{ owner: string; ownerName: string; tiles: number; amountLuna: string; at: number }>;
+  };
 };
 
 /** Someone an owner may want to mute or block. */
@@ -135,6 +160,8 @@ export type LandHost = {
   /** Its public middle, never sold. */
   readonly plaza: LandRect;
   mayBuildOnPlaza(address: string): boolean;
+  /** What rooms without a price of their own charge. */
+  defaultPricing(): LandPricing;
   blocks(): ReadonlyMap<string, TerrainProps>;
   floor(): ReadonlyMap<string, number>;
   noWalk(): ReadonlySet<string>;
@@ -164,6 +191,8 @@ export type LandEditProblem = "path" | "notYours" | "linked";
 
 const compact = (a: string): string => a.replace(/\s+/g, "").toUpperCase();
 const key = (t: { x: number; z: number }): string => `${t.x},${t.z}`;
+
+const wantsDefault = (raw: unknown): boolean => (raw as { useDefault?: unknown } | null)?.useDefault === true;
 
 function noEdits(): LandEdits {
   return { setBlocks: [], removeBlocks: [], setFloor: [], removeFloor: [], addNoWalk: [], removeNoWalk: [] };
@@ -219,7 +248,10 @@ export class LandWorld {
   private readonly watching = new Map<string, string>();
   private nextLinkCheckAt = 0;
   private nextPaymentCheckAt = 0;
-  private pricing: LandPricing;
+  /** This room's own price, or null while it follows the default. */
+  private ownPricing: LandPricing | null;
+  /** When land was last sold here, which starts the wait for a discount over. */
+  private lastSaleAt: number;
   /** The price players were last told. */
   private toldLuna: number;
 
@@ -230,7 +262,9 @@ export class LandWorld {
     private selling = true
   ) {
     this.grid = new LandGrid(host.plaza);
-    this.pricing = store.pricing();
+    const saved = store.pricing();
+    this.ownPricing = saved.own;
+    this.lastSaleAt = saved.since;
     this.toldLuna = this.priceWire().luna;
     for (const zone of store.zones()) {
       this.zones.set(zone.id, zone);
@@ -378,6 +412,12 @@ export class LandWorld {
 
   // ------------------------------------------------------------------ price
 
+  private get pricing(): LandPricing {
+    if (this.ownPricing) return this.ownPricing;
+    const p = this.host.defaultPricing();
+    return { ...p, since: Math.max(p.since, this.lastSaleAt) };
+  }
+
   private priceWire(now = Date.now()): LandPriceWire {
     return { luna: currentPriceLuna(this.pricing, now), fullLuna: this.pricing.priceLuna };
   }
@@ -389,22 +429,32 @@ export class LandWorld {
       nowLuna: currentPriceLuna(this.pricing, now),
       nowPercentOff: discountPercent(this.pricing, now),
       waitedDays: this.pricing.discountOn ? Math.max(0, Math.floor((now - since) / 86_400_000)) : 0,
+      usesDefault: this.ownPricing === null,
     };
   }
 
   checkPricing(raw: unknown): string | null {
+    if (wantsDefault(raw)) return null;
     const next = changePricing(this.pricing, raw, Date.now());
     return "error" in next ? next.error : null;
   }
 
-  /** Admin only; the caller checks that. Returns what is wrong, or null once saved. */
+  /**
+   * A price of its own, or `{ useDefault: true }` to follow the default. Admin only; the caller
+   * checks that. Returns what is wrong, or null once saved.
+   */
   setPricing(raw: unknown, by: string, now = Date.now()): string | null {
-    const next = changePricing(this.pricing, raw, now);
-    if ("error" in next) return next.error;
-    this.pricing = next;
-    this.store.setPricing(next, by, now);
+    const next = wantsDefault(raw) ? null : changePricing(this.pricing, raw, now);
+    if (next && "error" in next) return next.error;
+    this.ownPricing = next;
+    this.store.setPricing(next ?? { since: this.lastSaleAt }, by, now);
     this.announcePrice(now, true);
     return null;
+  }
+
+  /** Call after the default price changed. */
+  defaultPricingChanged(): void {
+    if (!this.ownPricing) this.announcePrice(Date.now(), true);
   }
 
   /** Tell everyone on the map when the price moved: an admin, a discount step or a sale. */
@@ -416,6 +466,38 @@ export class LandWorld {
   }
 
   // ------------------------------------------------------------------ opening and closing sales
+
+  adminView(): LandAdminView {
+    const dates = this.store.zoneDates();
+    const { count, luna, latest } = this.store.sales(20);
+    return {
+      plaza: this.host.plaza,
+      selling: this.selling,
+      pricing: this.pricingView(),
+      zones: [...this.zones.values()].map((z) => ({
+        id: z.id,
+        owner: z.owner,
+        ownerName: this.host.displayName(z.owner),
+        name: z.name,
+        tiles: partsTiles(z.parts).length,
+        parts: z.parts,
+        hue: landOwnerHue(z.owner),
+        liveRooms: z.links.length,
+        since: dates.get(z.id) ?? null,
+      })),
+      sales: {
+        count,
+        luna,
+        latest: latest.map((o) => ({
+          owner: o.owner,
+          ownerName: this.host.displayName(o.owner),
+          tiles: o.tiles,
+          amountLuna: o.amountLuna,
+          at: o.createdAt,
+        })),
+      },
+    };
+  }
 
   /** Stopped sales leave everything sold as it is, and orders already open can still be paid. */
   setSelling(selling: boolean): void {
@@ -470,6 +552,13 @@ export class LandWorld {
     const { luna } = this.priceWire(now);
     if (tiles.length !== seen.tiles || luna !== seen.priceLuna || joins.length !== seen.joins) {
       return this.warn(address, "changed");
+    }
+    const { maxTiles } = this.pricing;
+    if (maxTiles > 0) {
+      const owned = this.zoneIdsOf(owner).reduce((n, id) => n + partsTiles(this.zones.get(id)!.parts).length, 0);
+      if (owned + tiles.length > maxTiles) {
+        return this.host.send(address, { type: "landNotice", key: "tooMuchLand", tone: "warn", params: { max: maxTiles, owned } });
+      }
     }
     const parts = tilesToParts(tiles);
     // Refuse up front, so nobody pays for land that does not fit their room.
@@ -606,7 +695,8 @@ export class LandWorld {
     const now = Date.now();
     const id = this.store.grant(order, parts, joined.map((z) => z.id), now);
     // A sale starts the wait for the next discount over. `grant` has stored that too.
-    this.pricing = { ...this.pricing, since: now };
+    this.lastSaleAt = now;
+    if (this.ownPricing) this.ownPricing = { ...this.ownPricing, since: now };
     this.announcePrice(now);
     this.orders.delete(order.id);
     const links = [old, ...joined].flatMap((z) => z?.links ?? []);
@@ -653,13 +743,24 @@ export class LandWorld {
 
   private rename(address: string, id: number, raw: string): void {
     const zone = this.ownZone(address, id);
-    if (!zone) return;
+    if (zone && !this.setName(zone, raw)) this.warn(address, "badName");
+  }
+
+  /** An admin renames someone's space; empty goes back to the owner's name. Returns what is wrong, or null. */
+  adminRename(id: number, raw: string): string | null {
+    const zone = this.zones.get(id);
+    if (!zone) return "That space is no longer there. Reload the page.";
+    return this.setName(zone, raw) ? null : "Pick another name: that one is filtered out completely.";
+  }
+
+  private setName(zone: LandZone, raw: string): boolean {
     const clean = raw.replace(/[\u0000-\u001F\u007F]/g, "").replace(/\s+/g, " ").trim().slice(0, LAND_NAME_MAX).trim();
     const name = clean && censorChat(clean).censored;
-    if (name && isEmptyAfterCensor(name)) return this.warn(address, "badName");
+    if (name && isEmptyAfterCensor(name)) return false;
     zone.name = name;
-    this.store.setName(id, name);
+    this.store.setName(zone.id, name);
     this.announce(zone);
+    return true;
   }
 
   /** Follow who stands where. Each zone's chat opens a moment after walking in. */

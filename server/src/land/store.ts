@@ -206,6 +206,21 @@ export class LandStore {
     return rows.map((r) => ({ ...toOrder(r), refundedAt: r.refunded_at }));
   }
 
+  /** When each zone was first bought. */
+  zoneDates(): Map<number, number> {
+    const rows = this.db.prepare("SELECT id, created_at AS at FROM land_zones").all() as Array<{ id: number; at: number }>;
+    return new Map(rows.map((r) => [r.id, r.at]));
+  }
+
+  /** Paid orders: totals, and the newest `max`. */
+  sales(max: number): { count: number; luna: number; latest: LandOrder[] } {
+    const total = this.db
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(CAST(amount_luna AS INTEGER)), 0) AS luna FROM land_orders WHERE state = 'granted'")
+      .get() as { count: number; luna: number };
+    const rows = this.db.prepare("SELECT * FROM land_orders WHERE state = 'granted' ORDER BY created_at DESC LIMIT ?").all(max) as OrderRow[];
+    return { ...total, latest: rows.map(toOrder) };
+  }
+
   setRefunded(orderId: string, by: string, at: number): boolean {
     const res = this.db
       .prepare("INSERT OR IGNORE INTO land_refunds SELECT id, ?, ? FROM land_orders WHERE id = ? AND state = 'owed'")
@@ -264,12 +279,14 @@ export class LandStore {
       );
   }
 
-  pricing(): LandPricing {
+  /** `own` is null while the room follows the default price; only the time of the last sale is kept then. */
+  pricing(): { own: LandPricing | null; since: number } {
     const row = this.db.prepare("SELECT pricing FROM land_pricing WHERE id = 1").get() as { pricing: string } | undefined;
-    return { ...DEFAULT_LAND_PRICING, ...(row ? (JSON.parse(row.pricing) as Partial<LandPricing>) : {}) };
+    const saved = row ? (JSON.parse(row.pricing) as Partial<LandPricing>) : {};
+    return { own: saved.priceLuna === undefined ? null : { ...DEFAULT_LAND_PRICING, ...saved }, since: saved.since ?? 0 };
   }
 
-  setPricing(p: LandPricing, by: string, now: number): void {
+  setPricing(p: LandPricing | { since: number }, by: string, now: number): void {
     this.db
       .prepare("INSERT OR REPLACE INTO land_pricing (id, pricing, changed_by, changed_at) VALUES (1, ?, ?, ?)")
       .run(JSON.stringify(p), by, now);
@@ -297,7 +314,12 @@ export class LandStore {
         this.db.prepare("DELETE FROM land_zones WHERE id = ?").run(old);
       }
       this.saveOrder(order);
-      this.db.prepare("UPDATE land_pricing SET pricing = json_set(pricing, '$.since', ?) WHERE id = 1").run(now);
+      this.db
+        .prepare(
+          `INSERT INTO land_pricing (id, pricing, changed_by, changed_at) VALUES (1, json_object('since', @now), '', @now)
+           ON CONFLICT (id) DO UPDATE SET pricing = json_set(pricing, '$.since', @now)`
+        )
+        .run({ now });
       return id;
     })();
   }

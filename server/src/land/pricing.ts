@@ -1,4 +1,4 @@
-/** What a tile costs. Set by admins on the Land card in /admin/rooms. Pure. */
+/** What a tile costs, and how much one player may own. Set by admins in /admin/land: a default, and per room if wanted. Pure. */
 
 export type LandPricing = {
   /** Full price of one tile. 1 NIM = 100,000 luna. */
@@ -13,6 +13,8 @@ export type LandPricing = {
   maxPercent: number;
   /** The wait counts from the last sale, or from when the discount was turned on if later. */
   since: number;
+  /** Most tiles one player may own in a room; 0 for no limit. */
+  maxTiles: number;
 };
 
 export const DEFAULT_LAND_PRICING: LandPricing = {
@@ -22,6 +24,7 @@ export const DEFAULT_LAND_PRICING: LandPricing = {
   stepPercent: 10,
   maxPercent: 50,
   since: 0,
+  maxTiles: 0,
 };
 
 /** Highest price per tile: 1,000,000 NIM. */
@@ -55,6 +58,8 @@ export function changePricing(old: LandPricing, raw: unknown, now: number): Land
   const maxPercent = whole("maxPercent", 1, 90);
   if (stepPercent === null || maxPercent === null) return { error: "Discounts must be 1 to 90 percent." };
   if (stepPercent > maxPercent) return { error: "The largest discount cannot be below one step." };
+  const maxTiles = o.maxTiles === undefined ? old.maxTiles : whole("maxTiles", 0, 1_000_000);
+  if (maxTiles === null) return { error: "The limit per player must be 0 (no limit) to 1,000,000 tiles." };
   const since = o.discountOn && !old.discountOn ? now : old.since;
-  return { priceLuna, discountOn: o.discountOn, everyDays, stepPercent, maxPercent, since };
+  return { priceLuna, discountOn: o.discountOn, everyDays, stepPercent, maxPercent, since, maxTiles };
 }

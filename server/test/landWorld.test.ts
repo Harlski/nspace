@@ -47,11 +47,13 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
   const moves: Array<{ who: string; x: number; z: number }> = [];
   const at = new Map<string, { x: number; z: number }>();
   const shown: string[] = [];
+  const defaults = { now: DEFAULT_LAND_PRICING };
   let applies = 0;
   const host: LandHost = {
     roomId: "land",
     plaza,
     mayBuildOnPlaza: (a) => builders.includes(a),
+    defaultPricing: () => defaults.now,
     blocks: () => blocks,
     floor: () => floor,
     noWalk: () => noWalk,
@@ -123,7 +125,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
   };
   const notice = (): string | undefined =>
     sent.map((s) => s.msg).filter((m) => m.type === "landNotice").map((m) => (m as { key: string }).key).at(-1);
-  return { world, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, applies: () => applies };
+  return { world, defaults, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, applies: () => applies };
 }
 
 const PRICE = DEFAULT_LAND_PRICING.priceLuna;
@@ -565,6 +567,56 @@ test("the discount is off by default, grows only while nobody buys, and a sale r
   assert.equal(later.world.pricingView().nowLuna, PRICE);
   assert.deepEqual(later.sent.filter((s) => s.msg.type === "landPrice").at(-1)!.msg, { type: "landPrice", price: { luna: PRICE, fullLuna: PRICE } });
   assert.equal(setup(t.store).world.pricingView().nowLuna, PRICE);
+});
+
+test("a room follows the default price until it gets its own, and can go back", async () => {
+  const day = 86_400_000;
+  const t = setup();
+  t.defaults.now = { ...DEFAULT_LAND_PRICING, priceLuna: 500_000 };
+  t.world.defaultPricingChanged();
+  assert.deepEqual(t.sent.at(-1)!.msg, { type: "landPrice", price: { luna: 500_000, fullLuna: 500_000 } });
+  await t.own("ALICE", PLOT, { priceLuna: 500_000 });
+  assert.equal(setup(t.store).world.pricingView().usesDefault, true, "a sale does not pin the price");
+
+  assert.equal(t.world.setPricing({ ...t.world.pricingView(), priceLuna: 9_000_000 }, "ADMIN"), null);
+  t.defaults.now = { ...DEFAULT_LAND_PRICING, priceLuna: 700_000 };
+  assert.equal(t.world.pricingView().nowLuna, 9_000_000);
+  assert.deepEqual([setup(t.store).world.pricingView().usesDefault, setup(t.store).world.pricingView().priceLuna], [false, 9_000_000]);
+
+  assert.equal(t.world.checkPricing({ useDefault: true }), null);
+  assert.equal(t.world.setPricing({ useDefault: true }, "ADMIN"), null);
+  assert.equal(t.world.pricingView().nowLuna, 700_000);
+  // The wait for a discount counts from this room's own last sale.
+  t.defaults.now = { ...t.defaults.now, discountOn: true, since: Date.now() - 100 * day };
+  assert.equal(t.world.pricingView().nowLuna, 700_000);
+  assert.equal(setup(t.store).world.pricingView().waitedDays, 0);
+});
+
+test("one player can own only so many tiles where an admin sets a limit", async () => {
+  const t = setup();
+  t.world.setPricing({ ...t.world.pricingView(), maxTiles: 250 }, "ADMIN");
+  const id = await t.own("ALICE", PLOT);
+  const west = { minX: -19, minZ: 0, w: 10, h: 10, tiles: 100 };
+  t.say("ALICE", { type: "landBuy", priceLuna: PRICE, ...west });
+  assert.equal(t.notice(), "tooMuchLand");
+  assert.deepEqual((t.sent.at(-1)!.msg as { params?: unknown }).params, { max: 250, owned: 196 });
+  assert.ok(await t.own("BOB", west), "the limit counts per player");
+  assert.ok(id);
+  assert.equal(typeof t.world.setPricing({ ...t.world.pricingView(), maxTiles: -1 }, "ADMIN"), "string");
+});
+
+test("admins see what is sold, and can rename any space", async () => {
+  const t = setup();
+  const id = await t.own("ALICE", PLOT);
+  assert.equal(t.world.adminRename(id, "  Harbour   view "), null);
+  assert.equal(typeof t.world.adminRename(999, "x"), "string");
+  const v = t.world.adminView();
+  assert.deepEqual(v.zones.map((z) => [z.id, z.owner, z.name, z.tiles]), [[id, "ALICE", "Harbour view", 196]]);
+  assert.deepEqual([v.sales.count, v.sales.luna, v.sales.latest[0]!.tiles], [1, PRICE * 196, 196]);
+  assert.ok(v.zones[0]!.since);
+  assert.equal(setup(t.store).world.adminView().zones[0]!.name, "Harbour view");
+  assert.equal(t.world.adminRename(id, ""), null);
+  assert.equal(t.world.adminView().zones[0]!.name, "");
 });
 
 /** Two spaces with a path between, and helpers to walk about and talk. */

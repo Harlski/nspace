@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   invalidateStreamObserverAllowlistCache,
 } from "./streamObserverAllowlist.js";
+import { DEFAULT_LAND_PRICING, type LandPricing } from "./land/pricing.js";
 import { normalizeStreamObserverAddressesField } from "./walletAddresses.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -45,6 +46,8 @@ export type AdminRuntimeSettings = {
   shaperMode: ShaperModeSetting | null;
   /** The Land map: like `shaperMode`, falling back to deploy env `LAND_ENABLED`. */
   landMode: LandModeSetting | null;
+  /** Land: what rooms without a price of their own charge. Set in `/admin/land`. */
+  landDefaults: LandPricing;
   /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
   publicRoomsHallEnabled: boolean;
   /**
@@ -79,6 +82,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   miningChallengeAdminSelfCheck: true,
   shaperMode: null,
   landMode: null,
+  landDefaults: DEFAULT_LAND_PRICING,
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
 };
@@ -125,6 +129,7 @@ function readStore(): StoreFile {
     );
     merged.shaperMode = parseShaperModeSetting((s as AdminRuntimeSettings).shaperMode);
     merged.landMode = parseLandModeSetting((s as AdminRuntimeSettings).landMode);
+    merged.landDefaults = { ...DEFAULT_LAND_PRICING, ...(s as Partial<AdminRuntimeSettings>).landDefaults };
     merged.publicRoomsHallEnabled =
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
     merged.holidayMode =
@@ -167,6 +172,10 @@ export function getShaperModeSetting(): ShaperModeSetting | null {
 
 export function getLandModeSetting(): LandModeSetting | null {
   return hotSettings().landMode;
+}
+
+export function getLandDefaults(): LandPricing {
+  return hotSettings().landDefaults;
 }
 
 export function isPublicRoomsHallEnabled(): boolean {
