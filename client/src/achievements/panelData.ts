@@ -22,6 +22,9 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   cosmetics: "achievements.category.cosmetics",
   meta: "achievements.category.meta",
   misc: "achievements.category.misc",
+  wilds: "achievements.category.wilds",
+  forum: "achievements.category.forum",
+  land: "achievements.category.land",
 };
 
 const CATEGORY_GROUP_LABEL_KEYS: Record<string, string> = {

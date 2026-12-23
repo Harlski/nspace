@@ -26,6 +26,7 @@ export {
 } from "./layout.js";
 export { WildsWorld, type WildsSnapshot } from "./world.js";
 export { utcDay as wildsUtcDay } from "./ranked.js";
+export type { WildsProgressEvent } from "./progress.js";
 export { flushWildsPersistNow, loadWildsSnapshot, scheduleWildsPersist } from "./store.js";
 
 /** Inbound message types owned by the Wilds module. */

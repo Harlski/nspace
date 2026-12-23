@@ -127,8 +127,16 @@ import { getLoginStreakDaysForWallet, utcCalendarDay } from "./loginStreakStore.
 import { normalizeRoomId } from "./roomLayouts.js";
 import {
   achievementAvailability,
+  isAchievementHidden,
   shouldIgnoreAchievementProgress,
+  type AchievementFeatureFlags,
 } from "./achievementAvailability.js";
+import { nightCanFall } from "./dayNight.js";
+import { forumAchievementFacts } from "./forum/forumStore.js";
+import { currentHolidayState } from "./holidayCalendar.js";
+import { canEnterLand } from "./land/access.js";
+import { WILDS_ENABLED } from "./wilds/config.js";
+import type { WildsProgressEvent } from "./wilds/progress.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
 import { isShaperReachable } from "./cosmeticGallery.js";
 import { playerLevelFromPoints } from "./playerLevel.js";
@@ -815,7 +823,7 @@ function evaluateCounterAchievements(
   unlocks: AchievementUnlockWire[]
 ): void {
   const value = getCounterValue(wallet, counter);
-  const flags = liveFeatureFlags();
+  const flags = liveFeatureFlags(wallet);
   for (const def of listAchievementsForCounter(counter)) {
     if (def.criteria.type !== "counter") continue;
     if (hasCompletion(wallet, def.id)) continue;
@@ -880,9 +888,19 @@ function evaluateDedupePrefixAchievements(
   unlocks: AchievementUnlockWire[]
 ): void {
   const count = countSeenKeysWithPrefix(wallet, seenPrefix);
+  const flags = liveFeatureFlags(wallet);
   for (const def of listAchievementsForDedupePrefix(seenPrefix)) {
     if (def.criteria.type !== "dedupe_count") continue;
     if (hasCompletion(wallet, def.id)) continue;
+    if (
+      shouldIgnoreAchievementProgress({
+        completed: false,
+        featureDependency: def.featureDependency,
+        ...flags,
+      })
+    ) {
+      continue;
+    }
     if (count >= def.criteria.threshold) {
       completeAchievement(wallet, def, unlocks);
     }
@@ -894,7 +912,7 @@ function evaluateDailySetAchievements(
   visited: ReadonlySet<string>,
   unlocks: AchievementUnlockWire[]
 ): void {
-  const flags = liveFeatureFlags();
+  const flags = liveFeatureFlags(wallet);
   for (const def of listDailySetAchievements()) {
     if (def.criteria.type !== "daily_set") continue;
     if (hasCompletion(wallet, def.id)) continue;
@@ -914,10 +932,16 @@ function evaluateDailySetAchievements(
   }
 }
 
-function liveFeatureFlags(): { shopOpen: boolean; shaperReachable: boolean } {
+function liveFeatureFlags(wallet: string): AchievementFeatureFlags {
+  const holiday = currentHolidayState();
   return {
     shopOpen: isShopPubliclyOpen(),
     shaperReachable: isShaperReachable(),
+    wilds: WILDS_ENABLED,
+    land: canEnterLand(wallet),
+    dayNight: nightCanFall(),
+    christmas: holiday?.theme === "christmas",
+    fireworks: holiday?.fireworks === true,
   };
 }
 
@@ -935,7 +959,7 @@ function fireEventCollecting(
     return;
   }
   const w = normalizeWallet(wallet);
-  const flags = liveFeatureFlags();
+  const flags = liveFeatureFlags(w);
   for (const def of listAchievementsForEvent(event)) {
     if (hasCompletion(w, def.id)) continue;
     if (
@@ -1079,6 +1103,9 @@ export function initAchievementStore(): void {
 export function _resetAchievementStoreForTests(): void {
   achievementTablesReady = false;
   lastExplorationUtcDay = null;
+  if (pendingProgressTimer) clearTimeout(pendingProgressTimer);
+  pendingProgressTimer = null;
+  pendingProgress.clear();
   _resetCosmeticStoreForTests();
 }
 
@@ -1300,7 +1327,7 @@ export function queueBillboardDwellMs(
   onUnlock?: AchievementUnlockCallback
 ): void {
   if (!isAchievementEligibleWallet(wallet) || deltaMs <= 0) return;
-  pendingProgressFor(wallet, onUnlock).billboardMs += deltaMs;
+  queueCounter(wallet, "billboard_dwell_ms", deltaMs, onUnlock);
 }
 
 export function recordPixelCornerPainted(
@@ -1411,8 +1438,9 @@ export function recordDistinctTileWalked(
  * 1000 pages the save that fills it up also has to sync the log and copy it into the database.
  */
 type PendingProgress = {
-  tileKeys: Set<string>;
-  billboardMs: number;
+  /** Seen keys by the prefix their achievements count. */
+  seen: Map<string, Set<string>>;
+  counters: Map<AchievementCounterKey, number>;
   onUnlock?: AchievementUnlockCallback;
 };
 const pendingProgress = new Map<string, PendingProgress>();
@@ -1426,12 +1454,36 @@ function pendingProgressFor(
   const w = normalizeWallet(wallet);
   let entry = pendingProgress.get(w);
   if (!entry) {
-    entry = { tileKeys: new Set(), billboardMs: 0 };
+    entry = { seen: new Map(), counters: new Map() };
     pendingProgress.set(w, entry);
   }
   if (onUnlock) entry.onUnlock = onUnlock;
   pendingProgressTimer ??= setTimeout(flushPendingProgress, PENDING_PROGRESS_FLUSH_MS).unref();
   return entry;
+}
+
+function queueCounter(
+  wallet: string,
+  counter: AchievementCounterKey,
+  delta: number,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(wallet) || !(delta > 0)) return;
+  const { counters } = pendingProgressFor(wallet, onUnlock);
+  counters.set(counter, (counters.get(counter) ?? 0) + delta);
+}
+
+function queueSeen(
+  wallet: string,
+  prefix: string,
+  keys: Iterable<string>,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(wallet)) return;
+  const { seen } = pendingProgressFor(wallet, onUnlock);
+  let set = seen.get(prefix);
+  if (!set) seen.set(prefix, (set = new Set()));
+  for (const key of keys) set.add(key);
 }
 
 /** {@link recordDistinctTileWalked} for the game tick. Saved by {@link flushPendingProgress}. */
@@ -1444,8 +1496,7 @@ export function queueDistinctTilesWalked(
   if (!isAchievementEligibleWallet(wallet) || pathTiles.length === 0) return;
   const keys = computeDistinctTileCredits(roomId, pathTiles, () => false);
   if (keys.length === 0) return;
-  const { tileKeys } = pendingProgressFor(wallet, onUnlock);
-  for (const key of keys) tileKeys.add(key);
+  queueSeen(wallet, MARATHON_TILE_SEEN_PREFIX, keys, onUnlock);
 }
 
 /** Saves the gathered progress now. Also called on shutdown. */
@@ -1460,29 +1511,30 @@ export function flushPendingProgress(): void {
     const insert = db.prepare(
       `INSERT OR IGNORE INTO achievement_seen (wallet, seen_key, first_seen_ms) VALUES (?, ?, ?)`
     );
-    const grown = new Set<string>();
+    const grown = new Map<string, string[]>();
     db.transaction(() => {
       const now = Date.now();
       for (const [w, entry] of batch) {
-        let inserted = 0;
-        for (const key of entry.tileKeys) inserted += insert.run(w, key, now).changes;
-        if (inserted > 0) grown.add(w);
-        if (entry.billboardMs > 0) {
-          setCounterValue(
-            w,
-            "billboard_dwell_ms",
-            getCounterValue(w, "billboard_dwell_ms") + entry.billboardMs
-          );
+        const prefixes: string[] = [];
+        for (const [prefix, keys] of entry.seen) {
+          let inserted = 0;
+          for (const key of keys) inserted += insert.run(w, key, now).changes;
+          if (inserted > 0) prefixes.push(prefix);
+        }
+        grown.set(w, prefixes);
+        for (const [counter, delta] of entry.counters) {
+          setCounterValue(w, counter, getCounterValue(w, counter) + delta);
         }
       }
     })();
-    const goals = listAchievementsForDedupePrefix(MARATHON_TILE_SEEN_PREFIX);
-    for (const [w, { billboardMs, onUnlock }] of batch) {
+    for (const [w, { counters, onUnlock }] of batch) {
       const unlocks: AchievementUnlockWire[] = [];
-      if (billboardMs > 0) evaluateCounterAchievements(w, "billboard_dwell_ms", unlocks);
-      // Counting is only worth it while there is something left to unlock.
-      if (grown.has(w) && !goals.every((def) => hasCompletion(w, def.id))) {
-        evaluateDedupePrefixAchievements(w, MARATHON_TILE_SEEN_PREFIX, unlocks);
+      for (const counter of counters.keys()) evaluateCounterAchievements(w, counter, unlocks);
+      for (const prefix of grown.get(w) ?? []) {
+        // Counting is only worth it while there is something left to unlock.
+        const goals = listAchievementsForDedupePrefix(prefix);
+        if (goals.every((def) => hasCompletion(w, def.id))) continue;
+        evaluateDedupePrefixAchievements(w, prefix, unlocks);
       }
       if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
     }
@@ -1836,6 +1888,8 @@ export function recordTollCrossed(
   fireAchievementEvent(wallet, "toll_crossed", onUnlock);
 }
 
+const PROPERTY_PORTFOLIO_ROOMS = 3;
+
 function evaluateOwnedRoomStateAchievementsCollecting(
   wallet: string,
   unlocks: AchievementUnlockWire[]
@@ -1843,7 +1897,7 @@ function evaluateOwnedRoomStateAchievementsCollecting(
   if (!isAchievementEligibleWallet(wallet)) return;
   const w = normalizeWallet(wallet);
   const owned = listRoomsOwnedBy(w);
-  let publicEligible = false;
+  let publicEligible = 0;
   let twoKeysCount = 0;
   let hasExtraHands = false;
   for (const room of owned) {
@@ -1864,7 +1918,7 @@ function evaluateOwnedRoomStateAchievementsCollecting(
         isOfficial: meta.isOfficial,
       })
     ) {
-      publicEligible = true;
+      publicEligible += 1;
     }
     if (
       isExtraHandsEligibleBuilderList({
@@ -1875,7 +1929,10 @@ function evaluateOwnedRoomStateAchievementsCollecting(
       hasExtraHands = true;
     }
   }
-  if (publicEligible) fireEventCollecting(w, "open_house", unlocks);
+  if (publicEligible > 0) fireEventCollecting(w, "open_house", unlocks);
+  if (publicEligible >= PROPERTY_PORTFOLIO_ROOMS) {
+    fireEventCollecting(w, "three_public_rooms", unlocks);
+  }
   if (twoKeysCount >= 2) fireEventCollecting(w, "two_keys", unlocks);
   if (hasExtraHands) fireEventCollecting(w, "extra_hands", unlocks);
 }
@@ -1957,12 +2014,15 @@ function evaluateCosmeticsCatchUpCollecting(
   const loadout = getLoadout(w);
   if (loadout.nameplateSku) fireEventCollecting(w, "framed", unlocks);
   if (loadout.chatBubbleSku) fireEventCollecting(w, "caption", unlocks);
+  if (loadout.auraSku && loadout.trailSku && loadout.nameplateSku && loadout.chatBubbleSku) {
+    fireEventCollecting(w, "full_kit", unlocks);
+  }
   if (walletHasPurchaseEntitlement(w)) {
     fireEventCollecting(w, "paid_in_style", unlocks);
   }
 }
 
-/** Silent catch-up for Framed, Caption, and Paid in Style. */
+/** Silent catch-up for Framed, Caption, Full Kit and Paid in Style. */
 export function evaluateCosmeticsCatchUpAchievements(
   wallet: string,
   onUnlock?: AchievementUnlockCallback
@@ -1989,6 +2049,213 @@ export function recordPaidInStyle(
   onUnlock?: AchievementUnlockCallback
 ): void {
   fireAchievementEvent(wallet, "paid_in_style", onUnlock);
+}
+
+const WILDS_KIND_SEEN_PREFIX = "wilds-kind:";
+const WILDS_ITEM_SEEN_PREFIX = "wilds-item:";
+const WILDS_RANKED_SEEN_PREFIX = "wilds-ranked:";
+const SNOW_SEEN_PREFIX = "snow:";
+const VOXEL_MOTION_SEEN_PREFIX = "voxel-motion:";
+const FLOOR_ADDED_SEEN_PREFIX = "floor-added:";
+const LAND_VISITOR_SEEN_PREFIX = "land-visitor:";
+
+const WILDS_ZONE_EVENTS: Record<number, AchievementEventKey> = {
+  1: "wilds_zone_1",
+  2: "wilds_zone_2",
+  3: "wilds_zone_3",
+  4: "wilds_zone_4",
+  5: "wilds_zone_5",
+  6: "wilds_zone_6",
+};
+const WILDS_ELITE_EVENTS: Record<string, AchievementEventKey> = {
+  golem: "wilds_kill_golem",
+  brute: "wilds_kill_brute",
+  yeti: "wilds_kill_yeti",
+  titan: "wilds_kill_titan",
+};
+
+function recordSeenAndEvaluate(
+  wallet: string,
+  prefix: string,
+  key: string,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(wallet)) return;
+  const w = normalizeWallet(wallet);
+  if (!recordAchievementSeen(w, prefix + key)) return;
+  const unlocks: AchievementUnlockWire[] = [];
+  evaluateDedupePrefixAchievements(w, prefix, unlocks);
+  if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
+}
+
+/**
+ * Wilds progress, called from the game tick. Tallies that grow all the time (kills, materials,
+ * items) are gathered and saved together; one-time deeds write once, when they are earned.
+ */
+export function recordWildsProgress(
+  wallet: string,
+  ev: WildsProgressEvent,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(wallet)) return;
+  const fire = (event: AchievementEventKey): void => fireAchievementEvent(wallet, event, onUnlock);
+  switch (ev.type) {
+    case "zone": {
+      const event = WILDS_ZONE_EVENTS[ev.index];
+      if (event) fire(event);
+      return;
+    }
+    case "summit":
+      return fire("wilds_summit");
+    case "level":
+      if (ev.level >= 10) fire("wilds_level_10");
+      if (ev.last) fire("wilds_level_cap");
+      return;
+    case "abilityMaxed":
+      return fire("wilds_ability_maxed");
+    case "secondWind":
+      return fire("wilds_second_wind");
+    case "barrier":
+      return fire("wilds_barrier");
+    case "kill": {
+      fire("wilds_first_kill");
+      const elite = WILDS_ELITE_EVENTS[ev.enemy];
+      if (elite) fire(elite);
+      if (ev.interrupted) fire("wilds_interrupt");
+      if (ev.shared) fire("wilds_shared_kill");
+      if (ev.untouched) fire("wilds_untouched");
+      queueCounter(wallet, "wilds_kills", 1, onUnlock);
+      queueSeen(wallet, WILDS_KIND_SEEN_PREFIX, [WILDS_KIND_SEEN_PREFIX + ev.enemy], onUnlock);
+      return;
+    }
+    case "multiKill":
+      return fire("wilds_multi_kill");
+    case "gather":
+      return queueCounter(wallet, "wilds_gathered", ev.count, onUnlock);
+    case "cook":
+      return queueCounter(wallet, "wilds_cooked", 1, onUnlock);
+    case "items":
+      return queueSeen(
+        wallet,
+        WILDS_ITEM_SEEN_PREFIX,
+        ev.ids.map((id) => WILDS_ITEM_SEEN_PREFIX + id),
+        onUnlock
+      );
+    case "closeCall":
+      return fire("wilds_close_call");
+    case "knockout":
+      return fire("wilds_knockout");
+    case "bagRecovered":
+      return fire("wilds_bag_recovered");
+    case "ranked":
+      recordSeenAndEvaluate(wallet, WILDS_RANKED_SEEN_PREFIX, ev.day, onUnlock);
+      if (ev.cleared) fire("wilds_speed_climb");
+      return;
+    case "podium":
+      return fire("wilds_podium");
+  }
+}
+
+/** A Jackpot was mined; everyone else in the room saw it happen. */
+export function recordJackpot(
+  miner: string,
+  witnesses: Iterable<string>,
+  onUnlock?: AchievementUnlockForWalletCallback
+): void {
+  bumpAchievementCounter(miner, "mine_jackpots", 1, (u) => onUnlock?.(miner, u));
+  const m = normalizeWallet(miner);
+  for (const other of witnesses) {
+    if (normalizeWallet(other) === m) continue;
+    fireAchievementEvent(other, "jackpot_witness", (u) => onUnlock?.(other, u));
+  }
+}
+
+/** Was in the Hub or the Commons (`place`) while it wore its Christmas decorations. */
+export function recordChristmasVisit(
+  wallet: string,
+  place: "hub" | "commons",
+  onUnlock?: AchievementUnlockCallback
+): void {
+  recordSeenAndEvaluate(wallet, SNOW_SEEN_PREFIX, place, onUnlock);
+}
+
+/** Used a Bag item, with `others` other players in the room. */
+export function recordBagItemUsed(
+  wallet: string,
+  others: number,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  fireAchievementEvent(wallet, "bag_item_used", onUnlock);
+  if (others >= 3) fireAchievementEvent(wallet, "bag_item_audience", onUnlock);
+}
+
+/** Placed (or changed) one of their own 3D texts. */
+export function recordVoxelText(
+  wallet: string,
+  text: { placed: boolean; motion: string | undefined; rainbow: boolean },
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (text.placed) fireAchievementEvent(wallet, "voxel_text_placed", onUnlock);
+  if (text.rainbow) fireAchievementEvent(wallet, "voxel_text_rainbow", onUnlock);
+  if (text.motion && text.motion !== "none") {
+    recordSeenAndEvaluate(wallet, VOXEL_MOTION_SEEN_PREFIX, text.motion, onUnlock);
+  }
+}
+
+/** Floor tiles added to a room the player owns. The same tile only counts once. */
+export function queueOwnedFloorAdded(
+  wallet: string,
+  roomId: string,
+  tiles: ReadonlyArray<{ x: number; z: number }>,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(wallet) || tiles.length === 0) return;
+  const w = normalizeWallet(wallet);
+  const goals = listAchievementsForDedupePrefix(FLOOR_ADDED_SEEN_PREFIX);
+  if (goals.every((def) => hasCompletion(w, def.id))) return;
+  const room = normalizeRoomId(roomId);
+  queueSeen(
+    wallet,
+    FLOOR_ADDED_SEEN_PREFIX,
+    tiles.map((t) => `${FLOOR_ADDED_SEEN_PREFIX}${room}:${t.x},${t.z}`),
+    onUnlock
+  );
+}
+
+/** Someone other than the owner walked onto a piece of land. */
+export function recordLandVisitor(
+  owner: string,
+  visitor: string,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(visitor)) return;
+  const v = normalizeWallet(visitor);
+  if (v === normalizeWallet(owner)) return;
+  recordSeenAndEvaluate(owner, LAND_VISITOR_SEEN_PREFIX, v, onUnlock);
+}
+
+function evaluateForumCollecting(wallet: string, unlocks: AchievementUnlockWire[]): void {
+  if (!isAchievementEligibleWallet(wallet)) return;
+  const w = normalizeWallet(wallet);
+  const facts = forumAchievementFacts(w);
+  if (!facts) return;
+  if (facts.replies > 0) fireEventCollecting(w, "forum_reply", unlocks);
+  if (facts.topics > 0) fireEventCollecting(w, "forum_topic", unlocks);
+  if (facts.buildTopics > 0) fireEventCollecting(w, "forum_build_topic", unlocks);
+  if (facts.acceptedIdeas > 0) fireEventCollecting(w, "forum_idea_accepted", unlocks);
+  if (facts.likers !== getCounterValue(w, "forum_likers")) {
+    setCounterCollecting(w, "forum_likers", facts.likers, unlocks);
+  }
+}
+
+/** Looks at what a player has on the forum now. Call it after something there changed. */
+export function evaluateForumAchievements(
+  wallet: string,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  const unlocks: AchievementUnlockWire[] = [];
+  evaluateForumCollecting(wallet, unlocks);
+  if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
 }
 
 /** Re-evaluate Grand Tour on UTC midnight for online players (daily row resets by day key). */
@@ -2026,6 +2293,7 @@ type ProgressSnapshot = {
   completedAt: ReadonlyMap<string, number>;
   counters: ReadonlyMap<string, number>;
   totalPoints: number;
+  flags: AchievementFeatureFlags;
 };
 
 function buildProgressRow(
@@ -2130,7 +2398,7 @@ function buildProgressRow(
     availability: achievementAvailability({
       completed: completedAtMs != null,
       featureDependency: def.featureDependency,
-      ...liveFeatureFlags(),
+      ...snapshot.flags,
     }),
   };
 }
@@ -2151,6 +2419,7 @@ export function getAchievementsForWallet(
   evaluatePlayerLevelAchievementsCollecting(w, []);
   evaluateOwnedRoomStateAchievementsCollecting(w, []);
   evaluateCosmeticsCatchUpCollecting(w, []);
+  evaluateForumCollecting(w, []);
   const completionRows = requireDb()
     .prepare(
       `SELECT achievement_id, completed_at_ms FROM achievement_completions
@@ -2164,10 +2433,16 @@ export function getAchievementsForWallet(
     completedAt: new Map(completionRows.map((r) => [r.achievement_id, r.completed_at_ms])),
     counters: new Map(counterRows.map((r) => [r.counter_key, r.value])),
     totalPoints: totalPointsForWallet(w),
+    flags: liveFeatureFlags(w),
   };
-  const achievements = ACHIEVEMENT_DEFINITIONS.map((def) =>
-    buildProgressRow(w, def, snapshot)
-  ).sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
+  const achievements = ACHIEVEMENT_DEFINITIONS.filter(
+    (def) =>
+      !isAchievementHidden({
+        completed: snapshot.completedAt.has(def.id),
+        featureDependency: def.featureDependency,
+        ...snapshot.flags,
+      })
+  ).map((def) => buildProgressRow(w, def, snapshot)).sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
   return {
     totalPoints: snapshot.totalPoints,
     achievements,
@@ -2248,6 +2523,8 @@ export function getPlayerActivitySnapshot(wallet: string): PlayerActivitySnapsho
        FROM achievement_completions WHERE wallet = ?`
     )
     .get(w) as { n: number; first: number | null };
+  const completedIds = listCompletedAchievementIds(w);
+  const flags = liveFeatureFlags(w);
   const seenFirst = db
     .prepare(`SELECT MIN(first_seen_ms) AS first FROM achievement_seen WHERE wallet = ?`)
     .get(w) as { first: number | null };
@@ -2257,7 +2534,14 @@ export function getPlayerActivitySnapshot(wallet: string): PlayerActivitySnapsho
   return {
     counters,
     completedCount: completion?.n ?? 0,
-    totalAchievements: ACHIEVEMENT_DEFINITIONS.length,
+    totalAchievements: ACHIEVEMENT_DEFINITIONS.filter(
+      (def) =>
+        !isAchievementHidden({
+          completed: completedIds.has(def.id),
+          featureDependency: def.featureDependency,
+          ...flags,
+        })
+    ).length,
     roomsVisited: countSeenKeysWithPrefix(w, EXPLORATION_ROOM_SEEN_PREFIX),
     tilesExplored: countSeenKeysWithPrefix(w, MARATHON_TILE_SEEN_PREFIX),
     firstActivityAt: firsts.length ? Math.min(...firsts) : null,

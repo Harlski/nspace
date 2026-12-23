@@ -30,3 +30,16 @@ export function dayNightStateFor(mode: DayNightModeSetting, nowMs: number): DayN
 export function currentDayNightState(nowMs = Date.now()): DayNightState | null {
   return dayNightStateFor(getDayNightModeSetting(), nowMs);
 }
+
+/** Full night, matching the stars and moon the client draws (`client/src/dayNight/sky.ts`). */
+const NIGHT_FROM = 0.68;
+const NIGHT_TO = 0.88;
+
+export function isNight(state: DayNightState | null): boolean {
+  return state !== null && state.phase >= NIGHT_FROM && state.phase < NIGHT_TO;
+}
+
+/** Whether night can fall at all with the current setting. */
+export function nightCanFall(mode: DayNightModeSetting = getDayNightModeSetting()): boolean {
+  return mode === "auto" || mode === "fast" || mode === "night";
+}

@@ -1,4 +1,4 @@
-import { currentDayNightState, type DayNightState } from "./dayNight.js";
+import { currentDayNightState, isNight, type DayNightState } from "./dayNight.js";
 import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
 import { currentHolidayState, type HolidayState } from "./holidayCalendar.js";
 import { findMapWalk } from "./mapWalk.js";
@@ -151,6 +151,13 @@ import {
   recordChatMessageSent,
   queueBillboardDwellMs,
   queueDistinctTilesWalked,
+  queueOwnedFloorAdded,
+  recordBagItemUsed,
+  recordChristmasVisit,
+  recordJackpot,
+  recordLandVisitor,
+  recordVoxelText,
+  recordWildsProgress,
   recordExplorationDoorFromSpawn,
   recordExplorationRoomEntry,
   recordFieldGoalPayout,
@@ -364,6 +371,7 @@ import {
   rectHas,
   type LandEditProblem,
   type LandHost,
+  type LandProgress,
   type LandLateOrder,
   type LandAdminView,
   type LandOutMsg,
@@ -2464,6 +2472,7 @@ function onPlayerEnteredRoom(
     fireAchievementEvent(conn.player.address, "enter_the_shaper", onUnlock);
   }
   recordExplorationRoomEntry(conn.player.address, roomId, onUnlock);
+  noteSeasonalPresence(conn, normalizeRoomId(roomId));
   if (opts?.doorSpawn && opts.spawnHint) {
     recordExplorationDoorFromSpawn(
       conn.player.address,
@@ -5494,6 +5503,45 @@ function dayNightStateForRoom(roomId: string): DayNightState | null | undefined 
   return DAY_NIGHT_ROOM_IDS.has(normalizeRoomId(roomId)) ? currentDayNightState() : undefined;
 }
 
+/** What each online player already got credit for, so the check below rarely touches the disk. */
+const seasonalNoted = new Set<string>();
+
+/** Achievements for being somewhere at the right time: Christmas, New Year fireworks, night. */
+function noteSeasonalPresence(conn: ClientConn, roomId: string): void {
+  if (!HOLIDAY_ROOM_IDS.has(roomId) || conn.streamObserver) return;
+  const address = conn.player.address;
+  if (!isAchievementEligibleWallet(address)) return;
+  const onUnlock = achievementUnlockHandlerForAddress(address);
+  const once = (what: string, record: () => void): void => {
+    const key = `${what}:${compactAddress(address)}`;
+    if (seasonalNoted.has(key)) return;
+    if (seasonalNoted.size > 20_000) seasonalNoted.clear();
+    seasonalNoted.add(key);
+    record();
+  };
+  const holiday = currentHolidayState();
+  if (holiday?.theme === "christmas") {
+    const place = roomId === HUB_ROOM_ID ? "commons" : "hub";
+    once(`snow-${place}`, () => recordChristmasVisit(address, place, onUnlock));
+  }
+  if (holiday?.fireworks) once("fireworks", () => fireAchievementEvent(address, "new_year_fireworks", onUnlock));
+  if (roomId === CHAMBER_ROOM_ID && isNight(currentDayNightState())) {
+    once("night", () => fireAchievementEvent(address, "hub_at_night", onUnlock));
+  }
+}
+
+const SEASONAL_PRESENCE_MS = 5_000;
+let seasonalPresenceAt = 0;
+
+/** For players who were already in the room when night fell or the season began. */
+function tickSeasonalPresence(now: number): void {
+  if (now - seasonalPresenceAt < SEASONAL_PRESENCE_MS) return;
+  seasonalPresenceAt = now;
+  for (const roomId of HOLIDAY_ROOM_IDS) {
+    for (const c of rooms.get(roomId)?.values() ?? []) noteSeasonalPresence(c, roomId);
+  }
+}
+
 /** After an admin changes it. Otherwise clients keep time by themselves from the welcome. */
 export function syncDayNightState(): void {
   const dayNight = currentDayNightState();
@@ -8293,6 +8341,7 @@ function wildsWorld(): WildsWorld | null {
       const c = findConnByWallet(address);
       if (c) wsSafeSend(c.ws, msg);
     },
+    progress: (address, ev) => recordWildsProgress(address, ev, achievementUnlockHandlerForAddress(address)),
   });
   return wildsWorldInst;
 }
@@ -8682,7 +8731,22 @@ const landHostFor = (landRoomId: string): LandHost => ({
       teleportPlayer(c, landRoomId, safe.x, safe.z);
     }
   },
+  progress: recordLandProgress,
 });
+
+function recordLandProgress(owner: string, what: LandProgress): void {
+  const onUnlock = achievementUnlockHandlerForAddress(owner);
+  switch (what.type) {
+    case "owner":
+      return fireAchievementEvent(owner, "land_owner", onUnlock);
+    case "roomPlaced":
+      return fireAchievementEvent(owner, "land_room_placed", onUnlock);
+    case "named":
+      return fireAchievementEvent(owner, "land_named", onUnlock);
+    case "visitor":
+      return recordLandVisitor(owner, what.visitor, onUnlock);
+  }
+}
 
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
   const address = conn.player.address;
@@ -10435,6 +10499,7 @@ export function startRoomTick(): void {
     const now = Date.now();
 
     tickClaimableBlockReactivations(now);
+    tickSeasonalPresence(now);
 
     // worldcup: daily UTC scoreboard reset (broadcasts cleared tally + new champion flag)
     worldcupCheckDailyReset(now);
@@ -12455,6 +12520,11 @@ export function addClient(
         cooldownEndsAt:
           deployNow + getDeployCooldownRemainingMs(address, cosmeticSku, deployNow),
       } satisfies OutMsg);
+      recordBagItemUsed(
+        address,
+        countRealPlayersInRoom(deployRoomId) - (conn.adminInvisible ? 0 : 1),
+        achievementUnlockHandler(ws)
+      );
       return;
     }
 
@@ -12968,6 +13038,7 @@ export function addClient(
         conn.pathQueue = full.slice(1);
       }
       beginConnPathMove(conn, now, connPathSpeedForRoom(currentRoomId, address, now));
+      if (nearest) fireAchievementEvent(address, "minimap_walk", achievementUnlockHandler(ws));
       logGameplayEvent(conn.sessionId, address, currentRoomId, "move_to", {
         fromX: startNode.x,
         fromZ: startNode.z,
@@ -15244,6 +15315,7 @@ export function addClient(
       const baseAdds: { x: number; z: number; colorRgb: number }[] = [];
       const restoredBase: string[] = [];
       let pixelsPainted = 0;
+      const floorPlaced: Array<{ x: number; z: number }> = [];
 
       for (const tile of tiles) {
         if (!withinFloorActionRangeNow(conn, currentRoomId, tile.x, tile.z)) continue;
@@ -15329,6 +15401,7 @@ export function addClient(
             }
             break;
           case "place_extra":
+            floorPlaced.push({ x: outcome.x, z: outcome.z });
             extraAdds.push({
               x: outcome.x,
               z: outcome.z,
@@ -15365,6 +15438,13 @@ export function addClient(
           pixelsPainted,
           achievementUnlockHandler(ws)
         );
+      }
+      if (
+        floorPlaced.length > 0 &&
+        isWalletOwnedRoomOwner(currentRoomId, address) &&
+        !getDynamicRoomListingMeta(currentRoomId)?.isOfficial
+      ) {
+        queueOwnedFloorAdded(address, currentRoomId, floorPlaced, achievementUnlockHandlerForAddress(address));
       }
 
       if (restoredBase.length > 0) {
@@ -16331,6 +16411,15 @@ export function addClient(
         );
       }
       recordBlockMined(address, achievementUnlockHandler(ws));
+      if (mineTier === "jackpot") {
+        // An invisible admin mines unseen: nobody watched that.
+        const witnesses = conn.adminInvisible
+          ? []
+          : [...(rooms.get(currentRoomId)?.values() ?? [])]
+              .filter((c) => !c.streamObserver && !c.adminInvisible)
+              .map((c) => c.address);
+        recordJackpot(address, witnesses, deliverAchievementUnlocksForWallet);
+      }
       if (s.claimIntent === "direct_adjacent_click") {
         recordImpatientMiner(address, achievementUnlockHandler(ws));
       }
@@ -17072,6 +17161,17 @@ export function addClient(
         roomId: spec.roomId,
         ...(removed ? { remove: [spec.id] } : { upsert: [spec] }),
       });
+      if (
+        !removed &&
+        spec.ownerAddress === compactAddress(address) &&
+        (msg.type === "placeVoxelText" || fields.motion !== undefined || fields.fill !== undefined)
+      ) {
+        recordVoxelText(
+          address,
+          { placed: msg.type === "placeVoxelText", motion: spec.motion, rainbow: spec.fill === "rainbow" },
+          achievementUnlockHandler(ws)
+        );
+      }
       // Live edits arrive many times a second: log only what changes the words.
       if (msg.type !== "updateVoxelText" || fields.text !== undefined) {
         logGameplayEvent(

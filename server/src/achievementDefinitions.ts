@@ -1,5 +1,6 @@
 /** Code-defined achievements (v1 - not admin-editable). */
 
+import type { AchievementFeatureDependency } from "./achievementAvailability.js";
 import { HUB_ROOM_ID } from "./roomLayouts.js";
 
 export const ACHIEVEMENT_COLLECTION = "Achievements";
@@ -21,7 +22,10 @@ export type AchievementCategory =
   | "play_space"
   | "cosmetics"
   | "meta"
-  | "misc";
+  | "misc"
+  | "wilds"
+  | "forum"
+  | "land";
 
 export type AchievementCategoryGroup = "minigames" | "building";
 
@@ -38,7 +42,12 @@ export type AchievementCounterKey =
   | "match_win_streak"
   | "field_goals_scored"
   | "field_goal_daily_streak"
-  | "chat_messages_sent";
+  | "chat_messages_sent"
+  | "wilds_kills"
+  | "wilds_gathered"
+  | "wilds_cooked"
+  | "mine_jackpots"
+  | "forum_likers";
 
 export type AchievementEventKey =
   | "enter_commons"
@@ -106,7 +115,52 @@ export type AchievementEventKey =
   | "mosquito_passed"
   | "mosquito_passed_clutch"
   | "tag_stung"
-  | "tag_boost_pad";
+  | "tag_boost_pad"
+  | "wilds_zone_1"
+  | "wilds_zone_2"
+  | "wilds_zone_3"
+  | "wilds_zone_4"
+  | "wilds_zone_5"
+  | "wilds_zone_6"
+  | "wilds_summit"
+  | "wilds_level_10"
+  | "wilds_level_cap"
+  | "wilds_ability_maxed"
+  | "wilds_second_wind"
+  | "wilds_barrier"
+  | "wilds_first_kill"
+  | "wilds_kill_golem"
+  | "wilds_kill_brute"
+  | "wilds_kill_yeti"
+  | "wilds_kill_titan"
+  | "wilds_interrupt"
+  | "wilds_multi_kill"
+  | "wilds_untouched"
+  | "wilds_shared_kill"
+  | "wilds_close_call"
+  | "wilds_knockout"
+  | "wilds_bag_recovered"
+  | "wilds_podium"
+  | "wilds_speed_climb"
+  | "jackpot_witness"
+  | "minimap_walk"
+  | "new_year_fireworks"
+  | "hub_at_night"
+  | "forum_reply"
+  | "forum_topic"
+  | "forum_build_topic"
+  | "forum_idea_accepted"
+  | "daily_deal"
+  | "full_kit"
+  | "bag_item_used"
+  | "bag_item_audience"
+  | "voxel_text_placed"
+  | "voxel_text_rainbow"
+  | "three_public_rooms"
+  | "land_owner"
+  | "land_room_placed"
+  | "land_named"
+  | "stats_opened";
 
 /** World Cup seasonal counters - progress pauses when WORLDCUP_ENABLED is off. */
 export const WORLDCUP_ACHIEVEMENT_COUNTERS: ReadonlySet<AchievementCounterKey> =
@@ -257,11 +311,11 @@ export type AchievementDefinition = {
   /** Dedicated achievement-only cosmetic SKU granted on completion. */
   rewardSku?: string;
   /**
-   * When set, incomplete rows show Temporarily unavailable while the live
-   * feature is off (Shop closed / The Shaper hidden). Football pause does not
-   * use this.
+   * Feature this needs. While it is off, incomplete rows show Temporarily unavailable, or are
+   * left out of the list when players should not hear of the feature yet (see
+   * achievementAvailability.ts). Football pause does not use this.
    */
-  featureDependency?: "shop" | "shaper";
+  featureDependency?: AchievementFeatureDependency;
 };
 
 /** Achievement-exclusive cosmetics - reference Style Line variants (shop uses distinct SKUs later). */
@@ -1894,6 +1948,618 @@ export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
     points: 50,
     sortOrder: 6010,
     criteria: { type: "ap_threshold", threshold: 1000 },
+  },
+  {
+    id: "wilds-into-the-wilds",
+    title: "Into the Wilds",
+    description: "Enter the Wilds and set foot in the Meadow.",
+    category: "wilds",
+    points: 5,
+    sortOrder: 4500,
+    criteria: { type: "event", event: "wilds_zone_1" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-bog-standard",
+    title: "Bog Standard",
+    description: "Reach the Mire.",
+    category: "wilds",
+    points: 5,
+    sortOrder: 4510,
+    criteria: { type: "event", event: "wilds_zone_2" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-crystal-clear",
+    title: "Crystal Clear",
+    description: "Reach the Crystal Hollow.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4520,
+    criteria: { type: "event", event: "wilds_zone_3" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-playing-with-fire",
+    title: "Playing with Fire",
+    description: "Reach Ember Ridge.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4530,
+    criteria: { type: "event", event: "wilds_zone_4" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-cold-shoulder",
+    title: "Cold Shoulder",
+    description: "Reach Frostfell.",
+    category: "wilds",
+    points: 20,
+    sortOrder: 4540,
+    criteria: { type: "event", event: "wilds_zone_5" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-eye-of-the-storm",
+    title: "Eye of the Storm",
+    description: "Reach Stormcrown.",
+    category: "wilds",
+    points: 30,
+    sortOrder: 4550,
+    criteria: { type: "event", event: "wilds_zone_6" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-on-top-of-the-world",
+    title: "On Top of the World",
+    description: "Reach the summit of the Wilds.",
+    category: "wilds",
+    points: 40,
+    sortOrder: 4560,
+    criteria: { type: "event", event: "wilds_summit" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-right-of-way",
+    title: "Right of Way",
+    description: "Pay to open a barrier in the Wilds.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4570,
+    criteria: { type: "event", event: "wilds_barrier" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-first-blood",
+    title: "First Blood",
+    description: "Defeat a monster in the Wilds.",
+    category: "wilds",
+    points: 5,
+    sortOrder: 4580,
+    criteria: { type: "event", event: "wilds_first_kill" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-monster-hunter-1",
+    title: "Monster Hunter I",
+    description: "Defeat 50 monsters in the Wilds.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4590,
+    criteria: { type: "counter", counter: "wilds_kills", threshold: 50 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-monster-hunter-2",
+    title: "Monster Hunter II",
+    description: "Defeat 250 monsters in the Wilds.",
+    category: "wilds",
+    points: 35,
+    sortOrder: 4600,
+    criteria: { type: "counter", counter: "wilds_kills", threshold: 250 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-monster-hunter-3",
+    title: "Monster Hunter III",
+    description: "Defeat 1,000 monsters in the Wilds.",
+    category: "wilds",
+    points: 60,
+    sortOrder: 4610,
+    criteria: { type: "counter", counter: "wilds_kills", threshold: 1000 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-field-guide",
+    title: "Field Guide",
+    description: "Defeat all 13 kinds of monster in the Wilds.",
+    category: "wilds",
+    points: 40,
+    sortOrder: 4620,
+    criteria: { type: "dedupe_count", seenPrefix: "wilds-kind:", threshold: 13 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-stone-cold",
+    title: "Stone Cold",
+    description: "Defeat a Crystal Golem.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4630,
+    criteria: { type: "event", event: "wilds_kill_golem" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-brute-force",
+    title: "Brute Force",
+    description: "Defeat a Magma Brute.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4640,
+    criteria: { type: "event", event: "wilds_kill_brute" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-abominable",
+    title: "Abominable",
+    description: "Defeat a Yeti.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4650,
+    criteria: { type: "event", event: "wilds_kill_yeti" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-titanfall",
+    title: "Titanfall",
+    description: "Defeat a Storm Titan.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4660,
+    criteria: { type: "event", event: "wilds_kill_titan" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-interrupted",
+    title: "Interrupted",
+    description: "Defeat a monster while it is winding up its attack.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4670,
+    criteria: { type: "event", event: "wilds_interrupt" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-two-birds",
+    title: "Two Birds",
+    description: "Defeat two monsters with one swing.",
+    category: "wilds",
+    points: 20,
+    sortOrder: 4680,
+    criteria: { type: "event", event: "wilds_multi_kill" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-untouchable",
+    title: "Untouchable",
+    description: 
+      "Defeat a Crystal Golem, Magma Brute, Yeti or Storm Titan alone without it hitting you.",
+    category: "wilds",
+    points: 30,
+    sortOrder: 4690,
+    criteria: { type: "event", event: "wilds_untouched" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-strength-in-numbers",
+    title: "Strength in Numbers",
+    description: "Defeat a monster together with another player.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4700,
+    criteria: { type: "event", event: "wilds_shared_kill" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-double-figures",
+    title: "Double Figures",
+    description: "Reach level 10 in the Wilds.",
+    category: "wilds",
+    points: 25,
+    sortOrder: 4701,
+    criteria: { type: "event", event: "wilds_level_10" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-nothing-left-to-learn",
+    title: "Nothing Left to Learn",
+    description: "Level up in the Wilds until there is nothing left to gain.",
+    category: "wilds",
+    points: 35,
+    sortOrder: 4702,
+    criteria: { type: "event", event: "wilds_level_cap" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-maxed-out",
+    title: "Maxed Out",
+    description: "Pick the same Wilds ability until it cannot get any stronger.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4703,
+    criteria: { type: "event", event: "wilds_ability_maxed" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-not-today",
+    title: "Not Today",
+    description: "Survive a knockout blow with Second Wind.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4704,
+    criteria: { type: "event", event: "wilds_second_wind" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-forager-1",
+    title: "Forager I",
+    description: "Gather 100 materials in the Wilds.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4710,
+    criteria: { type: "counter", counter: "wilds_gathered", threshold: 100 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-forager-2",
+    title: "Forager II",
+    description: "Gather 1,000 materials in the Wilds.",
+    category: "wilds",
+    points: 35,
+    sortOrder: 4720,
+    criteria: { type: "counter", counter: "wilds_gathered", threshold: 1000 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-campfire-cook",
+    title: "Campfire Cook",
+    description: "Cook 25 fish at a campfire.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4730,
+    criteria: { type: "counter", counter: "wilds_cooked", threshold: 25 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-one-of-everything",
+    title: "One of Everything",
+    description: "Collect all 23 Wilds items at least once.",
+    category: "wilds",
+    points: 20,
+    sortOrder: 4740,
+    criteria: { type: "dedupe_count", seenPrefix: "wilds-item:", threshold: 23 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-close-call",
+    title: "Close Call",
+    description: "Eat with 20 HP or less left.",
+    category: "wilds",
+    points: 10,
+    sortOrder: 4750,
+    criteria: { type: "event", event: "wilds_close_call" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-down-but-not-out",
+    title: "Down but Not Out",
+    description: "Get knocked out in the Wilds.",
+    category: "wilds",
+    points: 5,
+    sortOrder: 4760,
+    criteria: { type: "event", event: "wilds_knockout" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-lost-and-found",
+    title: "Lost and Found",
+    description: "Recover your bag after a knockout.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4770,
+    criteria: { type: "event", event: "wilds_bag_recovered" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-on-the-clock",
+    title: "On the Clock",
+    description: "Finish a ranked run in the Wilds.",
+    category: "wilds",
+    points: 15,
+    sortOrder: 4780,
+    criteria: { type: "dedupe_count", seenPrefix: "wilds-ranked:", threshold: 1 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-ranked-regular",
+    title: "Ranked Regular",
+    description: "Finish 7 ranked runs in the Wilds.",
+    category: "wilds",
+    points: 30,
+    sortOrder: 4790,
+    criteria: { type: "dedupe_count", seenPrefix: "wilds-ranked:", threshold: 7 },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-podium",
+    title: "Podium",
+    description: 
+      "End a day in the top 3 of the ranked board, with at least 5 players on it.",
+    category: "wilds",
+    points: 35,
+    sortOrder: 4800,
+    criteria: { type: "event", event: "wilds_podium" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "wilds-speed-climber",
+    title: "Speed Climber",
+    description: "Reach the summit on a ranked run.",
+    category: "wilds",
+    points: 60,
+    sortOrder: 4810,
+    criteria: { type: "event", event: "wilds_speed_climb" },
+    featureDependency: "wilds",
+  },
+  {
+    id: "mining-jackpot",
+    title: "Jackpot!",
+    description: "Hit a Jackpot while mining.",
+    category: "mining",
+    points: 20,
+    sortOrder: 255,
+    criteria: { type: "counter", counter: "mine_jackpots", threshold: 1 },
+  },
+  {
+    id: "mining-high-roller",
+    title: "High Roller",
+    description: "Hit 10 Jackpots while mining.",
+    category: "mining",
+    points: 50,
+    sortOrder: 256,
+    criteria: { type: "counter", counter: "mine_jackpots", threshold: 10 },
+  },
+  {
+    id: "mining-front-row-seat",
+    title: "Front-Row Seat",
+    description: "Be in the room when someone else hits a Jackpot.",
+    category: "mining",
+    points: 10,
+    sortOrder: 257,
+    criteria: { type: "event", event: "jackpot_witness" },
+  },
+  {
+    id: "exploration-shortcut",
+    title: "Shortcut",
+    description: "Walk somewhere by clicking the minimap.",
+    category: "exploration",
+    points: 5,
+    sortOrder: 4120,
+    criteria: { type: "event", event: "minimap_walk" },
+  },
+  {
+    id: "exploration-let-it-snow",
+    title: "Let It Snow",
+    description: 
+      "Visit the Hub and the Commons while they are decorated for Christmas.",
+    category: "exploration",
+    points: 10,
+    sortOrder: 4130,
+    criteria: { type: "dedupe_count", seenPrefix: "snow:", threshold: 2 },
+    featureDependency: "christmas",
+  },
+  {
+    id: "exploration-happy-new-year",
+    title: "Happy New Year",
+    description: "Watch the New Year fireworks in the Hub or the Commons.",
+    category: "exploration",
+    points: 15,
+    sortOrder: 4140,
+    criteria: { type: "event", event: "new_year_fireworks" },
+    featureDependency: "fireworks",
+  },
+  {
+    id: "exploration-night-owl",
+    title: "Night Owl",
+    description: "Be in the Hub at night.",
+    category: "exploration",
+    points: 10,
+    sortOrder: 4150,
+    criteria: { type: "event", event: "hub_at_night" },
+    featureDependency: "dayNight",
+  },
+  {
+    id: "forum-two-cents",
+    title: "Two Cents",
+    description: "Post your first reply on the forum.",
+    category: "forum",
+    points: 5,
+    sortOrder: 3500,
+    criteria: { type: "event", event: "forum_reply" },
+  },
+  {
+    id: "forum-town-crier",
+    title: "Town Crier",
+    description: "Start your first topic on the forum.",
+    category: "forum",
+    points: 10,
+    sortOrder: 3510,
+    criteria: { type: "event", event: "forum_topic" },
+  },
+  {
+    id: "forum-show-and-tell",
+    title: "Show and Tell",
+    description: "Start a topic in Builds on the forum.",
+    category: "forum",
+    points: 10,
+    sortOrder: 3520,
+    criteria: { type: "event", event: "forum_build_topic" },
+  },
+  {
+    id: "forum-well-said",
+    title: "Well Said",
+    description: "Get likes on your forum posts from 5 different players.",
+    category: "forum",
+    points: 30,
+    sortOrder: 3530,
+    criteria: { type: "counter", counter: "forum_likers", threshold: 5 },
+  },
+  {
+    id: "forum-good-idea",
+    title: "Good Idea",
+    description: "Have one of your Ideas topics marked as planned or done.",
+    category: "forum",
+    points: 40,
+    sortOrder: 3540,
+    criteria: { type: "event", event: "forum_idea_accepted" },
+  },
+  {
+    id: "cosmetics-deal-hunter",
+    title: "Deal Hunter",
+    description: "Buy the Daily Deal.",
+    category: "cosmetics",
+    points: 15,
+    sortOrder: 4060,
+    criteria: { type: "event", event: "daily_deal" },
+    featureDependency: "shop",
+  },
+  {
+    id: "cosmetics-full-kit",
+    title: "Full Kit",
+    description: 
+      "Wear an aura, a trail, a nameplate and a chat bubble at the same time.",
+    category: "cosmetics",
+    points: 20,
+    sortOrder: 4070,
+    criteria: { type: "event", event: "full_kit" },
+  },
+  {
+    id: "cosmetics-party-popper",
+    title: "Party Popper",
+    description: "Use an item from your Bag.",
+    category: "cosmetics",
+    points: 10,
+    sortOrder: 4080,
+    criteria: { type: "event", event: "bag_item_used" },
+  },
+  {
+    id: "cosmetics-showtime",
+    title: "Showtime",
+    description: "Use an item from your Bag with 3 other players in the room.",
+    category: "cosmetics",
+    points: 15,
+    sortOrder: 4090,
+    criteria: { type: "event", event: "bag_item_audience" },
+  },
+  {
+    id: "worldcraft-in-big-letters",
+    title: "In Big Letters",
+    description: "Place your first 3D text.",
+    category: "worldcraft",
+    categoryGroup: "building",
+    points: 10,
+    sortOrder: 5200,
+    criteria: { type: "event", event: "voxel_text_placed" },
+  },
+  {
+    id: "worldcraft-moving-words",
+    title: "Moving Words",
+    description: 
+      "Use all 5 motions on your 3D texts: Float, Wave, Sway, Spin and Pulse.",
+    category: "worldcraft",
+    categoryGroup: "building",
+    points: 20,
+    sortOrder: 5210,
+    criteria: { type: "dedupe_count", seenPrefix: "voxel-motion:", threshold: 5 },
+  },
+  {
+    id: "worldcraft-over-the-rainbow",
+    title: "Over the Rainbow",
+    description: "Give a 3D text the rainbow fill.",
+    category: "worldcraft",
+    categoryGroup: "building",
+    points: 10,
+    sortOrder: 5220,
+    criteria: { type: "event", event: "voxel_text_rainbow" },
+  },
+  {
+    id: "worldcraft-room-to-grow",
+    title: "Room to Grow",
+    description: "Add 50 floor tiles to a room you own.",
+    category: "worldcraft",
+    categoryGroup: "building",
+    points: 15,
+    sortOrder: 5230,
+    criteria: { type: "dedupe_count", seenPrefix: "floor-added:", threshold: 50 },
+  },
+  {
+    id: "worldcraft-property-portfolio",
+    title: "Property Portfolio",
+    description: "Own 3 public rooms at the same time.",
+    category: "worldcraft",
+    categoryGroup: "building",
+    points: 20,
+    sortOrder: 5240,
+    criteria: { type: "event", event: "three_public_rooms" },
+  },
+  {
+    id: "land-landowner",
+    title: "Landowner",
+    description: "Own a piece of land.",
+    category: "land",
+    points: 20,
+    sortOrder: 5600,
+    criteria: { type: "event", event: "land_owner" },
+    featureDependency: "land",
+  },
+  {
+    id: "land-moving-day",
+    title: "Moving Day",
+    description: "Place a copy of one of your rooms on your land.",
+    category: "land",
+    points: 15,
+    sortOrder: 5610,
+    criteria: { type: "event", event: "land_room_placed" },
+    featureDependency: "land",
+  },
+  {
+    id: "land-name-on-the-door",
+    title: "Name on the Door",
+    description: "Give your land a name.",
+    category: "land",
+    points: 5,
+    sortOrder: 5620,
+    criteria: { type: "event", event: "land_named" },
+    featureDependency: "land",
+  },
+  {
+    id: "land-good-neighbours",
+    title: "Good Neighbours",
+    description: "Have 5 different players visit your land.",
+    category: "land",
+    points: 30,
+    sortOrder: 5630,
+    criteria: { type: "dedupe_count", seenPrefix: "land-visitor:", threshold: 5 },
+    featureDependency: "land",
+  },
+  {
+    id: "misc-by-the-numbers",
+    title: "By the Numbers",
+    description: "Open My Stats.",
+    category: "misc",
+    points: 5,
+    sortOrder: 4300,
+    criteria: { type: "event", event: "stats_opened" },
   },
 ];
 

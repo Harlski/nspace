@@ -24,6 +24,8 @@ export type RankedResult = {
 export type RankedBoardSnapshot = {
   results: RankedResult[];
   best: Record<string, RankedResult>;
+  /** Every day before this one (YYYY-MM-DD) has its podium. */
+  settledBefore?: string | null;
 };
 
 /** Full results are kept this many days back (all-time bests are kept forever). */
@@ -71,6 +73,7 @@ function sanitizeResult(raw: unknown): RankedResult | null {
 export class RankedBoard {
   private results: RankedResult[] = [];
   private readonly best = new Map<string, RankedResult>();
+  settledBefore: string | null = null;
 
   constructor(snapshot?: RankedBoardSnapshot | null) {
     for (const r of snapshot?.results ?? []) {
@@ -81,6 +84,8 @@ export class RankedBoard {
       const s = sanitizeResult(r);
       if (s) this.best.set(s.address, s);
     }
+    const settled = snapshot?.settledBefore;
+    if (typeof settled === "string" && /^\d{4}-\d{2}-\d{2}$/.test(settled)) this.settledBefore = settled;
   }
 
   /** Adds a finished run. Returns its rank for that day and whether it beat the wallet's best. */
@@ -115,6 +120,18 @@ export class RankedBoard {
     return this.results.find((r) => r.day === day && r.address === address) ?? null;
   }
 
+  /** Every result still kept for a wallet. */
+  resultsOf(address: string): RankedResult[] {
+    const kept = this.results.filter((r) => r.address === address);
+    const best = this.best.get(address);
+    return best && !kept.some((r) => r.day === best.day) ? [...kept, best] : kept;
+  }
+
+  /** Days that have results, oldest first. */
+  days(): string[] {
+    return [...new Set(this.results.map((r) => r.day))].sort();
+  }
+
   bestOf(address: string): RankedResult | null {
     return this.best.get(address) ?? null;
   }
@@ -133,6 +150,7 @@ export class RankedBoard {
     return {
       results: this.results.map((r) => ({ ...r })),
       best: Object.fromEntries([...this.best].map(([a, r]) => [a, { ...r }])),
+      settledBefore: this.settledBefore,
     };
   }
 }

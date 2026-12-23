@@ -324,6 +324,45 @@ export function getForumPost(id: number): ForumPostRow | null {
   );
 }
 
+export type ForumAchievementFacts = {
+  replies: number;
+  topics: number;
+  buildTopics: number;
+  /** Ideas topics marked planned or done. */
+  acceptedIdeas: number;
+  /** Different people who like at least one of this player's posts. */
+  likers: number;
+};
+
+/** What a player has on the forum that everyone can see. Null before the store is open. */
+export function forumAchievementFacts(wallet: string): ForumAchievementFacts | null {
+  if (!db) return null;
+  const own = db
+    .prepare(
+      `SELECT SUM(p.is_first = 0) AS replies,
+              SUM(p.is_first = 1) AS topics,
+              SUM(p.is_first = 1 AND t.category = 'builds') AS buildTopics,
+              SUM(p.is_first = 1 AND t.category = 'ideas' AND t.status IN ('planned', 'done')) AS acceptedIdeas
+       FROM posts p JOIN threads t ON t.id = p.thread_id
+       WHERE p.wallet = ? AND p.state = 'ok' AND t.state = 'ok'`
+    )
+    .get(wallet) as Record<Exclude<keyof ForumAchievementFacts, "likers">, number | null>;
+  const { likers } = db
+    .prepare(
+      `SELECT COUNT(DISTINCT l.wallet) AS likers
+       FROM posts p JOIN likes l ON l.post_id = p.id AND l.active = 1
+       WHERE p.wallet = ? AND p.state = 'ok' AND l.wallet != p.wallet`
+    )
+    .get(wallet) as { likers: number };
+  return {
+    replies: own.replies ?? 0,
+    topics: own.topics ?? 0,
+    buildTopics: own.buildTopics ?? 0,
+    acceptedIdeas: own.acceptedIdeas ?? 0,
+    likers,
+  };
+}
+
 export function canSeeForumThread(t: ForumThreadRow, viewer: ForumViewer): boolean {
   if (t.state === "ok") return true;
   if (viewer?.admin) return true;

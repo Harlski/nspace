@@ -4,7 +4,7 @@
  * stone travel, the cleared (summit) state and today's ranked run.
  */
 import { WILDS_GRAVE_FAST_TRAVEL } from "./config.js";
-import { PLAYER_COMBAT, addItems, inventoryCount } from "./defs.js";
+import { ABILITY_IDS, ITEM_IDS, MAX_LEVEL, PLAYER_COMBAT, addItems, inventoryCount } from "./defs.js";
 import {
   WildsEngine,
   type RankedOutcomeWire,
@@ -14,6 +14,7 @@ import {
   type WildsZoneSnapshot,
 } from "./engine.js";
 import { ZONES, zoneByIndex, zoneByRoomId, type ZoneDef } from "./layout.js";
+import { PODIUM_MIN_ENTRANTS, PODIUM_SIZE, type WildsProgressEvent } from "./progress.js";
 import {
   RANKED_ABANDON_MS,
   RankedBoard,
@@ -21,7 +22,7 @@ import {
   type RankedBoardSnapshot,
   type RankedEnd,
 } from "./ranked.js";
-import { freshProfile, freshRun, maxHpOf, sanitizeProfile, type WildsProfile } from "./run.js";
+import { freshProfile, freshRun, isMaxedStack, maxHpOf, sanitizeProfile, type WildsProfile } from "./run.js";
 
 export type WildsSnapshot = {
   version: 2;
@@ -35,6 +36,8 @@ export type WildsWorldOptions = {
   notify?: (address: string, msg: WildsOutMsg) => void;
   /** Defaults to WILDS_GRAVE_FAST_TRAVEL. */
   graveFastTravel?: boolean;
+  /** Hears what players achieve. A throw here never reaches the game. */
+  progress?: (address: string, ev: WildsProgressEvent) => void;
 };
 
 /** Why camp-stone travel is closed right now (null when open). */
@@ -72,6 +75,9 @@ export class WildsWorld implements WildsWorldLink {
   /** Camp-stone travel allowed while you own a grave (see WILDS_GRAVE_FAST_TRAVEL). */
   graveFastTravel: boolean;
   private readonly notify: (address: string, msg: WildsOutMsg) => void;
+  private readonly onProgress: WildsWorldOptions["progress"];
+  /** Players whose recent ranked runs were already reported since the server started. */
+  private readonly rankedReported = new Set<string>();
   private lastSweepAt = 0;
 
   constructor(
@@ -83,6 +89,7 @@ export class WildsWorld implements WildsWorldLink {
     this.board = new RankedBoard(snapshot?.ranked ?? null);
     this.graveFastTravel = opts.graveFastTravel ?? WILDS_GRAVE_FAST_TRAVEL;
     this.notify = opts.notify ?? (() => {});
+    this.onProgress = opts.progress;
     for (const [addr, row] of Object.entries(snapshot?.profiles ?? {})) {
       this.profiles.set(addr, sanitizeProfile(row));
     }
@@ -98,6 +105,15 @@ export class WildsWorld implements WildsWorldLink {
 
   allEngines(): Iterable<WildsEngine> {
     return this.engines.values();
+  }
+
+  progress(address: string, ev: WildsProgressEvent): void {
+    if (!this.onProgress) return;
+    try {
+      this.onProgress(address, ev);
+    } catch (err) {
+      console.error("[wilds] could not record progress", err);
+    }
   }
 
   profile(address: string): WildsProfile {
@@ -186,6 +202,7 @@ export class WildsWorld implements WildsWorldLink {
   clearSummit(address: string, now: number): RankedOutcomeWire | null {
     const p = this.profile(address);
     p.cleared = true;
+    this.progress(address, { type: "summit" });
     return this.finishRanked(address, p, "cleared", now);
   }
 
@@ -216,10 +233,56 @@ export class WildsWorld implements WildsWorldLink {
 
   /** Arrived in a zone: a ranked run records the first time it got there. */
   noteZoneReached(address: string, zoneIndex: number, now: number): void {
+    this.reportStanding(address, zoneIndex);
     const r = this.profiles.get(address)?.ranked;
     if (!r) return;
     const key = String(zoneIndex);
     if (r.reachedAt[key] === undefined) r.reachedAt[key] = Math.max(0, now - r.startedAt);
+  }
+
+  /**
+   * Reports where a player already stands on every arrival, so what they did before anyone kept
+   * count (zones, summit, levels, items, recent ranked runs) is not lost.
+   */
+  private reportStanding(address: string, zoneIndex: number): void {
+    if (!this.onProgress) return;
+    const p = this.profiles.get(address);
+    const top = p?.cleared ? ZONES.length : Math.max(zoneIndex, p?.run.reached ?? 0);
+    for (const z of ZONES) if (z.index <= top) this.progress(address, { type: "zone", index: z.index });
+    if (p?.cleared) this.progress(address, { type: "summit" });
+    // During a ranked run the main run is set aside; what was reached there still counts.
+    for (const run of [p?.run, p?.ranked?.runStash]) {
+      if (!run) continue;
+      if (run.level > 1) this.progress(address, { type: "level", level: run.level, last: run.level >= MAX_LEVEL });
+      if (ABILITY_IDS.some((id) => isMaxedStack(run, id))) this.progress(address, { type: "abilityMaxed" });
+      if (run.secondWindUsed) this.progress(address, { type: "secondWind" });
+    }
+    const ids = ITEM_IDS.filter((id) => (p?.inv[id] ?? 0) > 0 || (p?.ranked?.stash[id] ?? 0) > 0);
+    if (ids.length > 0) this.progress(address, { type: "items", ids });
+    if (this.rankedReported.has(address)) return;
+    this.rankedReported.add(address);
+    for (const r of this.board.resultsOf(address)) {
+      this.progress(address, { type: "ranked", day: r.day, cleared: r.cleared });
+    }
+  }
+
+  /**
+   * Days whose ranked board can no longer change get their podium. The board remembers how far
+   * this has come, so each day is settled once.
+   */
+  private settlePodiums(now: number): boolean {
+    let open = utcDay(now - RANKED_ABANDON_MS);
+    for (const p of this.profiles.values()) if (p.ranked && p.ranked.day < open) open = p.ranked.day;
+    const done = this.board.settledBefore;
+    if (done !== null && done >= open) return false;
+    for (const day of this.board.days()) {
+      if (day >= open || (done !== null && day < done)) continue;
+      const rows = this.board.day(day, Number.MAX_SAFE_INTEGER);
+      if (rows.length < PODIUM_MIN_ENTRANTS) continue;
+      for (const r of rows.slice(0, PODIUM_SIZE)) this.progress(r.address, { type: "podium", day });
+    }
+    this.board.settledBefore = open;
+    return true;
   }
 
   private finishRanked(
@@ -244,6 +307,7 @@ export class WildsWorld implements WildsWorldLink {
     const timeMs = cleared ? Math.max(0, now - r.startedAt) : (r.reachedAt[String(depth)] ?? 0);
     const result = { address, day: r.day, depth, cleared, timeMs, endedAt: now, end };
     const { rankToday, personalBest } = this.board.record(result);
+    this.progress(address, { type: "ranked", day: r.day, cleared });
     const outcome: RankedOutcomeWire = {
       depth,
       zoneName: zoneByIndex(depth)?.name ?? `Zone ${depth}`,
@@ -258,7 +322,8 @@ export class WildsWorld implements WildsWorldLink {
   }
 
   /**
-   * Record ranked runs left open by players who never came back (checked every 30 s).
+   * Record ranked runs left open by players who never came back, and settle the podiums of
+   * days that are over (checked every 30 s).
    * Returns true when anything changed.
    */
   sweepRanked(now: number): boolean {
@@ -272,7 +337,7 @@ export class WildsWorld implements WildsWorldLink {
       if (!p.cleared) p.run = freshRun();
       changed = true;
     }
-    return changed;
+    return this.settlePodiums(now) || changed;
   }
 
   hasGraveInLaterZone(address: string, zoneIndex: number): boolean {

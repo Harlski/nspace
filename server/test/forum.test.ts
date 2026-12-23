@@ -18,6 +18,7 @@ import {
   _resetForumStoreForTests,
   countForumReview,
   countForumUnread,
+  forumAchievementFacts,
   createForumReply,
   createForumThread,
   deleteForumPost,
@@ -327,6 +328,7 @@ describe("forum HTTP", () => {
     guest: "GUEST:abc",
   };
   const feedback: string[] = [];
+  const progress: string[] = [];
   before(async () => {
     _resetForumStoreForTests();
     initForumStore();
@@ -343,6 +345,7 @@ describe("forum HTTP", () => {
       notify: () => {},
       tellTeam: () => {},
       onFeedbackThread: (w) => feedback.push(w),
+      onProgress: (w) => progress.push(w),
       adminPath: () => "/admin/user/x",
       siteUrl: "https://example.test",
     });
@@ -399,6 +402,21 @@ describe("forum HTTP", () => {
       assert.equal(r.status, 404);
       assert.equal(r.json.error, "no_player");
     }
+  });
+
+  it("reports the author when a post is liked or a topic gets a status, and counts what is public", async () => {
+    const { threads } = (await call("", "GET", "/threads")).json;
+    const { posts } = (await call("", "GET", `/threads/${threads[0].id}`)).json;
+    const none = { replies: 0, topics: 1, buildTopics: 0, acceptedIdeas: 0, likers: 0 };
+    assert.deepEqual(forumAchievementFacts(WALLETS.ann!), none);
+    progress.length = 0;
+    assert.equal((await call("dev", "POST", `/posts/${posts[0].id}/like`, { on: true })).status, 200);
+    assert.equal((await call("dev", "PATCH", `/threads/${threads[0].id}`, { status: "planned" })).status, 200);
+    assert.deepEqual(progress, [WALLETS.ann, WALLETS.ann]);
+    assert.deepEqual(forumAchievementFacts(WALLETS.ann!), { ...none, acceptedIdeas: 1, likers: 1 });
+    await call("dev", "PATCH", `/threads/${threads[0].id}`, { status: "declined" });
+    await call("dev", "POST", `/posts/${posts[0].id}/like`, { on: false });
+    assert.deepEqual(forumAchievementFacts(WALLETS.ann!), none);
   });
 
   it("says how long to wait when someone posts too fast", async () => {

@@ -48,6 +48,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
   const at = new Map<string, { x: number; z: number }>();
   const shown: string[] = [];
   const defaults = { now: DEFAULT_LAND_PRICING };
+  const progress: string[] = [];
   let applies = 0;
   const host: LandHost = {
     roomId: "land",
@@ -98,6 +99,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
       if (at.has(who)) at.set(who, { x, z });
     },
     rescueStuck: () => {},
+    progress: (owner, what) => progress.push(`${owner} ${what.type}${what.type === "visitor" ? ` ${what.visitor}` : ""}`),
   };
   const addRoom = (id: string, owner: string, side = 10): FakeRoom => {
     const r: FakeRoom = { owner, bounds: rectFrom(0, 0, side, side), placed: new Map(), signs: [], removed: new Set() };
@@ -126,7 +128,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
   };
   const notice = (): string | undefined =>
     sent.map((s) => (s.msg.type === "landNotice" ? s.msg.key : s.msg.type === "landRoomPlaced" ? "roomPlaced" : "")).filter(Boolean).at(-1);
-  return { world, defaults, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, applies: () => applies };
+  return { world, defaults, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, progress, applies: () => applies };
 }
 
 const PRICE = DEFAULT_LAND_PRICING.priceLuna;
@@ -818,4 +820,33 @@ test("stopped sales take no new orders and leave owners alone; an empty map can 
   assert.ok(empty.floor.size > 1);
   empty.world.dismantle();
   assert.deepEqual([...empty.floor.keys()], ["0,0"], "only the room's own floor is left");
+});
+
+test("owning, naming, placing a room and being visited are reported for the owner", async () => {
+  const t = setup();
+  const id = await t.own("ALICE", PLOT);
+  assert.deepEqual(t.progress, ["ALICE owner"]);
+  t.world.onEnter("BOB");
+  assert.equal(t.progress.length, 1, "BOB owns nothing");
+  t.world.onEnter("ALICE");
+  assert.deepEqual(t.progress.splice(0), ["ALICE owner", "ALICE owner"]);
+
+  t.say("BOB", { type: "landRename", zoneId: id, name: "Mine now" });
+  t.say("ALICE", { type: "landRename", zoneId: id, name: "" });
+  assert.deepEqual(t.progress, []);
+  t.say("ALICE", { type: "landRename", zoneId: id, name: "The Den" });
+  assert.deepEqual(t.progress.splice(0), ["ALICE named"]);
+
+  t.addRoom("r", "ALICE");
+  t.addRoom("theirs", "BOB");
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "theirs", x: 12, z: 2 });
+  assert.deepEqual(t.progress, []);
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "r", x: 12, z: 2 });
+  assert.deepEqual(t.progress.splice(0), ["ALICE roomPlaced"]);
+
+  // Only the visitor counts, not the owner standing on their own land.
+  t.at.set("ALICE", { x: 14, z: 4 });
+  t.at.set("BOB", { x: 14, z: 4 });
+  for (let i = 0; i < 4; i++) await t.tick();
+  assert.deepEqual([...new Set(t.progress)], ["ALICE visitor BOB"]);
 });

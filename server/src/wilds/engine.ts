@@ -81,8 +81,9 @@ import {
   type ZoneDef,
 } from "./layout.js";
 import { GAIN_NOTE_EN, noticeText, type GainNoteKey, type Notice, type NoticeKey, type NoticeParams } from "./notices.js";
+import { CLOSE_CALL_HP, ELITE_ENEMIES, type WildsProgressEvent } from "./progress.js";
 import { utcDay, type RankedBoard, type RankedEnd, type RankedResult } from "./ranked.js";
-import { LEVEL_OFFER, addXp, maxHpOf, nextOffer, type WildsProfile } from "./run.js";
+import { LEVEL_OFFER, addXp, isMaxedStack, maxHpOf, nextOffer, type WildsProfile } from "./run.js";
 
 /** What a zone needs from the rest of the Wilds (other zones, shared player profiles). */
 export interface WildsWorldLink {
@@ -100,6 +101,8 @@ export interface WildsWorldLink {
   rankedAvailable(address: string, now: number): boolean;
   startRanked(address: string, now: number): NoticeKey | null;
   noteZoneReached(address: string, zoneIndex: number, now: number): void;
+  /** Something worth keeping count of happened (achievements). */
+  progress(address: string, ev: WildsProgressEvent): void;
   readonly board: RankedBoard;
 }
 
@@ -259,6 +262,8 @@ type EnemyState = {
   target: string | null;
   windupId: string | null;
   damageBy: Map<string, number>;
+  /** Players it has hit during this fight. */
+  hurt: Set<string>;
   /**
    * Lost its target hurt: it heals back to full only at this time (and only if nobody has picked
    * the fight back up), so a player who runs out of range has a moment to come back and finish it.
@@ -514,6 +519,8 @@ export class WildsEngine {
   private readonly telegraphs = new Map<string, Telegraph>();
   private readonly dirtyEnemies = new Set<string>();
   private seq = 0;
+  /** Monsters defeated here since the server started; tells how many fell to one swing. */
+  private kills = 0;
   private lastPingAt = 0;
   private views = new Map<string, WildsPlayerView>();
 
@@ -697,6 +704,7 @@ export class WildsEngine {
         }
         const hpBefore = maxHpOf(p.prof);
         run.abilities[id] = (run.abilities[id] ?? 0) + 1;
+        if (isMaxedStack(run, id)) this.world.progress(address, { type: "abilityMaxed" });
         if (run.offer.zone !== LEVEL_OFFER && !run.picked.includes(run.offer.zone)) {
           run.picked.push(run.offer.zone);
         }
@@ -1053,6 +1061,8 @@ export class WildsEngine {
       spend(p.prof.inv, { [def.cook.input]: 1 });
       const cooked = addItems(p.prof.inv, { [def.cook.output]: 1 });
       this.host.send(address, { type: "wildsGain", items: cooked, x: n.seed.x, z: n.seed.z });
+      this.world.progress(address, { type: "cook" });
+      this.gotItems(address, cooked);
       this.host.persist();
       p.channel = { nodeId, startedAt: now, durationMs: cycleMs };
       this.sendSelf(address, p);
@@ -1068,6 +1078,9 @@ export class WildsEngine {
       this.host.send(address, { type: "wildsGain", items: added, x: n.seed.x, z: n.seed.z });
       this.reward(address, def.nimLuna, `gather:${n.seed.kind}`);
       this.gainXp(address, p, GATHER_XP);
+      const kept = inventoryCount(added);
+      if (kept > 0) this.world.progress(address, { type: "gather", count: kept });
+      this.gotItems(address, added);
       if (inventoryCount(added) < inventoryCount(gain)) {
         this.notice(address, "bagFull", "warn");
       }
@@ -1094,6 +1107,11 @@ export class WildsEngine {
     }
     p.channel = { nodeId, startedAt: now, durationMs: cycleMs };
     this.sendSelf(address, p);
+  }
+
+  private gotItems(address: string, items: Inventory): void {
+    const ids = (Object.keys(items) as ItemId[]).filter((id) => (items[id] ?? 0) > 0);
+    if (ids.length > 0) this.world.progress(address, { type: "items", ids });
   }
 
   private processFight(
@@ -1190,6 +1208,7 @@ export class WildsEngine {
     const dmg = Math.max(1, Math.round(base * mult));
     const ex = e.x;
     const ez = e.z;
+    const killsBefore = this.kills;
     let dealt = this.damageEnemy(e, address, dmg, now, kind);
     if (stats.cleave > 0) {
       const splash = Math.max(1, Math.round(dmg * stats.cleave));
@@ -1220,6 +1239,7 @@ export class WildsEngine {
         dealt += this.damageEnemy(arc, address, Math.max(1, Math.round(bolt * 0.75)), now, "storm");
       }
     }
+    if (this.kills - killsBefore >= 2) this.world.progress(address, { type: "multiKill" });
     return dealt;
   }
 
@@ -1233,6 +1253,7 @@ export class WildsEngine {
       this.sendSelf(address, p);
       return;
     }
+    this.world.progress(address, { type: "level", level: run.level, last: run.level >= MAX_LEVEL });
     nextOffer(run, this.zone.index, () => this.host.rng());
     const v = this.views.get(address);
     this.host.broadcast({ type: "wildsFx", fx: "levelUp", address, level: run.level, x: v?.x ?? 0, z: v?.z ?? 0 });
@@ -1261,12 +1282,14 @@ export class WildsEngine {
       maxHp: def.maxHp,
       ...(proc ? { proc } : {}),
     });
-    if (e.hp <= 0) this.killEnemy(e, now);
+    if (e.hp <= 0) this.killEnemy(e, by, now);
     else this.dirtyEnemies.add(e.seed.id);
     return dealt;
   }
 
-  private killEnemy(e: EnemyState, now: number): void {
+  private killEnemy(e: EnemyState, by: string, now: number): void {
+    this.kills += 1;
+    let interrupted = false;
     const def = ENEMIES[e.kind];
     e.alive = false;
     e.respawnAt = now + def.respawnMs;
@@ -1279,6 +1302,7 @@ export class WildsEngine {
       if (t && now < t.startedAt + t.windupMs) {
         this.telegraphs.delete(t.id);
         this.host.broadcast({ type: "wildsTelegraphEnd", id: t.id, cancelled: true });
+        interrupted = true;
       }
       e.windupId = null;
     }
@@ -1292,6 +1316,10 @@ export class WildsEngine {
     }
     // Everyone who hurt it (and is still here) shares its full experience.
     const helpers = [...e.damageBy.keys()];
+    const shared = helpers.filter((a) => this.players.get(a)?.present).length >= 2;
+    const alone = ELITE_ENEMIES.has(e.kind) && helpers.length === 1;
+    const hurt = e.hurt;
+    e.hurt = new Set();
     e.damageBy.clear();
     this.dirtyEnemies.add(e.seed.id);
     for (const [addr, p] of this.players) {
@@ -1303,6 +1331,13 @@ export class WildsEngine {
       if (hp?.present) {
         const mult = xpMultiplier(hp.prof.run.level, this.zone.index);
         this.gainXp(addr, hp, Math.max(1, Math.round(def.xp * mult)));
+        this.world.progress(addr, {
+          type: "kill",
+          enemy: e.kind,
+          interrupted: interrupted && addr === by,
+          shared,
+          untouched: alone && !hurt.has(addr),
+        });
       }
     }
     if (!top) return;
@@ -1370,6 +1405,7 @@ export class WildsEngine {
     }
     spend(p.prof.inv, g.cost);
     run.unlocked.push(g.unlockId);
+    this.world.progress(address, { type: "barrier" });
     this.crossTo(address, p, g.toX, g.toZ);
     this.notice(address, { key: "gateOpened", params: { gate: g.id }, en: { gate: g.name } }, "info");
     this.host.send(address, { type: "wildsGates", gates: this.gatesFor(address) });
@@ -1645,6 +1681,8 @@ export class WildsEngine {
       });
       this.sendSelf(address, p);
       this.host.persist();
+      if (b.kind === "grave") this.world.progress(address, { type: "bagRecovered" });
+      this.gotItems(address, added);
     }
     if (inventoryCount(b.items) === 0) {
       this.bags.delete(b.id);
@@ -1739,6 +1777,7 @@ export class WildsEngine {
     }
     if (now < p.nextEatAt) return;
     p.nextEatAt = now + EAT_COOLDOWN_MS;
+    if (p.prof.hp <= CLOSE_CALL_HP) this.world.progress(address, { type: "closeCall" });
     spend(p.prof.inv, { [food]: 1 });
     this.heal(address, p, FOODS[food]!.heal, null);
     this.host.persist();
@@ -1754,6 +1793,7 @@ export class WildsEngine {
     p.prof.hp = Math.max(0, p.prof.hp - dmg);
     p.lastDamagedAt = now;
     p.regenCarry = 0;
+    by.hurt.add(address);
     let secondWind = false;
     if (p.prof.hp <= 0 && stats.secondWind && !p.prof.run.secondWindUsed) {
       p.prof.run.secondWindUsed = true;
@@ -1771,7 +1811,10 @@ export class WildsEngine {
       x: view.x,
       z: view.z,
     });
-    if (secondWind) this.notice(address, "secondWind", "info");
+    if (secondWind) {
+      this.notice(address, "secondWind", "info");
+      this.world.progress(address, { type: "secondWind" });
+    }
     if (stats.thorns > 0 && by.alive) {
       this.damageEnemy(by, address, Math.max(1, Math.round(dmg * stats.thorns)), now, "thorns");
     }
@@ -1809,6 +1852,7 @@ export class WildsEngine {
     p.prof.inv = {};
     // Knockout ends the run: abilities and barrier unlocks are gone, HP back to base.
     this.world.endRun(address, "knockout", now);
+    this.world.progress(address, { type: "knockout" });
     p.prof.hp = PLAYER_COMBAT.maxHp;
     p.lastDamagedAt = 0; // the fight is over: no room-menu lock when they come back
     p.engage = null;
@@ -1862,6 +1906,7 @@ export class WildsEngine {
       target: null,
       windupId: null,
       damageBy: new Map(),
+      hurt: new Set(),
       healAt: null,
       burn: null,
     };
@@ -1870,6 +1915,7 @@ export class WildsEngine {
   private dropTarget(e: EnemyState): void {
     e.target = null;
     if (e.hp < ENEMIES[e.kind].maxHp) e.healAt = this.host.now() + ENEMY_HEAL_GRACE_MS;
+    else e.hurt.clear();
     if (e.mode === "chase") e.mode = "return";
     this.dirtyEnemies.add(e.seed.id);
   }
@@ -2001,6 +2047,7 @@ export class WildsEngine {
         e.hp = def.maxHp;
         e.burn = null;
         e.damageBy.clear();
+        e.hurt.clear();
         this.dirtyEnemies.add(e.seed.id);
       }
 

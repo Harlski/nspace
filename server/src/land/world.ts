@@ -192,7 +192,11 @@ export type LandHost = {
   moveTo(address: string, x: number, z: number): void;
   /** Move everyone in `area` who can no longer stand where they are. */
   rescueStuck(area: LandRect, to: () => LandTile): void;
+  /** Something worth keeping count of (achievements). Wallets come compact. */
+  progress?(owner: string, what: LandProgress): void;
 };
+
+export type LandProgress = { type: "owner" | "roomPlaced" | "named" } | { type: "visitor"; visitor: string };
 
 /** Why a tile cannot be edited; doubles as the notice key. */
 export type LandEditProblem = "path" | "notYours";
@@ -338,6 +342,7 @@ export class LandWorld {
   onEnter(address: string): void {
     const order = this.heldFor(address);
     this.listeners.delete(address);
+    if (this.zoneIdsOf(compact(address)).length > 0) this.host.progress?.(compact(address), { type: "owner" });
     this.host.send(address, {
       type: "landState",
       plaza: this.host.plaza,
@@ -712,6 +717,7 @@ export class LandWorld {
     }
     this.info(zone.owner, joined.length > 0 ? "joined" : old ? "grown" : "claimed");
     this.payments.report(order, true);
+    this.host.progress?.(compact(order.owner), { type: "owner" });
   }
 
   private tickOrders(now: number): void {
@@ -732,7 +738,9 @@ export class LandWorld {
 
   private rename(address: string, id: number, raw: string): void {
     const zone = this.ownZone(address, id);
-    if (zone && !this.setName(zone, raw)) this.warn(address, "badName");
+    if (!zone) return;
+    if (!this.setName(zone, raw)) return this.warn(address, "badName");
+    if (zone.name) this.host.progress?.(zone.owner, { type: "named" });
   }
 
   /** An admin renames someone's space; empty goes back to the owner's name. Returns what is wrong, or null. */
@@ -779,6 +787,10 @@ export class LandWorld {
     l.zoneId = l.next = zoneId;
     const lines = zoneId ? this.store.chat(zoneId, now - LAND_CHAT_WINDOW_MS, LAND_CHAT_MAX_LINES) : [];
     this.host.send(address, { type: "landChat", zoneId, lines });
+    const owner = this.zones.get(zoneId)?.owner;
+    if (owner && owner !== compact(address)) {
+      this.host.progress?.(owner, { type: "visitor", visitor: compact(address) });
+    }
     const seen = l.seen.get(zoneId) ?? 0;
     const fresh = lines.filter((line) => line.at > seen);
     if (fresh.length === 0) return;
@@ -937,6 +949,7 @@ export class LandWorld {
     this.write(found.area, found.copy, zoneFloorRgb(compact(address)));
     this.undo.set(address, { area: found.area, before, until: Date.now() + UNDO_MS + UNDO_GRACE_MS });
     this.host.send(address, { type: "landRoomPlaced", undoMs: UNDO_MS });
+    this.host.progress?.(compact(address), { type: "roomPlaced" });
   }
 
   /** Put back what was there before the room, also over anything changed there since. */

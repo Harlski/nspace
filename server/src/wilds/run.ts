@@ -95,6 +95,12 @@ export function maxHpOf(p: WildsProfile): number {
   return abilityStats(p.run.abilities).maxHp;
 }
 
+/** Whether an ability that takes several picks has them all. One-pick abilities never count. */
+export function isMaxedStack(run: RunState, id: AbilityId): boolean {
+  const { maxStacks } = ABILITIES[id];
+  return maxStacks > 1 && (run.abilities[id] ?? 0) >= maxStacks;
+}
+
 /** Up to {@link ABILITY_CHOICES} distinct abilities that are not maxed out yet. */
 export function rollOffer(run: RunState, rng: () => number): AbilityId[] {
   const pool = ABILITY_IDS.filter((id) => (run.abilities[id] ?? 0) < ABILITIES[id].maxStacks);

@@ -58,6 +58,8 @@ export type ForumRouteDeps = {
   /** Ping the team chat. */
   tellTeam: (text: string) => void;
   onFeedbackThread: (wallet: string) => void;
+  /** Something about this player's posts changed: written, liked, approved or given a status. */
+  onProgress: (wallet: string) => void;
   /** Admin dossier for a player, where muting lives. */
   adminPath: (wallet: string) => string;
   siteUrl: string;
@@ -219,6 +221,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       }
       if (thread.category === "bugs" || thread.category === "ideas") deps.onFeedbackThread(me.wallet);
     }
+    if (!out.held) deps.onProgress(me.wallet);
     res.json({ ok: true, threadId: out.threadId, postId: out.postId, held: out.held });
   }
 
@@ -422,6 +425,8 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       const out = setForumLike(idOf(req), me, bodyOf(req).on === true);
       if (!out.ok) return fail(res, out.error);
       deps.notify(out.audience);
+      const author = getForumPost(idOf(req))?.wallet;
+      if (author) deps.onProgress(author);
       res.json({ ok: true, likes: out.likes });
     })
   );
@@ -510,6 +515,8 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       const out = moderateForumPost(idOf(req), action, deps.walletByName);
       if (!out.ok) return fail(res, out.error);
       deps.notify(out.audience);
+      const author = action === "approve" ? getForumPost(idOf(req))?.wallet : null;
+      if (author) deps.onProgress(author);
       res.json({ ok: true });
     })
   );
@@ -530,6 +537,8 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       );
       if (!out.ok) return fail(res, out.error);
       deps.notify(out.audience);
+      const author = getForumThread(idOf(req))?.wallet;
+      if (author) deps.onProgress(author);
       res.json({ ok: true });
     })
   );

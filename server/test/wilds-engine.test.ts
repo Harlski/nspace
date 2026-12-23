@@ -26,6 +26,8 @@ import {
   wildsStaticBlockedTiles,
   type ZoneDef,
 } from "../src/wilds/layout.js";
+import { PODIUM_MIN_ENTRANTS, type WildsProgressEvent } from "../src/wilds/progress.js";
+import { RANKED_ABANDON_MS, utcDay, type RankedResult } from "../src/wilds/ranked.js";
 import { addXp, freshRun, sanitizeProfile, type RunState } from "../src/wilds/run.js";
 import { WildsWorld, migrateWildsSnapshot, type WildsSnapshot } from "../src/wilds/world.js";
 
@@ -59,6 +61,7 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
   const hubbed: string[] = [];
   const travels: string[] = [];
   const notified: Array<{ to: string; msg: WildsOutMsg }> = [];
+  const progress: Array<{ who: string } & WildsProgressEvent> = [];
   let world!: WildsWorld;
 
   const hostFor = (zone: ZoneDef): WildsHost => {
@@ -113,6 +116,7 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
   world = new WildsWorld(hostFor, snapshot, 0, {
     notify: (to, msg) => notified.push({ to, msg }),
     graveFastTravel: false,
+    progress: (who, ev) => progress.push({ who, ...ev }),
   });
 
   return {
@@ -124,6 +128,9 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
     hubbed,
     travels,
     notified,
+    progress,
+    did: (who: string, type: WildsProgressEvent["type"]) =>
+      progress.filter((e) => e.who === who && e.type === type),
     eng: (zone: ZoneDef = Z1) => world.engine(zone.roomId)!,
     enter(address: string, x: number, z: number, zone: ZoneDef = Z1) {
       where.set(address, zone.roomId);
@@ -1305,4 +1312,215 @@ test("cleared, ranked runs and the board survive a save", () => {
   assert.ok(p.ranked);
   assert.equal(p.rankedDay, w.world.profile("A").rankedDay);
   assert.equal(w2.world.board.bestOf("B")!.depth, 2);
+});
+
+// ---------------------------------------------------------------------------- progress (achievements)
+
+test("arriving reports every zone of the run, the bag, and the summit once cleared", () => {
+  const w = makeWorld(
+    snap({
+      A: profile({ wood: 1, gel: 2 }, 100, { reached: 3 }),
+      B: { ...profile(), cleared: true } as never,
+    })
+  );
+  w.enter("A", STAND.x, STAND.z, Z2);
+  assert.deepEqual(w.did("A", "zone").map((e) => e.type === "zone" && e.index), [1, 2, 3]);
+  assert.deepEqual(w.did("A", "items"), [{ who: "A", type: "items", ids: ["wood", "gel"] }]);
+  assert.equal(w.did("A", "summit").length, 0);
+  w.enter("B", STAND.x, STAND.z);
+  assert.equal(w.did("B", "zone").length, ZONES.length);
+  assert.equal(w.did("B", "summit").length, 1);
+});
+
+test("a solo kill, a kill during a wind-up and a shared kill are told apart", () => {
+  const w = duel(0);
+  const d = w.eng()._debug();
+  d.players.get("A")!.prof.hp = 10_000;
+  waitForTelegraph(w);
+  d.enemies.get(SLIME.id)!.hp = 1;
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(PLAYER_COMBAT.firstSwingDelayMs + 200);
+  assert.deepEqual(w.did("A", "kill"), [
+    { who: "A", type: "kill", enemy: "slime", interrupted: true, shared: false, untouched: false },
+  ]);
+
+  const two = duel(0);
+  const e = two.eng()._debug().enemies.get(SLIME.id)!;
+  two.enter("B", SLIME.x, SLIME.z + 1);
+  two.eng()._debug().players.get("A")!.prof.hp = 10_000;
+  two.eng()._debug().players.get("B")!.prof.hp = 10_000;
+  e.hp = 1;
+  e.damageBy.set("B", 5);
+  two.advance(100);
+  two.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  two.advance(3000);
+  for (const who of ["A", "B"]) {
+    const [kill] = two.did(who, "kill");
+    assert.ok(kill?.type === "kill" && kill.shared, `${who} shares the kill`);
+  }
+});
+
+test("untouched means the big monster never hit you while you fought it", () => {
+  for (const hit of [false, true]) {
+    const golem = Z3.enemies.find((e) => e.kind === "golem")!;
+    const w = makeWorld(snap({ A: profile({}, 100, { reached: 3 }) }));
+    w.enter("A", golem.x + 1, golem.z, Z3);
+    const d = w.eng(Z3)._debug();
+    d.players.get("A")!.prof.hp = 10_000;
+    const e = d.enemies.get(golem.id)!;
+    if (hit) {
+      waitForTelegraph(w, Z3);
+      w.advance(ENEMIES.golem.windupMs + 200);
+      assert.ok(e.hurt.has("A"));
+    }
+    e.hp = 1;
+    w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: golem.id } });
+    w.advance(4000);
+    const kill = w.did("A", "kill").find((k) => k.type === "kill" && k.enemy === "golem");
+    assert.ok(kill?.type === "kill", "golem beaten");
+    assert.equal(kill.untouched, !hit);
+  }
+});
+
+test("one swing that fells two monsters counts once", () => {
+  const { w, d, other } = procDuel({ cleave: 1 }, -1, 0);
+  d.enemies.get(SLIME.id)!.hp = 1;
+  other.hp = 1;
+  w.advance(1500);
+  assert.equal(w.did("A", "kill").length, 2);
+  assert.equal(w.did("A", "multiKill").length, 1);
+});
+
+test("gathering, cooking, a last-moment meal, a knockout and getting the bag back are reported", () => {
+  const w = makeWorld(snap({ A: profile({ fish: 1, cookedFish: 1 }, 15) }));
+  w.enter("A", TREE.x + 1, TREE.z);
+  w.advance(100);
+  w.send("A", { type: "wildsEat" });
+  assert.equal(w.did("A", "closeCall").length, 1);
+  w.send("A", { type: "wildsEngage", target: { kind: "node", id: TREE.id } });
+  w.advance(10_000);
+  const gathered = w.did("A", "gather").reduce((n, e) => n + (e.type === "gather" ? e.count : 0), 0);
+  assert.equal(gathered, w.world.profile("A").inv.wood);
+  w.move("A", WILDS_CAMPFIRE.x + 1, WILDS_CAMPFIRE.z);
+  const fire = Z1.nodes.find((n) => n.kind === "campfire")!;
+  w.send("A", { type: "wildsEngage", target: { kind: "node", id: fire.id } });
+  w.advance(10_000);
+  assert.equal(w.did("A", "cook").length, 1);
+
+  w.world.profile("A").hp = 1;
+  w.move("A", SLIME.x + 1, SLIME.z);
+  for (let i = 0; i < 80 && w.hubbed.length === 0; i++) w.advance(100);
+  assert.equal(w.did("A", "knockout").length, 1);
+  assert.equal(w.did("A", "bagRecovered").length, 0);
+  const grave = [...w.eng()._debug().bags.values()].find((b) => b.kind === "grave")!;
+  w.enter("A", grave.x, grave.z);
+  w.advance(100);
+  assert.equal(w.did("A", "bagRecovered").length, 1);
+});
+
+test("paying for a barrier is reported, walking through it again is not", () => {
+  const w = makeWorld(snap({ A: profile({ ...B1.cost }) }));
+  w.enter("A", B1.x - 1, B1.z);
+  w.advance(100);
+  for (let i = 0; i < 2; i++) {
+    w.move("A", B1.x - 1, B1.z);
+    w.send("A", { type: "wildsEngage", target: { kind: "gate", id: B1.id } });
+    w.advance(100);
+  }
+  assert.equal(w.did("A", "barrier").length, 1);
+});
+
+test("podiums are settled once a day is over, only with enough players, and only once", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const at = 20_000 * DAY + DAY / 2;
+  const result = (address: string, ago: number, depth: number): RankedResult => ({
+    address, day: utcDay(at - ago * DAY), depth, cleared: false, timeMs: 1000, endedAt: at - ago * DAY, end: "left",
+  });
+  const names = Array.from({ length: PODIUM_MIN_ENTRANTS }, (_, i) => `P${i}`);
+  const results = [
+    ...names.map((n, i) => result(n, 1, 1 + (i % 6))),
+    ...names.slice(1).map((n) => result(n, 2, 2)), // one short
+    ...names.map((n, i) => result(n, 0, 1 + (i % 6))), // still running
+  ];
+  const w = makeWorld({ ...snap({}), ranked: { results, best: {} } });
+  assert.equal(w.world.sweepRanked(at), true);
+  const podiums = () => w.progress.filter((e) => e.type === "podium");
+  assert.deepEqual(podiums().map((e) => e.who), ["P4", "P3", "P2"]);
+  assert.equal(w.world.sweepRanked(at + 60_000), false);
+  // The next day also waits for runs that were still open at midnight.
+  assert.equal(w.world.sweepRanked(at + DAY / 2 + RANKED_ABANDON_MS / 2), false);
+  assert.equal(podiums().length, 3);
+
+  const again = makeWorld(w.world.snapshot());
+  assert.equal(again.world.sweepRanked(at + DAY / 2 + RANKED_ABANDON_MS), true);
+  assert.deepEqual(again.progress.filter((e) => e.type === "podium").map((e) => e.who), ["P4", "P3", "P2"]);
+  assert.equal(again.world.sweepRanked(at + DAY), false);
+});
+
+test("a finished ranked run is reported, and kept ones again on the first visit only", () => {
+  const w = makeWorld();
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  w.world.clearSummit("A", w.now);
+  const day = utcDay(w.now);
+  assert.deepEqual(w.did("A", "ranked"), [{ who: "A", type: "ranked", day, cleared: true }]);
+  const next = makeWorld(w.world.snapshot());
+  next.enter("A", STAND.x, STAND.z);
+  next.enter("A", STAND.x, STAND.z);
+  assert.deepEqual(next.did("A", "ranked"), [{ who: "A", type: "ranked", day, cleared: true }]);
+});
+
+test("a failing listener never breaks the game", () => {
+  const w = makeWorld();
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    const world = new WildsWorld(() => ({ now: () => 0, rng: () => 0.5 }) as never, null, 0, {
+      progress: () => {
+        throw new Error("disk full");
+      },
+    });
+    assert.doesNotThrow(() => world.noteZoneReached("A", 1, w.now));
+  } finally {
+    console.error = quiet;
+  }
+});
+
+test("levels, a maxed ability and Second Wind are reported when they happen", () => {
+  const w = duel(0, { level: MAX_LEVEL - 1, xp: xpToNext(MAX_LEVEL - 1) - 1, abilities: { sharp: 2 } });
+  assert.deepEqual(w.did("A", "level").at(-1), { who: "A", type: "level", level: MAX_LEVEL - 1, last: false });
+  const d = w.eng()._debug();
+  d.players.get("A")!.prof.hp = 10_000;
+  d.enemies.get(SLIME.id)!.hp = 1;
+  w.send("A", { type: "wildsEngage", target: { kind: "enemy", id: SLIME.id } });
+  w.advance(4000);
+  assert.deepEqual(w.did("A", "level").at(-1), { who: "A", type: "level", level: MAX_LEVEL, last: true });
+
+  w.move("A", WILDS_SPAWN.x, WILDS_SPAWN.z);
+  w.advance(100);
+  const run = w.world.profile("A").run;
+  for (const [id, times] of [["storm", 0], ["sharp", 1]] as const) {
+    run.offer = { zone: 0, options: [id] };
+    w.send("A", { type: "wildsPickAbility", id });
+    assert.equal(w.did("A", "abilityMaxed").length, times);
+  }
+
+  const s = duel(0, { abilities: { secondWind: 1 } }, 1);
+  assert.equal(s.did("A", "abilityMaxed").length, 0, "one-pick abilities do not count");
+  waitForTelegraph(s);
+  s.advance(ENEMIES.slime.windupMs + 200);
+  assert.equal(s.did("A", "secondWind").length, 1);
+  assert.equal(s.did("A", "knockout").length, 0);
+});
+
+test("levels of the main run still count on arrival during a ranked run", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 1, level: 12, abilities: { quick: 2 } }) }));
+  w.enter("A", STAND.x, STAND.z);
+  w.advance(100);
+  w.send("A", { type: "wildsRankedStart" });
+  const again = makeWorld(w.world.snapshot());
+  again.enter("A", STAND.x, STAND.z);
+  assert.deepEqual(again.did("A", "level"), [{ who: "A", type: "level", level: 12, last: false }]);
+  assert.equal(again.did("A", "abilityMaxed").length, 1);
 });

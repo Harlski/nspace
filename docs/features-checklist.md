@@ -293,6 +293,15 @@ Gated behind **`WILDS_ENABLED`** (server; **on by default outside production**, 
 - [x] **Player Level / Daily Earn Allowance** — Level = floor(AP/100)+1; L1–L10 NIM/day table then uncapped from L11; shared UTC-day gameplay earn gate (mining, Free Play goals, maze); tutorial faucet + admin feedback bypass; claimable-block mines **refused at begin** when remaining is 0 (no hostage cool-down); post-mine remaining pulse + at-cap cinematic with Achievements CTA; ADR [`0014`](adr/0014-player-level-daily-earn-allowance.md)
 - [x] Tests — [`server/test/achievementStore.test.ts`](../server/test/achievementStore.test.ts), [`server/test/loginStreakStore.test.ts`](../server/test/loginStreakStore.test.ts), [`server/test/playerLevel.test.ts`](../server/test/playerLevel.test.ts), [`server/test/dailyEarnAllowance.test.ts`](../server/test/dailyEarnAllowance.test.ts)
 
+## Achievements: features since 0.11
+
+- [x] **62 achievements** (1,175 points) for the Wilds (36), forum, 3D text, jackpots, Bag items, Shop, land, seasons, rooms and stats ([`server/src/achievementDefinitions.ts`](../server/src/achievementDefinitions.ts)); new categories `wilds`, `forum`, `land`
+- [x] **Wilds progress events** - engines report through `WildsWorldOptions.progress` ([`server/src/wilds/progress.ts`](../server/src/wilds/progress.ts)); each arrival repeats zones, summit and bag contents, and the first one after a server start repeats kept ranked runs, so earlier play counts
+- [x] **Ranked podium** - settled once per UTC day when no run of that day can still be open; needs 5 players; `RankedBoard.settledBefore` in the Wilds save remembers how far it got
+- [x] **Hidden while off** - Wilds, land and night achievements do not appear until the feature is on for that player ([`server/src/achievementAvailability.ts`](../server/src/achievementAvailability.ts))
+- [x] Growing tallies (kills, materials, items, floor tiles) are saved together with walked tiles every 4 s (`flushPendingProgress`)
+- [x] Tests - [`server/test/newAchievements.test.ts`](../server/test/newAchievements.test.ts), progress section of [`server/test/wilds-engine.test.ts`](../server/test/wilds-engine.test.ts)
+
 ## Achievements v3 (exploration & worldcraft)
 
 - [x] **Exploration category** — Marathon I–III, Room Tourist, Grand Tour, Door Crasher, Teleporter Tourist, Outfield Explorer ([`server/src/explorationAchievementEvaluator.ts`](../server/src/explorationAchievementEvaluator.ts))

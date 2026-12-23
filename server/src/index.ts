@@ -309,7 +309,9 @@ import {
   seedShaperCatalog,
   setUsdPricingSettings,
   usdPricingOverview,
+  dailyShaperDealSku,
 } from "./cosmeticStore.js";
+import { getUnlockIntent } from "./cosmeticUnlockIntents.js";
 import { nimUsdRateLastError, refreshNimUsdRate, startNimUsdRateRefresher } from "./nimUsdRate.js";
 import { isShopEnvEnabled, isShopPubliclyOpen } from "./shopAccess.js";
 import type { PassiveSlot } from "./cosmeticPresets.js";
@@ -344,6 +346,8 @@ import {
   recordPaidInStyle,
   recordTollCrossed,
   flushPendingProgress,
+  evaluateCosmeticsCatchUpAchievements,
+  evaluateForumAchievements,
 } from "./achievementStore.js";
 import { playerLevelFromPoints } from "./playerLevel.js";
 import { peekDailyEarnRemaining } from "./dailyEarnAllowance.js";
@@ -1197,6 +1201,7 @@ app.get("/api/me/stats", requireJwt, async (req, res) => {
   }
   try {
     res.set("Cache-Control", "private, max-age=30");
+    fireAchievementEvent(wallet, "stats_opened", (unlocks) => deliverAchievementUnlocksForWallet(wallet, unlocks));
     res.json(await getPlayerStats(wallet));
   } catch (err) {
     console.error("[me/stats]", err);
@@ -2492,6 +2497,9 @@ app.put("/api/cosmetics/loadout", requireJwt, (req, res) => {
         deliverAchievementUnlocksForWallet(wallet, unlocks)
       );
     }
+    evaluateCosmeticsCatchUpAchievements(wallet, (unlocks) =>
+      deliverAchievementUnlocksForWallet(wallet, unlocks)
+    );
   }
   res.json({ loadout: getLoadout(wallet) });
 });
@@ -4516,6 +4524,13 @@ registerForumRoutes(app, {
   notify: broadcastForumActivity,
   tellTeam: (text) => void sendTelegramPlainText(text, "forum"),
   onFeedbackThread: (wallet) => fireAchievementEvent(wallet, "feedback_submitted"),
+  onProgress: (wallet) => {
+    try {
+      evaluateForumAchievements(wallet, (unlocks) => deliverAchievementUnlocksForWallet(wallet, unlocks));
+    } catch (err) {
+      console.error("[forum] achievements", err);
+    }
+  },
   adminPath: (wallet) => adminPlayerIdentity(wallet).profilePath,
   siteUrl: PUBLIC_BASE_URL.replace(/\/$/, ""),
 });
@@ -4764,6 +4779,11 @@ setCosmeticUnlockGrantedHandler(({ wallet, cosmeticSku, intentId }) => {
     intentId,
   });
   recordPaidInStyle(wallet, (unlocks) => deliverAchievementUnlocksForWallet(wallet, unlocks));
+  // The price was fixed when the purchase started, so that day's deal is the one that counts.
+  const startedAt = getUnlockIntent(intentId)?.createdAtMs;
+  if (startedAt && dailyShaperDealSku(utcDayKey(startedAt)) === cosmeticSku) {
+    fireAchievementEvent(wallet, "daily_deal", (unlocks) => deliverAchievementUnlocksForWallet(wallet, unlocks));
+  }
 });
 
 registerPaymentFulfilment("nspace.cosmetic.unlock", (intentId) => confirmRecordedCosmeticUnlock(intentId));
