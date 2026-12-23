@@ -14,6 +14,7 @@ const PIXEL_ROOM_ID = "pixel";
 const TUTORIAL_ROOM_ID = "tutorial";
 const TUTORIAL_STAGING_ROOM_ID = "tutorial-staging";
 const PUBLIC_DIRECTORY_ROOM_ID = "directory";
+const LAND_ROOM_ID = "land";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "..", "data");
@@ -48,6 +49,8 @@ const DEFAULTS: Record<string, string> = {
   // Pay tutorial rooms (hidden from catalog; still admin-editable like other built-ins).
   [TUTORIAL_ROOM_ID]: "Tutorial Room",
   [TUTORIAL_STAGING_ROOM_ID]: "Tutorial Staging",
+  // land: listed here so its name, visibility and background can be saved in /admin/rooms
+  [LAND_ROOM_ID]: "Land (pilot)",
 };
 
 let cache: FileShapeV4 | null = null;

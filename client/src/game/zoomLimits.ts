@@ -18,10 +18,12 @@ import {
   NON_ADMIN_MAX_ZOOM_FRUSTUM,
   roomUsesSpatialInterest,
 } from "./interestChunks.js";
+import { LAND_MAX_ZOOM_FRUSTUM, isLandRoomId } from "../land/types.js";
 
 export function roomFrustumCap(roomId: string): number | null {
   const id = normalizeRoomId(roomId);
   if (id === HUB_ROOM_ID || id === PUBLIC_DIRECTORY_ROOM_ID) return HUB_MAX_ZOOM_FRUSTUM;
+  if (isLandRoomId(id)) return LAND_MAX_ZOOM_FRUSTUM;
   if (id === CHAMBER_ROOM_ID) return CHAMBER_MAX_ZOOM_FRUSTUM;
   if (usesPlayerRoomZoomCap(id)) return PLAYER_ROOM_MAX_ZOOM_FRUSTUM;
   return null;
@@ -32,7 +34,7 @@ function telescopeFrustumForRoom(
   mobilePortrait: boolean
 ): number | null {
   const id = normalizeRoomId(roomId);
-  if (id === HUB_ROOM_ID) {
+  if (id === HUB_ROOM_ID || isLandRoomId(id)) {
     return mobilePortrait
       ? HUB_TELESCOPE_ZOOM_FRUSTUM_PORTRAIT
       : HUB_TELESCOPE_ZOOM_FRUSTUM;

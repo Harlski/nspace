@@ -31,6 +31,8 @@ export type RoomMinimapView = {
   /** Floor points under the screen corners (isometric view = rotated quad). */
   footprint: ReadonlyArray<{ x: number; z: number }> | null;
   self: { x: number; z: number } | null;
+  /** Where the player is walking to. */
+  goal?: { x: number; z: number } | null;
 };
 
 export type RoomMinimap = {
@@ -74,6 +76,9 @@ const HIDE_MAP_ICON = toggleIcon('<path d="M6 12h12"/>');
 const SHOW_MAP_ICON = toggleIcon(
   '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>'
 );
+
+const ZOOM_IN_ICON = toggleIcon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M10.5 8v5M8 10.5h5"/>');
+const ZOOM_OUT_ICON = toggleIcon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M8 10.5h5"/>');
 
 const PIXEL_BOUNDS = getRoomBaseBounds(PIXEL_ROOM_ID);
 
@@ -130,14 +135,16 @@ function hex(rgb: number): string {
 
 /**
  * Room minimap: the whole room from above with an outline of what the camera
- * sees and a dot for the player. Pixel's 500×500 board comes from
+ * sees and a dot for the player; clicking it walks there. Pixel's 500×500 board comes from
  * `/pixels.png`; every other room is drawn from the client's own room data.
  * Pure 2D canvas; costs nothing in the 3D scene.
  */
 export function createRoomMinimap(
   parent: HTMLElement,
   getView: () => RoomMinimapView,
-  source: MinimapSource
+  source: MinimapSource,
+  /** The player clicked this tile on the map. */
+  onPick: (x: number, z: number) => void = () => {}
 ): RoomMinimap {
   const root = document.createElement("div");
   root.className = "room-minimap";
@@ -149,7 +156,10 @@ export function createRoomMinimap(
   canvas.className = "room-minimap__canvas";
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "Room map");
-  root.append(canvas, toggle);
+  const zoomBtn = document.createElement("button");
+  zoomBtn.type = "button";
+  zoomBtn.className = "room-minimap__toggle room-minimap__zoom";
+  root.append(canvas, zoomBtn, toggle);
   // First in the top-right stack, so "Return to Hub" sits under the map.
   parent.prepend(root);
 
@@ -176,6 +186,8 @@ export function createRoomMinimap(
   let frameTimer: ReturnType<typeof setInterval> | null = null;
   let inFlight: AbortController | null = null;
   let lastViewSig = "";
+  /** What the last drawn picture shows, to turn a click back into a tile. */
+  let shown: { srcX: number; srcZ: number; scale: number; offX: number; offZ: number } | null = null;
   const recent = new Map<string, { x: number; z: number; rgb: number; at: number }>();
 
   /** Resize the board; this also clears it. */
@@ -333,7 +345,8 @@ export function createRoomMinimap(
     const view = getView();
     const sig = view.footprint
       ? view.footprint.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(";") +
-        `|${view.self ? `${view.self.x.toFixed(1)},${view.self.z.toFixed(1)}` : ""}`
+        `|${view.self ? `${view.self.x.toFixed(1)},${view.self.z.toFixed(1)}` : ""}` +
+        `|${view.goal ? `${view.goal.x},${view.goal.z}` : ""}`
       : "";
     if (!boardDirty && sig === lastViewSig) return;
     boardDirty = false;
@@ -360,6 +373,7 @@ export function createRoomMinimap(
     const scale = Math.min(w / srcW, h / srcH);
     const offX = (w - srcW * scale) / 2;
     const offZ = (h - srcH * scale) / 2;
+    shown = { srcX, srcZ, scale, offX, offZ };
     // Tile x covers [x - 0.5, x + 0.5] in world units.
     const toPx = (x: number, z: number): [number, number] => [
       offX + (x - bounds.minX + 0.5 - srcX) * scale,
@@ -402,6 +416,17 @@ export function createRoomMinimap(
       ctx.lineWidth = 1.25 * dpr;
       ctx.stroke();
     }
+    if (view.goal) {
+      const [px, pz] = toPx(view.goal.x, view.goal.z);
+      ctx.beginPath();
+      ctx.arc(px, pz, 4.5 * dpr, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.lineWidth = 4 * dpr;
+      ctx.stroke();
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 2 * dpr;
+      ctx.stroke();
+    }
     if (view.self) {
       const [px, pz] = toPx(view.self.x, view.self.z);
       ctx.beginPath();
@@ -429,13 +454,12 @@ export function createRoomMinimap(
 
   function syncZoomHint(): void {
     const zoomable = canZoom();
-    canvas.title = !zoomable
-      ? ""
-      : zoomed
-        ? "Click to show the whole map"
-        : "Click to zoom in";
-    root.classList.toggle("room-minimap--zoomable", zoomable);
-    root.classList.toggle("room-minimap--zoomed", zoomable && zoomed);
+    zoomBtn.hidden = !zoomable || collapsed;
+    const label = zoomed ? "Show the whole map" : "Zoom in";
+    if (zoomBtn.title === label) return;
+    zoomBtn.title = label;
+    zoomBtn.setAttribute("aria-label", label);
+    zoomBtn.innerHTML = zoomed ? ZOOM_OUT_ICON : ZOOM_IN_ICON;
   }
 
   function syncRunning(): void {
@@ -472,10 +496,23 @@ export function createRoomMinimap(
     collapsed = !collapsed;
     writeFlag(LS_COLLAPSED, collapsed);
     syncRunning();
+    syncZoomHint();
   });
+  canvas.title = "Click to walk there";
   canvas.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!canZoom()) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!shown || rect.width <= 0 || rect.height <= 0) return;
+    const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const pz = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const x = Math.floor((px - shown.offX) / shown.scale + shown.srcX) + bounds.minX;
+    const z = Math.floor((pz - shown.offZ) / shown.scale + shown.srcZ) + bounds.minZ;
+    // The bars beside a room that is not square are not part of it.
+    if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return;
+    onPick(x, z);
+  });
+  zoomBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
     zoomed = !zoomed;
     writeFlag(LS_ZOOMED, zoomed);
     syncZoomHint();
@@ -490,6 +527,7 @@ export function createRoomMinimap(
     setRoom(nextRoomId: string): void {
       const next = normalizeRoomId(nextRoomId.trim().toLowerCase());
       roomId = roomHasMinimap(next) ? next : null;
+      shown = null;
       const wasPixel = isPixel;
       isPixel = next === PIXEL_ROOM_ID;
       if (!isPixel || !wasPixel) {

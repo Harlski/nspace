@@ -133,6 +133,31 @@ const unlockPadHandler: PaymentFeatureHandler = {
   },
 };
 
+/** Land on the shared Land map (tiles are held and handed over by the game server). */
+const landGrantHandler: PaymentFeatureHandler = {
+  kind: "nspace.land.grant",
+  // Hub lets the buyer pick any of their addresses; the land goes to payerWallet.
+  anySender: true,
+  validatePayload(payload) {
+    if (payload === null || typeof payload !== "object") {
+      throw new Error("featurePayload must be an object");
+    }
+    const o = payload as Record<string, unknown>;
+    if (!String(o.orderId ?? "").trim()) throw new Error("featurePayload.orderId is required");
+    const tiles = readBigIntLuna(o.tiles, "tiles");
+    if (tiles < 1n) throw new Error("featurePayload.tiles must be >= 1");
+    const amountLuna = readBigIntLuna(o.amountLuna, "amountLuna");
+    if (amountLuna < 1n) throw new Error("amountLuna must be >= 1");
+  },
+  quote(input: FeatureQuoteInput) {
+    const o = input.featurePayload as Record<string, unknown>;
+    return {
+      amountLuna: readBigIntLuna(o.amountLuna, "amountLuna"),
+      quoteMetadata: { orderId: String(o.orderId), tiles: String(o.tiles), tier: "land" },
+    };
+  },
+};
+
 function notImplemented(kind: string): PaymentFeatureHandler {
   return {
     kind,
@@ -151,5 +176,5 @@ export function registerBuiltinFeatureHandlers(): void {
   registerFeatureHandler(cosmeticUnlockHandler);
   registerFeatureHandler(unlockPadHandler);
   registerFeatureHandler(notImplemented("nspace.teleporter.purchase"));
-  registerFeatureHandler(notImplemented("nspace.land.grant"));
+  registerFeatureHandler(landGrantHandler);
 }

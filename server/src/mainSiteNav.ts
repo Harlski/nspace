@@ -10,6 +10,7 @@ export type MainSiteHeaderPage =
   | "campaign"
   | "cosmetics"
   | "pricing"
+  | "land"
   | "rooms"
   | "chat"
   | "moderation"
@@ -61,6 +62,7 @@ const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
       { page: "cosmetics", href: "/admin/cosmetics", label: "Cosmetics", authKey: "cosmetics" },
       { page: "pricing", href: "/admin/pricing", label: "Pricing", authKey: "pricing" },
       { page: "rooms", href: "/admin/rooms", label: "Rooms", authKey: "rooms" },
+      { page: "land", href: "/admin/land", label: "Land", authKey: "land" },
       { page: "chat", href: "/admin/chat", label: "Chat", authKey: "chat" },
       { page: "moderation", href: "/admin/moderation", label: "Moderation", authKey: "moderation" },
     ],
@@ -85,7 +87,7 @@ export function isMainSiteNavItemVisible(
   if (authKey === "advertise") return status.signedIn;
   if (authKey === "analytics") return status.analyticsAuthorized;
   if (authKey === "admin") return status.analyticsManager;
-  if (authKey === "system" || authKey === "settings" || authKey === "header" || authKey === "feedback" || authKey === "campaign" || authKey === "cosmetics" || authKey === "pricing" || authKey === "rooms" || authKey === "chat" || authKey === "moderation") {
+  if (authKey === "system" || authKey === "settings" || authKey === "header" || authKey === "feedback" || authKey === "campaign" || authKey === "cosmetics" || authKey === "pricing" || authKey === "land" || authKey === "rooms" || authKey === "chat" || authKey === "moderation") {
     return status.systemAdmin;
   }
   return false;
@@ -306,6 +308,7 @@ export function mainSiteNavRuntimeScript(): string {
           (nav === "campaign" && status.systemAdmin) ||
           (nav === "cosmetics" && status.systemAdmin) ||
           (nav === "pricing" && status.systemAdmin) ||
+          (nav === "land" && status.systemAdmin) ||
           (nav === "rooms" && status.systemAdmin) ||
           (nav === "chat" && status.systemAdmin) ||
           (nav === "moderation" && status.systemAdmin)

@@ -14,6 +14,8 @@ export type RoomCreateRequest = {
   width: number;
   height: number;
   official: boolean;
+  /** Official rooms: players can buy the land around it. */
+  land: boolean;
 };
 
 export type RoomCreateForm = {
@@ -77,6 +79,10 @@ export function mountRoomCreateForm(opts: {
           <input type="checkbox" id="rooms-create-official" />
           <span>Official room (not counted in your limit)</span>
         </label>
+        <label class="rooms-modal__check room-create__official room-create__land" hidden>
+          <input type="checkbox" id="rooms-create-land" />
+          <span>Sell land around it</span>
+        </label>
         <p class="room-create__note"></p>
         <p class="rooms-modal__hint room-create__status" role="status" hidden></p>
         <button type="submit" class="rooms-modal__btn room-create__submit">Create &amp; enter</button>
@@ -89,6 +95,8 @@ export function mountRoomCreateForm(opts: {
   const nameInput = $<HTMLInputElement>("#rooms-create-name");
   const officialRow = $<HTMLElement>(".room-create__official");
   const officialInput = $<HTMLInputElement>("#rooms-create-official");
+  const landRow = $<HTMLElement>(".room-create__land");
+  const landInput = $<HTMLInputElement>("#rooms-create-land");
   const note = $<HTMLElement>(".room-create__note");
   const status = $<HTMLElement>(".room-create__status");
   const submit = $<HTMLButtonElement>(".room-create__submit");
@@ -118,6 +126,12 @@ export function mountRoomCreateForm(opts: {
   }
 
   function syncNote(): void {
+    landRow.hidden = officialRow.hidden || !officialInput.checked;
+    if (landRow.hidden) landInput.checked = false;
+    if (landInput.checked) {
+      note.textContent = "Players buy the land outside the walls. Starts private. Who can enter follows the Land setting in admin Settings.";
+      return;
+    }
     note.textContent = officialInput.checked
       ? `You can add floor later, up to ${ROOM_SIDE_MAX_TILES}×${ROOM_SIDE_MAX_TILES}. Starts private; make it public any time from Edit.`
       : `You can add floor later, up to ${ROOM_SIDE_MAX_TILES}×${ROOM_SIDE_MAX_TILES}. Starts private; build ${opts.minBuildsForPublic} things to make it public from Edit.`;
@@ -147,6 +161,7 @@ export function mountRoomCreateForm(opts: {
     });
   }
   officialInput.addEventListener("change", syncNote);
+  landInput.addEventListener("change", syncNote);
   $<HTMLButtonElement>(".rooms-modal__close").addEventListener("click", () => opts.onClose());
   root.addEventListener("click", (e) => {
     if (e.target === root) opts.onClose();
@@ -166,6 +181,7 @@ export function mountRoomCreateForm(opts: {
       width: size.w,
       height: size.h,
       official: !officialRow.hidden && officialInput.checked,
+      land: landInput.checked,
     });
     if (!sent) {
       showStatus("Not connected. Try again in a moment.", "error");

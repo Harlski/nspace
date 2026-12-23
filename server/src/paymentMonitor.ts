@@ -267,6 +267,7 @@ const FEATURE_LABELS: Record<string, string> = {
   "nspace.cosmetic.unlock": "Shaper item",
   "nspace.billboard.slot": "Billboard ad",
   "nspace.unlock_pad": "Unlock pad",
+  "nspace.land.grant": "Land",
 };
 
 function what(row: Row): string {
@@ -306,8 +307,21 @@ export function notePaymentIntentLabel(intentId: string, label: string): void {
   }
 }
 
-/** The feature delivered (or could not deliver) what was paid for. */
-export function reportPaymentFulfilment(intentId: string, ok: boolean, reason?: string): void {
+/** Transaction that paid an intent, once known. */
+export function paymentTxHash(intentId: string): string | null {
+  return getRow(intentId)?.verified_tx_hash ?? null;
+}
+
+/**
+ * The feature delivered (or could not deliver) what was paid for. `action` tells whoever reads
+ * the alert what to do about it.
+ */
+export function reportPaymentFulfilment(
+  intentId: string,
+  ok: boolean,
+  reason?: string,
+  action = "Check the payment and grant manually or refund."
+): void {
   try {
     const row = getRow(intentId);
     if (!row) return;
@@ -329,7 +343,7 @@ export function reportPaymentFulfilment(intentId: string, ok: boolean, reason?: 
         issue(
           "paid but not delivered",
           `${summary(fresh)}\nReason: ${reason ?? "unknown"}${fresh.verified_tx_hash ? `\nTx ${fresh.verified_tx_hash}` : ""}`,
-          "Check the payment and grant manually or refund."
+          action
         )
       );
     }

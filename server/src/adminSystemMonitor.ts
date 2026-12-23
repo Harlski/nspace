@@ -140,6 +140,7 @@ export type SaveReason =
   | "gate"
   | "gateExpiry"
   | "invite"
+  | "land"
   | "legacy"
   | "manual"
   | "marker"

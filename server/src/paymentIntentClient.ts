@@ -228,6 +228,31 @@ export async function createUnlockPadIntent(opts: {
   return finishCreate("nspace.unlock_pad", r);
 }
 
+export async function createLandIntent(opts: {
+  payerWallet: string;
+  orderId: string;
+  tiles: number;
+  amountLuna: bigint;
+}): Promise<
+  | { ok: true; intent: PublicPaymentIntent }
+  | { ok: false; error: string; status?: number }
+> {
+  const r = await piFetch("/v1/intents", {
+    method: "POST",
+    body: JSON.stringify({
+      featureKind: "nspace.land.grant",
+      payerWallet: opts.payerWallet,
+      featurePayload: {
+        orderId: opts.orderId,
+        tiles: opts.tiles,
+        amountLuna: opts.amountLuna.toString(),
+      },
+      idempotencyKey: `land:${opts.orderId}`,
+    }),
+  });
+  return finishCreate("nspace.land.grant", r);
+}
+
 export async function getPaymentIntent(
   intentId: string
 ): Promise<

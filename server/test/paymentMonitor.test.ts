@@ -375,3 +375,23 @@ test("health: service down twice alerts once, recovery is announced; backup down
     assert.ok(m.some((x) => /main RPC node is behind/.test(x)), m.join("\n"));
   });
 });
+
+test("land paid too late: the alert links to the order on the admin page", async () => {
+  await withMonitor(async ({ mod, clock, flush }) => {
+    const { landPayments } = await import("../src/land/payments.js");
+    process.env.PUBLIC_BASE_URL = "https://game.example";
+    process.env.LAND_TEST_PAYMENTS = "0";
+    try {
+      const i = intent("intent-land", clock.t, { featureKind: "nspace.land.grant" });
+      mod.paymentMonitorObserver().intent(i, "create");
+      await flush();
+      landPayments().report({ id: "order-1", intentId: i.intentId } as never, false, "land_gone");
+      const [msg] = await flush();
+      assert.match(msg!, /paid but not delivered/);
+      assert.ok(msg!.endsWith("https://game.example/admin/land?order=order-1"), msg);
+    } finally {
+      delete process.env.PUBLIC_BASE_URL;
+      delete process.env.LAND_TEST_PAYMENTS;
+    }
+  });
+});

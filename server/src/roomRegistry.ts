@@ -33,7 +33,11 @@ export type PersistedRoomDef = {
   builderAddresses?: string[];
   /** v8+: when false, deployable cosmetics cannot be used in this room (default true). */
   deployablesAllowed?: boolean;
+  /** Official rooms with land around them; omitted = none. */
+  land?: RoomLand;
 };
+
+export type RoomLand = "selling" | "closed";
 
 type PersistedRoomsFileV1 = {
   version: 1;
@@ -110,6 +114,8 @@ type DynamicRoomEntry = {
   builderAddresses: string[];
   /** When false, players cannot deploy tile cosmetics in this room. */
   deployablesAllowed: boolean;
+  /** Official rooms: land around the room is for sale, was (some is owned), or never (null). */
+  land: RoomLand | null;
 };
 
 import { JOIN_CODE_CHARS, JOIN_CODE_LENGTH } from "./joinCode.js";
@@ -289,6 +295,7 @@ function persistRoomsFile(): void {
         ? { builderAddresses: entry.builderAddresses }
         : {}),
       ...(entry.deployablesAllowed === false ? { deployablesAllowed: false } : {}),
+      ...(entry.land ? { land: entry.land } : {}),
     })),
   };
   const tmp = `${ROOM_REGISTRY_FILE}.tmp`;
@@ -405,6 +412,7 @@ export function loadRoomRegistry(defaultRoomIds: ReadonlySet<string>): void {
         joinSpawnZ,
         builderAddresses,
         deployablesAllowed,
+        land: isOfficial && (r.land === "selling" || r.land === "closed") ? r.land : null,
       });
     }
   } catch (err) {
@@ -624,6 +632,7 @@ export function createDynamicRoom(
     joinSpawnZ: null,
     builderAddresses: [],
     deployablesAllowed: true,
+    land: null,
   });
   persistRoomsFile();
   return { ok: true, id };
@@ -667,6 +676,7 @@ export function createOfficialDynamicRoom(
     joinSpawnZ: null,
     builderAddresses: [],
     deployablesAllowed: true,
+    land: null,
   });
   persistRoomsFile();
   return { ok: true, id };
@@ -746,6 +756,25 @@ export function getDynamicRoomDeployablesAllowed(roomId: string): boolean {
   const entry = dynamicRooms.get(normalizeRoomIdRaw(roomId));
   if (!entry) return true;
   return entry.deployablesAllowed !== false;
+}
+
+/** Null for a room without land, deleted rooms included. */
+export function getDynamicRoomLand(roomId: string): RoomLand | null {
+  const entry = dynamicRooms.get(normalizeRoomIdRaw(roomId));
+  return entry && !entry.deletedAt ? entry.land : null;
+}
+
+/** False when it is not an official room in use. */
+export function setDynamicRoomLand(roomId: string, land: RoomLand | null): boolean {
+  const entry = dynamicRooms.get(normalizeRoomIdRaw(roomId));
+  if (!entry || entry.deletedAt || !entry.isOfficial) return false;
+  entry.land = land;
+  persistRoomsFile();
+  return true;
+}
+
+export function listDynamicLandRoomIds(): string[] {
+  return [...dynamicRooms.keys()].filter((id) => getDynamicRoomLand(id) !== null);
 }
 
 export function updateDynamicRoomMetadata(

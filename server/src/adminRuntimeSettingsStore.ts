@@ -43,6 +43,8 @@ export type AdminRuntimeSettings = {
    * Shop is open). `null` = never set here: follow deploy env `SHAPER_ENABLED`.
    */
   shaperMode: ShaperModeSetting | null;
+  /** The Land map: like `shaperMode`, falling back to deploy env `LAND_ENABLED`. */
+  landMode: LandModeSetting | null;
   /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
   publicRoomsHallEnabled: boolean;
   /**
@@ -64,6 +66,10 @@ export function parseShaperModeSetting(v: unknown): ShaperModeSetting | null {
   return v === "off" || v === "admin" || v === "on" ? v : null;
 }
 
+export type LandModeSetting = ShaperModeSetting;
+
+export const parseLandModeSetting: (v: unknown) => LandModeSetting | null = parseShaperModeSetting;
+
 const DEFAULTS: AdminRuntimeSettings = {
   playerUsernameSelfServiceEnabled: true,
   streamObserverAddresses: "",
@@ -72,6 +78,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   miningChallengeEnabled: false,
   miningChallengeAdminSelfCheck: true,
   shaperMode: null,
+  landMode: null,
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
 };
@@ -117,6 +124,7 @@ function readStore(): StoreFile {
         DEFAULTS.miningChallengeAdminSelfCheck
     );
     merged.shaperMode = parseShaperModeSetting((s as AdminRuntimeSettings).shaperMode);
+    merged.landMode = parseLandModeSetting((s as AdminRuntimeSettings).landMode);
     merged.publicRoomsHallEnabled =
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
     merged.holidayMode =
@@ -155,6 +163,10 @@ function hotSettings(): AdminRuntimeSettings {
 
 export function getShaperModeSetting(): ShaperModeSetting | null {
   return hotSettings().shaperMode;
+}
+
+export function getLandModeSetting(): LandModeSetting | null {
+  return hotSettings().landMode;
 }
 
 export function isPublicRoomsHallEnabled(): boolean {
@@ -197,6 +209,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.shaperMode !== undefined) {
     next.shaperMode = parseShaperModeSetting(patch.shaperMode);
+  }
+  if (patch.landMode !== undefined) {
+    next.landMode = parseLandModeSetting(patch.landMode);
   }
   if (patch.publicRoomsHallEnabled !== undefined) {
     next.publicRoomsHallEnabled = Boolean(patch.publicRoomsHallEnabled);

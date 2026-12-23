@@ -1,9 +1,10 @@
 import type { Game, InspectorPreviewLayoutProfileId } from "../game/Game.js";
 import { mountHolidayAdminControl } from "../holiday/adminControl.js";
+import type { RoomBots } from "../net/ws.js";
 
 const DEV_ENABLED = import.meta.env.VITE_ADMIN_ENABLED === "true";
 
-type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "holiday";
+type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "bots" | "holiday";
 
 export function installAdminOverlay(
   hudRoot: HTMLElement,
@@ -17,6 +18,8 @@ export function installAdminOverlay(
     onAdminInvisibleChange?: (enabled: boolean) => void;
     /** Initial Admin Invisibility checkbox (localStorage / session). */
     adminInvisibleInitial?: boolean;
+    /** Ask about the bots in the current room, or limit them to `count`. Answered through `setBots`. */
+    onBots?: (count?: number) => void;
     /** Game session token for `/api/admin/settings`. */
     getAuthToken?: () => string | null;
     /** Open or clear a Mining Challenge on this admin's own wallet. */
@@ -27,12 +30,14 @@ export function installAdminOverlay(
 ): {
   destroy: () => void;
   setMiningChallengeNotice: (text: string) => void;
+  setBots: (bots: RoomBots) => void;
 } {
   const enabled = Boolean(opts.enabled) || DEV_ENABLED;
   if (!enabled) {
     return {
       destroy: () => {},
       setMiningChallengeNotice: () => {},
+      setBots: () => {},
     };
   }
 
@@ -41,6 +46,7 @@ export function installAdminOverlay(
     return {
       destroy: () => {},
       setMiningChallengeNotice: () => {},
+      setBots: () => {},
     };
   }
 
@@ -65,6 +71,7 @@ export function installAdminOverlay(
       <button type="button" class="admin-overlay-tab" data-tab="camera" role="tab" aria-selected="false">Camera</button>
       <button type="button" class="admin-overlay-tab" data-tab="avatar" role="tab" aria-selected="false">Avatar</button>
       <button type="button" class="admin-overlay-tab" data-tab="watch" role="tab" aria-selected="false" id="admin-tab-watch" hidden>Watch</button>
+      <button type="button" class="admin-overlay-tab" data-tab="bots" role="tab" aria-selected="false" id="admin-tab-bots" hidden>Bots</button>
       <button type="button" class="admin-overlay-tab" data-tab="holiday" role="tab" aria-selected="false" id="admin-tab-holiday" hidden>Holiday</button>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="layout">
@@ -164,6 +171,13 @@ export function installAdminOverlay(
       </div>
       <p class="admin-overlay-hint" id="mining-self-status"></p>
     </div>
+    <div class="admin-overlay-tab-panel" data-panel="bots" hidden>
+      <label class="admin-overlay-field"><span>Bots in this room</span>
+        <input type="range" class="admin-overlay-range" id="bots-count" min="0" max="0" step="1" value="0" disabled />
+        <span class="admin-overlay-range-val" id="bots-count-val"></span>
+      </label>
+      <p class="admin-overlay-hint">For testing. Changes the room for everyone, until the server restarts. Bots leave at once and come back one by one. On Land, the ones not here are building in their own rooms.</p>
+    </div>
     <div class="admin-overlay-tab-panel" data-panel="holiday" id="admin-holiday-panel" hidden></div>
     <div class="admin-overlay-status" id="admin-status"></div>
   `;
@@ -192,6 +206,7 @@ export function installAdminOverlay(
   let reportMiningChallengeNotice = (_text: string): void => {};
   if (allowMovementWatch) {
     $("admin-tab-holiday").hidden = false;
+    $("admin-tab-bots").hidden = false;
     mountHolidayAdminControl($("admin-holiday-panel"), () => opts.getAuthToken?.() ?? null);
     let pref = false;
     try {
@@ -299,6 +314,38 @@ export function installAdminOverlay(
     void loadMiningSettings();
     reportMiningChallengeNotice = setMiningNotice;
   }
+
+  const botsPanel = panel.querySelector<HTMLElement>('[data-panel="bots"]')!;
+  const botsCount = $("bots-count") as HTMLInputElement;
+  const botsCountVal = $("bots-count-val");
+  /** Moving the slider: answers from the server must not pull it back. */
+  let botsDragging = false;
+  let botsHere = 0;
+  const showBots = (): void => {
+    botsCountVal.textContent = botsCount.disabled
+      ? "This room has no bots"
+      : `${botsCount.value} of ${botsCount.max} · ${botsHere} here now`;
+  };
+  const setBots = (bots: RoomBots): void => {
+    botsHere = bots.here;
+    if (!botsDragging) {
+      botsCount.disabled = bots.total === 0;
+      botsCount.max = String(bots.total);
+      botsCount.value = String(bots.count);
+    }
+    showBots();
+  };
+  botsCount.addEventListener("input", () => {
+    botsDragging = true;
+    showBots();
+  });
+  botsCount.addEventListener("change", () => {
+    botsDragging = false;
+    opts.onBots?.(Number(botsCount.value));
+  });
+  const botsTimer = window.setInterval(() => {
+    if (!panel.hidden && !botsPanel.hidden) opts.onBots?.();
+  }, 1000);
 
   const syncZoomFields = (): void => {
     const b = game.getZoomBounds();
@@ -412,6 +459,7 @@ export function installAdminOverlay(
       p.hidden = p.dataset.panel !== id;
     });
     if (id === "avatar") syncAvatarFields();
+    if (id === "bots") opts.onBots?.();
     if (id === "layout") {
       syncFloorTileFields();
       syncBlockVisualFields();
@@ -561,7 +609,9 @@ export function installAdminOverlay(
     setMiningChallengeNotice(text: string) {
       reportMiningChallengeNotice(text);
     },
+    setBots,
     destroy() {
+      window.clearInterval(botsTimer);
       window.removeEventListener("keydown", onKey);
       wrap.remove();
     },

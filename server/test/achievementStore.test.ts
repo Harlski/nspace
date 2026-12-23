@@ -702,6 +702,27 @@ test("recordDistinctTileWalked dedupes tiles and rejects ineligible rooms", asyn
   });
 });
 
+test("queued tiles are saved together and still unlock Marathon I", async () => {
+  await withAchievementStore(async ({
+    queueDistinctTilesWalked,
+    flushWalkedTiles,
+    countAchievementSeenWithPrefix,
+  }) => {
+    const unlocked: string[] = [];
+    for (let i = 0; i < 1000; i += 1) {
+      queueDistinctTilesWalked(WALLET, "hub", [{ x: i, z: 0 }, { x: i, z: 0 }], (u) =>
+        unlocked.push(...u.map((a) => a.achievementId))
+      );
+    }
+    queueDistinctTilesWalked(WALLET, "canvas", [{ x: 0, z: 0 }]);
+    assert.equal(countAchievementSeenWithPrefix(WALLET, "tile:"), 0);
+    flushWalkedTiles();
+    flushWalkedTiles();
+    assert.equal(countAchievementSeenWithPrefix(WALLET, "tile:"), 1000);
+    assert.deepEqual(unlocked.filter((id) => id === "exploration-marathon-1"), ["exploration-marathon-1"]);
+  });
+});
+
 test("Marathon I unlocks at 1000 distinct tiles", async () => {
   await withAchievementStore(async ({
     recordDistinctTileWalked,

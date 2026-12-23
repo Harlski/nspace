@@ -37,11 +37,11 @@ function req(name: string, v: string | undefined): string {
   return t;
 }
 
-/** Optional per-feature wallets, e.g. The Shaper's own wallet for cosmetic unlocks. */
-function featureRecipients(): Record<string, string> {
+/** Optional per-feature wallets. The Shaper's own wallet takes cosmetic unlocks and land. */
+export function featureRecipients(): Record<string, string> {
   const out: Record<string, string> = {};
   const cosmetic = process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS?.trim();
-  if (cosmetic) out["nspace.cosmetic.unlock"] = cosmetic;
+  if (cosmetic) out["nspace.cosmetic.unlock"] = out["nspace.land.grant"] = cosmetic;
   return out;
 }
 

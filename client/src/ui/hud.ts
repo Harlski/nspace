@@ -384,6 +384,9 @@ export function createHud(
       historical?: boolean;
       /** When true, skip rapid duplicate suppression for system lines (backlog replay). */
       skipSystemDedup?: boolean;
+      cosmeticBubbleClass?: string | null;
+      /** land: a line of the space chat opened with `setSpaceChat`. */
+      inSpace?: boolean;
     }
   ) => void;
   /**
@@ -409,6 +412,14 @@ export function createHud(
   ) => void;
   /** Clears world + system chat panels; call before applying server `chatBacklog` on `welcome`. */
   resetRoomChatDom: () => void;
+  /**
+   * land: open a tab for the chat of the space you stand in, or close it (null). With `fresh`
+   * it starts empty, showing `emptyHint` until there are lines; without, only the title changes.
+   * Whispers stay in view either way.
+   */
+  setSpaceChat: (title: string | null, fresh: boolean, emptyHint?: string) => void;
+  /** land: what you type goes to the space, not to everyone on the map. */
+  isSpaceChatChosen: () => boolean;
   getChatInput: () => HTMLInputElement;
   /** Player hid the chat via minimize; persisted in localStorage until cleared. */
   isChatMinimized: () => boolean;
@@ -6775,6 +6786,12 @@ export function createHud(
   systemTabBtn.type = "button";
   systemTabBtn.className = "chat-tabs__btn";
   systemTabBtn.textContent = "System";
+  // land: chat of the space you stand in; only there while you are in one
+  const spaceTabBtn = document.createElement("button");
+  spaceTabBtn.type = "button";
+  spaceTabBtn.className = "chat-tabs__btn chat-tabs__btn--space";
+  spaceTabBtn.hidden = true;
+  chatTabs.appendChild(spaceTabBtn);
   chatTabs.appendChild(worldTabBtn);
   chatTabs.appendChild(systemTabBtn);
   const worldChatLog = document.createElement("div");
@@ -6782,7 +6799,11 @@ export function createHud(
   const systemChatLog = document.createElement("div");
   systemChatLog.className = "chat-log chat-log--system";
   systemChatLog.hidden = true;
+  const spaceChatLog = document.createElement("div");
+  spaceChatLog.className = "chat-log chat-log--world";
+  spaceChatLog.hidden = true;
   chatHoverZone.appendChild(chatTabs);
+  chatHoverZone.appendChild(spaceChatLog);
   chatHoverZone.appendChild(worldChatLog);
   chatHoverZone.appendChild(systemChatLog);
   chatPanel.appendChild(chatHoverZone);
@@ -6870,7 +6891,7 @@ export function createHud(
     if (!el) return;
     const line = el.closest(".chat-line");
     if (!(line instanceof HTMLElement)) return;
-    if (!worldChatLog.contains(line) && !systemChatLog.contains(line)) return;
+    if (![worldChatLog, spaceChatLog, systemChatLog].some((log) => log.contains(line))) return;
     e.preventDefault();
     e.stopPropagation();
     const translateText = line.dataset.chatTranslateText ?? "";
@@ -6891,22 +6912,99 @@ export function createHud(
 
   chatHoverZone.addEventListener("contextmenu", onChatHoverZoneContextMenu);
 
-  let activeChatTab: "world" | "system" = "world";
-  const setChatTab = (tab: "world" | "system"): void => {
-    activeChatTab = tab;
-    const isWorld = tab === "world";
-    worldTabBtn.classList.toggle("chat-tabs__btn--active", isWorld);
-    systemTabBtn.classList.toggle("chat-tabs__btn--active", !isWorld);
-    if (isWorld) {
-      worldTabBtn.classList.remove("chat-tabs__btn--has-unread");
-    } else {
-      systemTabBtn.classList.remove("chat-tabs__btn--has-unread");
-    }
-    worldChatLog.hidden = !isWorld;
-    systemChatLog.hidden = isWorld;
+  type ChatTab = "world" | "space" | "system";
+  const chatTabParts: Record<ChatTab, { btn: HTMLButtonElement; log: HTMLDivElement }> = {
+    world: { btn: worldTabBtn, log: worldChatLog },
+    space: { btn: spaceTabBtn, log: spaceChatLog },
+    system: { btn: systemTabBtn, log: systemChatLog },
   };
-  worldTabBtn.addEventListener("click", () => setChatTab("world"));
-  systemTabBtn.addEventListener("click", () => setChatTab("system"));
+  let activeChatTab: ChatTab = "world";
+  const setChatTab = (tab: ChatTab): void => {
+    activeChatTab = tab;
+    for (const [key, { btn, log }] of Object.entries(chatTabParts)) {
+      btn.classList.toggle("chat-tabs__btn--active", key === tab);
+      log.hidden = key !== tab;
+    }
+    const { btn, log } = chatTabParts[tab];
+    btn.classList.remove("chat-tabs__btn--has-unread");
+    // A hidden log cannot scroll, so catch up with what came in meanwhile.
+    log.scrollTop = log.scrollHeight;
+  };
+  /** Where conversation shows: the space you are in, or else the room. */
+  let spaceOpen = false;
+  const talkTab = (): ChatTab => (spaceOpen ? "space" : "world");
+  /**
+   * Change what the chat panel shows without a jump: the old lines fade out over the new ones
+   * while the box, which looks the same for every tab, moves to its new height.
+   */
+  const fadeChat = (change: () => void): void => {
+    const shownLog = (): HTMLDivElement => chatTabParts[activeChatTab].log;
+    const old = shownLog();
+    const from = old.offsetHeight;
+    // Nothing to see (minimized, collapsed), or no motion wanted.
+    if (from < 4 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+    chatHoverZone.querySelector(".chat-log--ghost")?.remove();
+    const ghost = old.cloneNode(true) as HTMLDivElement;
+    ghost.classList.add("chat-log--ghost");
+    ghost.setAttribute("aria-hidden", "true");
+    change();
+    chatHoverZone.appendChild(ghost);
+    void ghost.animate({ opacity: [1, 0] }, { duration: 180, easing: "ease-out", fill: "forwards" }).finished.then(
+      () => ghost.remove(),
+      () => ghost.remove()
+    );
+    // The new lines are added right after this, before the next frame.
+    requestAnimationFrame(() => {
+      const log = shownLog();
+      const resize = { height: [`${from}px`, `${log.offsetHeight}px`] };
+      const timing = { duration: 260, easing: "ease-out" };
+      const move = log.animate(resize, timing);
+      ghost.animate(resize, timing);
+      for (const line of log.children) line.animate({ opacity: [0, 1] }, { duration: 260, easing: "ease-in" });
+      const follow = (): void => {
+        log.scrollTop = log.scrollHeight;
+        if (move.playState === "running") requestAnimationFrame(follow);
+      };
+      follow();
+    });
+  };
+  /** The space's tab grows in and shrinks away, so the other tabs slide instead of jumping. */
+  const showSpaceTab = (open: boolean): void => {
+    if (open === spaceOpen) return;
+    spaceOpen = open;
+    for (const a of spaceTabBtn.getAnimations()) a.cancel();
+    spaceTabBtn.hidden = false;
+    const closed = { maxWidth: "0px", paddingInline: "0px", marginRight: "-6px", opacity: 0 };
+    const full = { maxWidth: `${spaceTabBtn.offsetWidth}px`, opacity: 1 };
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const move = spaceTabBtn.animate(open ? [closed, full] : [full, closed], { duration: still ? 0 : 260, easing: "ease-out" });
+    if (!open) move.onfinish = () => (spaceTabBtn.hidden = true);
+  };
+  const addTalkLine = (tab: ChatTab, line: HTMLElement): void => {
+    const { log } = chatTabParts[tab];
+    log.appendChild(line);
+    while (log.childElementCount > 200) log.firstElementChild!.remove();
+    log.scrollTop = log.scrollHeight;
+  };
+  const setSpaceChat = (title: string | null, fresh: boolean, emptyHint = ""): void => {
+    if (title === null && !spaceOpen) return;
+    if (title !== null) spaceTabBtn.textContent = title;
+    if (title !== null && !fresh) return;
+    spaceChatLog.dataset.emptyHint = emptyHint;
+    fadeChat(() => swapSpaceChat(title !== null));
+  };
+  const swapSpaceChat = (open: boolean): void => {
+    const was = talkTab();
+    showSpaceTab(open);
+    // Whispers are not part of any space: they move along to the log you will be reading.
+    const whispers = chatTabParts[was].log.querySelectorAll(".chat-line--whisper");
+    spaceChatLog.replaceChildren();
+    if (was !== talkTab() || was === "space") chatTabParts[talkTab()].log.append(...whispers);
+    if (was !== talkTab() || activeChatTab === "space") setChatTab(talkTab());
+  };
+  spaceTabBtn.addEventListener("click", () => fadeChat(() => setChatTab("space")));
+  worldTabBtn.addEventListener("click", () => fadeChat(() => setChatTab("world")));
+  systemTabBtn.addEventListener("click", () => fadeChat(() => setChatTab("system")));
 
   const nimClaimBar = document.createElement("div");
   nimClaimBar.className = "nim-claim-bar";
@@ -7335,7 +7433,7 @@ export function createHud(
     const label = displayName.trim() || walletDisplayName(compact);
     setWhisperTarget({ address: compact, name: label });
     if (chatMinimized) setChatMinimizedState(false, true);
-    setChatTab("world");
+    setChatTab(talkTab());
     chatInput.focus();
   }
   /** Visual-only unread cue for an incoming whisper the player may not be looking at. */
@@ -7344,8 +7442,8 @@ export function createHud(
       chatRestoreBtn.classList.add("chat-row__restore--has-unread");
       return;
     }
-    if (activeChatTab !== "world") {
-      worldTabBtn.classList.add("chat-tabs__btn--has-unread");
+    if (activeChatTab !== talkTab()) {
+      chatTabParts[talkTab()].btn.classList.add("chat-tabs__btn--has-unread");
     }
   }
   // Tapping the label toggles the destination picker (with a "Say (public)" entry).
@@ -17158,7 +17256,10 @@ export function createHud(
     getStatus(): string {
       return statusSub.textContent ?? "";
     },
+    setSpaceChat,
+    isSpaceChatChosen: () => spaceOpen && activeChatTab !== "world",
     resetRoomChatDom() {
+      setSpaceChat(null, true);
       // Whispers are private, cross-room conversations - let them linger through a room
       // change instead of being wiped. Public/room lines and system lines are room-scoped,
       // so clear those; new room backlog appends after the preserved whispers.
@@ -17178,6 +17279,7 @@ export function createHud(
         historical?: boolean;
         skipSystemDedup?: boolean;
         cosmeticBubbleClass?: string | null;
+        inSpace?: boolean;
       }
     ) {
       const isSystem = from.trim().toLowerCase() === "system";
@@ -17219,17 +17321,14 @@ export function createHud(
       if (opts?.profileIsSelf) {
         line.dataset.chatProfileSelf = "1";
       }
-      const targetLog = isSystem ? systemChatLog : worldChatLog;
-      targetLog.appendChild(line);
-      if (!isSystem) {
-        const maxWorld = 200;
-        while (worldChatLog.childElementCount > maxWorld) {
-          worldChatLog.removeChild(worldChatLog.firstElementChild!);
-        }
-      }
-      targetLog.scrollTop = targetLog.scrollHeight;
-      if (isSystem && activeChatTab !== "system") {
-        systemTabBtn.classList.add("chat-tabs__btn--has-unread");
+      const tab: ChatTab = isSystem ? "system" : opts?.inSpace ? "space" : "world";
+      if (isSystem) {
+        systemChatLog.appendChild(line);
+        systemChatLog.scrollTop = systemChatLog.scrollHeight;
+      } else addTalkLine(tab, line);
+      // Room lines were never marked unread; they are once a space's chat covers them.
+      if (activeChatTab !== tab && (isSystem || spaceOpen) && !(opts?.historical && !isSystem)) {
+        chatTabParts[tab].btn.classList.add("chat-tabs__btn--has-unread");
       }
       lastChatLineAt = Date.now();
       chatPanel.classList.remove("chat-panel--log-collapsed");
@@ -17261,12 +17360,7 @@ export function createHud(
       // Flags the chat-line context menu so it offers "Reply" and (for received whispers)
       // keeps "Report Message" available.
       line.dataset.chatWhisper = direction;
-      worldChatLog.appendChild(line);
-      const maxWorld = 200;
-      while (worldChatLog.childElementCount > maxWorld) {
-        worldChatLog.removeChild(worldChatLog.firstElementChild!);
-      }
-      worldChatLog.scrollTop = worldChatLog.scrollHeight;
+      addTalkLine(talkTab(), line);
       lastChatLineAt = Date.now();
       chatPanel.classList.remove("chat-panel--log-collapsed");
       clearChatLogCollapseTimers();

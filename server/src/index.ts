@@ -68,6 +68,14 @@ import {
   getHostDisplayNameForInvite,
   getLiveRealPlayerCountInRoom,
   getRoomFloorColorMapForThumbnail,
+  setLandPricing,
+  checkLandPricing,
+  getLandPricing,
+  setRoomLand,
+  applyLandMode,
+  getLandLateOrders,
+  isClosedLand,
+  markLandOrderRefunded,
   getRoomLayoutSnapshot,
   getWildsLeaderboardJson,
   getWalletCurrentRoomId,
@@ -134,6 +142,7 @@ import {
 import { installSwarmErrorForwarder } from "./swarmLogForwarder.js";
 import {
   CHAMBER_ROOM_ID,
+  isLandRoomId,
   isBuiltinRoomId,
   listDeletedRoomDefinitions,
   listRoomDefinitions,
@@ -149,6 +158,7 @@ import {
   normalizeBackgroundNeutralPatch,
   normalizeBuilderAddressesPatch,
   normalizeOwnerAddressPatch,
+  getDynamicRoomLand,
   updateDynamicRoomMetadata,
 } from "./roomRegistry.js";
 import {
@@ -184,6 +194,9 @@ import { analyticsV2PageHtml } from "./analyticsV2Page.js";
 import { analyticsAdminPageHtml } from "./analyticsAdminPage.js";
 import { adminSystemPageHtml } from "./adminSystemPage.js";
 import { adminSettingsPageHtml } from "./adminSettingsPage.js";
+import { adminLandPageHtml } from "./adminLandPage.js";
+import { reportBotScript } from "./roomBots.js";
+import { LAND_ROOM_ID, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
 import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
@@ -309,6 +322,7 @@ import {
   registerPaymentFulfilment,
   sendPaymentMonitorTestAlert,
   startPaymentMonitor,
+  paymentTxHash,
 } from "./paymentMonitor.js";
 import { buildNimiqPaymentLink, devShopPriceLuna } from "./cosmeticDevPrice.js";
 import {
@@ -325,6 +339,7 @@ import {
   recordFramedOrCaptionFromLoadout,
   recordPaidInStyle,
   recordTollCrossed,
+  flushWalkedTiles,
 } from "./achievementStore.js";
 import { playerLevelFromPoints } from "./playerLevel.js";
 import { peekDailyEarnRemaining } from "./dailyEarnAllowance.js";
@@ -361,7 +376,9 @@ import {
   parseHolidayModeSetting,
   type HolidayModeSetting,
   patchAdminRuntimeSettings,
+  parseLandModeSetting,
   parseShaperModeSetting,
+  type LandModeSetting,
   type ShaperModeSetting,
 } from "./adminRuntimeSettingsStore.js";
 import {
@@ -1467,6 +1484,10 @@ app.get("/admin/pricing", (_req, res) => {
 
 app.get("/admin/rooms", (_req, res) => {
   res.type("html").send(adminRoomsPageHtml());
+});
+
+app.get("/admin/land", (_req, res) => {
+  res.type("html").send(adminLandPageHtml());
 });
 
 app.get("/admin/chat", (_req, res) => {
@@ -2818,10 +2839,32 @@ function shaperSettingsWire(): {
   };
 }
 
+/** land: who can enter now, and what the deploy env would say, for `/admin/settings`. */
+function landSettingsWire(): { landModeEffective: LandMode; landModeEnv: LandMode } {
+  return { landModeEffective: landMode(), landModeEnv: landModeFromEnv() };
+}
+
+/** land: payments that arrived after the land had gone to someone else. */
+app.get("/api/admin/land/late", requireSystemAdminWallet, (_req, res) => {
+  res.json({
+    orders: getLandLateOrders().map(({ intentId, ...o }) => ({ ...o, txHash: intentId && paymentTxHash(intentId) })),
+  });
+});
+
+app.post("/api/admin/land/late/:id/refunded", requireSystemAdminWallet, (req, res) => {
+  const by = normalizeWalletId(jwtAddressFromReq(req) ?? "");
+  if (!markLandOrderRefunded(String(req.params.id), by)) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  res.json({ ok: true });
+});
+
 app.get("/api/admin/settings", requireSystemAdminWallet, (_req, res) => {
   res.json({
     ...getAdminRuntimeSettings(),
     ...shaperSettingsWire(),
+    ...landSettingsWire(),
     streamObserverEnvConfigured: streamObserverEnvConfigured(),
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
     tutorialEnvEnabled: isTutorialEnvEnabled(),
@@ -2839,6 +2882,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     miningChallengeEnabled?: boolean;
     miningChallengeAdminSelfCheck?: boolean;
     shaperMode?: ShaperModeSetting | null;
+    landMode?: LandModeSetting;
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
   } = {};
@@ -2885,6 +2929,14 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     }
     patch.shaperMode = mode;
   }
+  if (body && Object.prototype.hasOwnProperty.call(body, "landMode")) {
+    const mode = parseLandModeSetting(body.landMode);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_land_mode" });
+      return;
+    }
+    patch.landMode = mode;
+  }
   if (body && Object.prototype.hasOwnProperty.call(body, "holidayMode")) {
     const mode = parseHolidayModeSetting(body.holidayMode);
     if (!mode) {
@@ -2898,6 +2950,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
       ? patchAdminRuntimeSettings(patch)
       : getAdminRuntimeSettings();
   if (patch.publicRoomsHallEnabled !== undefined) applyPublicRoomsHallSetting();
+  if (patch.landMode !== undefined) applyLandMode();
   if (patch.holidayMode !== undefined) syncHolidayState();
   let shaperMoved = 0;
   if (
@@ -2910,6 +2963,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
   res.json({
     ...next,
     ...shaperSettingsWire(),
+    ...landSettingsWire(),
     shaperMoved,
     streamObserverEnvConfigured: streamObserverEnvConfigured(),
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
@@ -3134,7 +3188,12 @@ app.get("/api/admin/rooms", requireSystemAdminWallet, (_req, res) => {
       builderAddresses: d.isBuiltin
         ? getBuiltinRoomBuilderAddresses(d.id)
         : getDynamicRoomBuilderAddresses(d.id),
-      builderEditable: true,
+      // land: only zone owners build on the first map, so a builder list would do nothing there
+      builderEditable: d.id !== LAND_ROOM_ID,
+      // land: whether an official room sells the land around it; null for rooms that can't
+      landSales: d.isOfficial ? getDynamicRoomLand(d.id) === "selling" : null,
+      // land: price per tile and optional discount, for rooms with land
+      landPricing: isLandRoomId(d.id) ? getLandPricing(d.id) : null,
     };
   });
   const deleted = listDeletedRoomDefinitions().map((d) => ({
@@ -3396,8 +3455,27 @@ app.put("/api/admin/rooms/:id", requireSystemAdminWallet, (req, res) => {
     }
     patch.ownerAddress = owner.owner;
   }
+  // land: checked first and saved last, so an error on the card changes nothing.
+  const landPricing = isLandRoomId(roomId) ? body.landPricing : undefined;
+  if (landPricing !== undefined) {
+    const problem = checkLandPricing(roomId, landPricing);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+  }
 
-  if (isBuiltinRoomId(roomId)) {
+  if (body.landSales !== undefined) {
+    const problem = setRoomLand(roomId, body.landSales === true);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+  }
+
+  if ((landPricing !== undefined || body.landSales !== undefined) && Object.keys(patch).length === 0) {
+    // only land settings changed
+  } else if (isBuiltinRoomId(roomId)) {
     if (patch.joinSpawn !== undefined) {
       res
         .status(400)
@@ -3439,6 +3517,7 @@ app.put("/api/admin/rooms/:id", requireSystemAdminWallet, (req, res) => {
       );
     }
   }
+  if (landPricing !== undefined) setLandPricing(roomId, landPricing, adminCompact);
 
   broadcastRoomCatalogRefresh();
   res.json({ ok: true });
@@ -4295,6 +4374,18 @@ app.get("/api/auth/nonce", (_req, res) => {
   res.json({ nonce, expiresAt });
 });
 
+if (DEV_AUTH_BYPASS) {
+  /** Bot scripts on this machine report here and are told how many bots an admin lets stay. */
+  app.post("/api/dev/bots", (req, res) => {
+    const { roomId, total, here } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof roomId !== "string" || !Number.isInteger(total) || !Number.isInteger(here)) {
+      res.status(400).json({ error: "bad_request" });
+      return;
+    }
+    res.json({ count: reportBotScript(roomId, total as number, here as number) });
+  });
+}
+
 app.post("/api/auth/verify", async (req, res) => {
   const body = req.body as Record<string, unknown>;
   const nonce = String(body.nonce ?? "");
@@ -4521,7 +4612,7 @@ wss.on("connection", (ws, req) => {
     spawnHint = undefined;
     explorationDoorSpawn = false;
   }
-  if (isClosedPublicRoomsHall(roomId)) {
+  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address)) {
     roomId = HUB_ROOM_ID;
     spawnHint = undefined;
     explorationDoorSpawn = false;
@@ -4594,6 +4685,7 @@ function shutdown(signal: string): void {
   }
   console.log(`\n${signal} - flushing world state…`);
   flushPersistWorldStateSync();
+  flushWalkedTiles();
   flushEventLogSync();
   flushCanvasClaimsSync();
   flushSignboardsSync();

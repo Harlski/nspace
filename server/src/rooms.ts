@@ -1,8 +1,10 @@
 import { currentHolidayState, type HolidayState } from "./holidayCalendar.js";
+import { findMapWalk } from "./mapWalk.js";
 import {
   advanceWanderer, allowsWanderers, NPC_REST_MS, pickNpcSpawn, planWander, type Wanderer,
 } from "./npcWandering.js";
-import { reportSlowWork } from "./adminSystemMonitor.js";
+import { allowedBots, limitBots, runningBotScript } from "./roomBots.js";
+import { reportSlowWork, type SaveReason } from "./adminSystemMonitor.js";
 import { randomBytes, randomInt } from "node:crypto";
 import type { RawData, WebSocket } from "ws";
 import {
@@ -63,6 +65,7 @@ import {
   isBuiltinRoomId,
   isPlayerCreatedRoom,
   playerRoomCanGrowTo,
+  isLandRoomId,
   isWildsRoomId,
   listDeletedRoomDefinitions,
   listRoomDefinitions,
@@ -89,6 +92,9 @@ import {
   normalizeBackgroundHuePatch,
   normalizeBackgroundNeutralPatch,
   restoreDynamicRoom,
+  getDynamicRoomLand,
+  listDynamicLandRoomIds,
+  setDynamicRoomLand,
   softDeleteDynamicRoom,
   updateDynamicRoomMetadata,
   getDynamicRoomDeployablesAllowed,
@@ -142,7 +148,7 @@ import {
   recordBlockPlaced,
   recordBillboardDwellMs,
   recordChatMessageSent,
-  recordDistinctTileWalked,
+  queueDistinctTilesWalked,
   recordExplorationDoorFromSpawn,
   recordExplorationRoomEntry,
   recordFieldGoalPayout,
@@ -216,7 +222,7 @@ import {
   markPixelImplicitFloorMigration,
   markPixelNeutralFloorMigration,
   schedulePersistWorldState,
-  scheduleRoomSave,
+  scheduleRoomSave as persistRoomSoon,
 } from "./worldPersistence.js";
 import {
   enqueueBlockClaimPayIntent,
@@ -341,6 +347,24 @@ import {
   type WildsOutMsg,
   type WildsZoneDef,
 } from "./wilds/index.js";
+// land: shared map of player-owned zones (feature-flagged pilot - grep "land")
+import {
+  canEnterLand,
+  LAND_ROOM_ID,
+  LAND_SPAWN,
+  LandStore,
+  LandWorld,
+  landMode,
+  landPayments,
+  type LandPayments,
+  plazaFloor,
+  rectHas,
+  type LandEditProblem,
+  type LandHost,
+  type LandLateOrder,
+  type LandOutMsg,
+  type LandPricingView,
+} from "./land/index.js";
 import {
   DIRECT_INVITE_ENABLED,
   buildInviteStateWire,
@@ -506,6 +530,7 @@ import {
   SIGNBOARD_MESSAGE_MAX_LEN,
   updateSignboard,
   updateSignboardPosition,
+  replaceSignboardsInArea,
 } from "./signboards.js";
 import {
   BILLBOARD_LIVE_CHART_PLACEHOLDER_SLIDE,
@@ -660,6 +685,9 @@ import {
   resolveTeleporterPillarColorRgb,
   resolveExtraFloorColorRgb,
 } from "./blockColors.js";
+
+/** land: one world per room with land. Up here because room migrations save rooms while this file is still loading. */
+const landWorlds = new Map<string, LandWorld>();
 
 function buildBillboardSlidesFromAdvertIds(
   ids: readonly string[]
@@ -954,6 +982,8 @@ export function snapshotChatHistoryForWallet(
       collect(buf);
     }
   }
+  // land: chat inside zones is kept by the Land map, not in the room backlog
+  for (const world of landWorlds.values()) out.push(...world.chatFrom(key, cutoff));
   out.sort((a, b) => a.at - b.at);
   return out;
 }
@@ -1204,6 +1234,8 @@ interface ClientConn {
   lastPlaceAt: number;
   /** Refilling allowance for voxel text commands (live edits send several a second). */
   voxelTextBudget: { tokens: number; at: number };
+  /** land: last buy / link / go-to request, for rate limiting. */
+  lastLandActionAt?: number;
   lastPublishDesignAt?: number;
   lastDesignStampAt?: number;
   /** Whisper: normalized wallet of the last person this connection whispered with (send or receive); target for `/r`. */
@@ -1434,6 +1466,8 @@ function canEditRoomContent(roomId: string, address: string): boolean {
   if (id === CHAMBER_ROOM_ID) {
     return isAdmin(address) || isBuiltinRoomBuilder(id, address);
   }
+  // land: everyone has tools there; `landEditProblem` decides tile by tile.
+  if (isLandRoomId(id)) return true;
   if (isPlayerCreatedRoom(id)) {
     if (isAdmin(address)) return true;
     if (isDynamicRoomBuilder(id, address)) return true;
@@ -1549,6 +1583,7 @@ export function canTeleporterDestinationRoom(
   }
   // wilds: alpha - only admins can point a teleporter at it, and only at zone 1
   if (isWildsRoomId(id)) return id === WILDS_ROOM_ID && isAdmin(address);
+  if (isClosedLand(id, address)) return false;
   if (
     WORLDCUP_ENABLED &&
     id === WORLDCUP_FIELD_ROOM_ID &&
@@ -1621,6 +1656,7 @@ function canPublishDesign(roomId: string, address: string): boolean {
 
 type OutMsg =
   | WildsOutMsg
+  | LandOutMsg
   | {
       type: "welcome";
       self: PlayerState;
@@ -1638,6 +1674,8 @@ type OutMsg =
         walkId: number;
       }>;
       roomId: string;
+      /** land: players can own land in this room. */
+      land?: true;
       roomBounds: RoomBounds;
       doors: {
         x: number;
@@ -1943,6 +1981,8 @@ type OutMsg =
       bubbleOnly?: boolean; // If true, only show as bubble, not in chat log
       /** Admin Invisibility: log yes, speech bubble no. */
       suppressBubble?: boolean;
+      /** land: said inside this zone and sent only to the players in it. */
+      landZoneId?: number;
     }
   /**
    * Private whisper (WoW-style). Never broadcast: delivered only to the recipient
@@ -1995,6 +2035,14 @@ type OutMsg =
       ok: boolean;
       action: "open" | "clear";
       reason?: string;
+    }
+  | {
+      /** Admin > Bots: `count` of the room's `total` bots may be there, `here` are right now. */
+      type: "adminBots";
+      roomId: string;
+      total: number;
+      count: number;
+      here: number;
     }
   | {
       type: "blockClaimResult";
@@ -2377,6 +2425,7 @@ function onPlayerEnteredRoom(
 ): void {
   if (conn.streamObserver) return;
   if (isWildsRoomId(roomId)) wildsEngineFor(roomId)?.onEnter(conn.player.address);
+  if (isLandRoomId(roomId)) landWorld(roomId)?.onEnter(conn.player.address);
   ensureAchievementRewardEntitlements(conn.player.address);
   const onUnlock = achievementUnlockHandler(conn.ws);
   try {
@@ -3941,7 +3990,7 @@ export function canPreviewRoomLayout(
   viewerAddress: string
 ): boolean {
   const roomId = normalizeRoomId(roomIdRaw);
-  if (isClosedPublicRoomsHall(roomId)) return false;
+  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, viewerAddress)) return false;
   const def =
     listRoomDefinitions().find((d) => d.id === roomId) ??
     listDeletedRoomDefinitions().find((d) => d.id === roomId);
@@ -4615,6 +4664,8 @@ function resolveStandardJoinSpawn(targetRoomId: string): { x: number; z: number 
     spawnZ = PUBLIC_DIRECTORY_SPAWN.z;
   } else if (isWildsRoomId(targetRoomId)) {
     ({ x: spawnX, z: spawnZ } = wildsSpawnFor(targetRoomId));
+  } else if (isLandRoomId(targetRoomId)) {
+    ({ x: spawnX, z: spawnZ } = LAND_SPAWN);
   }
   return { x: spawnX, z: spawnZ };
 }
@@ -4634,7 +4685,7 @@ function canReturnToLastTeleporterRoom(
   if (!origin) return false;
   const from = normalizeRoomId(origin.roomId);
   if (!from || from === normalizeRoomId(currentRoomId)) return false;
-  if (isClosedPublicRoomsHall(from)) return false;
+  if (isClosedPublicRoomsHall(from) || isClosedLand(from, conn.address)) return false;
   return hasRoom(from);
 }
 
@@ -5350,6 +5401,38 @@ export function applyPublicRoomsHallSetting(): number {
   return moved;
 }
 
+/** land: this room has land and this wallet may not be there right now. */
+export function isClosedLand(roomId: string, address: string): boolean {
+  return isLandRoomId(roomId) && !canEnterLand(address);
+}
+
+/** land: after a switch in `/admin/settings`. Returns how many players had to leave the map. */
+export function applyLandMode(): number {
+  startLandWorlds();
+  let moved = 0;
+  for (const roomId of landWorlds.keys()) {
+    for (const conn of [...(rooms.get(roomId)?.values() ?? [])]) {
+      if (canEnterLand(conn.address)) continue;
+      teleportPlayer(conn, HUB_ROOM_ID, 0, 0);
+      moved += 1;
+    }
+  }
+  broadcastRoomCatalogToAll();
+  return moved;
+}
+
+/** land: payments that need a refund, for `/admin/land`. */
+export function getLandLateOrders(): Array<LandLateOrder & { roomName: string }> {
+  const names = new Map(listRoomDefinitions().map((d) => [d.id, d.displayName]));
+  return [...landWorlds].flatMap(([roomId, world]) =>
+    world.lateOrders().map((o) => ({ ...o, roomName: names.get(roomId) ?? roomId }))
+  );
+}
+
+export function markLandOrderRefunded(orderId: string, by: string): boolean {
+  return [...landWorlds.values()].some((world) => world.markRefunded(orderId, by));
+}
+
 function shopAccessWire(address?: string | null): { shopOpen: boolean; shaperReachable: boolean } {
   const reachable = isShaperReachable();
   const adminPreview = !reachable && canEnterShaper(address);
@@ -5479,7 +5562,7 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
     }
     // wilds: teleporter-only; admins still get it for the teleporter destination picker
     if (isWildsRoomId(d.id) && !admin) continue;
-    if (isClosedPublicRoomsHall(d.id)) continue;
+    if (isClosedPublicRoomsHall(d.id) || isClosedLand(d.id, forAddress)) continue;
     if (d.isBuiltin) {
       if (!d.isPublic && !admin) {
         continue;
@@ -5836,7 +5919,8 @@ function clearWanderers(roomId: string): void {
 /** Called before a welcome and on occupied ticks so live visibility changes
  * apply to existing visitors as well as new arrivals. */
 function syncWanderers(roomId: string, now: number): NpcGroup | undefined {
-  if (!FAKE_PLAYER_COUNT || !allowsWanderers(roomId)) {
+  const count = allowsWanderers(roomId) ? allowedBots(roomId, FAKE_PLAYER_COUNT) : 0;
+  if (!count) {
     clearWanderers(roomId);
     return;
   }
@@ -5855,10 +5939,13 @@ function syncWanderers(roomId: string, now: number): NpcGroup | undefined {
     wanderers.set(roomId, group);
   }
   const { bots, rng, canStand } = group;
-  if (bots.length >= FAKE_PLAYER_COUNT || now < group.retryAt) return group;
+  for (const { player } of bots.splice(count)) {
+    broadcast(roomId, { type: "playerLeft", address: player.address });
+  }
+  if (bots.length >= count || now < group.retryAt) return group;
   const usedNames = new Set(bots.map(b => npcDisplayNameBase(b.player.displayName)));
   const bounds = getRoomBaseBounds(roomId);
-  while (bots.length < FAKE_PLAYER_COUNT) {
+  while (bots.length < count) {
     const spawn = pickNpcSpawn(bounds, canStand, rng);
     if (!spawn) {
       group.retryAt = now + NPC_REST_MS;
@@ -5879,6 +5966,22 @@ function syncWanderers(roomId: string, now: number): NpcGroup | undefined {
     broadcast(roomId, { type: "playerJoined", player: { ...player } });
   }
   return group;
+}
+
+/** Every bot this room can have, whatever the limit: a running bot script, or else its own wanderers. */
+function roomBotTotal(roomId: string): number {
+  return runningBotScript(roomId)?.total ?? (allowsWanderers(roomId) ? FAKE_PLAYER_COUNT : 0);
+}
+
+function roomBotsMsg(roomId: string): OutMsg {
+  const total = roomBotTotal(roomId);
+  return {
+    type: "adminBots",
+    roomId,
+    total,
+    count: allowedBots(roomId, total),
+    here: runningBotScript(roomId)?.here ?? wanderers.get(roomId)?.bots.length ?? 0,
+  };
 }
 
 function tickWanderers(roomId: string, now: number, dt: number): boolean {
@@ -8202,13 +8305,326 @@ export function getWildsLeaderboardJson(): WildsBoardWire | null {
   };
 }
 
+// ---------------------------------------------------------------------------
+// land: shared map of player-owned zones (rules live in ./land)
+// ---------------------------------------------------------------------------
+
+const RATE_LAND_MS = 400;
+const landStarting = new Set<string>();
+let landPaymentsInst: LandPayments | null = null;
+
+/** Null for a room without land, and while its map is being laid. */
+function landWorld(roomIdRaw: string): LandWorld | null {
+  const roomId = normalizeRoomId(roomIdRaw);
+  const running = landWorlds.get(roomId);
+  if (running || !isLandRoomId(roomId) || landStarting.has(roomId)) return running ?? null;
+  landStarting.add(roomId);
+  try {
+    if (roomId === LAND_ROOM_ID) {
+      const colors = baseFloorColorMap(roomId);
+      colors.clear();
+      for (const t of plazaFloor()) colors.set(tileKey(t.x, t.z), t.colorRgb);
+    }
+    landPaymentsInst ??= landPayments();
+    const world = new LandWorld(
+      landHostFor(roomId),
+      new LandStore(LandStore.pathFor(roomId)),
+      landPaymentsInst,
+      getDynamicRoomLand(roomId) !== "closed"
+    );
+    landWorlds.set(roomId, world);
+    return world;
+  } finally {
+    landStarting.delete(roomId);
+  }
+}
+
+function startLandWorlds(): void {
+  for (const roomId of [LAND_ROOM_ID, ...listDynamicLandRoomIds()]) landWorld(roomId);
+}
+
+/** land: price settings for the admin page; null for a room without land. */
+export function getLandPricing(roomId: string): LandPricingView | null {
+  return landWorld(roomId)?.pricingView() ?? null;
+}
+
+/** land: what is wrong with these price settings, or null; saves nothing. */
+export function checkLandPricing(roomId: string, raw: unknown): string | null {
+  return landWorld(roomId)?.checkPricing(raw) ?? null;
+}
+
+/** land: returns what is wrong, or null once saved. */
+export function setLandPricing(roomId: string, raw: unknown, by: string): string | null {
+  return landWorld(roomId)?.setPricing(raw, by) ?? null;
+}
+
+const LAND_IS_OFF = "Land is off. Set it to Admin only or On in Settings first.";
+
+/**
+ * land: let an official room sell the land around it, or stop. Returns what is wrong, or null.
+ * Stopping leaves sold land as it is; with nothing sold the room goes back to what it was.
+ */
+export function setRoomLand(roomIdRaw: string, on: boolean): string | null {
+  const roomId = normalizeRoomId(roomIdRaw);
+  if (!isPlayerCreatedRoom(roomId) || !getDynamicRoomListingMeta(roomId)?.isOfficial) {
+    return "Only official rooms can sell land.";
+  }
+  const now = getDynamicRoomLand(roomId);
+  if (on) {
+    if (now === "selling") return null;
+    if (landMode() === "off") return LAND_IS_OFF;
+    if (!now) {
+      if ([...extraFloorMap(roomId).keys()].some((k) => !isBaseTile(...(k.split(",").map(Number) as [number, number]), roomId))) {
+        return "This room has floor outside its original walls, where land would go. Remove that floor first, or create a new room.";
+      }
+      // Everyone inside has the room loaded as an ordinary one.
+      teleportAllInRoomToHub(roomId);
+    }
+    setDynamicRoomLand(roomId, "selling");
+    landWorld(roomId)?.setSelling(true);
+    return null;
+  }
+  if (!now) return null;
+  const world = landWorld(roomId);
+  if (world && !world.isEmpty()) {
+    setDynamicRoomLand(roomId, "closed");
+    world.setSelling(false);
+    return null;
+  }
+  teleportAllInRoomToHub(roomId);
+  world?.dismantle();
+  landWorlds.delete(roomId);
+  setDynamicRoomLand(roomId, null);
+  return null;
+}
+
+/** Save a room, and let the Land map catch up if one of its zones shows that room. */
+function scheduleRoomSave(roomId: string, reason: SaveReason): void {
+  persistRoomSoon(roomId, reason);
+  for (const world of landWorlds.values()) world.roomChanged(normalizeRoomId(roomId));
+}
+
+/** World-changing messages that alter no building on the map. Every other one is refused there. */
+const LAND_HARMLESS_MSG_TYPES: ReadonlySet<string> = new Set([
+  "setChallenge",
+  "acceptChallenge",
+  "mosquitoTag",
+  "cancelDirectInvite",
+  "requestSpectate",
+  "campaignLinkClick",
+  "achievementSignal",
+  "deleteDesign",
+  "updateDesignVisibility",
+  // Checked tile by tile while the stamp is planned.
+  "placeDesignInRoom",
+  "openGate",
+  "updateRoom",
+]);
+
+/**
+ * The one gate every edit on the map passes. Null means carry on: the message is no edit, or
+ * all the tiles it touches are the sender's to build on.
+ */
+function landEditProblem(roomId: string, address: string, msg: Record<string, unknown>): LandEditProblem | "notHere" | null {
+  const type = String(msg.type);
+  const world = landWorld(roomId);
+  if (!world) return null;
+  const at = (x: unknown, z: unknown): Array<{ x: number; z: number }> => [snapToTile(Number(x), Number(z))];
+  let tiles: Array<{ x: number; z: number }>;
+  switch (type) {
+    case "placeBlock":
+    case "setObstacleProps":
+    case "removeObstacle":
+    case "placeSignboard":
+      tiles = at(msg.x, msg.z);
+      break;
+    case "placePendingTeleporter":
+      tiles = at(msg.x, msg.z);
+      break;
+    case "placeTeleporterBidirectionalPair":
+      tiles = [...at(msg.x, msg.z), ...at(msg.destX, msg.destZ)];
+      break;
+    case "configureTeleporter": {
+      tiles = at(msg.x, msg.z);
+      // To another spot on the map: a path or your own land, never into someone else's.
+      const [to] = at(msg.destX, msg.destZ);
+      if (normalizeRoomId(String(msg.destRoomId ?? "")) === roomId && world.editProblem(address, to!.x, to!.z) === "notYours") {
+        return "notYours";
+      }
+      break;
+    }
+    case "moveObstacle":
+      tiles = [...at(msg.fromX, msg.fromZ), ...at(msg.toX, msg.toZ)];
+      break;
+    case "placeExtraFloor":
+    case "paintNoWalkFloor":
+    case "clearNoWalkFloor": {
+      const [anchor] = at(msg.x, msg.z);
+      const brush = parseFloorBrushSize(msg.brushSize);
+      tiles = brush === 1 ? [anchor!] : floorBrushTiles(anchor!.x, anchor!.z, brush);
+      break;
+    }
+    case "updateSignboard":
+    case "removeSignboard": {
+      const sign = getSignboardById(String(msg.signboardId ?? ""));
+      if (!sign || sign.roomId !== roomId) return null;
+      tiles = [sign];
+      break;
+    }
+    case "publishDesign": {
+      // Copying is for your own building only.
+      const area = { minX: Number(msg.minX), minZ: Number(msg.minZ), maxX: Number(msg.maxX), maxZ: Number(msg.maxZ) };
+      return world.ownsAll(address, area) ? null : "notYours";
+    }
+    default:
+      return (WORLD_MUTATION_BLOCKED_MSG_TYPES.has(type) || type === "moveAttentionMarker") &&
+        !LAND_HARMLESS_MSG_TYPES.has(type)
+        ? "notHere"
+        : null;
+  }
+  for (const t of tiles) {
+    const problem = world.editProblem(address, t.x, t.z);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+function landConn(roomId: string, address: string): ClientConn | null {
+  const c = roomOf(roomId).get(address);
+  return c && !c.streamObserver ? c : null;
+}
+
+const landHostFor = (landRoomId: string): LandHost => ({
+  roomId: landRoomId,
+  plaza: { ...getRoomBaseBounds(landRoomId) },
+  // Admins and the room's builders shape an official room as before. The first map's plaza stays bare.
+  mayBuildOnPlaza: (address) =>
+    landRoomId !== LAND_ROOM_ID && (isAdmin(address) || isDynamicRoomBuilder(landRoomId, address)),
+  blocks: () => placedMap(landRoomId),
+  floor: () => extraFloorMap(landRoomId),
+  noWalk: () => noWalkReadonly(landRoomId) ?? new Set<string>(),
+  apply: (e) => {
+    const roomId = landRoomId;
+    const placed = placedMap(roomId);
+    const floor = extraFloorMap(roomId);
+    for (const k of e.removeBlocks) placed.delete(k);
+    for (const [k, props] of e.setBlocks) placed.set(k, props);
+    for (const k of e.removeFloor) floor.delete(k);
+    for (const [k, rgb] of e.setFloor) floor.set(k, rgb);
+    const tile = (k: string): { x: number; z: number } => {
+      const [x, z] = k.split(",").map(Number);
+      return { x: x!, z: z! };
+    };
+    for (const k of e.addNoWalk) addRoomNoWalkFloor(roomId, tile(k).x, tile(k).z);
+    for (const k of e.removeNoWalk) removeRoomNoWalkFloor(roomId, tile(k).x, tile(k).z);
+    // Floor first, so nothing is ever shown standing on nothing.
+    if (e.setFloor.length || e.removeFloor.length) {
+      const add = e.setFloor.map(([k, colorRgb]) => ({ ...tile(k), colorRgb }));
+      broadcast(roomId, { type: "extraFloorDelta", roomId, add, remove: e.removeFloor });
+    }
+    if (e.addNoWalk.length || e.removeNoWalk.length) {
+      broadcast(roomId, { type: "noWalkFloorDelta", roomId, add: e.addNoWalk, remove: e.removeNoWalk });
+    }
+    if (e.setBlocks.length || e.removeBlocks.length) {
+      const add = e.setBlocks
+        .map(([k]) => obstacleTileFromPlaced(roomId, k))
+        .filter((t): t is ObstacleTile => t !== null);
+      broadcast(roomId, { type: "obstaclesDelta", roomId, add, remove: e.removeBlocks });
+    }
+    persistRoomSoon(roomId, "land");
+  },
+  replaceSigns: (area, signs) => {
+    if (!replaceSignboardsInArea(landRoomId, area, signs)) return;
+    broadcast(landRoomId, {
+      type: "signboards",
+      roomId: landRoomId,
+      signboards: getSignboardsForRoom(landRoomId).map(({ id, x, z, message, createdBy, createdAt }) => ({
+        id,
+        x,
+        z,
+        message,
+        createdBy,
+        createdAt,
+      })),
+    });
+  },
+  room: (roomId) => {
+    if (!isPlayerCreatedRoom(roomId)) return null;
+    return {
+      owner: getDynamicRoomOwnerAddress(roomId),
+      contents: () => ({
+        bounds: getRoomBaseBounds(roomId),
+        placed: placedMap(roomId),
+        floorColors: baseFloorColorMap(roomId),
+        removedFloor: baseRemovedReadonly(roomId) ?? new Set<string>(),
+        noWalk: noWalkReadonly(roomId) ?? new Set<string>(),
+        signs: getSignboardsForRoom(roomId),
+        billboardTiles: new Set(
+          getBillboardsForRoom(roomId).flatMap((b) => footprintTileCoords(b).map((t) => tileKey(t.x, t.z)))
+        ),
+      }),
+    };
+  },
+  roomsOwnedBy: (owner) =>
+    listRoomDefinitions()
+      .filter((d) => !d.isBuiltin && !d.isDeleted && !d.isOfficial && d.ownerAddress === owner)
+      .map((d) => ({
+        id: d.id,
+        name: d.displayName,
+        w: d.bounds.maxX - d.bounds.minX + 1,
+        h: d.bounds.maxZ - d.bounds.minZ + 1,
+      })),
+  mayExposeRoom: (roomId) => listRoomDefinitions().some((d) => d.id === normalizeRoomId(roomId) && d.isPublic),
+  displayName: (owner) => getEffectivePlayerDisplayName(owner),
+  viewers: () => [...roomOf(landRoomId).keys()],
+  send: (address, msg) => {
+    const room = roomOf(landRoomId);
+    // Zones and orders name their owner in compact form.
+    const c = room.get(address) ?? [...room.values()].find((o) => compactAddress(o.address) === address);
+    if (c) wsSafeSend(c.ws, msg satisfies OutMsg);
+  },
+  chatShown: (address, lines) => {
+    const c = landConn(landRoomId, address);
+    if (c) logChatBacklogDelivered(c.sessionId, address, landRoomId, lines);
+  },
+  isAdmin,
+  position: (address) => {
+    const c = landConn(landRoomId, address);
+    return c ? snapToTile(c.player.x, c.player.z) : null;
+  },
+  moveTo: (address, x, z) => {
+    const c = landConn(landRoomId, address);
+    if (!c || movementBlockedByFreeze(Boolean(c.frozen))) return;
+    if (mosquitoTagBlocksRoomChange(landRoomId, address)) return;
+    teleportPlayer(c, landRoomId, x, z);
+  },
+  rescueStuck: (area, to) => {
+    const placed = placedMap(landRoomId);
+    const nowMs = Date.now();
+    let safe: { x: number; z: number } | null = null;
+    for (const c of roomOf(landRoomId).values()) {
+      if (c.streamObserver) continue;
+      const t = snapToTile(c.player.x, c.player.z);
+      if (!rectHas(area, t.x, t.z)) continue;
+      const stand = resolvePathfindStartNode(landRoomId, c.player, placed, {
+        address: compactAddress(c.address),
+        nowMs,
+      });
+      if (stand && stand.x === t.x && stand.z === t.z) continue;
+      safe ??= to();
+      teleportPlayer(c, landRoomId, safe.x, safe.z);
+    }
+  },
+});
+
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
   const address = conn.player.address;
   // Backstop for every path in (doors, teleporters, return-to): The Shaper admits only
   // wallets `canEnterShaper` allows (players are kept out while it is admin-only or closed).
   if (
     (isCosmeticGalleryRoom(normalizeRoomId(targetRoomId)) && !canEnterShaper(address)) ||
-    isClosedPublicRoomsHall(targetRoomId)
+    isClosedPublicRoomsHall(targetRoomId) ||
+    isClosedLand(targetRoomId, address)
   ) {
     wsSafeSend(conn.ws, {
       type: "joinRoomFailed",
@@ -8399,6 +8815,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       moveOrders: collectInFlightMoveOrders(targetRoomId, address),
       roomId: targetRoomId,
       canReturnToLastRoom: canReturnToLastTeleporterRoom(conn, targetRoomId),
+      ...(isLandRoomId(targetRoomId) ? { land: true as const } : {}),
       roomBounds: rb,
       doors,
       placeRadiusBlocks: PLACE_RADIUS_BLOCKS,
@@ -9943,6 +10360,8 @@ export function startRoomTick(): void {
   tickClaimableBlockReactivations(Date.now());
   // wilds: seed the zone maps before anyone can receive a welcome
   wildsWorld();
+  // land: lay the paths and refresh linked rooms, likewise
+  startLandWorlds();
   setInterval(() => {
     const tickStart = performance.now();
     const now = Date.now();
@@ -10040,7 +10459,7 @@ export function startRoomTick(): void {
         }
         if (result.changed) changed = true;
         if (result.arrivedTiles.length > 0) {
-          recordDistinctTileWalked(
+          queueDistinctTilesWalked(
             c.address,
             roomId,
             result.arrivedTiles,
@@ -10235,6 +10654,7 @@ export function startRoomTick(): void {
     }
     tickMosquitoTagRooms(now);
     tickWildsRoom(now);
+    for (const world of landWorlds.values()) world.tick(now);
     if (DIRECT_INVITE_ENABLED) {
       directInviteSweepExpired(now);
     }
@@ -10271,7 +10691,7 @@ export function resolveResumeLogin(address: string): {
   const roomId = normalizeRoomId(last.roomId);
   if (!hasRoom(roomId)) return fallback;
   if (isCosmeticGalleryRoom(roomId) && !canEnterShaper(address)) return fallback;
-  if (isClosedPublicRoomsHall(roomId)) return fallback;
+  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address)) return fallback;
   const t = snapToTile(last.x, last.z);
   if (!isWalkableForRoom(roomId, t.x, t.z)) return fallback;
   return {
@@ -10670,6 +11090,7 @@ export function addClient(
       moveOrders: collectInFlightMoveOrders(roomId, address),
       roomId,
       canReturnToLastRoom: canReturnToLastTeleporterRoom(conn, roomId),
+      ...(isLandRoomId(roomId) ? { land: true as const } : {}),
       roomBounds: rb,
       doors,
       placeRadiusBlocks: PLACE_RADIUS_BLOCKS,
@@ -10830,6 +11251,22 @@ export function addClient(
       return;
     }
 
+    if (msg.type === "adminBots") {
+      const roomId = findPlayerRoom(address);
+      if (!roomId) return;
+      if (!isAdmin(address)) {
+        wsSafeSend(ws, { type: "error", code: "admin_required" } satisfies OutMsg);
+        return;
+      }
+      const count = (msg as { count?: unknown }).count;
+      if (typeof count === "number" && Number.isFinite(count)) {
+        limitBots(roomId, count, roomBotTotal(roomId));
+        console.log(`[rooms] bots limited to ${count} room=${roomId}`);
+      }
+      wsSafeSend(ws, roomBotsMsg(roomId));
+      return;
+    }
+
     if (msg.type === "adminFreeze") {
       const currentRoomIdEarly = findPlayerRoom(address);
       if (!currentRoomIdEarly) return;
@@ -10934,6 +11371,20 @@ export function addClient(
       WORLD_MUTATION_BLOCKED_MSG_TYPES.has(String(msg.type))
     ) {
       return;
+    }
+    if (isLandRoomId(currentRoomId)) {
+      const problem = landEditProblem(normalizeRoomId(currentRoomId), address, msg);
+      if (problem) {
+        wsSafeSend(ws, { type: "landNotice", key: problem, tone: "warn" } satisfies OutMsg);
+        return;
+      }
+      if (String(msg.type).startsWith("land")) {
+        const landNow = Date.now();
+        if (conn.streamObserver || landNow - (conn.lastLandActionAt ?? 0) < RATE_LAND_MS) return;
+        conn.lastLandActionAt = landNow;
+        landWorld(currentRoomId)?.handleMessage(address, msg);
+        return;
+      }
     }
     if (msg.type === "listRooms") {
       sendRoomCatalog(ws, address);
@@ -11416,6 +11867,17 @@ export function addClient(
       }
       const isPublic =
         (msg as { isPublic?: unknown }).isPublic === false ? false : true;
+      const withLand = (msg as { land?: unknown }).land === true;
+      if (withLand && landMode() === "off") {
+        wsSafeSend(ws, {
+          type: "chat",
+          from: "System",
+          fromAddress: "SYSTEM",
+          text: LAND_IS_OFF,
+          at: Date.now(),
+        } satisfies OutMsg);
+        return;
+      }
       const created = createOfficialRoomWithSize(
         widthTiles,
         heightTiles,
@@ -11432,6 +11894,7 @@ export function addClient(
           } satisfies OutMsg);
         return;
       }
+      if (withLand) setRoomLand(created.id, true);
       broadcastRoomCatalogToAll();
       const spawnX = Math.floor((created.bounds.minX + created.bounds.maxX) / 2);
       const spawnZ = Math.floor((created.bounds.minZ + created.bounds.maxZ) / 2);
@@ -11930,11 +12393,10 @@ export function addClient(
 
     if (msg.type === "deleteRoom") {
       const roomId = normalizeJoinRoomId(String(msg.roomId ?? ""));
-      const result = softDeleteDynamicRoom(
-        roomId,
-        compactAddress(address),
-        isAdmin(address)
-      );
+      const land = landWorld(roomId);
+      const result = land && !land.isEmpty()
+        ? ({ ok: false, reason: "Players own land in this room, so it can't be deleted. Stop its sales in /admin/rooms instead." } as const)
+        : softDeleteDynamicRoom(roomId, compactAddress(address), isAdmin(address));
       if (!result.ok) {
         wsSafeSend(ws, {
             type: "roomActionResult",
@@ -11946,6 +12408,7 @@ export function addClient(
         return;
       }
       teleportAllInRoomToHub(roomId);
+      if (landWorlds.delete(roomId)) land?.close();
       wsSafeSend(ws, {
           type: "roomActionResult",
           action: "deleteRoom",
@@ -11994,7 +12457,8 @@ export function addClient(
       // The Shaper: closed rooms look missing; admin-only mode (`SHAPER_ENABLED=admin`) lets admins in.
       if (
         (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) ||
-        isClosedPublicRoomsHall(targetRoomId)
+        isClosedPublicRoomsHall(targetRoomId) ||
+        isClosedLand(targetRoomId, address)
       ) {
         wsSafeSend(ws, {
           type: "joinRoomFailed",
@@ -12284,7 +12748,7 @@ export function addClient(
         });
         return;
       }
-      const dest = snapToTile(tx, tz);
+      let dest = snapToTile(tx, tz);
       const p = conn.player;
       const placed = placedMap(currentRoomId);
       const extra = extraFloorMap(currentRoomId);
@@ -12317,21 +12781,53 @@ export function addClient(
         pendingTickStateBroadcast.add(currentRoomId);
         return;
       }
-      const goalLayer = goalLayerEarly;
-      const full = pathfindTerrain(
-        startNode.x,
-        startNode.z,
-        startNode.layer,
-        dest.x,
-        dest.z,
-        goalLayer,
-        placed,
-        extra,
-        currentRoomId,
-        baseRemovedReadonly(currentRoomId),
-        moverCtx,
-        noWalkReadonly(currentRoomId)
-      );
+      // Minimap clicks point at a rough spot: walk as close to it as possible.
+      const nearest = msg.nearest === true;
+      const goalLayer = nearest ? 0 : goalLayerEarly;
+      const removed = baseRemovedReadonly(currentRoomId);
+      const noWalk = noWalkReadonly(currentRoomId);
+      const routeTo = (x: number, z: number) => {
+        const path = pathfindTerrain(
+          startNode.x,
+          startNode.z,
+          startNode.layer,
+          x,
+          z,
+          goalLayer,
+          placed,
+          extra,
+          currentRoomId,
+          removed,
+          moverCtx,
+          noWalk
+        );
+        return path && path.length > 0 ? path : null;
+      };
+      let full: ReturnType<typeof routeTo>;
+      if (nearest) {
+        const found = findMapWalk(
+          dest.x,
+          dest.z,
+          (x, z) =>
+            inTileBounds(x, z) &&
+            floorWalkableTerrainForMover(
+              x,
+              z,
+              placed,
+              extra,
+              currentRoomId,
+              removed,
+              moverCtx.address,
+              moverCtx.nowMs,
+              noWalk
+            ),
+          routeTo
+        );
+        if (found) dest = { x: found.x, z: found.z };
+        full = found?.route ?? null;
+      } else {
+        full = routeTo(dest.x, dest.z);
+      }
       if (!full || full.length === 0) {
         const prevWorld = { x: p.x, y: p.y, z: p.z };
         const recovered = findRecoveryTerrainPath(
@@ -12783,7 +13279,9 @@ export function addClient(
         anchorZ,
         yawSteps,
         placed,
-        isWalkable: (x, z) => isWalkableForRoom(currentRoomId, x, z),
+        isWalkable: (x, z) =>
+          isWalkableForRoom(currentRoomId, x, z) &&
+          !(isLandRoomId(currentRoomId) && landWorld(currentRoomId)?.editProblem(address, x, z)),
         playerOnTile: (x, z) => {
           for (const c of room.values()) {
             const st = snapToTile(c.player.x, c.player.z);
@@ -14990,18 +15488,32 @@ export function addClient(
       text = censored.censored;
       const hadTyping = conn.chatTyping;
       conn.chatTyping = false;
-      const audienceLive = liveChatAudienceInRoom(currentRoomId);
+      let audienceLive = liveChatAudienceInRoom(currentRoomId);
       const suppressBubble = shouldSuppressChatBubble(
         Boolean(conn.adminInvisible)
       );
-      broadcast(currentRoomId, {
+      const said = {
         type: "chat",
         from: conn.displayName,
         fromAddress: address,
         text,
         at: now,
         ...(suppressBubble ? { suppressBubble: true } : {}),
-      });
+      } as const;
+      // land: said inside a zone, so only the players in it get it
+      const landZoneId = isLandRoomId(currentRoomId) && msg.landZoneId !== undefined ? Number(msg.landZoneId) : 0;
+      if (landZoneId) {
+        const heardBy = landWorld(currentRoomId)?.say(address, landZoneId, said) ?? "leftSpace";
+        if (typeof heardBy === "string") {
+          wsSafeSend(ws, { type: "landNotice", key: heardBy, tone: "warn" } satisfies OutMsg);
+          return;
+        }
+        for (const who of heardBy) {
+          const c = room.get(who);
+          if (c) wsSafeSend(c.ws, { ...said, landZoneId } satisfies OutMsg);
+        }
+        audienceLive = heardBy.map(compactAddress).sort();
+      } else broadcast(currentRoomId, said);
       if (hadTyping) {
         broadcastPresenceStateDelta(currentRoomId, [conn]);
       }
@@ -15010,6 +15522,7 @@ export function addClient(
         at: now,
         displayName: conn.displayName,
         audienceLive,
+        ...(landZoneId ? { landZoneId } : {}),
         ...(typedOriginal
           ? { textOriginal: typedOriginal }
           : censored.wasFiltered && censored.original
@@ -16434,6 +16947,7 @@ export function addClient(
           createdAt: s.createdAt,
         })),
       });
+      for (const world of landWorlds.values()) world.roomChanged(normalizeRoomId(currentRoomId));
       logGameplayEvent(conn.sessionId, address, currentRoomId, "update_signboard", {
         signboardId,
       });

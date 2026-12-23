@@ -1,4 +1,5 @@
 import type { HolidayState } from "../holiday/theme.js";
+import type { LandServerMsg } from "../land/types.js";
 import type { WildsServerMsg } from "../wilds/types.js";
 import type { PlayerState } from "../types.js";
 import type { CosmeticGalleryWire } from "../cosmetics/galleryTypes.js";
@@ -265,8 +266,12 @@ export type MosquitoTagWire = {
 export type ServerMessage =
   // wilds: dev gathering / combat room messages (see client/src/wilds)
   | WildsServerMsg
+  // land: shared map of player-owned zones (see client/src/land)
+  | LandServerMsg
   | {
       type: "welcome";
+      /** land: players can own land in this room. */
+      land?: true;
       self: PlayerState;
       others: PlayerState[];
       moveOrders?: Array<{
@@ -616,6 +621,8 @@ export type ServerMessage =
       bubbleOnly?: boolean;
       /** Admin Invisibility: chat log yes, speech bubble no. */
       suppressBubble?: boolean;
+      /** land: said inside this space, to the players in it. */
+      landZoneId?: number;
     }
   | {
       /**
@@ -680,6 +687,7 @@ export type ServerMessage =
       action: "open" | "clear";
       reason?: string;
     }
+  | ({ type: "adminBots" } & RoomBots)
   | {
       type: "blockClaimResult";
       ok: boolean;
@@ -959,6 +967,12 @@ export function sendMoveTo(
   ws.send(JSON.stringify({ type: "moveTo", x, z, layer }));
 }
 
+/** Walk to a spot picked on the minimap; the server stops at the closest tile it can reach. */
+export function sendMoveNear(ws: WebSocket, x: number, z: number): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "moveTo", x, z, layer: 0, nearest: true }));
+}
+
 /**
  * Stop the player immediately (clears the server path). Used on touch-joystick release so the
  * player halts the moment the finger lifts; unlike a regular `moveTo` it is never rate-limited.
@@ -978,6 +992,15 @@ export function sendMovementWatch(ws: WebSocket, enabled: boolean): void {
 export function sendAdminInvisible(ws: WebSocket, enabled: boolean): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "adminInvisible", enabled }));
+}
+
+/** `count` of the room's `total` bots may be there; `here` are right now. */
+export type RoomBots = { roomId: string; total: number; count: number; here: number };
+
+/** Admin > Bots: ask about this room's bots, or limit them to `count` (server gates with isAdmin). */
+export function sendAdminBots(ws: WebSocket, count?: number): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "adminBots", count }));
 }
 
 /** Admin Freeze / Unfreeze another player in the room (server gates with isAdmin). */
@@ -1354,12 +1377,13 @@ export function sendCreateOfficialRoom(
   ws: WebSocket,
   widthTiles: number,
   heightTiles: number,
-  options: { displayName: string; isPublic?: boolean }
+  options: { displayName: string; isPublic?: boolean; land?: boolean }
 ): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(
     JSON.stringify({
       type: "createOfficialRoom",
+      ...(options.land ? { land: true } : {}),
       widthTiles,
       heightTiles,
       displayName: options.displayName,
@@ -1896,9 +1920,10 @@ export function sendCampaignLinkClick(
   ws.send(JSON.stringify(body));
 }
 
-export function sendChat(ws: WebSocket, text: string): void {
+/** `landZoneId`: say it inside that Land space only. */
+export function sendChat(ws: WebSocket, text: string, landZoneId?: number): void {
   if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "chat", text }));
+  ws.send(JSON.stringify({ type: "chat", text, ...(landZoneId ? { landZoneId } : {}) }));
 }
 
 /**

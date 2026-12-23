@@ -16,6 +16,7 @@ import {
   PLAYER_ROOM_MAX_ZOOM_FRUSTUM,
   getRoomBaseBounds,
 } from "./roomLayouts.js";
+import { LAND_MAX_ZOOM_FRUSTUM, LAND_ROOM_ID } from "../land/types.js";
 
 const hubBounds = getRoomBaseBounds(HUB_ROOM_ID);
 const chamberBounds = getRoomBaseBounds(CHAMBER_ROOM_ID);
@@ -127,5 +128,24 @@ describe("hub zoom limits", () => {
       mobilePortrait: false,
     };
     expect(roomSupportsTelescopeBoost(uncapped)).toBe(false);
+  });
+});
+
+describe("land zoom limits", () => {
+  const land = {
+    zoomMax: 13.44,
+    roomZoomMax: LAND_MAX_ZOOM_FRUSTUM,
+    roomId: LAND_ROOM_ID,
+    roomBounds: getRoomBaseBounds(LAND_ROOM_ID),
+    mapOverviewUnlocked: false,
+    streamPresentationActive: false,
+    mobilePortrait: false,
+  };
+
+  it("opens wider than Commons and still widens while choosing land", () => {
+    const max = normalZoomMax({ ...land, telescopeHoldActive: false });
+    expect(max).toBe(LAND_MAX_ZOOM_FRUSTUM);
+    expect(max).toBeGreaterThan(HUB_MAX_ZOOM_FRUSTUM);
+    expect(roomSupportsTelescopeBoost(land)).toBe(true);
   });
 });

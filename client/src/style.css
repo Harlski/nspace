@@ -14382,6 +14382,10 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
   pointer-events: none;
 }
 
+.chat-panel__hover-zone {
+  position: relative;
+}
+
 @media (pointer: fine) {
   .chat-panel__hover-zone {
     width: 100%;
@@ -14434,6 +14438,17 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
   -webkit-touch-callout: none;
 }
 
+.chat-tabs__btn {
+  transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.chat-tabs__btn--space {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chat-tabs__btn--active {
   border-color: rgba(56, 189, 248, 0.65);
   color: #e0f2fe;
@@ -14447,7 +14462,9 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
 
 .chat-log {
   max-height: 180px;
+  overflow-x: hidden;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   overscroll-behavior: contain;
   /*
    * Self-defend the chat text color: the Nimiq stylesheet ends with
@@ -14471,6 +14488,34 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* The old lines, fading out over the new ones. The box itself stays, so only text changes. */
+.chat-log.chat-log--ghost {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  max-height: none;
+  /* Keeps the newest line at the bottom while the height changes */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: none;
+  border-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+
+.chat-log--ghost > * {
+  flex: none;
+}
+
+.chat-log[data-empty-hint]:empty::before {
+  content: attr(data-empty-hint);
+  opacity: 0.7;
 }
 
 /* Style the scrollbar for better visibility */
@@ -14726,6 +14771,10 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   z-index: 20;
   pointer-events: auto;
+}
+
+.whisper-picker[hidden] {
+  display: none;
 }
 
 .whisper-picker__option {
@@ -22335,10 +22384,23 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.75);
 }
 
+/* Zoom sits left of the hide button. */
+.room-minimap__zoom {
+  right: 36px;
+}
+
+.room-minimap__zoom[hidden] {
+  display: none;
+}
+
 @media (pointer: coarse) {
   .room-minimap__toggle {
     width: 34px;
     height: 34px;
+  }
+
+  .room-minimap__zoom {
+    right: 44px;
   }
 }
 
@@ -22347,6 +22409,7 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   width: clamp(140px, 26vmin, 210px);
   aspect-ratio: 1;
   border-radius: 8px;
+  cursor: pointer;
   background: #1e293b;
   box-shadow:
     0 0 0 2px rgba(15, 23, 42, 0.88),
@@ -22360,14 +22423,6 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 
 .room-minimap--collapsed .room-minimap__toggle {
   position: static;
-}
-
-.room-minimap--zoomable .room-minimap__canvas {
-  cursor: zoom-in;
-}
-
-.room-minimap--zoomed .room-minimap__canvas {
-  cursor: zoom-out;
 }
 
 /* The Bag opens in the same corner; the map comes back when it closes. */

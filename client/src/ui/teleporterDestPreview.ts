@@ -19,6 +19,8 @@ export type OpenTeleporterDestinationPickerOpts = {
   initialRoomId: string;
   initialX: number;
   initialZ: number;
+  /** The teleporter itself: the view of its own room opens there. */
+  source?: { x: number; z: number };
   /** When true, room select is locked to the linked-pair "This room" option. */
   lockToPairOnly: boolean;
   token: string;
@@ -340,7 +342,9 @@ async function runTeleporterDestinationPicker(
     try {
       statusEl.hidden = true;
       game = new Game(hostEl);
-      game.applyRoomLayoutSnapshot(snapshot.data);
+      game.applyRoomLayoutSnapshot(snapshot.data, {
+        focus: rid === normalizeId(opts.currentRoomId) ? opts.source : undefined,
+      });
       if (hasPick) {
         game.setPreviewLandingHintHighlight({ x: pickedX, z: pickedZ });
       }

@@ -13,7 +13,7 @@ vi.mock("three", async (importOriginal) => {
 });
 
 import { Game } from "./Game.js";
-import { createRoomMinimap, minimapTileBounds } from "../ui/roomMinimap.js";
+import { createRoomMinimap, minimapTileBounds, type MinimapTile } from "../ui/roomMinimap.js";
 
 function mountPrivateRoom(): Game {
   const host = document.createElement("div");
@@ -77,5 +77,55 @@ describe("room minimap data", () => {
       expect(root.hidden).toBe(false);
     }
     map.dispose();
+  });
+
+  it("walks to the clicked tile and zooms only from its button", () => {
+    const parent = document.createElement("div");
+    const picks: Array<[number, number]> = [];
+    const ctx = new Proxy({}, { get: () => () => undefined, set: () => true });
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(ctx as never);
+    const tiles: MinimapTile[] = [];
+    for (let x = -50; x < 50; x++) {
+      for (let z = -25; z < 25; z++) tiles.push({ x, z, rgb: 0x123456, raised: false });
+    }
+    const map = createRoomMinimap(
+      parent,
+      () => ({ footprint: null, self: { x: 0, z: 0 } }),
+      {
+        revision: () => 0,
+        collect: () => ({
+          tiles,
+          partial: false,
+          roomBounds: { minX: -50, maxX: 49, minZ: -25, maxZ: 24 },
+        }),
+      },
+      (x, z) => picks.push([x, z])
+    );
+    const canvas = parent.querySelector("canvas")!;
+    Object.defineProperty(canvas, "clientWidth", { value: 200 });
+    Object.defineProperty(canvas, "clientHeight", { value: 200 });
+    canvas.getBoundingClientRect = () => new DOMRect(10, 10, 200, 200);
+    const click = (x: number, y: number) =>
+      canvas.dispatchEvent(new MouseEvent("click", { clientX: 10 + x, clientY: 10 + y }));
+    map.setRoom("abc123");
+    const zoom = parent.querySelector<HTMLButtonElement>(".room-minimap__zoom")!;
+    expect(zoom.hidden).toBe(false);
+    expect(zoom.title).toBe("Zoom in");
+
+    click(1, 51); // whole room: 2 px per tile, 50 px bars above and below
+    click(100, 20); // bar: not part of the room
+    expect(picks).toEqual([[-50, -25]]);
+    expect(zoom.title).toBe("Zoom in");
+
+    zoom.click();
+    expect(zoom.title).toBe("Show the whole map");
+    click(100, 100); // zoomed: centered on the player
+    expect(picks[1]).toEqual([0, 0]);
+    zoom.click();
+    expect(picks).toHaveLength(2);
+    map.dispose();
+    getContext.mockRestore();
   });
 });

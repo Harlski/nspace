@@ -7,6 +7,7 @@ import {
 import {
   createDynamicRoom,
   createOfficialDynamicRoom,
+  getDynamicRoomLand,
   getDynamicRoomBounds,
   hasDynamicRoom,
   listDeletedDynamicRooms,
@@ -50,6 +51,10 @@ import {
   WILDS_ENABLED,
   WILDS_ROOM_ID,
 } from "./wilds/config.js";
+// land: shared map of player-owned zones (feature-flagged pilot - grep "land")
+import { landExists } from "./land/access.js";
+import { LAND_DISPLAY_NAME, LAND_HUB_DOOR, LAND_ROOM_ID } from "./land/config.js";
+import { LAND_PLAZA } from "./land/rules.js";
 import { WILDS_BOUNDS, WILDS_HUB_DOOR, ZONES as WILDS_ZONES } from "./wilds/layout.js";
 
 const WILDS_ZONE_ROOM_IDS: ReadonlySet<string> = new Set(WILDS_ZONES.map((z) => z.roomId));
@@ -265,12 +270,20 @@ const BUILTIN_ROOM_IDS = new Set([
   TUTORIAL_STAGING_ROOM_ID,
   // wilds: reserve the zone ids even when disabled so no player room can claim them
   ...WILDS_ZONE_ROOM_IDS,
+  // land: reserved even when disabled, for the same reason
+  LAND_ROOM_ID,
 ]);
 loadRoomRegistry(BUILTIN_ROOM_IDS);
 
 /** wilds: true for any Wilds zone room (zone 1 is `WILDS_ROOM_ID`) while the feature is on. */
 export function isWildsRoomId(roomId: string): boolean {
   return WILDS_ENABLED && WILDS_ZONE_ROOM_IDS.has(normalizeRoomId(roomId));
+}
+
+/** land: true for the Land map while there is one, and for official rooms that sell (or sold) land. */
+export function isLandRoomId(roomId: string): boolean {
+  const id = normalizeRoomId(roomId);
+  return id === LAND_ROOM_ID ? landExists() : getDynamicRoomLand(id) !== null;
 }
 
 /** Legacy default websocket room id maps to hub. */
@@ -301,6 +314,8 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
         const zone = WILDS_ZONES.find((z) => z.roomId === normalizeRoomId(id));
         return { ...(zone?.bounds ?? WILDS_BOUNDS) };
       }
+      // land: only the plaza is base floor; zones and paths are extra floor laid as they are unlocked
+      if (id === LAND_ROOM_ID) return { ...LAND_PLAZA };
       if (isCosmeticGalleryRoom(id)) {
         return { ...COSMETIC_GALLERY_BOUNDS };
       }
@@ -393,6 +408,17 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
       },
     ];
   }
+  if (isLandRoomId(id)) {
+    return [
+      {
+        x: LAND_HUB_DOOR.x,
+        z: LAND_HUB_DOOR.z,
+        targetRoomId: CHAMBER_ROOM_ID,
+        spawnX: CHAMBER_DEFAULT_SPAWN.x,
+        spawnZ: CHAMBER_DEFAULT_SPAWN.z,
+      },
+    ];
+  }
   // worldcup: field room door back to the hub
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) {
     return [WORLDCUP_FIELD_HUB_DOOR];
@@ -403,6 +429,7 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
 export function hasRoom(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
   if (WILDS_ZONE_ROOM_IDS.has(id)) return WILDS_ENABLED;
+  if (id === LAND_ROOM_ID) return landExists();
   if (BUILTIN_ROOM_IDS.has(id)) return true;
   if (isCosmeticGalleryRoom(id)) return true;
   // worldcup: field room is a valid destination when enabled
@@ -418,6 +445,7 @@ export function isPlayerCreatedRoom(roomId: string): boolean {
 export function isBuiltinRoomId(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
   if (WILDS_ZONE_ROOM_IDS.has(id)) return WILDS_ENABLED;
+  if (id === LAND_ROOM_ID) return landExists();
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) return true;
   return BUILTIN_ROOM_IDS.has(id);
 }
@@ -524,6 +552,18 @@ export function listRoomDefinitions(): RoomDefinition[] {
             ownerAddress: null,
             displayName: getBuiltinRoomDisplayName(WILDS_ROOM_ID, WILDS_DISPLAY_NAME),
             isPublic: getBuiltinRoomIsPublic(WILDS_ROOM_ID),
+            isBuiltin: true as const,
+          },
+        ]
+      : []),
+    ...(landExists()
+      ? [
+          {
+            id: LAND_ROOM_ID,
+            bounds: { ...LAND_PLAZA },
+            ownerAddress: null,
+            displayName: getBuiltinRoomDisplayName(LAND_ROOM_ID, LAND_DISPLAY_NAME),
+            isPublic: getBuiltinRoomIsPublic(LAND_ROOM_ID),
             isBuiltin: true as const,
           },
         ]

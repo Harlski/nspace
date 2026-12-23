@@ -318,6 +318,7 @@ import {
   normalizeRoomId,
   registerClientRoomBounds,
 } from "./roomLayouts.js";
+import { LAND_MAX_ZOOM_FRUSTUM, isLandRoomId } from "../land/types.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import type { MinimapTile, MinimapTiles } from "../ui/roomMinimap.js";
 import {
@@ -1662,6 +1663,16 @@ export type GameOverlayView = {
   requestFrame: () => void;
 };
 
+/** A room's own rule for where building is allowed. */
+export type BuildTileRule = {
+  canBuild(x: number, z: number): boolean;
+  /** The player tried anyway. */
+  onRefused(x: number, z: number): void;
+};
+
+/** Teleporter picker in a big room: tiles shown each way: all of build reach. */
+const LAYOUT_PREVIEW_FOCUS_TILES = 18;
+
 export class Game {
   readonly scene: THREE.Scene;
   readonly camera: THREE.OrthographicCamera;
@@ -1952,6 +1963,7 @@ export class Game {
   /** Room features (e.g. Wilds) may consume a primary tap before it becomes a walk. */
   private worldContextInterceptor: ((clientX: number, clientY: number) => boolean) | null = null;
   private hideSelfNameTag = false;
+  private buildTileRule: BuildTileRule | null = null;
   private worldTapInterceptor: ((clientX: number, clientY: number) => boolean) | null =
     null;
   /** Per-frame callbacks for room feature visuals; return true while animating. */
@@ -1983,6 +1995,8 @@ export class Game {
   private buildFloorPickHandler: ((x: number, z: number) => void) | null = null;
   /** Readonly room layout preview (catalog / teleporter picker) - centered symmetric frustum. */
   private roomLayoutPreviewActive = false;
+  /** Layout preview, when the tile that matters is off the base floor or the room is big: the part to show. */
+  private layoutPreviewFocus: RoomBounds | null = null;
   /** Rooms catalog modal only: frames the whole room, no pointer interaction. */
   private catalogPreviewActive = false;
   /** Tiles the catalog preview frames (server-capped for very large rooms). */
@@ -2230,6 +2244,9 @@ export class Game {
     /** worldcup: exact float destination for free (any-direction) pitch movement. */
     world?: { x: number; z: number };
   } | null = null;
+  /** Minimap walk sent, waiting for the server to say which tile it leads to. */
+  private mapWalk: { prevWalkId: number | undefined; timer: ReturnType<typeof setTimeout> } | null =
+    null;
   /**
    * Optional route shown while primary button is held before `pointerup` (deferred walk).
    * Does not send movement to the server; cleared when the real `pathGoal` is set.
@@ -2408,6 +2425,7 @@ export class Game {
   private telescopeHoldFromHud = false;
   /** Tag Round Pay Zoom: Nimiq Pay Participants during countdown/playing. */
   private telescopeHoldFromPayTag = false;
+  private telescopeHoldFromRoom = false;
   private telescopeReturnAnimPending = false;
   private readonly fogOfWar: FogOfWarPass;
   /** Extra highlight on solid block tops when hovering in walk mode. */
@@ -3295,6 +3313,12 @@ export class Game {
     this.requestRender(80);
   }
 
+  /** Limits where this room can be built on (Land zones). Covers blocks, floor and stamps. */
+  setBuildTileRule(rule: BuildTileRule | null): void {
+    this.buildTileRule = rule;
+    this.requestRender(80);
+  }
+
   setWorldTapInterceptor(
     fn: ((clientX: number, clientY: number) => boolean) | null
   ): void {
@@ -3815,6 +3839,7 @@ export class Game {
     this.syncWorldcupGoals(normalizeRoomId(msg.roomId));
 
     this.rebuildDoorKeys();
+    this.clearMapWalk();
     this.pathGoal = null;
     this.pathPreviewGoal = null;
     this.pendingGateAdjacentInteract = null;
@@ -4006,6 +4031,9 @@ export class Game {
     if (id === HUB_ROOM_ID || id === PUBLIC_DIRECTORY_ROOM_ID) {
       return HUB_MAX_ZOOM_FRUSTUM;
     }
+    if (isLandRoomId(id)) {
+      return LAND_MAX_ZOOM_FRUSTUM;
+    }
     if (usesPlayerRoomZoomCap(id)) {
       return PLAYER_ROOM_MAX_ZOOM_FRUSTUM;
     }
@@ -4091,8 +4119,15 @@ export class Game {
     this.syncTelescopeHoldView();
   }
 
+  /** Same wide view while a room feature needs it (choosing land). No achievement needed. */
+  setRoomOverviewZoom(active: boolean): void {
+    this.telescopeHoldFromRoom = active;
+    this.syncTelescopeHoldView();
+  }
+
   private syncTelescopeHoldView(): void {
-    const want = this.telescopeHoldFromHud || this.telescopeHoldFromPayTag;
+    const want =
+      this.telescopeHoldFromHud || this.telescopeHoldFromPayTag || this.telescopeHoldFromRoom;
     if (want) this.applyTelescopeHoldStart();
     else this.applyTelescopeHoldEnd();
   }
@@ -4385,7 +4420,8 @@ export class Game {
       const aspect = w > 0 && h > 0 ? w / h : 1;
       halfH = this.frustumSize / 2 + pad;
       halfW = halfH * aspect + pad;
-      if (!this.mapOverviewUnlocked) {
+      // land: its views are wider than other rooms allow, so load everything they show.
+      if (!this.mapOverviewUnlocked && !isLandRoomId(this.roomId)) {
         halfH = Math.min(halfH, NON_ADMIN_MAX_INTEREST_HALF_TILES);
         halfW = Math.min(halfW, NON_ADMIN_MAX_INTEREST_HALF_TILES);
       } else if (!roomUsesSpatialInterest(this.roomBounds)) {
@@ -5363,7 +5399,7 @@ export class Game {
     this.camera.updateMatrixWorld(true);
     const inv = this.camera.matrixWorldInverse;
     const p = this.frustumFitScratch;
-    const b = this.roomBounds;
+    const b = this.layoutPreviewFocus ?? this.roomBounds;
     const margin = 3;
     const samples = this.layoutPreviewRoomSamples(b).samples;
 
@@ -6656,9 +6692,24 @@ export class Game {
     joinSpawn?: { x: number; z: number; customized: boolean };
     previewWindow?: CatalogPreviewWindow;
   },
-    opts?: { catalogPreview?: boolean }
+    opts?: { catalogPreview?: boolean; focus?: { x: number; z: number } }
   ): void {
     this.roomLayoutPreviewActive = true;
+    const { focus } = opts ?? {};
+    const base = snapshot.roomBounds;
+    const wide = base.maxX - base.minX > LAYOUT_PREVIEW_FOCUS_TILES * 2;
+    const inBase = focus && focus.x >= base.minX && focus.x <= base.maxX && focus.z >= base.minZ && focus.z <= base.maxZ;
+    this.layoutPreviewFocus =
+      focus && (wide || !inBase)
+        ? {
+            minX: focus.x - LAYOUT_PREVIEW_FOCUS_TILES,
+            maxX: focus.x + LAYOUT_PREVIEW_FOCUS_TILES,
+            minZ: focus.z - LAYOUT_PREVIEW_FOCUS_TILES,
+            maxZ: focus.z + LAYOUT_PREVIEW_FOCUS_TILES,
+          }
+        : null;
+    // Aim before building, so the right part gets meshed.
+    if (focus && this.layoutPreviewFocus) this.setCameraLookAtTarget(focus.x, 0, focus.z, { instant: true });
     this.catalogPreviewActive = opts?.catalogPreview === true;
     if (this.catalogPreviewActive) {
       this.renderer.domElement.style.cursor = "default";
@@ -6752,7 +6803,7 @@ export class Game {
 
   /** Frame the full room in offscreen layout preview (teleporter destination picker). */
   fitPreviewCameraToRoom(): void {
-    const b = this.roomBounds;
+    const b = this.layoutPreviewFocus ?? this.roomBounds;
     const cx = (b.minX + b.maxX + 1) * 0.5;
     const cz = (b.minZ + b.maxZ + 1) * 0.5;
     this.setCameraLookAtTarget(cx, 0, cz, { instant: true });
@@ -7651,6 +7702,7 @@ export class Game {
         return false;
       }
       if (!this.tileWalkable({ x, y: z })) return false;
+      if (this.buildTileRule && !this.buildTileRule.canBuild(x, z)) return false;
       if (self) {
         const dx = self.x - x;
         const dz = self.z - z;
@@ -8354,7 +8406,7 @@ export class Game {
       ) {
         return false;
       }
-      if (this.hubNoBuildTile(x, z)) return false;
+      if (this.noBuildTile(x, z)) return false;
       if (here.x === x && here.y === z) return false;
       if (this.nextOpenLevelAt(x, z) !== 0) return false;
       if (this.hasAnyBlockAtTile(x, z)) return false;
@@ -8396,7 +8448,7 @@ export class Game {
       if (Math.hypot(px - x, pz - z) > R + 1e-6) return false;
       const ft: FloorTile = { x, y: z };
       if (!this.tileWalkable(ft)) return false;
-      if (this.hubNoBuildTile(x, z)) return false;
+      if (this.noBuildTile(x, z)) return false;
       if (here.x === x && here.y === z) return false;
       const inOld = oldKeys.has(`${x},${z}`);
       if (!inOld) {
@@ -11214,7 +11266,7 @@ export class Game {
             continue;
           }
           if (this.nextOpenLevelAt(tx, tz) === null) continue;
-          if (this.hubNoBuildTile(tx, tz)) continue;
+          if (this.noBuildTile(tx, tz)) continue;
           if (tx === here.x && tz === here.y) continue;
           const mesh = new THREE.Mesh(this.placementHintGeom, this.placementHintMat);
           mesh.rotation.x = -Math.PI / 2;
@@ -11251,7 +11303,7 @@ export class Game {
     return (
       this.tileWalkable({ x, y: z }) &&
       !this.hasAnyBlockAtTile(x, z) &&
-      !this.hubNoBuildTile(x, z)
+      !this.noBuildTile(x, z)
     );
   }
 
@@ -11302,11 +11354,20 @@ export class Game {
     return this.noWalkFloorKeys.size > 0 ? this.noWalkFloorKeys : undefined;
   }
 
-  /** Hub center safe zone: no new blocks or reposition targets. */
-  private hubNoBuildTile(x: number, z: number): boolean {
+  /** Tiles closed to building: the Hub safe zone, or wherever the room's own rule says no. */
+  private noBuildTile(x: number, z: number): boolean {
+    if (this.buildTileRule && !this.buildTileRule.canBuild(x, z)) return true;
     return (
       normalizeRoomId(this.roomId) === HUB_ROOM_ID && isHubSpawnSafeZone(x, z)
     );
+  }
+
+  /** A build tap landed on a tile the room's rule closes: say why. True when it did. */
+  private buildTapRefused(x: number, z: number): boolean {
+    if (!this.buildTileRule || this.buildTileRule.canBuild(x, z)) return false;
+    this.clearPlacementPreview();
+    this.buildTileRule.onRefused(x, z);
+    return true;
   }
 
   /**
@@ -11333,7 +11394,7 @@ export class Game {
   private canPlaceTeleporterAtTile(x: number, z: number, yLevel: number): boolean {
     if (yLevel > 1) return false;
     if (this.getTeleporterBlockKeyAtTile(x, z)) return false;
-    if (this.hubNoBuildTile(x, z)) return false;
+    if (this.noBuildTile(x, z)) return false;
     if (!this.tileWalkable({ x, y: z })) return false;
     if (yLevel === 0) {
       return !this.hasAnyBlockAtTile(x, z);
@@ -11423,7 +11484,7 @@ export class Game {
     if (!onTop) return null;
     const yOpen = this.nextOpenLevelAt(bx!, bz!);
     if (yOpen === null) return null;
-    if (this.hubNoBuildTile(bx!, bz!)) return null;
+    if (this.noBuildTile(bx!, bz!)) return null;
     if (
       this.teleporterPlacementPreviewActive &&
       !this.canPlaceTeleporterAtTile(bx!, bz!, yOpen)
@@ -11544,7 +11605,7 @@ export class Game {
     ) {
       return null;
     }
-    if (this.hubNoBuildTile(dest.x, dest.y)) return null;
+    if (this.noBuildTile(dest.x, dest.y)) return null;
     if (here.x === dest.x && here.y === dest.y) return null;
     return { x: dest.x, z: dest.y };
   }
@@ -11572,7 +11633,7 @@ export class Game {
     const dx = here.x - dest.x;
     const dz = here.y - dest.y;
     if (Math.hypot(dx, dz) > this.placeRadiusBlocks + 1e-6) return null;
-    if (this.hubNoBuildTile(dest.x, dest.y)) return null;
+    if (this.noBuildTile(dest.x, dest.y)) return null;
     if (here.x === dest.x && here.y === dest.y) return null;
     const orient = this.billboardPlacementDraft.orientation;
     const yaw = 0;
@@ -11881,7 +11942,7 @@ export class Game {
     }
     const dest = this.pickFloor(clientX, clientY);
     if (!dest || !this.tileWalkable(dest)) return null;
-    if (this.hubNoBuildTile(dest.x, dest.y)) return null;
+    if (this.noBuildTile(dest.x, dest.y)) return null;
     const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
     if (Math.hypot(here.x - dest.x, here.y - dest.y) > this.placeRadiusBlocks + 1e-6) {
       return null;
@@ -11909,7 +11970,7 @@ export class Game {
     if (Math.hypot(here.x - dest.x, here.y - dest.y) > this.placeRadiusBlocks + 1e-6) {
       return null;
     }
-    if (this.hubNoBuildTile(dest.x, dest.y)) return null;
+    if (this.noBuildTile(dest.x, dest.y)) return null;
     if (here.x === dest.x && here.y === dest.y) return null;
     if (this.hasAnyBlockAtTile(dest.x, dest.y)) return null;
     return { x: dest.x, z: dest.y };
@@ -12409,6 +12470,41 @@ export class Game {
   }
 
   /**
+   * Prepare a walk picked on the minimap. The spot can be in a part of the room that is
+   * not loaded here, so the server picks the tile and the path line follows its answer.
+   * @returns whether to send the walk.
+   */
+  beginMapWalk(x: number, z: number): boolean {
+    if (!this.selfMesh || this.streamObserverMode) return false;
+    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    if (here.x === x && here.y === z) return false;
+    this.clearMapWalk();
+    this.pendingGateAdjacentInteract = null;
+    this.pathPreviewGoal = null;
+    this.pathGoal = null;
+    this.refreshPathLine();
+    this.mapWalk = {
+      prevWalkId: this.selfMoveOrder?.walkId ?? this.lastSelfPlayback?.walkId,
+      timer: setTimeout(() => {
+        this.mapWalk = null;
+        this.showSelfPlayerActionMessage("I can't move here");
+      }, 1500),
+    };
+    return true;
+  }
+
+  private clearMapWalk(): void {
+    if (!this.mapWalk) return;
+    clearTimeout(this.mapWalk.timer);
+    this.mapWalk = null;
+  }
+
+  /** Tile the player is walking to, if any. */
+  getWalkGoal(): { x: number; z: number } | null {
+    return this.pathGoal ? { x: this.pathGoal.ft.x, z: this.pathGoal.ft.y } : null;
+  }
+
+  /**
    * Commit a resolved walk goal: refresh path, optionally send `moveTo` via `tileClickHandler`.
    * @returns whether the player still needs to move (`sent`), is already there (`at_goal`), or cannot (`failed`).
    */
@@ -12421,6 +12517,7 @@ export class Game {
     if (this.pendingGateAdjacentInteract && !this.gateWalkQueuedFromGame) {
       this.pendingGateAdjacentInteract = null;
     }
+    this.clearMapWalk();
     this.pathGoal = goal;
     const outcome = this.refreshPathLine();
     if (outcome === "no_path") {
@@ -12461,6 +12558,8 @@ export class Game {
       return this.tryClearNoWalkFloorAt(x, z);
     }
     if (!this.removeExtraFloorHandler) return false;
+    // Rooms with a build rule manage their own floor area: it is painted, never removed.
+    if (this.buildTileRule) return false;
     if (!this.tileWithinPlaceRadius(x, z)) return false;
     const k = tileKey(x, z);
     if (this.extraFloorKeys.has(k) && !isBaseTile(x, z, this.roomId)) {
@@ -12486,6 +12585,7 @@ export class Game {
 
   private canPaintFloorTileAt(x: number, z: number): boolean {
     if (!this.floorExpandMode || this.roomEntrySpawnPickHandler) return false;
+    if (this.buildTileRule && !this.buildTileRule.canBuild(x, z)) return false;
     if (!this.floorTilePaintable(x, z)) return false;
     return this.tileWithinPlaceRadius(x, z);
   }
@@ -12526,6 +12626,7 @@ export class Game {
   private canPaintNoWalkFloorAt(x: number, z: number): boolean {
     if (!this.floorExpandMode || !this.noWalkFloorBrushActive) return false;
     if (this.roomEntrySpawnPickHandler) return false;
+    if (this.buildTileRule && !this.buildTileRule.canBuild(x, z)) return false;
     if (!this.tileWithinPlaceRadius(x, z)) return false;
     return this.shouldShowWalkableFloorAtKey(tileKey(x, z));
   }
@@ -13498,7 +13599,7 @@ export class Game {
           const floor = this.pickFloor(e.clientX, e.clientY);
           if (floor) tile = { x: floor.x, z: floor.y };
         }
-        if (tile && !this.hubNoBuildTile(tile.x, tile.z)) {
+        if (tile && !this.noBuildTile(tile.x, tile.z)) {
           this.syncPlacementPreviewAt(tile.x, tile.z, 0);
           this.tileHighlight.position.set(tile.x, 0.02, tile.z);
           this.tileHighlight.visible = true;
@@ -13939,7 +14040,7 @@ export class Game {
         if (!dest) return;
         if (!this.tileWalkable(dest)) return;
         if (this.hasAnyBlockAtTile(dest.x, dest.y)) return;
-        if (this.hubNoBuildTile(dest.x, dest.y)) return;
+        if (this.noBuildTile(dest.x, dest.y)) return;
         const fn = this.teleporterDestPickHandler;
         this.teleporterDestPickHandler = null;
         fn(dest.x, dest.y);
@@ -13983,7 +14084,7 @@ export class Game {
           const dest = this.pickFloor(e.clientX, e.clientY);
           if (!dest) return;
           if (!this.tileWalkable(dest)) return;
-          if (this.hubNoBuildTile(dest.x, dest.y)) return;
+          if (this.noBuildTile(dest.x, dest.y)) return;
           const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
           if (here.x === dest.x && here.y === dest.y) return;
           const from = this.repositionFrom;
@@ -14087,7 +14188,7 @@ export class Game {
         }
         const placeT = this.tryBuildPlacementFloorTile(e.clientX, e.clientY);
         if (!placeT) return;
-        if (this.hubNoBuildTile(placeT.x, placeT.z)) return;
+        if (this.noBuildTile(placeT.x, placeT.z)) return;
         this.clearPlacementPreview();
         const placeFn = this.placeBlockHandler;
         if (placeFn) placeFn(placeT.x, placeT.z);
@@ -14104,6 +14205,7 @@ export class Game {
           this.obstacleSelectHandler?.(bx!, bz!, by);
           return;
         }
+        if (this.buildTapRefused(bx!, bz!)) return;
         if (e.pointerType !== "touch" && !e.shiftKey) {
           const stackTop = this.pickBlockTopStackTarget(e.clientX, e.clientY);
           if (stackTop) {
@@ -14165,6 +14267,7 @@ export class Game {
         this.previewWalkNavigationAt(e.clientX, e.clientY);
         return;
       }
+      if (this.buildTapRefused(dest.x, dest.y)) return;
       
       const placeT = this.tryBuildPlacementFloorTile(e.clientX, e.clientY);
       if (!placeT) return;
@@ -17043,6 +17146,12 @@ export class Game {
         path: msg.path.map((w) => ({ ...w })),
       };
       this.refreshSelfMoveOrderTarget();
+      const end = msg.path[msg.path.length - 1];
+      if (this.mapWalk && end && msg.walkId !== this.mapWalk.prevWalkId) {
+        this.clearMapWalk();
+        this.pathGoal = { ft: { x: end.x, y: end.z }, layer: end.layer };
+        this.refreshPathLine();
+      }
       this.requestRender(400);
       return;
     }

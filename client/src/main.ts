@@ -66,6 +66,9 @@ import { TagParticipantEdgeMarkers } from "./mosquitoTag/edgeMarkers.js";
 import { tagScreenFlash } from "./mosquitoTag/tagFlash.js";
 import { MosquitoTagHud } from "./mosquitoTag/tagHud.js";
 // wilds: dev gathering / building / PvE room (feature-flagged, deletable - grep "wilds")
+// land: shared map of player-owned zones (feature-flagged pilot - grep "land")
+import { LandController } from "./land/controller.js";
+import { isLandServerMsg, noteLandRoom } from "./land/types.js";
 import { WildsController } from "./wilds/controller.js";
 import { isWildsRoomId, isWildsServerMsg } from "./wilds/types.js";
 import { WorldcupScoreboard } from "./worldcup/scoreboard.js";
@@ -155,10 +158,12 @@ import {
   sendThumbRoom,
   sendUpdateRoom,
   sendMoveObstacle,
+  sendMoveNear,
   sendMoveTo,
   sendStopMove,
   sendMovementWatch,
   sendMovementWatchClickIntent,
+  sendAdminBots,
   sendAdminInvisible,
   sendAdminFreeze,
   sendDeployCosmetic,
@@ -421,6 +426,7 @@ function placedMetaToPanelObstacleProps(
 }
 
 function teleporterPanelRefreshFromPlaced(
+  hud: ReturnType<typeof createHud>,
   x: number,
   z: number,
   y: number,
@@ -1162,11 +1168,16 @@ function enterGame(
       return {
         footprint: game.getGroundViewFootprint(),
         self: self ? { x: self.x, z: self.z } : null,
+        goal: game.getWalkGoal(),
       };
     },
     {
       revision: () => game.getMinimapRevision(),
       collect: () => game.collectMinimapTiles(),
+    },
+    (x, z) => {
+      if (streamMode || ws?.readyState !== WebSocket.OPEN) return;
+      if (game.beginMapWalk(x, z)) sendMoveNear(ws, x, z);
     }
   );
   // worldcup: mount corner-docked worldcup HUD inside the letterbox (the rendered game area)
@@ -1349,6 +1360,38 @@ function enterGame(
     getSocket: () => ws,
     selfAddress: () => selfAddress || address,
   });
+  const land = new LandController({
+    game,
+    getSocket: () => ws,
+    selfAddress: () => selfAddress || address,
+    isAdmin: () => isAdmin(selfAddress || address),
+    joinRoom: (roomId) => {
+      if (ws) sendJoinRoomGuarded(ws, roomId);
+    },
+    walkTo: (x, z) => {
+      if (ws) sendMoveTo(ws, x, z, 0);
+    },
+    leaveBuildMode: () => {
+      game.setBuildMode(false);
+      game.setFloorExpandMode(false);
+      syncBuildHud();
+    },
+    showChat: (title, lines) => {
+      hud.setSpaceChat(title, lines !== undefined, t("land.onlyHere"));
+      const me = (selfAddress || address).replace(/\s+/g, "").toUpperCase();
+      for (const l of lines ?? []) {
+        hud.appendChat(l.from, l.text, {
+          fromAddress: l.fromAddress,
+          profileIsSelf: l.fromAddress === me,
+          historical: true,
+          skipSystemDedup: true,
+          inSpace: true,
+        });
+      }
+    },
+  });
+  /** land: the space the chat box talks to, if any. */
+  const chatSpaceId = (): number => (hud.isSpaceChatChosen() ? land.chatZoneId : 0);
   let canReturnToLastRoom = false;
   const syncReturnHomeButton = (): void => {
     const inHub = normalizeRoomId(game.getRoomId()) === CHAMBER_ROOM_ID;
@@ -2035,13 +2078,12 @@ function enterGame(
     closeIconHtml: nimiqIconUseMarkup("nq-close", { width: 20, height: 20, class: "rooms-modal__close-icon" }),
     minBuildsForPublic: MIN_BUILDS_FOR_PUBLIC,
     onClose: () => closeRoomsCreateModal(),
-    onSubmit: ({ displayName, width, height, official }) => {
+    onSubmit: ({ displayName, width, height, official, land }) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
       pendingCreateRoomAwaiting = true;
       // New rooms start private; the owner lists them from Edit once built up.
-      const sendCreate =
-        official && isAdmin(address) ? sendCreateOfficialRoom : sendCreateRoom;
-      sendCreate(ws, width, height, { displayName, isPublic: false });
+      if (official && isAdmin(address)) sendCreateOfficialRoom(ws, width, height, { displayName, isPublic: false, land });
+      else sendCreateRoom(ws, width, height, { displayName, isPublic: false });
       return true;
     },
   });
@@ -2749,6 +2791,9 @@ function enterGame(
       if (ws && ws.readyState === WebSocket.OPEN) {
         sendAdminInvisible(ws, enabled);
       }
+    },
+    onBots: (count) => {
+      if (ws) sendAdminBots(ws, count);
     },
     getAuthToken: () => token,
     onMiningChallengeSelf: (action) => {
@@ -4558,7 +4603,7 @@ function enterGame(
           if (soleFlagCode(emoji)) {
             sendAchievementSignal(socket, "flag_emote");
           }
-          sendChat(socket, emoji);
+          sendChat(socket, emoji, chatSpaceId());
         }
       },
       onJoinFreePlayField: () => {
@@ -5783,8 +5828,10 @@ function enterGame(
       hubRoomId: HUB_ROOM_ID,
       currentRoomId: ctx.currentRoomId,
       initialRoomId,
-      initialX: ctx.destX,
-      initialZ: ctx.destZ,
+      // Not set yet: no tile is picked, so nothing far away can be confirmed by accident.
+      initialX: ctx.pending ? NaN : ctx.destX,
+      initialZ: ctx.pending ? NaN : ctx.destZ,
+      source: { x: srcX, z: srcZ },
       lockToPairOnly: ctx.isBidirectionalPair,
       token,
       apiBase: resolveApiBaseUrl(),
@@ -5978,6 +6025,10 @@ function enterGame(
       wilds.handleMessage(msg);
       return;
     }
+    if (isLandServerMsg(msg)) {
+      land.handleMessage(msg);
+      return;
+    }
     if (msg.type === "cosmeticUnlockGranted") {
       // The server confirmed a paid unlock (maybe after the checkout was closed or the page
       // reloaded): refresh the Wardrobe, let an open checkout finish, otherwise say so here.
@@ -6158,6 +6209,8 @@ function enterGame(
     if (msg.type === "welcome") {
       clearWelcomeDeadlineTimer();
       wilds.onRoomWelcome(msg.roomId);
+      noteLandRoom(msg.roomId, msg.land === true);
+      land.onRoomWelcome(msg.roomId);
       canReturnToLastRoom = msg.canReturnToLastRoom === true;
       rememberLastSessionRoomId(msg.roomId);
       tutorialFeatureEnabled = msg.tutorialEnabled === true;
@@ -7073,6 +7126,7 @@ function enterGame(
           fromAddress: msg.fromAddress || undefined,
           profileIsSelf: !!fromKey && fromKey === selfKey,
           cosmeticBubbleClass: chatBubbleClassForPreset(sender?.cosmeticChatBubble),
+          inSpace: msg.landZoneId !== undefined,
         });
       }
       return;
@@ -7109,6 +7163,10 @@ function enterGame(
       } else {
         hud.resetMiningChallengeWidget();
       }
+      return;
+    }
+    if (msg.type === "adminBots") {
+      adminOverlay.setBots(msg);
       return;
     }
     if (msg.type === "miningChallengeSelfResult") {
@@ -7283,6 +7341,7 @@ function enterGame(
           game.clearSelectedBlock();
         } else if (m.teleporter) {
           teleporterPanelRefreshFromPlaced(
+            hud,
             editingTile.x,
             editingTile.z,
             editingTile.y,
@@ -7333,6 +7392,7 @@ function enterGame(
           game.clearSelectedBlock();
         } else if (m.teleporter) {
           teleporterPanelRefreshFromPlaced(
+            hud,
             editingTile.x,
             editingTile.z,
             editingTile.y,
@@ -8184,7 +8244,7 @@ function enterGame(
             sendWhisper(ws, { toName: target.name }, t);
           }
         } else {
-          sendChat(ws, t);
+          sendChat(ws, t, chatSpaceId());
         }
       }
       // Keep focus while a sticky whisper target is active so conversations flow;

@@ -123,6 +123,27 @@ export function deleteSignboard(id: string): boolean {
   return true;
 }
 
+/**
+ * Make `signs` the only signboards of `roomId` inside `area`. For signs copied from elsewhere,
+ * which keep their own id and author. True when anything changed.
+ */
+export function replaceSignboardsInArea(
+  roomId: string,
+  area: { minX: number; minZ: number; maxX: number; maxZ: number },
+  signs: Array<Omit<Signboard, "roomId">>
+): boolean {
+  const inside = (s: Signboard): boolean =>
+    s.roomId === roomId && s.x >= area.minX && s.x <= area.maxX && s.z >= area.minZ && s.z <= area.maxZ;
+  const facts = (s: Omit<Signboard, "roomId">): string => JSON.stringify([s.id, s.x, s.z, s.message, s.createdBy]);
+  const now = signboards.filter(inside).map(facts).sort();
+  const want = signs.map(facts).sort();
+  if (now.length === want.length && now.every((f, i) => f === want[i])) return false;
+  signboards = signboards.filter((s) => !inside(s));
+  for (const s of signs) signboards.push({ ...s, roomId });
+  dirty = true;
+  return true;
+}
+
 /** Get all signboards for a room */
 export function getSignboardsForRoom(roomId: string): Signboard[] {
   return signboards.filter((s) => s.roomId === roomId);

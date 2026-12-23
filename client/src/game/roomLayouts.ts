@@ -8,6 +8,9 @@ import {
   FIELD_HUB_DOOR as WORLDCUP_FIELD_HUB_DOOR,
   isMatchPitchRoomId,
 } from "../worldcup/config.js";
+// land: shared map of player-owned zones (feature-flagged pilot - grep "land")
+import { LAND_PLAZA } from "../land/rules.js";
+import { LAND_ROOM_ID, isLandRoomId } from "../land/types.js";
 import { isPlaySpaceRoomId, PLAY_SPACE_BOUNDS } from "../invite/playSpaceLayout.js";
 
 export type RoomBounds = {
@@ -189,13 +192,14 @@ export function registerClientRoomBounds(roomId: string, bounds: RoomBounds): vo
 export function isBuiltinRoomId(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
   if (WORLDCUP_ENABLED_CLIENT && id === WORLDCUP_FIELD_ROOM_ID) return true;
+  if (id === LAND_ROOM_ID) return true;
   return id === HUB_ROOM_ID || id === CHAMBER_ROOM_ID || id === CANVAS_ROOM_ID || id === PIXEL_ROOM_ID;
 }
 
 /** Player-created and other custom rooms share one zoom-out cap. */
 export function usesPlayerRoomZoomCap(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
-  if (!id || isBuiltinRoomId(id)) return false;
+  if (!id || isBuiltinRoomId(id) || isLandRoomId(id)) return false;
   if (id === PUBLIC_DIRECTORY_ROOM_ID) return false;
   if (isPlaySpaceRoomId(id)) return false;
   if (id === "tutorial" || id === "tutorial-staging") return false;
@@ -216,6 +220,7 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
     case PIXEL_ROOM_ID:
       return PIXEL_BOUNDS;
     default: {
+      if (id === LAND_ROOM_ID) return { ...LAND_PLAZA };
       // worldcup: field room bounds when enabled
       if (WORLDCUP_ENABLED_CLIENT && id === WORLDCUP_FIELD_ROOM_ID) {
         return { ...WORLDCUP_FIELD_BOUNDS };

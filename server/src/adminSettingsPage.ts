@@ -139,6 +139,16 @@ export function adminSettingsPageHtml(): string {
         var shaperEnv = String(j.shaperModeEnv || "off");
         var shaperFromEnv = !j.shaperMode;
         var shaperLabel = { off: "Off", admin: "Admin only", public: "On" };
+        var landEff = String(j.landModeEffective || "off");
+        var landEnv = String(j.landModeEnv || "off");
+        function landRadio(value, effValue, label, desc) {
+          return (
+            "<div class='set-row'>" +
+            "<input type='radio' name='land-mode' id='land-mode-" + value + "' value='" + value + "' " +
+            (landEff === effValue ? "checked " : "") + "/>" +
+            "<label for='land-mode-" + value + "'><strong>" + label + "</strong>: " + desc + "</label></div>"
+          );
+        }
         function shaperRadio(value, effValue, label, desc) {
           return (
             "<div class='set-row'>" +
@@ -239,6 +249,20 @@ export function adminSettingsPageHtml(): string {
           (shopEnvOn ? "" : " disabled") +
           ">Save</button>" +
           "<span id='save-shop-msg' class='ok' hidden></span>" +
+          "</div></div>" +
+          "<div class='set-panel'>" +
+          "<h2>Land</h2>" +
+          landRadio("off", "off", "Off", "closed to everyone.") +
+          landRadio("admin", "admin", "Admin only", "system admins find it under Rooms and can buy land, with real NIM. Players don't see it.") +
+          landRadio("on", "public", "On", "open to everyone.") +
+          "<p class='set-hint'>Counts for the Land map and for every official room that sells land. Takes effect immediately. Switching to Off or Admin only sends anyone who is no longer allowed to the Commons. Land that was bought stays, and payments under way are still handled." +
+          (j.landMode
+            ? " Overrides deploy env <code>LAND_ENABLED</code> (" + shaperLabel[landEnv] + ")."
+            : " Not set here yet: following deploy env <code>LAND_ENABLED</code> (" + shaperLabel[landEnv] + ").") +
+          " Prices, and which rooms sell land: <a href='/admin/rooms' style='color:#7ab8ff'>Rooms</a>. Late payments: <a href='/admin/land' style='color:#7ab8ff'>Land</a>.</p>" +
+          "<div class='set-actions'>" +
+          "<button type='button' id='save-land-btn'>Save</button>" +
+          "<span id='save-land-msg' class='ok' hidden></span>" +
           "</div></div>" +
           "<div class='set-panel'>" +
           "<h2>The Shaper</h2>" +
@@ -349,6 +373,14 @@ export function adminSettingsPageHtml(): string {
               { tutorialEnabled: tutorialCb.checked },
               tutorialMsg
             );
+          });
+        }
+        var saveLandBtn = document.getElementById("save-land-btn");
+        var landMsg = document.getElementById("save-land-msg");
+        if (saveLandBtn && landMsg) {
+          saveLandBtn.addEventListener("click", function () {
+            var picked = document.querySelector("input[name='land-mode']:checked");
+            if (picked) saveSettings(token, { landMode: picked.value }, landMsg);
           });
         }
         var saveShopBtn = document.getElementById("save-shop-btn");

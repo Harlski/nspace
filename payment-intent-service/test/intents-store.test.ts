@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AppConfig } from "../src/config.js";
+import { featureRecipients, type AppConfig } from "../src/config.js";
 import { registerBuiltinFeatureHandlers } from "../src/features/builtin.js";
 import { createIntent, getIntent, isSenderAllowed, verifyIntentTx } from "../src/intents.js";
 import { IntentStore } from "../src/store.js";
@@ -123,4 +123,30 @@ test("cosmetic unlocks can pay to their own wallet; other features keep the defa
     featurePayload: {},
   });
   assert.equal(pad.recipient, testRecipient.replace(/\s+/g, "").toUpperCase());
+});
+
+test("land orders are paid to the Shaper wallet, for the quoted amount, from any address", async () => {
+  const store = new IntentStore(":memory:");
+  const landWallet = "NQ07 0000 0000 0000 0000 0000 0000 0000 0000";
+  const before = process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS;
+  process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS = landWallet;
+  const cfg = { ...testCfg, recipientByFeature: featureRecipients() };
+  if (before === undefined) delete process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS;
+  else process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS = before;
+  const order = { orderId: "o-1", tiles: 225, amountLuna: "22500000" };
+  const make = (featurePayload: unknown) =>
+    createIntent(store, cfg, {
+      featureKind: "nspace.land.grant",
+      payerWallet: testRecipient,
+      featurePayload,
+      idempotencyKey: "land:o-1",
+    });
+  const pub = await make(order);
+  assert.equal(pub.amountLuna, "22500000");
+  assert.equal(pub.recipient.replace(/\s/g, ""), landWallet.replace(/\s/g, ""));
+  assert.equal((await make(order)).intentId, pub.intentId);
+  assert.ok(isSenderAllowed({ feature_kind: "nspace.land.grant", payer_wallet: testRecipient }, landWallet));
+  await assert.rejects(createIntent(store, cfg, { featureKind: "nspace.land.grant", payerWallet: testRecipient, featurePayload: { ...order, amountLuna: "0" } }));
+  await assert.rejects(createIntent(store, cfg, { featureKind: "nspace.land.grant", payerWallet: testRecipient, featurePayload: { ...order, orderId: "" } }));
+  await assert.rejects(createIntent(store, cfg, { featureKind: "nspace.land.grant", payerWallet: testRecipient }));
 });

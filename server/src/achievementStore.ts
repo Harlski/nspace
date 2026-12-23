@@ -1402,6 +1402,66 @@ export function recordDistinctTileWalked(
   return inserted;
 }
 
+type WalkedTiles = { keys: Set<string>; onUnlock?: AchievementUnlockCallback };
+const walkedTiles = new Map<string, WalkedTiles>();
+let walkedTilesTimer: ReturnType<typeof setTimeout> | null = null;
+const WALKED_TILES_FLUSH_MS = 4_000;
+
+/**
+ * {@link recordDistinctTileWalked} for the game tick: tiles are gathered and saved together a few
+ * seconds later. Saving each step on its own made the tick wait for the disk, for every walker.
+ */
+export function queueDistinctTilesWalked(
+  wallet: string,
+  roomId: string,
+  pathTiles: ReadonlyArray<{ x: number; z: number }>,
+  onUnlock?: AchievementUnlockCallback
+): void {
+  if (!isAchievementEligibleWallet(wallet) || pathTiles.length === 0) return;
+  const keys = computeDistinctTileCredits(roomId, pathTiles, () => false);
+  if (keys.length === 0) return;
+  const w = normalizeWallet(wallet);
+  const entry = walkedTiles.get(w) ?? { keys: new Set<string>() };
+  for (const key of keys) entry.keys.add(key);
+  entry.onUnlock = onUnlock;
+  walkedTiles.set(w, entry);
+  walkedTilesTimer ??= setTimeout(flushWalkedTiles, WALKED_TILES_FLUSH_MS).unref();
+}
+
+/** Saves the gathered tiles now. Also called on shutdown. */
+export function flushWalkedTiles(): void {
+  if (walkedTilesTimer) clearTimeout(walkedTilesTimer);
+  walkedTilesTimer = null;
+  const batch = [...walkedTiles];
+  walkedTiles.clear();
+  if (batch.length === 0) return;
+  try {
+    const db = requireDb();
+    const insert = db.prepare(
+      `INSERT OR IGNORE INTO achievement_seen (wallet, seen_key, first_seen_ms) VALUES (?, ?, ?)`
+    );
+    const grown: Array<[string, WalkedTiles]> = [];
+    db.transaction(() => {
+      const now = Date.now();
+      for (const [w, entry] of batch) {
+        let inserted = 0;
+        for (const key of entry.keys) inserted += insert.run(w, key, now).changes;
+        if (inserted > 0) grown.push([w, entry]);
+      }
+    })();
+    const goals = listAchievementsForDedupePrefix(MARATHON_TILE_SEEN_PREFIX);
+    for (const [w, { onUnlock }] of grown) {
+      // Counting is only worth it while there is something left to unlock.
+      if (goals.every((def) => hasCompletion(w, def.id))) continue;
+      const unlocks: AchievementUnlockWire[] = [];
+      evaluateDedupePrefixAchievements(w, MARATHON_TILE_SEEN_PREFIX, unlocks);
+      if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
+    }
+  } catch (err) {
+    console.error("[achievements] could not save walked tiles", err);
+  }
+}
+
 export function recordExplorationRoomEntry(
   wallet: string,
   roomId: string,
