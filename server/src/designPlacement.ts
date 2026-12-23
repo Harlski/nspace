@@ -10,6 +10,7 @@ import {
 } from "./designs.js";
 import {
   rotateDesignOffset,
+  rotateObstacleProps,
   rotatedFootprint,
   type DesignSnapshotV1,
   type RoomPlacedMap,
@@ -126,7 +127,7 @@ export function planDesignStampInRoom(opts: {
     const z = az + dz;
     const y = Math.max(0, Math.min(2, Math.floor(obs.y)));
     const key = blockKey(x, z, y);
-    placements.push({ key, x, z, y, props: { ...obs.props } });
+    placements.push({ key, x, z, y, props: { ...rotateObstacleProps(obs.props, yaw) } });
   }
 
   if (placements.length === 0) {

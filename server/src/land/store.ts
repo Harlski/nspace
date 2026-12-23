@@ -17,12 +17,7 @@ export type LandZone = {
   name: string;
   /** Its tiles, as rectangles that do not overlap. */
   parts: LandRect[];
-  /** Rooms shown here live, oldest first. The owner builds on the rest of the zone directly. */
-  links: LandLink[];
 };
-
-/** `x`, `z`: tile of the room's min corner. Fixed at link time so growing never shifts it. */
-export type LandLink = { roomId: string; x: number; z: number };
 
 /** What an owner decided about a player, for all of their zones. */
 export type LandRestriction = "muted" | "blocked";
@@ -43,8 +38,6 @@ export type LandOrder = {
   amountLuna: string;
   /** The zone being extended, or null for a new one. */
   zoneId: number | null;
-  /** Room to show on the new zone. */
-  roomId: string | null;
   /** Null until the payment service answered. */
   intentId: string | null;
   recipient: string;
@@ -58,7 +51,6 @@ export type LandOrder = {
 };
 
 type ZoneRow = { id: number; owner: string; name: string; parts: string };
-type LinkRow = { zone_id: number; room_id: string; x: number; z: number };
 
 type OrderRow = {
   id: string;
@@ -67,7 +59,6 @@ type OrderRow = {
   tiles: number;
   amount_luna: string;
   zone_id: number | null;
-  room_id: string | null;
   intent_id: string | null;
   recipient: string;
   memo: string;
@@ -85,7 +76,6 @@ function toOrder(r: OrderRow): LandOrder {
   tiles: r.tiles,
   amountLuna: r.amount_luna,
   zoneId: r.zone_id,
-  roomId: r.room_id,
   intentId: r.intent_id,
   recipient: r.recipient,
   memo: r.memo,
@@ -128,13 +118,6 @@ export class LandStore {
       );
       CREATE INDEX IF NOT EXISTS land_chat_zone_at ON land_chat (zone_id, at);
       CREATE INDEX IF NOT EXISTS land_chat_from_at ON land_chat (from_address, at);
-      CREATE TABLE IF NOT EXISTS land_links (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        room_id TEXT NOT NULL UNIQUE,
-        zone_id INTEGER NOT NULL,
-        x INTEGER NOT NULL,
-        z INTEGER NOT NULL
-      );
       CREATE TABLE IF NOT EXISTS land_orders (
         id TEXT PRIMARY KEY,
         owner TEXT NOT NULL,
@@ -142,7 +125,6 @@ export class LandStore {
         tiles INTEGER NOT NULL,
         amount_luna TEXT NOT NULL,
         zone_id INTEGER,
-        room_id TEXT,
         intent_id TEXT UNIQUE,
         recipient TEXT NOT NULL,
         memo TEXT NOT NULL,
@@ -180,13 +162,11 @@ export class LandStore {
   }
 
   zones(): LandZone[] {
-    const links = this.db.prepare("SELECT * FROM land_links ORDER BY id").all() as LinkRow[];
     return (this.db.prepare("SELECT * FROM land_zones ORDER BY id").all() as ZoneRow[]).map((r) => ({
       id: r.id,
       owner: r.owner,
       name: r.name,
       parts: JSON.parse(r.parts) as LandRect[],
-      links: links.filter((l) => l.zone_id === r.id).map((l) => ({ roomId: l.room_id, x: l.x, z: l.z })),
     }));
   }
 
@@ -257,9 +237,9 @@ export class LandStore {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO land_orders
-          (id, owner, parts, tiles, amount_luna, zone_id, room_id, intent_id, recipient, memo,
+          (id, owner, parts, tiles, amount_luna, zone_id, intent_id, recipient, memo,
            hold_until, expires_at, state, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         o.id,
@@ -268,7 +248,6 @@ export class LandStore {
         o.tiles,
         o.amountLuna,
         o.zoneId,
-        o.roomId,
         o.intentId,
         o.recipient,
         o.memo,
@@ -308,7 +287,6 @@ export class LandStore {
         this.db.prepare("UPDATE land_zones SET parts = ? WHERE id = ?").run(JSON.stringify(parts), id);
       }
       for (const old of joined) {
-        this.db.prepare("UPDATE land_links SET zone_id = ? WHERE zone_id = ?").run(id, old);
         this.db.prepare("UPDATE land_orders SET zone_id = ? WHERE zone_id = ?").run(id, old);
         this.db.prepare("UPDATE land_chat SET zone_id = ? WHERE zone_id = ?").run(id, old);
         this.db.prepare("DELETE FROM land_zones WHERE id = ?").run(old);
@@ -353,14 +331,6 @@ export class LandStore {
         )
         .all(value, since, max) as LandChatLine[]
     ).reverse();
-  }
-
-  addLink(zoneId: number, l: LandLink): void {
-    this.db.prepare("INSERT INTO land_links (room_id, zone_id, x, z) VALUES (?, ?, ?, ?)").run(l.roomId, zoneId, l.x, l.z);
-  }
-
-  removeLink(roomId: string): void {
-    this.db.prepare("DELETE FROM land_links WHERE room_id = ?").run(roomId);
   }
 
   close(): void {

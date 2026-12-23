@@ -4,8 +4,8 @@
  *   npm run land:agents -w server -- --api http://127.0.0.1:4183 --count 12
  *
  * Every agent is an ordinary client with its own wallet: it logs in, makes a private room and
- * builds in it, buys land, shows the room there live, then wanders and visits, going home now and
- * then to change something (watch its zone follow). A few build straight on their land and buy up
+ * builds in it, buys land, places a copy of the room there, then wanders and visits, going home now and
+ * then to change something (its copy on the land stays as it was). A few build straight on their land and buy up
  * the odd gaps between other zones, and one keeps trying what the rules forbid. Run again with the
  * same count to resume the same players. Admin > Bots in the game sends some of them away and back.
  * Dev servers only: it needs DEV_AUTH_BYPASS=1 and test payments. Ctrl+C stops it; the land stays.
@@ -121,7 +121,7 @@ const PLANS: Array<() => Plan> = [
 ];
 
 const LINES = [
-  "Nice space!", "Who built this?", "Mine is over there", "I just changed my room", "Come visit my land", "Love the colours",
+  "Nice space!", "Who built this?", "Mine is over there", "Come visit my land", "Love the colours",
   "How did you make that?", "Going home to build a bit", "This path goes all the way round", "gm",
 ];
 
@@ -132,7 +132,7 @@ type Welcome = { type: "welcome"; roomId: string; roomBounds: Bounds; self: { x:
 type AnyMsg = { type: string } & Record<string, unknown>;
 
 const SPACE_NAMES = ["Gaming room", "Tea garden", "Sculpture park", "Night market", "Reading corner", "Skate spot"];
-const totals = { rooms: 0, blocks: 0, zones: 0, gaps: 0, joined: 0, tiles: 0, liveEdits: 0, forbiddenTried: 0, refused: 0 };
+const totals = { rooms: 0, blocks: 0, zones: 0, gaps: 0, joined: 0, tiles: 0, placed: 0, homeEdits: 0, forbiddenTried: 0, refused: 0 };
 
 /** The two tiles of public path around a zone, near enough for choosing where to stand. */
 function outside(zone: LandZoneWire, grid: LandGrid): LandTile[] {
@@ -346,10 +346,10 @@ class Agent {
   }
 
   /** Reserve what this selection gets and pay for it. */
-  private async buy({ area, tiles, growId, joins }: LandSpot, extra: { roomId?: string } = {}): Promise<boolean> {
+  private async buy({ area, tiles, growId, joins }: LandSpot): Promise<boolean> {
     this.lastNotice = "";
     const order = this.next("landOrder", 4000).catch(() => null);
-    this.send({ type: "landBuy", minX: area.minX, minZ: area.minZ, w: rectWidth(area), h: rectDepth(area), tiles: tiles.length, priceLuna: this.priceLuna, ...(growId ? { zoneId: growId, joins: joins.length } : {}), ...extra });
+    this.send({ type: "landBuy", minX: area.minX, minZ: area.minZ, w: rectWidth(area), h: rectDepth(area), tiles: tiles.length, priceLuna: this.priceLuna, ...(growId ? { zoneId: growId, joins: joins.length } : {}) });
     const m = (await order) as { order: { test: boolean } | null } | null;
     if (!m?.order) return false;
     if (!m.order.test) throw new Error("this server takes real payments");
@@ -367,13 +367,13 @@ class Agent {
   }
 
   /** Buy the free spot nearest the plaza. Others may beat us to it, so try again. */
-  async claim(w: number, h: number, roomId?: string): Promise<LandZoneWire> {
+  async claim(w: number, h: number): Promise<LandZoneWire> {
     for (let tries = 0; tries < 8; tries++) {
       const at = { x: int(-30, 30), z: int(-30, 30) };
       const spot = aimLand(this.grid, { at, w, h, extend: null, whole: true, reach: REACH_ANYWHERE });
-      if (!spot.problem && (await this.buy(spot, roomId ? { roomId } : {}))) {
+      if (!spot.problem && (await this.buy(spot))) {
         totals.zones++;
-        this.log(`bought ${w}x${h} for ${this.nim(spot)} NIM${roomId ? " and put the room there live" : ""}`);
+        this.log(`bought ${w}x${h} for ${this.nim(spot)} NIM`);
         return this.mine().at(-1)!;
       }
       await sleep(500);
@@ -468,8 +468,8 @@ class Agent {
     if (Math.random() < 0.18) this.send({ type: "chat", text: pick(LINES), landZoneId: this.chatZone });
   }
 
-  /** Go home, add and remove a few things, come back. The zone should follow every step. */
-  async liveEdit(roomId: string): Promise<void> {
+  /** Go home, add and remove a few things, come back. The copy on the land should not change. */
+  async editHome(roomId: string): Promise<void> {
     await this.goRoom(roomId);
     const { minX, minZ, maxX, maxZ } = this.bounds;
     const mid = { x: Math.floor((minX + maxX) / 2), z: Math.floor((minZ + maxZ) / 2) };
@@ -478,13 +478,13 @@ class Agent {
     const spots = Array.from({ length: 6 }, (_, i) => ({ x: mid.x - 3 + i, z: mid.z + 2 }));
     for (const s of spots) {
       this.send({ type: "placeBlock", ...s, colorRgb, hex: true });
-      totals.liveEdits++;
+      totals.homeEdits++;
       await sleep(350);
     }
     await sleep(2500);
     for (const s of spots) {
       this.send({ type: "removeObstacle", ...s, y: 0 });
-      totals.liveEdits++;
+      totals.homeEdits++;
       await sleep(350);
     }
     await this.goLand();
@@ -494,7 +494,7 @@ class Agent {
     while (this.open) {
       if (Math.random() < 0.3) this.nameZone();
       for (let i = int(4, 8); i > 0 && this.open; i--) await this.visitSomeone();
-      if (roomId && this.open) await this.liveEdit(roomId);
+      if (roomId && this.open) await this.editHome(roomId);
       if (!this.open) return;
       if (this.mine().length > 1) await this.join();
       else if (!roomId) await this.buyGap();
@@ -507,12 +507,15 @@ class Agent {
 
   /** Private room first, then land the size of the room. */
   async roomOwner(): Promise<void> {
-    let roomId = this.mine().flatMap((z) => z.live)[0]?.roomId;
-    if (!roomId) {
-      roomId = this.rooms[0]?.id ?? (await this.makeRoom());
+    const roomId = this.rooms[0]?.id ?? (await this.makeRoom());
+    if (this.mine().length === 0) {
       await this.goLand();
       const room = this.rooms.find((r) => r.id === roomId)!;
-      await this.claim(room.w, room.h, roomId);
+      const { x, z } = partsTiles((await this.claim(room.w, room.h)).parts)[0]!;
+      await sleep(500);
+      this.send({ type: "landPlaceRoom", roomId, x, z });
+      totals.placed++;
+      this.log("placed a copy of its room there");
     }
     await this.wander(roomId);
   }

@@ -9,15 +9,28 @@ import type { LandRoomChoice, LandVisitorWire } from "./types.js";
 export type LandPlace = { id: number; parts: LandRect[]; given: string; unnamed: string; tiles: number; here: boolean };
 
 export type LandHudView = {
-  zone: { mine: boolean; live: boolean } | null;
+  zone: { mine: boolean } | null;
   ownsLand: boolean;
   selling: boolean;
   /** Your zones, while the list is open. */
   places: LandPlace[] | null;
   /** Visitors to your zones, while that list is open. */
   visitors: LandVisitorWire[] | null;
-  /** Your rooms that fit on what is free of the zone you stand in. */
-  linkable: LandRoomChoice[];
+  /** Your rooms, while you pick one to place. `fits`: on some land of yours. */
+  rooms: Array<LandRoomChoice & { fits: boolean }> | null;
+  placing: {
+    name: string;
+    w: number;
+    h: number;
+    /** The whole room is on your land there. */
+    ok: boolean;
+    /** Blocks that would go. */
+    replaces: number;
+    pinned: boolean;
+    /** Waiting for the server: for the room to show, or to place it. */
+    busy: boolean;
+    offScreen: boolean;
+  } | null;
   buying: {
     /** Extending a zone you own, rather than starting a new one. */
     grow: boolean;
@@ -38,8 +51,6 @@ export type LandHudView = {
     sent: boolean;
     /** The spot is out of view. */
     offScreen: boolean;
-    rooms: LandRoomChoice[];
-    roomId: string | null;
   } | null;
   paying: { tiles: number; price: string; state: "ready" | "opening" | "confirming"; test: boolean } | null;
 };
@@ -55,10 +66,12 @@ export type LandHudActions = {
   cancelOrder(): void;
   walkThere(): void;
   resize(w: number, h: number): void;
-  pickRoom(id: string | null): void;
-  link(roomId: string): void;
-  unlink(): void;
-  editRoom(): void;
+  pickRoom(id: string): void;
+  closeRooms(): void;
+  place(): void;
+  cancelPlace(): void;
+  turn(clockwise: boolean): void;
+  undoRoom(): void;
   showPlaces(): void;
   visit(zoneId: number): void;
   rename(zoneId: number, name: string): void;
@@ -92,7 +105,7 @@ const PENCIL =
 const CSS = `
 .land-hud{position:fixed;inset:0;pointer-events:none;z-index:40;color:#fff;font:700 14px/1.3 Mulish,Muli,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
 .land-hud *{box-sizing:border-box}
-.land-hud button,.land-hud select{font:inherit;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.land-hud button{font:inherit;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .land-top{position:absolute;left:calc(10px + env(safe-area-inset-left,0px));top:calc(var(--land-top,56px) + 8px);display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:calc(100% - 165px)}
 .land-name{position:absolute;left:50%;top:30%;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);min-height:52px;padding:6px 20px 6px 8px;border-radius:26px;background:rgba(31,35,72,.94);font-size:18px;font-weight:800;opacity:0;transform:translate(-50%,8px);transition:opacity .25s,transform .25s}
 .land-name.on{opacity:1;transform:translate(-50%,0)}
@@ -100,10 +113,11 @@ const CSS = `
 .land-name div{min-width:0}
 .land-name small{display:block;font-size:12px;font-weight:700;opacity:.75}
 .land-name span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.land-name i{flex:none;padding:2px 8px;border-radius:8px;background:#21BCA5;font-style:normal;font-size:12px}
 @media (prefers-reduced-motion:reduce){.land-name{transition:none;transform:translate(-50%,0)}}
 .land-places{display:flex;flex-direction:column;gap:6px}
 .land-row>.land-btn.land-turn{flex:none;width:44px;min-height:44px;border-radius:22px;padding:0;font-size:20px}
+.land-row>.land-price{flex:1;min-width:0}
+.land-price span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .land-page{flex:none;min-width:40px;text-align:center;font-variant-numeric:tabular-nums}
 .land-place{flex:1;min-width:0;display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 14px 6px 8px;border:0;border-radius:12px;background:rgba(255,255,255,.12);text-align:left;cursor:pointer}
 .land-place:disabled{opacity:.5;cursor:default}
@@ -132,8 +146,6 @@ const CSS = `
 .land-row>.land-btn.go{flex:2;background:linear-gradient(135deg,#E9B213,#EC991C)}
 .land-step{flex:1;display:flex;align-items:center;justify-content:space-between;border-radius:18px;background:rgba(255,255,255,.12);font-variant-numeric:tabular-nums}
 .land-step button{width:36px;height:36px;border:0;background:none;font-size:18px;cursor:pointer}
-.land-panel select{flex:1;min-width:0;height:36px;padding:0 12px;border:0;border-radius:18px;background:rgba(255,255,255,.12);appearance:none;cursor:pointer}
-.land-panel option{color:#1F2348}
 .land-say{min-height:18px;text-align:center;font-size:13px}
 .land-say.strong{color:#FFC43D}
 .land-price{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:28px;font-size:13px}
@@ -141,6 +153,9 @@ const CSS = `
 .land-test{align-self:center;padding:2px 10px;border-radius:8px;background:#7a3dff;font-size:12px}
 .land-toast{position:absolute;left:50%;top:calc(var(--land-top,56px) + 100px);transform:translateX(-50%);max-width:min(340px,calc(100% - 24px));padding:9px 16px;border-radius:18px;background:rgba(31,35,72,.96);text-align:center;opacity:0;transition:opacity .2s}
 .land-toast.on{opacity:1}
+.land-undo{pointer-events:auto;position:absolute;left:50%;top:calc(var(--land-top,56px) + 146px);transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100% - 24px);padding:6px 6px 6px 16px;border-radius:26px;background:rgba(31,35,72,.96);box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.land-undo[hidden]{display:none}
+.land-undo .land-btn{min-height:40px;border-radius:20px;background:#fff;color:#1F2348;font-weight:800}
 .land-toast.warn{background:#D94432}
 @media (max-width:600px) and (min-height:501px){.land-panel{bottom:8px}}
 @media (max-height:500px){.land-panel{gap:6px;padding:8px;bottom:8px}.land-top{left:calc(215px + env(safe-area-inset-left,0px));max-width:calc(100% - 465px)}.land-name{top:42%}}
@@ -176,6 +191,8 @@ export class LandHud {
   private readonly panel = el("div", "land-panel");
   private readonly toastEl = el("div", "land-toast");
   private toastTimer = 0;
+  private readonly undoEl = el("div", "land-undo");
+  private undoTimer = 0;
   private frameKey = "";
   private readonly clock = el("span");
   /** What is on screen now, so a step or a server update never rebuilds a menu in use. */
@@ -189,9 +206,11 @@ export class LandHud {
   constructor(private readonly a: LandHudActions) {
     this.toastEl.setAttribute("role", "status");
     this.nameEl.setAttribute("role", "status");
+    this.undoEl.setAttribute("role", "status");
+    this.undoEl.hidden = true;
     const top = el("div", "land-top");
     top.append(this.acts);
-    this.root.append(top, this.nameEl, this.panel, this.toastEl);
+    this.root.append(top, this.nameEl, this.panel, this.toastEl, this.undoEl);
     // Taps on the HUD must not walk the player.
     for (const ev of ["pointerdown", "pointerup", "click", "wheel"]) {
       this.root.addEventListener(ev, (e) => e.stopPropagation());
@@ -211,6 +230,7 @@ export class LandHud {
 
   unmount(): void {
     this.root.remove();
+    this.offerUndo(0);
     this.hideName();
     this.drawn = "";
     this.frameKey = "";
@@ -242,23 +262,37 @@ export class LandHud {
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove("on"), TOAST_MS);
   }
 
+  /** A room was just placed: say so, with a way back for this long. 0 takes the offer away. */
+  offerUndo(ms: number): void {
+    clearTimeout(this.undoTimer);
+    this.undoEl.hidden = ms <= 0;
+    if (ms <= 0) return;
+    this.undoEl.replaceChildren(el("span", "", t("land.roomPlaced")), this.button(t("land.undo"), this.a.undoRoom));
+    this.undoTimer = window.setTimeout(() => this.offerUndo(0), ms);
+  }
+
   render(v: LandHudView): void {
     this.view = v;
     if (!v.places?.some((p) => p.id === this.naming?.id)) this.naming = null;
-    if (!v.places && !v.visitors) this.page = 0;
-    const key = JSON.stringify([v, this.naming?.id, this.page, (v.places || v.visitors) && this.perPage()]);
+    const listed = v.places || v.visitors || v.rooms;
+    if (!listed) this.page = 0;
+    const key = JSON.stringify([v, this.naming?.id, this.page, listed && this.perPage()]);
     if (key === this.drawn) return;
     this.drawn = key;
     const typing = this.naming !== null && document.activeElement === this.naming.field;
     const rows = v.buying
       ? this.buyRows(v.buying, v.ownsLand)
-      : v.paying
-        ? this.payRows(v.paying)
-        : v.places
-          ? this.placeRows(v.places)
-          : v.visitors
-            ? this.visitorRows(v.visitors)
-            : [];
+      : v.placing
+        ? this.placingRows(v.placing)
+        : v.rooms
+          ? this.roomRows(v.rooms)
+          : v.paying
+            ? this.payRows(v.paying)
+            : v.places
+              ? this.placeRows(v.places)
+              : v.visitors
+                ? this.visitorRows(v.visitors)
+                : [];
     this.acts.hidden = rows.length > 0;
     this.acts.replaceChildren(...this.actions(v));
     this.panel.hidden = rows.length === 0;
@@ -274,19 +308,19 @@ export class LandHud {
   }
 
   /** Whose zone the player just stepped into. */
-  showName(zone: { owner: string; name?: string; whose: string; live: boolean }): void {
+  showName(zone: { owner: string; name?: string; whose: string }): void {
     const face = el("img");
     face.alt = "";
     void identiconDataUrl(zone.owner).then((url) => (face.src = url));
-    this.popName(face, zone.name ?? zone.whose, zone.name ? zone.whose : "", ...(zone.live ? [el("i", "", t("land.live"))] : []));
+    this.popName(face, zone.name ?? zone.whose, zone.name ? zone.whose : "");
   }
 
   /** Goes away by itself. */
-  private popName(icon: Element, title: string, sub: string, ...extra: HTMLElement[]): void {
+  private popName(icon: Element, title: string, sub: string): void {
     const text = el("div");
     text.append(el("span", "", title));
     if (sub) text.append(el("small", "", sub));
-    this.nameEl.replaceChildren(icon, text, ...extra);
+    this.nameEl.replaceChildren(icon, text);
     this.nameEl.classList.add("on");
     clearTimeout(this.nameTimer);
     this.nameTimer = window.setTimeout(() => this.hideName(), NAME_MS);
@@ -345,6 +379,42 @@ export class LandHud {
       };
       return this.row(who, toggle(MUTE, "muted", "land.mute", "land.unmute"), toggle(BLOCK, "blocked", "land.block", "land.unblock"));
     });
+  }
+
+  private roomRows(rooms: NonNullable<LandHudView["rooms"]>): HTMLElement[] {
+    if (rooms.length === 0) {
+      return [el("div", "land-none", t("land.noRooms")), this.row(this.button(t("land.close"), this.a.closeRooms))];
+    }
+    const list = this.pagedRows(rooms, this.a.closeRooms, (r) => {
+      const b = el("button", "land-place");
+      b.type = "button";
+      b.disabled = !r.fits;
+      const size = `${r.w}×${r.h}`;
+      const box = { minX: 0, minZ: 0, maxX: r.w - 1, maxZ: r.h - 1 };
+      b.append(shapeOf([box]), el("span", "", r.name), el("small", "", r.fits ? size : t("land.needs", { size })));
+      b.addEventListener("click", () => this.a.pickRoom(r.id));
+      return this.row(b);
+    });
+    return [el("div", "land-say", t("land.roomsAreCopies")), ...list];
+  }
+
+  private placingRows(p: NonNullable<LandHudView["placing"]>): HTMLElement[] {
+    const turn = (sign: string, label: string, clockwise: boolean): HTMLButtonElement => {
+      const b = this.button(sign, () => this.a.turn(clockwise), "land-turn");
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      return b;
+    };
+    const what = this.priceRow(p.name, `${p.w}×${p.h}`);
+    const rows = [this.row(what, turn("↺", t("land.turnLeft"), false), turn("↻", t("land.turnRight"), true))];
+    const hint = !p.ok ? "outside" : !p.pinned ? "choose" : p.replaces > 0 ? "replaces" : "move";
+    const strong = hint === "outside" || hint === "replaces";
+    rows.push(el("div", `land-say${strong ? " strong" : ""}`, t(`land.place.${hint}`, { n: p.replaces })));
+    if (p.offScreen && p.pinned) rows.push(this.row(this.button(t("land.walkThere"), this.a.walkThere)));
+    const go = this.button(t("land.placeHere"), this.a.place, "go");
+    go.disabled = !p.ok || !p.pinned || p.busy;
+    rows.push(this.row(this.button(t("land.cancel"), this.a.cancelPlace), go));
+    return rows;
   }
 
   private iconButton(icon: string, does: string, what: string, run: () => void): HTMLButtonElement {
@@ -422,12 +492,6 @@ export class LandHud {
   private actions(v: LandHudView): HTMLElement[] {
     const out: HTMLElement[] = [];
     if (v.zone?.mine) {
-      if (v.zone.live) {
-        out.push(this.button(t("land.editRoom"), this.a.editRoom, "main"));
-        out.push(this.button(t("land.unlink"), this.a.unlink));
-      } else if (v.linkable.length > 0) {
-        out.push(this.roomSelect(t("land.showRoom"), v.linkable, null, (id) => id && this.a.link(id)));
-      }
       if (v.selling) out.push(this.button(t("land.grow"), this.a.grow));
       out.push(this.button(t("land.visitors"), this.a.showVisitors));
     } else if (v.zone) {
@@ -436,20 +500,6 @@ export class LandHud {
     if (v.ownsLand) out.push(this.button(t("land.myLand"), this.a.showPlaces));
     if (v.selling) out.push(this.button(t("land.buy"), this.a.buy, v.ownsLand ? "" : "main"));
     return out;
-  }
-
-  private roomSelect(
-    empty: string,
-    rooms: LandRoomChoice[],
-    chosen: string | null,
-    pick: (id: string | null) => void
-  ): HTMLSelectElement {
-    const s = el("select", "land-btn");
-    s.append(new Option(empty, ""));
-    for (const r of rooms) s.append(new Option(`${r.name} (${r.w}×${r.h})`, r.id));
-    s.value = chosen ?? "";
-    s.addEventListener("change", () => pick(s.value || null));
-    return s;
   }
 
   private row(...items: HTMLElement[]): HTMLElement {
@@ -477,9 +527,6 @@ export class LandHud {
         this.stepper(t("land.depth"), m.h, (d) => this.a.resize(m.w, m.h + d))
       ),
     ];
-    if (!m.grow && m.rooms.length > 0) {
-      rows.push(this.row(this.roomSelect(t("land.emptyZone"), m.rooms, m.roomId, this.a.pickRoom)));
-    }
     const all = m.w * m.h;
     const count = m.tiles < all ? t("land.tilesOf", { tiles: m.tiles, all }) : t("land.tiles", { tiles: m.tiles });
     const off = m.percentOff > 0 ? ` · ${t("land.percentOff", { percent: m.percentOff })}` : "";

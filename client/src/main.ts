@@ -1365,9 +1365,6 @@ function enterGame(
     getSocket: () => ws,
     selfAddress: () => selfAddress || address,
     isAdmin: () => isAdmin(selfAddress || address),
-    joinRoom: (roomId) => {
-      if (ws) sendJoinRoomGuarded(ws, roomId);
-    },
     walkTo: (x, z) => {
       if (ws) sendMoveTo(ws, x, z, 0);
     },
@@ -1376,6 +1373,12 @@ function enterGame(
       game.setFloorExpandMode(false);
       syncBuildHud();
     },
+    enterBuildMode: () => {
+      game.setFloorExpandMode(false);
+      game.setBuildMode(true);
+      syncBuildHud();
+    },
+    offerRooms: (open) => hud.setBuildRooms(open && { label: t("land.myRooms"), open }),
     showChat: (title, lines) => {
       hud.setSpaceChat(title, lines !== undefined, t("land.onlyHere"));
       const me = (selfAddress || address).replace(/\s+/g, "").toUpperCase();

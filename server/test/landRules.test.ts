@@ -172,6 +172,7 @@ test("tiles survive being stored as rectangles, and rooms fit only where they re
   assert.deepEqual(partsTiles(parts).map(k).sort(), tiles.map(k).sort());
   assert.deepEqual(fitRoom(parts, 5, 13), { x: 3, z: 0 });
   assert.equal(fitRoom(parts, 6, 6), null);
+  assert.deepEqual(fitRoom([rectFrom(10, 0, 14, 14)], 10, 10, { x: 40, z: 1 }), { x: 14, z: 1 });
   assert.deepEqual(fitRoom([rectFrom(10, 0, 14, 14)], 10, 10), { x: 12, z: 2 });
 });
 

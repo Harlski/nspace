@@ -1,4 +1,5 @@
 /** Wire types for the Land map - mirrors `server/src/land/world.ts`. */
+import type { ObstacleProps } from "../net/ws.js";
 import type { LandRect } from "./rules.js";
 
 export const LAND_ROOM_ID = "land";
@@ -26,8 +27,6 @@ export type LandZoneWire = {
   name?: string;
   /** Its tiles, as rectangles that do not overlap. */
   parts: LandRect[];
-  /** Where rooms are shown live. Only the owner learns which: a room id is also its join code. */
-  live: Array<{ area: LandRect; roomId?: string }>;
 };
 
 export type LandRoomChoice = { id: string; name: string; w: number; h: number };
@@ -54,6 +53,14 @@ export type LandChatLine = { from: string; fromAddress: string; text: string; at
 /** Someone in one of your zones, or whom you muted or blocked, or who spoke there lately. */
 export type LandVisitorWire = { address: string; name: string; here: boolean; state: "muted" | "blocked" | null };
 
+/** What copying a room would put down, counted from its corner: `[x, z, level, props]` and `[x, z, colour]`. */
+export type LandRoomPreview = {
+  type: "landRoomPreview";
+  roomId: string;
+  blocks: Array<[number, number, number, ObstacleProps]>;
+  floor: Array<[number, number, number]>;
+};
+
 export type LandServerMsg =
   | {
       type: "landState";
@@ -77,12 +84,16 @@ export type LandServerMsg =
   | { type: "landHeld"; held: LandRect[] }
   | { type: "landOrder"; order: LandOrderWire | null }
   | { type: "landRooms"; rooms: LandRoomChoice[] }
+  | LandRoomPreview
+  /** `undoMs`: how long it can still be undone. */
+  | { type: "landRoomPlaced"; undoMs: number }
+  | { type: "landUndoGone" }
   /** The chat of the zone you stand in, or `zoneId` 0 out on the paths. */
   | { type: "landChat"; zoneId: number; lines: LandChatLine[] }
   | { type: "landVisitors"; people: LandVisitorWire[] }
   | { type: "landNotice"; key: string; tone: "info" | "warn"; params?: Record<string, string | number> };
 
-const TYPES = new Set(["landState", "landPrice", "landSelling", "landZone", "landHeld", "landOrder", "landRooms", "landChat", "landVisitors", "landNotice"]);
+const TYPES = new Set(["landState", "landPrice", "landSelling", "landZone", "landHeld", "landOrder", "landRooms", "landRoomPreview", "landRoomPlaced", "landUndoGone", "landChat", "landVisitors", "landNotice"]);
 
 export function isLandServerMsg(msg: { type: string }): msg is LandServerMsg {
   return TYPES.has(msg.type);

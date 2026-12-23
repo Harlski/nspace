@@ -4,12 +4,13 @@
  * decides everything; this mirrors its rules so the player sees the answer before asking.
  */
 import { t } from "@nspace/i18n";
-import { Vector3, type OrthographicCamera } from "three";
+import { Vector3, type Object3D, type OrthographicCamera } from "three";
+import { rotateDesignOffset, rotateObstacleProps, rotatedFootprint } from "../game/designFootprint.js";
 import type { Game } from "../game/Game.js";
 import { isPaymentIntentUserCancel, sendPaymentIntentCheckout } from "../pay/sendPaymentIntent.js";
 import { LUNA_PER_NIM } from "../unlockPad/nimLuna.js";
 import { LandHud, type LandHudView, type LandPlace } from "./hud.js";
-import { aimLand, besideZone, type LandAim, type LandSpot } from "./placement.js";
+import { aimLand, aimRoom, besideZone, type LandAim, type LandSpot, type RoomSpot } from "./placement.js";
 import {
   LAND_GAP,
   LAND_MAX_SIDE,
@@ -18,7 +19,6 @@ import {
   boundsOf,
   fitRoom,
   partsTiles,
-  partsWithout,
   rectDepth,
   rectHas,
   rectFrom,
@@ -34,6 +34,7 @@ import {
   type LandOrderWire,
   type LandPriceWire,
   type LandRoomChoice,
+  type LandRoomPreview,
   type LandServerMsg,
   type LandVisitorWire,
   type LandZoneWire,
@@ -44,8 +45,24 @@ const SNAP_TILES = 8;
 /** How far the first suggestion may be from the player. */
 const SUGGEST_TILES = 60;
 
+/** Ask again for a room's looks after this long: the server drops requests that follow each other too fast. */
+const PREVIEW_RETRY_MS = 1000;
+
 /** `pinned`: the player chose this spot, so the mouse is free to travel to the panel. */
-type Buying = Omit<LandAim, "extend"> & { grow: boolean; roomId: string | null; pinned: boolean; sent: boolean };
+type Buying = Omit<LandAim, "extend"> & { grow: boolean; pinned: boolean; sent: boolean };
+/** A room being placed. `looks` is null until the server has sent what it looks like. */
+type Placing = {
+  room: LandRoomChoice;
+  at: LandTile;
+  spot: RoomSpot;
+  /** Quarter turns, as for prefabs. */
+  yaw: number;
+  pinned: boolean;
+  moved: boolean;
+  looks: LandRoomPreview | null;
+  model: Object3D | null;
+  sent: boolean;
+};
 type Paying = { order: LandOrderWire; until: number; state: "ready" | "opening" | "confirming" };
 
 export type LandControllerOpts = {
@@ -53,8 +70,10 @@ export type LandControllerOpts = {
   getSocket(): WebSocket | null;
   selfAddress(): string;
   isAdmin(): boolean;
-  joinRoom(roomId: string): void;
   leaveBuildMode(): void;
+  enterBuildMode(): void;
+  /** Offer the player's own rooms in the build menu, or not (null). */
+  offerRooms(open: (() => void) | null): void;
   walkTo(x: number, z: number): void;
   /** Open the chat of the zone the player stands in, or close it (null). Without `lines` only the title changes. */
   showChat(title: string | null, lines?: LandChatLine[]): void;
@@ -87,6 +106,8 @@ export class LandController {
   /** Whose chat is open, or 0 for the public one. Lines sent to it carry this id. */
   private chatZone = 0;
   private choosingPlace = false;
+  private choosingRoom = false;
+  private placing: Placing | null = null;
   /** The visitor list, while it is open. */
   private visitors: LandVisitorWire[] | null = null;
   private cleanup: Array<() => void> = [];
@@ -104,14 +125,12 @@ export class LandController {
       cancelOrder: () => this.send({ type: "landCancelOrder" }),
       walkThere: () => this.walkToSpot(),
       resize: (w, h) => this.resize(w, h),
-      pickRoom: (id) => this.pickRoom(id),
-      link: (roomId) => this.onMyZone((z) => this.send({ type: "landLink", zoneId: z.id, roomId })),
-      unlink: () => this.onMyZone((z) => this.send({ type: "landUnlink", zoneId: z.id, roomId: this.roomHere(z) })),
-      editRoom: () =>
-        this.onMyZone((z) => {
-          const roomId = this.roomHere(z);
-          if (roomId) this.o.joinRoom(roomId);
-        }),
+      pickRoom: (id) => this.startPlacing(id),
+      closeRooms: () => this.stopPlacing(),
+      place: () => this.place(),
+      cancelPlace: () => this.stopPlacing(),
+      turn: (clockwise) => this.turnRoom(clockwise),
+      undoRoom: () => this.send({ type: "landUndoRoom" }),
       showPlaces: () => this.setChoosingPlace(true),
       visit: (id) => this.visit(id),
       rename: (zoneId, name) => this.send({ type: "landRename", zoneId, name }),
@@ -187,6 +206,16 @@ export class LandController {
       case "landRooms":
         this.rooms = msg.rooms;
         break;
+      case "landRoomPreview":
+        this.showPreview(msg);
+        break;
+      case "landRoomPlaced":
+        if (this.placing) this.stopPlacing();
+        this.hud.offerUndo(msg.undoMs);
+        break;
+      case "landUndoGone":
+        this.hud.offerUndo(0);
+        break;
       case "landVisitors":
         // May still be on its way when the list has just been closed.
         if (this.visitors) this.visitors = msg.people;
@@ -194,6 +223,7 @@ export class LandController {
       case "landNotice":
         this.hud.toast(t(`land.notice.${msg.key}`, msg.params), msg.tone);
         if (this.buying) this.buying.sent = false;
+        if (this.placing) this.placing.sent = false;
         break;
     }
     // The map may have changed under the player's feet, or have only just arrived.
@@ -239,12 +269,21 @@ export class LandController {
     });
     const canvas = game.renderer.domElement;
     const hover = (e: PointerEvent): void => {
-      if (e.pointerType !== "mouse" || e.buttons || !this.buying || this.buying.pinned) return;
+      const choosing = this.buying ?? this.placing;
+      if (e.pointerType !== "mouse" || e.buttons || !choosing || choosing.pinned) return;
       this.pointAt(e.clientX, e.clientY, false);
     };
     canvas.addEventListener("pointermove", hover);
+    const onKey = (e: KeyboardEvent): void => {
+      if (!this.placing || e.key.toLowerCase() !== "r" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      this.turnRoom(true);
+    };
+    window.addEventListener("keydown", onKey);
     this.cleanup = [
       () => canvas.removeEventListener("pointermove", hover),
+      () => window.removeEventListener("keydown", onKey),
       game.addFrameHook((_dt, nowMs) => this.onFrame(nowMs), { afterCamera: true }),
     ];
   }
@@ -252,7 +291,10 @@ export class LandController {
   private exit(): void {
     this.paying = null;
     this.setBuying(null);
+    this.setPlacing(null);
+    this.choosingRoom = false;
     this.active = false;
+    this.o.offerRooms(null);
     for (const fn of this.cleanup) fn();
     this.cleanup = [];
     this.o.game.setBuildTileRule(null);
@@ -280,7 +322,14 @@ export class LandController {
       }
     }
     if (this.paying) this.hud.setClock(Math.max(0, this.paying.until - performance.now()));
-    const off = this.buying !== null && this.spotOffScreen();
+    // The build bar goes where these panels are.
+    if (this.o.game.getBuildMode() && (this.placing || this.choosingRoom || this.choosingPlace || this.visitors)) {
+      this.choosingRoom = false;
+      this.showVisitors(false);
+      this.setChoosingPlace(false);
+      this.setPlacing(null);
+    }
+    const off = this.spotOffScreen();
     if (off !== this.offScreen) {
       this.offScreen = off;
       this.refresh();
@@ -298,11 +347,10 @@ export class LandController {
     return this.zones.get(this.grid.zoneAt(x, z)) ?? null;
   }
 
-  private refusal(x: number, z: number): "path" | "notYours" | "linked" | null {
+  private refusal(x: number, z: number): "path" | "notYours" | null {
     const zone = this.zoneAt(x, z);
     if (!zone) return this.buildPlaza && rectHas(this.grid.plaza, x, z) ? null : "path";
-    if (!this.isMine(zone) && !this.o.isAdmin()) return "notYours";
-    return zone.live.some((l) => rectHas(l.area, x, z)) ? "linked" : null;
+    return this.isMine(zone) || this.o.isAdmin() ? null : "notYours";
   }
 
   private mine(): LandZoneWire[] {
@@ -311,11 +359,6 @@ export class LandController {
 
   private here(): LandZoneWire | null {
     return this.standing ? this.zoneAt(this.standing.x, this.standing.z) : null;
-  }
-
-  private onMyZone(fn: (z: LandZoneWire) => void): void {
-    const z = this.here();
-    if (z && this.isMine(z)) fn(z);
   }
 
   private whose(z: LandZoneWire): string {
@@ -332,7 +375,7 @@ export class LandController {
     if ((zone?.id ?? 0) === this.inZone) return;
     this.inZone = zone?.id ?? 0;
     if (!zone) return this.hud.hideName();
-    this.hud.showName({ owner: zone.owner, name: zone.name, whose: this.whose(zone), live: zone.live.length > 0 });
+    this.hud.showName({ owner: zone.owner, name: zone.name, whose: this.whose(zone) });
     this.scene.lightBorder(zone.id, this.standing!);
   }
 
@@ -359,35 +402,10 @@ export class LandController {
       id: z.id,
       parts: z.parts,
       given: z.name ?? "",
-      unnamed:
-        z.live
-          .map((l) => this.rooms.find((r) => r.id === l.roomId)?.name)
-          .filter(Boolean)
-          .join(", ") || t("land.zoneNumber", { n: i + 1 }),
+      unnamed: t("land.zoneNumber", { n: i + 1 }),
       tiles: z.parts.reduce((n, p) => n + rectWidth(p) * rectDepth(p), 0),
       here: z.id === here,
     }));
-  }
-
-  /** Rooms not already shown somewhere on the map. */
-  private freeRooms(): LandRoomChoice[] {
-    const used = new Set(this.mine().flatMap((z) => z.live.map((l) => l.roomId)));
-    return this.rooms.filter((r) => !used.has(r.id));
-  }
-
-  /** Rooms that fit on what is left of this zone. */
-  private roomsFor(zone: LandZoneWire): LandRoomChoice[] {
-    const rooms = this.freeRooms();
-    const free = rooms.length > 0 ? partsWithout(zone.parts, zone.live.map((l) => l.area)) : [];
-    return rooms.filter((r) => fitRoom(free, r.w, r.h));
-  }
-
-  /** The live room the player means: the one they stand on, or else the only one there is. */
-  private roomHere(zone: LandZoneWire): string | undefined {
-    const at = this.standing;
-    const under = at && zone.live.find((l) => rectHas(l.area, at.x, at.z));
-    if (under) return under.roomId;
-    return zone.live.length === 1 && this.roomsFor(zone).length === 0 ? zone.live[0]!.roomId : undefined;
   }
 
   // ------------------------------------------------------------------ choosing land
@@ -395,6 +413,10 @@ export class LandController {
   private setBuying(b: Buying | null): void {
     this.buying = b;
     this.choosingPlace = false;
+    if (b) {
+      this.setPlacing(null);
+      this.choosingRoom = false;
+    }
     this.showVisitors(false);
     // Names matter while looking for a neighbour. Otherwise they show on the way into a zone.
     this.scene.showNames(b !== null);
@@ -404,11 +426,10 @@ export class LandController {
 
   private startBuying(grow: boolean): void {
     this.o.leaveBuildMode();
-    this.send({ type: "landListRooms" });
     const at = this.standing ?? { x: 0, z: 0 };
     // With a mouse the selection follows it at once. A finger cannot hover, so there it waits.
     const pinned = !window.matchMedia("(hover: hover)").matches;
-    const start: Buying = { at, w: 15, h: 15, grow, whole: !grow, reach: SUGGEST_TILES, roomId: null, pinned, sent: false };
+    const start: Buying = { at, w: 15, h: 15, grow, whole: !grow, reach: SUGGEST_TILES, pinned, sent: false };
     // Nothing whole left nearby: start right here with whatever is free.
     if (start.whole && this.look(start).problem) start.whole = false;
     this.setBuying(start);
@@ -417,7 +438,7 @@ export class LandController {
   /** Switch between a zone of its own and more land for one you have. */
   private setGrow(grow: boolean): void {
     if (!this.buying || this.buying.grow === grow) return;
-    Object.assign(this.buying, { grow, roomId: null, whole: false, reach: SNAP_TILES });
+    Object.assign(this.buying, { grow, whole: false, reach: SNAP_TILES });
     this.aim();
   }
 
@@ -432,24 +453,15 @@ export class LandController {
     this.aim();
   }
 
-  private pickRoom(id: string | null): void {
-    if (!this.buying) return;
-    const room = this.rooms.find((r) => r.id === id);
-    this.buying.roomId = room?.id ?? null;
-    // A room has to fit as it is; plain land may be any shape.
-    this.buying.whole = !!room;
-    if (room) this.buying.reach = SUGGEST_TILES;
-    if (room) this.resize(room.w, room.h);
-    else this.aim();
-  }
-
   /** Aim at a screen point. Always consumes the tap. */
   private pointAt(clientX: number, clientY: number, tapped: boolean): boolean {
     const tile = this.o.game.pickFloorTileAt(clientX, clientY);
-    const b = this.buying;
-    if (!tile || !b) return true;
+    const b = this.buying ?? this.placing;
+    if (!tile || !b || b.sent) return true;
     if (!tapped && tile.x === b.at.x && tile.z === b.at.z) return true;
-    Object.assign(b, { at: { x: tile.x, z: tile.z }, pinned: tapped, reach: SNAP_TILES, whole: b.roomId !== null });
+    Object.assign(b, { at: { x: tile.x, z: tile.z }, pinned: tapped });
+    if (this.placing) this.placing.moved = true;
+    if (this.buying) Object.assign(this.buying, { reach: SNAP_TILES, whole: false });
     this.aim();
     return true;
   }
@@ -463,7 +475,8 @@ export class LandController {
       const { area, problem } = this.spot;
       const tiles = problem ? [] : this.spot.tiles;
       this.scene.setGhost({ area, tiles, paths: this.pathsAround(tiles), label: tiles.length ? this.price(tiles.length) : "" });
-    } else if (this.paying) {
+    } else if (this.placing) this.drawPlacing(this.placing);
+    else if (this.paying) {
       const { order } = this.paying;
       this.scene.setGhost({ area: null, tiles: partsTiles(order.parts), paths: [], label: nimText(Number(order.amountLuna)) });
     } else this.scene.setGhost(null);
@@ -489,20 +502,20 @@ export class LandController {
   }
 
   private middle(): LandTile {
-    const b = boundsOf(this.spot!.problem ? [this.spot!.area] : this.spot!.tiles.map((p) => rectFrom(p.x, p.z, 1, 1)));
+    const b = this.placing?.spot.area ?? boundsOf(this.spot!.problem ? [this.spot!.area] : this.spot!.tiles.map((p) => rectFrom(p.x, p.z, 1, 1)));
     return { x: Math.floor((b.minX + b.maxX) / 2), z: Math.floor((b.minZ + b.maxZ) / 2) };
   }
 
   /** Is the chosen spot outside the picture? */
   private spotOffScreen(): boolean {
-    if (!this.spot) return false;
+    if (!this.spot && !this.placing) return false;
     const mid = this.middle();
     const p = this.v.set(mid.x, 0, mid.z).project(this.o.game.camera);
     return Math.abs(p.x) > 0.95 || Math.abs(p.y) > 0.95;
   }
 
   private walkToSpot(): void {
-    if (!this.spot) return;
+    if (!this.spot && !this.placing) return;
     const to = this.grid.nearestPublic(this.middle());
     this.o.walkTo(to.x, to.z);
   }
@@ -523,8 +536,115 @@ export class LandController {
       tiles: tiles.length,
       priceLuna: this.tilePrice.luna,
       ...(growId ? { zoneId: growId, joins: joins.length } : {}),
-      ...(b.roomId ? { roomId: b.roomId } : {}),
     });
+    this.refresh();
+  }
+
+  // ------------------------------------------------------------------ placing a room
+
+  /** Opened from the build menu. */
+  private chooseRoom(): void {
+    this.o.leaveBuildMode();
+    this.setBuying(null);
+    this.setPlacing(null);
+    this.choosingRoom = true;
+    this.send({ type: "landListRooms" });
+    this.refresh();
+  }
+
+  private startPlacing(roomId: string): void {
+    const room = this.rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    this.choosingRoom = false;
+    const at = this.standing ?? { x: 0, z: 0 };
+    const pinned = !window.matchMedia("(hover: hover)").matches;
+    // Turned already if that is the only way it fits.
+    const yaw = this.fits(room.w, room.h) ? 0 : 1;
+    const { w, d } = rotatedFootprint(room.w, room.h, yaw);
+    const spot = aimRoom(this.mine(), at, w, d, Infinity);
+    const p: Placing = { room, at, spot, yaw, pinned, moved: false, looks: null, model: null, sent: false };
+    this.setPlacing(p);
+    const ask = (): void => {
+      if (this.placing !== p || p.looks) return;
+      this.send({ type: "landPreviewRoom", roomId });
+      window.setTimeout(ask, PREVIEW_RETRY_MS);
+    };
+    ask();
+  }
+
+  private setPlacing(p: Placing | null): void {
+    if (!p && !this.placing) return;
+    this.placing = p;
+    if (!p) {
+      this.scene.setRoom(null);
+      this.o.game.hideBlocksIn(null);
+    }
+    this.o.game.setWorldTapInterceptor(p ? (x, y) => this.pointAt(x, y, true) : null);
+    this.aim();
+  }
+
+  /** Placed, cancelled or closed: back to building. */
+  private stopPlacing(): void {
+    this.choosingRoom = false;
+    this.setPlacing(null);
+    this.refresh();
+    this.o.enterBuildMode();
+  }
+
+  private showPreview(msg: LandRoomPreview): void {
+    const p = this.placing;
+    if (!p || p.room.id !== msg.roomId || p.looks) return;
+    p.looks = msg;
+    this.modelRoom(p);
+  }
+
+  /** Built turned, tile by tile like the server does it, so it shows exactly what will be placed. */
+  private modelRoom(p: Placing): void {
+    if (!p.looks) return;
+    const turn = (x: number, z: number): [number, number] => {
+      const { dx, dz } = rotateDesignOffset(x, z, p.room.w, p.room.h, p.yaw);
+      return [dx, dz];
+    };
+    p.model = this.o.game.makeRoomModel(
+      p.looks.blocks.map(([x, z, level, was]) => {
+        const props = rotateObstacleProps(was, p.yaw);
+        if (!props.gate) return [...turn(x, z), level, props];
+        const [exitX, exitZ] = turn(props.gate.exitX, props.gate.exitZ);
+        return [...turn(x, z), level, { ...props, gate: { ...props.gate, exitX, exitZ } }];
+      }),
+      p.looks.floor.map(([x, z, rgb]) => [...turn(x, z), rgb])
+    );
+  }
+
+  private turnRoom(clockwise: boolean): void {
+    const p = this.placing;
+    if (!p || p.sent) return;
+    p.yaw = (p.yaw + (clockwise ? 3 : 1)) % 4;
+    this.modelRoom(p);
+    this.aim();
+  }
+
+  private fits(w: number, h: number): boolean {
+    return this.mine().some((z) => fitRoom(z.parts, w, h) !== null);
+  }
+
+  private drawPlacing(p: Placing): void {
+    // The first spot, picked for the player, may be far away. After that the room follows the pointer.
+    const { at, room } = p;
+    const { w, d } = rotatedFootprint(room.w, room.h, p.yaw);
+    p.spot = aimRoom(this.mine(), at, w, d, p.moved ? undefined : Infinity);
+    const { area, ok } = p.spot;
+    this.scene.setGhost({ area, tiles: ok ? rectTiles(area) : [], paths: [], label: "" });
+    this.scene.setRoom(p.model, { x: area.minX, z: area.minZ }, ok);
+    this.o.game.hideBlocksIn(ok && p.model ? area : null);
+  }
+
+  private place(): void {
+    const p = this.placing;
+    if (!p || !p.spot.ok || !p.model || p.sent) return;
+    p.sent = true;
+    p.pinned = true;
+    this.send({ type: "landPlaceRoom", roomId: p.room.id, x: p.spot.area.minX, z: p.spot.area.minZ, yaw: p.yaw });
     this.refresh();
   }
 
@@ -557,17 +677,17 @@ export class LandController {
     if (!this.active) return;
     const zone = this.here();
     const mine = zone !== null && this.isMine(zone);
-    const at = this.standing;
-    const live = mine
-      ? this.roomHere(zone) !== undefined
-      : at !== null && zone !== null && zone.live.some((l) => rectHas(l.area, at.x, at.z));
+    this.o.offerRooms(this.mine().length > 0 ? () => this.chooseRoom() : null);
     const view: LandHudView = {
-      zone: zone ? { mine, live } : null,
+      zone: zone ? { mine } : null,
       ownsLand: this.mine().length > 0,
       selling: this.selling,
       places: this.choosingPlace ? this.places() : null,
       visitors: this.visitors,
-      linkable: mine && !live ? this.roomsFor(zone) : [],
+      rooms: this.choosingRoom
+        ? this.rooms.map((r) => ({ ...r, fits: this.fits(r.w, r.h) || this.fits(r.h, r.w) }))
+        : null,
+      placing: null,
       buying: null,
       paying: null,
     };
@@ -587,12 +707,23 @@ export class LandController {
         pinned: this.buying.pinned,
         sent: this.buying.sent,
         offScreen: this.offScreen,
-        rooms: this.freeRooms(),
-        roomId: this.buying.roomId,
       };
     } else if (this.paying) {
       const { order, state } = this.paying;
       view.paying = { tiles: order.tiles, price: nimText(Number(order.amountLuna)), state, test: order.test };
+    }
+    if (this.placing) {
+      const { room, spot, pinned, model, sent } = this.placing;
+      view.placing = {
+        name: room.name,
+        w: rectWidth(spot.area),
+        h: rectDepth(spot.area),
+        ok: spot.ok,
+        replaces: spot.ok ? this.o.game.countBlocksIn(spot.area) : 0,
+        pinned,
+        busy: sent || model === null,
+        offScreen: this.offScreen,
+      };
     }
     this.hud.render(view);
   }

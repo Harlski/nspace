@@ -418,6 +418,8 @@ export function createHud(
    * Whispers stay in view either way.
    */
   setSpaceChat: (title: string | null, fresh: boolean, emptyHint?: string) => void;
+  /** land: an entry in the build menu for placing one of your own rooms, or none (null). */
+  setBuildRooms: (entry: { label: string; open: () => void } | null) => void;
   /** land: what you type goes to the space, not to everyone on the map. */
   isSpaceChatChosen: () => boolean;
   getChatInput: () => HTMLInputElement;
@@ -9380,6 +9382,7 @@ export function createHud(
     | "attention-marker"
     | "sale-display"
     | "prefab";
+  let buildRooms: { label: string; open: () => void } | null = null;
   let bhbOptionsOpen = false;
   let bhbCatMenuOpen = false;
   let bhbAnchor: { x: number; y: number } | null = null;
@@ -9438,6 +9441,22 @@ export function createHud(
     }
   }
 
+  function appendBuildRoomsItem(): void {
+    if (!buildRooms) return;
+    const { label, open } = buildRooms;
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "bhb-menu-item";
+    item.setAttribute("role", "menuitem");
+    item.textContent = label;
+    item.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setBhbCatMenuOpen(false);
+      open();
+    });
+    bhbCatMenu.appendChild(item);
+  }
+
   function renderBhbCatMenu(): void {
     bhbCatMenu.replaceChildren();
     let lastKind: BhbMenuEntry["kind"] | null = null;
@@ -9445,6 +9464,7 @@ export function createHud(
     for (const entry of bhbMenuEntries()) {
       n += 1;
       if (entry.kind !== lastKind) {
+        if (lastKind === "objects") appendBuildRoomsItem();
         const head = document.createElement("div");
         head.className = "bhb-menu-head";
         head.textContent = entry.kind === "objects" ? "Objects" : "Room";
@@ -9471,6 +9491,7 @@ export function createHud(
       });
       bhbCatMenu.appendChild(item);
     }
+    if (lastKind === "objects") appendBuildRoomsItem();
   }
 
   function setBhbCatMenuOpen(open: boolean): void {
@@ -17255,6 +17276,9 @@ export function createHud(
     },
     getStatus(): string {
       return statusSub.textContent ?? "";
+    },
+    setBuildRooms: (entry) => {
+      buildRooms = entry;
     },
     setSpaceChat,
     isSpaceChatChosen: () => spaceOpen && activeChatTab !== "world",

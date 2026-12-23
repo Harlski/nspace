@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TerrainProps } from "../src/grid.js";
 import { LAND_CHAT_WINDOW_MS, LAND_NAME_MAX, LAND_PATH_COLOR_RGB } from "../src/land/config.js";
-import type { RoomContents, SignText } from "../src/land/mirror.js";
+import type { RoomContents, SignText } from "../src/land/roomCopy.js";
 import { DEFAULT_LAND_PRICING, changePricing, currentPriceLuna } from "../src/land/pricing.js";
 import type { LandPayments, LandPaymentStatus } from "../src/land/payments.js";
 import { LAND_PLAZA, partsTiles, rectFrom, rectHas, type LandRect } from "../src/land/rules.js";
@@ -66,6 +66,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
       e.addNoWalk.forEach((k) => noWalk.add(k));
       e.removeNoWalk.forEach((k) => noWalk.delete(k));
     },
+    signs: (area) => signs.filter((s) => rectHas(area, s.x, s.z)),
     replaceSigns: (area, next) => {
       const keep = signs.filter((s) => !rectHas(area, s.x, s.z));
       signs.splice(0, signs.length, ...keep, ...next);
@@ -124,7 +125,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
     return world.zoneAt(o.parts[0]!.minX, o.parts[0]!.minZ)?.id ?? 0;
   };
   const notice = (): string | undefined =>
-    sent.map((s) => s.msg).filter((m) => m.type === "landNotice").map((m) => (m as { key: string }).key).at(-1);
+    sent.map((s) => (s.msg.type === "landNotice" ? s.msg.key : s.msg.type === "landRoomPlaced" ? "roomPlaced" : "")).filter(Boolean).at(-1);
   return { world, defaults, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, applies: () => applies };
 }
 
@@ -187,15 +188,11 @@ test("a selection over a neighbour buys and charges for the free tiles only", as
 
 test("refused purchases change nothing and ask for no payment", () => {
   const t = setup();
-  t.addRoom("big", "ALICE", 20);
-  t.addRoom("bobs", "BOB");
   const before = t.applies();
   const buy = (who: string, extra: Record<string, unknown>): string | undefined => {
     t.say(who, { type: "landBuy", priceLuna: PRICE, ...PLOT, tiles: 196, ...extra });
     return t.notice();
   };
-  assert.equal(buy("ALICE", { roomId: "big" }), "roomTooBig");
-  assert.equal(buy("ALICE", { roomId: "bobs" }), "roomNotYours");
   assert.equal(buy("ALICE", { minX: "x" }), "bad_size");
   assert.equal(buy("ALICE", { w: 500 }), "bad_size");
   assert.equal(buy("ALICE", { zoneId: 7 }), "notYours");
@@ -286,53 +283,150 @@ test("an unpaid order survives a restart, land still set aside", async () => {
   assert.equal(b.world.zoneAt(12, 5)?.owner, "ALICE");
 });
 
-test("a linked room shows live, and only its owner learns which room it is", async () => {
+test("a room is copied once, over whatever is there, and both sides go their own way after", async () => {
   const t = setup();
   const room = t.addRoom("SECRET", "ALICE");
-  room.placed.set("0,0,0", block());
-  await t.own("ALICE", PLOT, { roomId: "SECRET" });
-  // 10 wide inside 14 wide: centred, so room 0,0 is map 12,2.
-  assert.ok(t.blocks.has("12,2,0"));
-  const toBob = t.sent.filter((s) => s.to === "BOB");
-  assert.ok(toBob.length > 0);
-  assert.ok(!JSON.stringify(toBob).includes("SECRET"));
-  assert.ok(JSON.stringify(t.sent.filter((s) => s.to === "ALICE")).includes("SECRET"));
-
-  room.placed.set("3,3,0", block({ colorRgb: 0x00ff00 }));
-  room.placed.delete("0,0,0");
+  room.placed.set("0,0,0", block({ locked: true }));
   room.removed.add("9,9");
-  room.signs.push({ id: "s", x: 1, z: 1, message: "hi", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
-  t.world.roomChanged("SECRET");
-  await t.tick();
-  assert.equal(t.blocks.get("15,5,0")?.colorRgb, 0x00ff00);
-  assert.ok(!t.blocks.has("12,2,0"));
-  assert.ok(!t.floor.has("21,11"));
-  assert.equal(t.signs[0]?.x, 13);
+  room.signs.push({ id: "SECRET_1_1", x: 1, z: 1, message: "hi", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
+  // Floor added outside the walls of the room, and a block on it.
+  room.placed.set("12,0,0", block());
+  await t.own("ALICE", PLOT);
+  t.blocks.set("13,3,1", block());
+  t.blocks.set("10,0,0", block());
+  t.floor.set("13,3", 1);
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "SECRET", x: 12, z: 2 });
+  assert.equal(t.notice(), "roomPlaced");
+  // The old block under it is gone, the one beside it stays.
+  assert.deepEqual([...t.blocks.keys()].sort(), ["10,0,0", "12,2,0"]);
+  assert.notEqual(t.floor.get("13,3"), 1);
+  // Land always has floor, so a hole in the room is filled.
+  assert.equal(t.floor.get("21,11"), zoneFloorRgb("ALICE"));
+  assert.deepEqual(t.signs.map((s) => [s.x, s.z, s.message]), [[13, 3, "hi"]]);
+  assert.ok(!JSON.stringify([t.signs, [...t.blocks], t.sent.filter((s) => s.to === "BOB")]).includes("SECRET"));
+  // Theirs to edit.
+  assert.equal(t.world.editProblem("ALICE", 12, 2), null);
+  assert.ok(!t.blocks.get("12,2,0")!.locked);
 
-  // Nothing changed: nothing is sent.
-  const n = t.applies();
-  t.world.roomChanged("SECRET");
+  // Later changes stay where they are made, also after a restart.
+  room.placed.set("3,3,0", block());
+  t.blocks.delete("12,2,0");
   await t.tick();
-  assert.equal(t.applies(), n);
+  assert.deepEqual([...t.blocks.keys()], ["10,0,0"]);
+  assert.ok(room.placed.has("0,0,0"));
 
-  // The view is edited in the room; the border around it is still the owner's.
-  assert.equal(t.world.editProblem("ALICE", 15, 5), "linked");
-  assert.equal(t.world.editProblem("ALICE", 10, 0), null);
-
-  // A room that outgrew its zone never spills onto the path or a neighbour.
-  room.bounds = rectFrom(0, 0, 30, 30);
-  room.placed.set("20,20,0", block());
-  room.placed.set("5,5,0", block());
-  t.world.roomChanged("SECRET");
-  await t.tick();
-  assert.ok(t.blocks.has("17,7,0"));
-  assert.ok(![...t.blocks.keys()].some((k) => t.world.zoneAt(Number(k.split(",")[0]), Number(k.split(",")[1])) === null));
+  // The same room can be put down again.
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "SECRET", x: 14, z: 4 });
+  assert.ok(t.blocks.has("14,4,0") && t.blocks.has("17,7,0"));
+  assert.equal(new Set(t.signs.map((s) => s.id)).size, t.signs.length);
 });
 
-test("growing pays for the new tiles and keeps a linked room where it was", async () => {
+test("a room only goes on the owner's land, all of it, and only their own room", async () => {
   const t = setup();
   t.addRoom("r", "ALICE").placed.set("0,0,0", block());
-  const zoneId = await t.own("ALICE", PLOT, { roomId: "r" });
+  await t.own("ALICE", PLOT);
+  await t.own("BOB", { ...PLOT, minX: 26 });
+  const place = (who: string, x: unknown, z: unknown, roomId = "r"): string | undefined => {
+    t.say(who, { type: "landPlaceRoom", roomId, x, z });
+    return t.notice();
+  };
+  const n = t.applies();
+  assert.equal(place("ALICE", 15, 2), "roomOutside");
+  assert.equal(place("ALICE", 9, 2), "roomOutside");
+  assert.equal(place("ALICE", 27, 2), "roomOutside");
+  assert.equal(place("ALICE", 0, 0), "roomOutside");
+  assert.equal(place("BOB", 27, 2), "roomNotYours");
+  assert.equal(place("ALICE", 12, 2, "gone"), "roomNotYours");
+  const said = t.sent.length;
+  place("ALICE", 12.5, 2);
+  place("ALICE", "x", 2);
+  assert.equal(t.sent.length, said);
+  assert.equal(t.applies(), n);
+  assert.equal(place("ALICE", 14, 4), "roomPlaced");
+});
+
+test("a room can be turned: tiles, ramps, gates, teleporters and signs all turn with it", async () => {
+  const t = setup();
+  const room = t.addRoom("r", "ALICE");
+  room.bounds = rectFrom(-1, -1, 4, 6);
+  const tp = { teleporter: { targetRoomId: "r", targetX: 2, targetZ: -1 } };
+  // In the corner, sloping towards +x.
+  room.placed.set("-1,-1,0", block({ ramp: true, rampDir: 0 }));
+  room.placed.set("2,4,1", block({ gate: { adminAddress: "ALICE", authorizedAddresses: [], exitX: 2, exitZ: 3 } } as Partial<TerrainProps>));
+  room.placed.set("0,0,0", block(tp as Partial<TerrainProps>));
+  room.signs.push({ id: "r_1", x: 2, z: -1, message: "hi", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
+  await t.own("ALICE", PLOT);
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "r", x: 12, z: 2, yaw: 1 });
+  assert.equal(t.notice(), "roomPlaced");
+  // 4 wide and 6 deep became 6 wide and 4 deep: the corner is now at the far left, and +x is -z.
+  assert.equal(t.blocks.get("12,5,0")!.rampDir, 3);
+  const gate = t.blocks.get("17,2,1")!.gate!;
+  assert.deepEqual([gate.exitX, gate.exitZ], [16, 2]);
+  assert.deepEqual(t.blocks.get("13,4,0")!.teleporter, { targetRoomId: "land", targetX: 12, targetZ: 2 });
+  assert.deepEqual(t.signs.map((s) => [s.x, s.z]), [[12, 2]]);
+  // The turned shape is what has to fit: PLOT ends at x 23.
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "r", x: 19, z: 2, yaw: 1 });
+  assert.equal(t.notice(), "roomOutside");
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "r", x: 19, z: 2, yaw: 2 });
+  assert.equal(t.notice(), "roomPlaced");
+});
+
+test("a placed room can be undone for a moment, once, by whoever placed it", async () => {
+  const t = setup();
+  const room = t.addRoom("r", "ALICE");
+  room.placed.set("0,0,0", block());
+  room.signs.push({ id: "r_1", x: 5, z: 5, message: "new", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
+  await t.own("ALICE", PLOT);
+  t.blocks.set("13,3,1", block({ ramp: true, rampDir: 2 }));
+  t.blocks.set("10,0,0", block());
+  t.floor.set("13,3", 1);
+  t.noWalk.add("14,3");
+  t.blocks.set("15,3", block());
+  t.signs.push({ id: "old", x: 15, z: 3, message: "old", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
+  const state = () => structuredClone([new Map([...t.blocks].sort()), new Map([...t.floor].sort()), t.noWalk, t.signs]);
+  const before = state();
+  const place = () => t.say("ALICE", { type: "landPlaceRoom", roomId: "r", x: 12, z: 2 });
+  const undo = (who: string) => (t.say(who, { type: "landUndoRoom" }), t.notice());
+  place();
+  assert.notDeepEqual(state(), before);
+  // Built since, inside and beside the room.
+  t.blocks.set("16,6,0", block());
+  t.blocks.set("11,1,0", block());
+  assert.equal(undo("BOB"), "undoTooLate");
+  assert.equal(undo("ALICE"), "roomUndone");
+  assert.ok(t.blocks.delete("11,1,0"));
+  assert.deepEqual(state(), before);
+  assert.equal(undo("ALICE"), "undoTooLate");
+
+  place();
+  const placed = state();
+  await t.tick(60_000);
+  assert.equal(undo("ALICE"), "undoTooLate");
+  assert.deepEqual(state(), placed);
+});
+
+test("the preview is what would be put down, and only the room's owner gets it", async () => {
+  const t = setup();
+  const room = t.addRoom("r", "ALICE");
+  room.bounds = rectFrom(-5, -5, 10, 10);
+  room.placed.set("-5,-4,1", block());
+  room.placed.set("-4,-4", block());
+  room.placed.set("0,0,0", block({ saleDisplayId: "s" } as Partial<TerrainProps>));
+  room.signs.push({ id: "r_1", x: -4, z: -4, message: "hi", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
+  t.say("BOB", { type: "landPreviewRoom", roomId: "r" });
+  assert.equal(t.notice(), "roomNotYours");
+  t.say("ALICE", { type: "landPreviewRoom", roomId: "r" });
+  const m = t.sent.at(-1)!;
+  assert.equal(m.to, "ALICE");
+  assert.ok(m.msg.type === "landRoomPreview");
+  assert.deepEqual(m.msg.blocks.map(([x, z, y, p]) => [x, z, y, Boolean(p.signboardId)]), [[0, 1, 1, false], [1, 1, 0, true]]);
+  assert.equal(m.msg.floor.length, 100);
+});
+
+test("growing pays for the new tiles and leaves what is built alone", async () => {
+  const t = setup();
+  const zoneId = await t.own("ALICE", PLOT);
+  t.blocks.set("12,2,0", block());
   const wider = { ...PLOT, w: 20 };
   t.say("BOB", { type: "landBuy", priceLuna: PRICE, zoneId, ...wider, tiles: 84 });
   assert.equal(t.notice(), "notYours");
@@ -347,14 +441,11 @@ test("growing pays for the new tiles and keeps a linked room where it was", asyn
   assert.equal(t.floor.get("31,5"), LAND_PATH_COLOR_RGB);
 });
 
-test("buying the path between two own zones joins them for good, live rooms and all", async () => {
+test("buying the path between two own zones joins them for good", async () => {
   const t = setup();
-  for (const id of ["left", "right"]) t.addRoom(id, "ALICE").placed.set("0,0,0", block());
-  t.rooms.get("left")!.signs.push({ id: "s", x: 1, z: 1, message: "hi", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
-  t.rooms.get("right")!.signs.push({ id: "s", x: 1, z: 1, message: "ho", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
-  const a = await t.own("ALICE", PLOT, { roomId: "left" });
+  const a = await t.own("ALICE", PLOT);
   // Bought beside it, this is a zone of its own.
-  const b = await t.own("ALICE", { ...PLOT, minX: 26 }, { roomId: "right" });
+  const b = await t.own("ALICE", { ...PLOT, minX: 26 });
   assert.notEqual(a, b);
   assert.equal(t.world.editProblem("ALICE", 24, 5), "path");
 
@@ -375,20 +466,8 @@ test("buying the path between two own zones joins them for good, live rooms and 
   assert.deepEqual([t.world.zoneAt(12, 5)?.id, t.world.zoneAt(24, 5)?.id, t.world.zoneAt(30, 5)?.id], [a, a, a]);
   assert.equal(t.floor.get("24,5"), zoneFloorRgb("ALICE"));
   assert.equal(t.world.editProblem("ALICE", 24, 5), null);
-  const told = t.sent.filter((s) => s.to === "BOB" && s.msg.type === "landZone").at(-1)!.msg as { replaces?: number[]; zone: { live: unknown[] } };
+  const told = t.sent.filter((s) => s.to === "BOB" && s.msg.type === "landZone").at(-1)!.msg as { replaces?: number[] };
   assert.deepEqual(told.replaces, [b]);
-  assert.equal(told.zone.live.length, 2);
-  assert.ok(!JSON.stringify(told).includes("left"));
-
-  // Both rooms are still live, each in its own place, with their own signs.
-  for (const [id, x] of [["left", 12], ["right", 28]] as const) {
-    assert.ok(t.blocks.has(`${x},2,0`), id);
-    t.rooms.get(id)!.placed.set("3,3,0", block());
-    t.world.roomChanged(id);
-    await t.tick();
-    assert.ok(t.blocks.has(`${x + 3},5,0`), id);
-  }
-  assert.equal(new Set(t.signs.map((s) => s.id)).size, 2);
 
   // The old order is paid after all: zone b is gone, its land is in zone a.
   t.pay.answers.set(late.intentId!, "paid");
@@ -400,75 +479,6 @@ test("buying the path between two own zones joins them for good, live rooms and 
   const again = setup(t.store, t.rooms);
   assert.equal(t.store.zones().length, 1);
   assert.equal(again.world.zoneAt(42, 5)?.id, a);
-  assert.ok(again.blocks.has("12,2,0") && again.blocks.has("28,2,0"));
-
-  // One room goes, the other stays, and something new fits where it was.
-  again.say("ALICE", { type: "landUnlink", zoneId: a, roomId: "left" });
-  assert.ok(!again.blocks.has("12,2,0") && again.blocks.has("28,2,0"));
-  again.say("ALICE", { type: "landLink", zoneId: a, roomId: "right" });
-  assert.equal(again.notice(), "roomInUse");
-  again.say("ALICE", { type: "landLink", zoneId: a, roomId: "left" });
-  assert.equal(again.notice(), "linked_ok");
-  const [one, two] = again.store.zones()[0]!.links;
-  assert.ok(Math.abs(one!.x - two!.x) >= 10);
-});
-
-test("rooms that grow into each other in one zone do not fight over the tiles", async () => {
-  const t = setup();
-  const left = t.addRoom("left", "ALICE");
-  const right = t.addRoom("right", "ALICE");
-  const a = await t.own("ALICE", PLOT, { roomId: "left" });
-  await t.own("ALICE", { ...PLOT, minX: 26 }, { roomId: "right" });
-  await t.own("ALICE", { minX: 23, minZ: 0, w: 5, h: 14 }, { tiles: 28, zoneId: a, joins: 1 });
-  left.bounds = rectFrom(0, 0, 18, 10);
-  left.placed.set("17,0,0", block({ colorRgb: 1 }));
-  right.placed.set("1,0,0", block({ colorRgb: 2 }));
-  right.placed.set("9,0,0", block({ colorRgb: 2 }));
-  t.world.roomChanged("right");
-  t.world.roomChanged("left");
-  await t.tick();
-  // Map tile 29,2 is in both; the room that was there first has it.
-  assert.equal(t.blocks.get("29,2,0")?.colorRgb, 1);
-  assert.equal(t.blocks.get("37,2,0")?.colorRgb, 2);
-  const n = t.applies();
-  t.world.roomChanged("right");
-  await t.tick();
-  assert.equal(t.applies(), n);
-});
-
-test("a deleted or handed-over room leaves its building behind", async () => {
-  for (const lose of ["delete", "transfer"]) {
-    const t = setup();
-    const room = t.addRoom("r", "ALICE");
-    room.placed.set("0,0,0", block({ locked: true }));
-    await t.own("ALICE", PLOT, { roomId: "r" });
-    if (lose === "delete") t.rooms.delete("r");
-    else room.owner = "BOB";
-    await t.tick();
-    assert.ok(t.blocks.has("12,2,0"), lose);
-    assert.deepEqual(t.store.zones()[0]!.links, []);
-    assert.equal(t.world.editProblem("ALICE", 12, 2), null);
-    assert.ok(!t.blocks.get("12,2,0")!.locked);
-  }
-});
-
-test("linking never covers existing work, and unlinking clears the view", async () => {
-  const t = setup();
-  t.addRoom("r", "ALICE").placed.set("0,0,0", block());
-  const zoneId = await t.own("ALICE", PLOT);
-  t.blocks.set("16,6,0", block());
-  t.say("ALICE", { type: "landLink", zoneId, roomId: "r" });
-  assert.equal(t.notice(), "clearFirst");
-  assert.ok(t.blocks.has("16,6,0"));
-  t.blocks.delete("16,6,0");
-  t.say("ALICE", { type: "landLink", zoneId, roomId: "r" });
-  assert.equal(t.notice(), "linked_ok");
-  t.say("BOB", { type: "landUnlink", zoneId, roomId: "r" });
-  assert.equal(t.notice(), "notYours");
-  t.say("ALICE", { type: "landUnlink", zoneId, roomId: "r" });
-  assert.equal(t.blocks.size, 0);
-  assert.equal(t.floor.get("12,2"), zoneFloorRgb("ALICE"));
-  assert.ok(t.rooms.get("r")!.placed.has("0,0,0"));
 });
 
 test("copies carry no rewards, tolls or private room codes", async () => {
@@ -483,7 +493,8 @@ test("copies carry no rewards, tolls or private room codes", async () => {
   room.placed.set("3,0,0", block(tp("r") as Partial<TerrainProps>));
   room.placed.set("4,0,0", block({ saleDisplayId: "s" } as Partial<TerrainProps>));
   room.signs.push({ id: "r_1_1_99", x: 1, z: 1, message: "hi", createdBy: "ALICE", createdAt: 1, updatedAt: 1 });
-  await t.own("ALICE", PLOT, { roomId: "r" });
+  await t.own("ALICE", PLOT);
+  t.say("ALICE", { type: "landPlaceRoom", roomId: "r", x: 12, z: 2 });
   assert.ok(!t.signs[0]!.id.includes("r_1"));
   assert.ok(!("claimable" in t.blocks.get("12,2,0")!));
   assert.ok(!t.blocks.has("13,2,0"));
@@ -493,16 +504,12 @@ test("copies carry no rewards, tolls or private room codes", async () => {
   assert.ok(!JSON.stringify([...t.blocks]).includes("PRIV"));
 });
 
-test("a restart rebuilds floor and catches up with rooms edited meanwhile", async () => {
+test("a restart lays the floor again when the map's own save was lost", async () => {
   const first = setup();
-  first.addRoom("r", "ALICE");
-  await first.own("ALICE", PLOT, { roomId: "r" });
-  // Same zones, but the map's own save was lost and the linked room moved on.
-  first.rooms.get("r")!.placed.set("2,2,0", block());
+  await first.own("ALICE", PLOT);
   const second = setup(first.store, first.rooms);
   assert.equal(second.floor.get("9,5"), LAND_PATH_COLOR_RGB);
   assert.equal(second.floor.get("10,0"), zoneFloorRgb("ALICE"));
-  assert.ok(second.blocks.has("14,4,0"));
 });
 
 test("copying a design needs every tile to be yours, and there is a way out for visitors", async () => {

@@ -4,7 +4,7 @@ import {
   advanceWanderer, allowsWanderers, NPC_REST_MS, pickNpcSpawn, planWander, type Wanderer,
 } from "./npcWandering.js";
 import { allowedBots, limitBots, runningBotScript } from "./roomBots.js";
-import { reportSlowWork, type SaveReason } from "./adminSystemMonitor.js";
+import { reportSlowWork } from "./adminSystemMonitor.js";
 import { randomBytes, randomInt } from "node:crypto";
 import type { RawData, WebSocket } from "ws";
 import {
@@ -222,7 +222,7 @@ import {
   markPixelImplicitFloorMigration,
   markPixelNeutralFloorMigration,
   schedulePersistWorldState,
-  scheduleRoomSave as persistRoomSoon,
+  scheduleRoomSave,
 } from "./worldPersistence.js";
 import {
   enqueueBlockClaimPayIntent,
@@ -8428,12 +8428,6 @@ export function setRoomLand(roomIdRaw: string, on: boolean): string | null {
   return null;
 }
 
-/** Save a room, and let the Land map catch up if one of its zones shows that room. */
-function scheduleRoomSave(roomId: string, reason: SaveReason): void {
-  persistRoomSoon(roomId, reason);
-  for (const world of landWorlds.values()) world.roomChanged(normalizeRoomId(roomId));
-}
-
 /** World-changing messages that alter no building on the map. Every other one is refused there. */
 const LAND_HARMLESS_MSG_TYPES: ReadonlySet<string> = new Set([
   "setChallenge",
@@ -8562,8 +8556,12 @@ const landHostFor = (landRoomId: string): LandHost => ({
         .filter((t): t is ObstacleTile => t !== null);
       broadcast(roomId, { type: "obstaclesDelta", roomId, add, remove: e.removeBlocks });
     }
-    persistRoomSoon(roomId, "land");
+    scheduleRoomSave(roomId, "land");
   },
+  signs: (area) =>
+    getSignboardsForRoom(landRoomId)
+      .filter((s) => rectHas(area, s.x, s.z))
+      .map(({ roomId: _roomId, ...s }) => s),
   replaceSigns: (area, signs) => {
     if (!replaceSignboardsInArea(landRoomId, area, signs)) return;
     broadcast(landRoomId, {
@@ -16978,7 +16976,6 @@ export function addClient(
           createdAt: s.createdAt,
         })),
       });
-      for (const world of landWorlds.values()) world.roomChanged(normalizeRoomId(currentRoomId));
       logGameplayEvent(conn.sessionId, address, currentRoomId, "update_signboard", {
         signboardId,
       });

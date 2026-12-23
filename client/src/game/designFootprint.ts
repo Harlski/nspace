@@ -1,4 +1,5 @@
 import type { ObstacleProps } from "../net/ws.js";
+import { normalizeCubeRotation, type BlockStyleProps } from "./blockStyle.js";
 
 /** Footprint rotation helpers (mirrors server/src/designSnapshot.ts). */
 
@@ -97,6 +98,26 @@ export function rotateDesignOffset(
   if (q === 1) return { dx: dz, dz: footprintW - 1 - dx };
   if (q === 2) return { dx: footprintW - 1 - dx, dz: footprintD - 1 - dz };
   return { dx: footprintD - 1 - dz, dz: dx };
+}
+
+/**
+ * The same block after its surroundings were turned by `yawSteps`, the way `rotateDesignOffset`
+ * turns their tiles. Ramps and slabs standing on edge have a direction; other shapes look the
+ * same from all four sides (a hexagon nearly so).
+ */
+export function rotateObstacleProps<T extends BlockStyleProps>(props: T, yawSteps: number): T {
+  const q = ((Math.floor(yawSteps) % 4) + 4) % 4;
+  if (q === 0) return props;
+  // `rampDir` counts the other way round: +x, +z, -x, -z.
+  if (props.ramp) return { ...props, rampDir: (((props.rampDir ?? 0) - q) % 4 + 4) % 4 };
+  if (q === 2 || props.hex || props.pyramid || props.sphere) return props;
+  // A cube or slab is square, so all that counts is the axis its height runs along (Euler order XYZ).
+  const rot = normalizeCubeRotation(props);
+  let axis = rot.cubeRotZ % 2 ? "x" : "y";
+  if (rot.cubeRotY % 2 && axis === "x") axis = "z";
+  if (rot.cubeRotX % 2 && axis !== "x") axis = axis === "y" ? "z" : "y";
+  if (axis === "y") return props;
+  return { ...props, cubeRotX: axis === "x" ? 1 : 0, cubeRotY: 0, cubeRotZ: axis === "z" ? 1 : 0 };
 }
 
 export function rotatedFootprint(

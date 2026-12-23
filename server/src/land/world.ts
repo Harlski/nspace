@@ -1,6 +1,6 @@
 /**
- * Land rules engine: who owns what, buying land, what may be built where, and keeping linked
- * rooms live. Talks to the game through `LandHost`; `rooms.ts` is the adapter.
+ * Land rules engine: who owns what, buying land, what may be built where, and copying rooms onto
+ * it. Talks to the game through `LandHost`; `rooms.ts` is the adapter.
  */
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -15,17 +15,16 @@ import {
   LAND_PATH_COLOR_RGB,
   LAND_PLAZA_COLOR_RGB,
 } from "./config.js";
-import { mirrorRoom, type RoomContents, type SignText, type ZoneContents } from "./mirror.js";
+import { rotatedFootprint } from "../designSnapshot.js";
+import { copyRoom, type RoomContents, type RoomCopy, type SignText } from "./roomCopy.js";
 import type { LandPayments } from "./payments.js";
 import { changePricing, currentPriceLuna, discountPercent, type LandPricing } from "./pricing.js";
 import {
   LAND_GAP,
   LAND_PLAZA,
   LandGrid,
-  fitRoom,
   landOwnerHue,
   partsTiles,
-  partsWithout,
   rectDepth,
   rectFrom,
   rectHas,
@@ -35,7 +34,7 @@ import {
   type LandRect,
   type LandTile,
 } from "./rules.js";
-import type { LandChatLine, LandLink, LandOrder, LandRestriction, LandStore, LandZone } from "./store.js";
+import type { LandChatLine, LandOrder, LandRestriction, LandStore, LandZone } from "./store.js";
 
 export type LandZoneWire = {
   id: number;
@@ -45,8 +44,6 @@ export type LandZoneWire = {
   name?: string;
   /** Its tiles, as rectangles that do not overlap. */
   parts: LandRect[];
-  /** Where rooms are shown live. Only the owner learns which: a room id is also its join code. */
-  live: Array<{ area: LandRect; roomId?: string }>;
 };
 
 export type LandRoomChoice = { id: string; name: string; w: number; h: number };
@@ -91,7 +88,6 @@ export type LandAdminView = {
     tiles: number;
     parts: LandRect[];
     hue: number;
-    liveRooms: number;
     since: number | null;
   }>;
   sales: {
@@ -139,6 +135,17 @@ export type LandOutMsg =
   | { type: "landHeld"; held: LandRect[] }
   | { type: "landOrder"; order: LandOrderWire | null }
   | { type: "landRooms"; rooms: LandRoomChoice[] }
+  /** What copying this room would put down, counted from its corner: `[x, z, level, props]` and `[x, z, colour]`. */
+  | {
+      type: "landRoomPreview";
+      roomId: string;
+      blocks: Array<[number, number, number, TerrainProps & { signboardId?: string }]>;
+      floor: Array<[number, number, number]>;
+    }
+  /** `undoMs`: how long it can still be undone. */
+  | { type: "landRoomPlaced"; undoMs: number }
+  /** The last room placed can no longer be undone, or just was. */
+  | { type: "landUndoGone" }
   /** The chat of the zone the player stands in, or `zoneId` 0 out on the paths. */
   | { type: "landChat"; zoneId: number; lines: LandChatLine[] }
   | { type: "landVisitors"; people: LandVisitorWire[] }
@@ -167,6 +174,7 @@ export type LandHost = {
   noWalk(): ReadonlySet<string>;
   /** Apply, broadcast and save. */
   apply(edits: LandEdits): void;
+  signs(area: LandRect): SignText[];
   /** Replace the signs inside `area`. */
   replaceSigns(area: LandRect, signs: SignText[]): void;
   /** Null when the room is gone (deleted or never existed). */
@@ -187,7 +195,7 @@ export type LandHost = {
 };
 
 /** Why a tile cannot be edited; doubles as the notice key. */
-export type LandEditProblem = "path" | "notYours" | "linked";
+export type LandEditProblem = "path" | "notYours";
 
 const compact = (a: string): string => a.replace(/\s+/g, "").toUpperCase();
 const key = (t: { x: number; z: number }): string => `${t.x},${t.z}`;
@@ -224,6 +232,10 @@ const PAYMENT_GRACE_MS = 3 * 60_000;
 const CHAT_SETTLE_MS = 300;
 /** And this long on a path before it closes: crossing to the next zone goes straight from chat to chat. */
 const CHAT_LEAVE_MS = 900;
+/** How long a player can take back the room they just placed. */
+const UNDO_MS = 20_000;
+/** Allowance for a click made at the last moment. */
+const UNDO_GRACE_MS = 3_000;
 /** Tell a blocked player why they are being sent back at most this often. */
 const BLOCKED_NOTICE_MS = 3000;
 /** Unpaid orders one wallet may leave behind, so nobody can flood the payment service. */
@@ -235,8 +247,6 @@ export class LandWorld {
   /** Orders that may still be paid. The ones with `holdUntil` set also keep their land aside. */
   private readonly orders = new Map<string, LandOrder>();
   private readonly checking = new Set<string>();
-  /** Linked rooms edited since the last tick. */
-  private readonly dirtyRooms = new Set<string>();
   /** Whose chat each player on the map has open (0: the public one, -1: just arrived), and where they seem to be going. */
   private readonly listeners = new Map<string, { zoneId: number; next: number; since: number; seen: Map<number, number> }>();
   /** Who may not speak in, or enter, the zones of each owner. */
@@ -246,7 +256,9 @@ export class LandWorld {
   private readonly blockedToldAt = new Map<string, number>();
   /** Owners with the visitor list open, and what it showed last. */
   private readonly watching = new Map<string, string>();
-  private nextLinkCheckAt = 0;
+  /** What the last room each player placed went over. Kept in memory only, for a moment. */
+  private readonly undo = new Map<string, { area: LandRect; before: RoomCopy; until: number }>();
+  private nextVisitorsAt = 0;
   private nextPaymentCheckAt = 0;
   /** This room's own price, or null while it follows the default. */
   private ownPricing: LandPricing | null;
@@ -280,8 +292,6 @@ export class LandWorld {
       }
     }
     this.layFloor([...this.zones.values()], true);
-    this.checkLinks();
-    for (const z of this.zones.values()) this.sync(z);
     payments.onSeen(async (intentId) => {
       const order = [...this.orders.values()].find((o) => o.intentId === intentId);
       if (order) await this.checkPayment(order);
@@ -298,8 +308,7 @@ export class LandWorld {
   editProblem(address: string, x: number, z: number): LandEditProblem | null {
     const zone = this.zoneAt(x, z);
     if (!zone) return rectHas(this.host.plaza, x, z) && this.host.mayBuildOnPlaza(address) ? null : "path";
-    if (zone.owner !== compact(address) && !this.host.isAdmin(address)) return "notYours";
-    return this.liveAreas(zone).some((l) => rectHas(l.area, x, z)) ? "linked" : null;
+    return zone.owner !== compact(address) && !this.host.isAdmin(address) ? "notYours" : null;
   }
 
   /** Whether every tile of `area` belongs to this player (for copying a design). */
@@ -310,27 +319,17 @@ export class LandWorld {
     return rectTiles(area).every((t) => this.zoneAt(t.x, t.z)?.owner === compact(address));
   }
 
-  /** The parts of a zone covered by rooms shown live. */
-  private liveAreas(zone: LandZone): Array<{ link: LandLink; area: LandRect }> {
-    return zone.links.flatMap((link) => {
-      const b = this.host.room(link.roomId)?.contents().bounds;
-      return b ? [{ link, area: rectFrom(link.x, link.z, rectWidth(b), rectDepth(b)) }] : [];
-    });
-  }
-
   private zoneIdsOf(owner: string): number[] {
     return [...this.zones.values()].filter((z) => z.owner === owner).map((z) => z.id);
   }
 
-  private wire(zone: LandZone, viewer: string): LandZoneWire {
-    const mine = zone.owner === compact(viewer);
+  private wire(zone: LandZone): LandZoneWire {
     return {
       id: zone.id,
       owner: zone.owner,
       ownerName: this.host.displayName(zone.owner),
       ...(zone.name ? { name: zone.name } : {}),
       parts: zone.parts,
-      live: this.liveAreas(zone).map(({ link, area }) => ({ area, ...(mine ? { roomId: link.roomId } : {}) })),
     };
   }
 
@@ -344,7 +343,7 @@ export class LandWorld {
       plaza: this.host.plaza,
       buildPlaza: this.host.mayBuildOnPlaza(address),
       selling: this.selling,
-      zones: [...this.zones.values()].map((z) => this.wire(z, address)),
+      zones: [...this.zones.values()].map((z) => this.wire(z)),
       held: this.heldParts(),
       rooms: this.host.roomsOwnedBy(compact(address)),
       price: this.priceWire(),
@@ -354,12 +353,11 @@ export class LandWorld {
 
   handleMessage(address: string, msg: Record<string, unknown>): void {
     const num = (k: string): number => Number(msg[k]);
-    const roomId = typeof msg.roomId === "string" && msg.roomId ? msg.roomId : null;
     switch (msg.type) {
       case "landBuy": {
         const area = rectFrom(num("minX"), num("minZ"), num("w"), num("h"));
         const seen = { tiles: num("tiles"), priceLuna: num("priceLuna"), joins: Number(msg.joins ?? 0) };
-        this.buy(address, area, seen, msg.zoneId === undefined ? null : num("zoneId"), roomId);
+        this.buy(address, area, seen, msg.zoneId === undefined ? null : num("zoneId"));
         return;
       }
       case "landCancelOrder":
@@ -369,12 +367,12 @@ export class LandWorld {
         if (order?.intentId) this.payments.payTest?.(order.intentId);
         return;
       }
-      case "landLink":
-        if (roomId) this.link(address, num("zoneId"), roomId);
-        return;
-      case "landUnlink":
-        if (roomId) this.unlink(address, num("zoneId"), roomId);
-        return;
+      case "landPreviewRoom":
+        return this.previewRoom(address, String(msg.roomId ?? ""));
+      case "landPlaceRoom":
+        return this.placeRoom(address, String(msg.roomId ?? ""), num("x"), num("z"), Number(msg.yaw ?? 0));
+      case "landUndoRoom":
+        return this.undoRoom(address);
       case "landRename":
         return this.rename(address, num("zoneId"), String(msg.name ?? ""));
       case "landVisitors":
@@ -482,7 +480,6 @@ export class LandWorld {
         tiles: partsTiles(z.parts).length,
         parts: z.parts,
         hue: landOwnerHue(z.owner),
-        liveRooms: z.links.length,
         since: dates.get(z.id) ?? null,
       })),
       sales: {
@@ -533,8 +530,7 @@ export class LandWorld {
     address: string,
     area: LandRect,
     seen: { tiles: number; priceLuna: number; joins: number },
-    zoneId: number | null,
-    roomId: string | null
+    zoneId: number | null
   ): void {
     const owner = compact(address);
     if (!this.selling) return this.warn(address, "notSelling");
@@ -561,9 +557,6 @@ export class LandWorld {
       }
     }
     const parts = tilesToParts(tiles);
-    // Refuse up front, so nobody pays for land that does not fit their room.
-    const linkProblem = roomId ? this.linkProblem(owner, parts, roomId) : null;
-    if (linkProblem) return this.warn(address, linkProblem);
 
     const order: LandOrder = {
       id: randomUUID(),
@@ -572,7 +565,6 @@ export class LandWorld {
       tiles: tiles.length,
       amountLuna: (BigInt(luna) * BigInt(tiles.length)).toString(),
       zoneId,
-      roomId: zoneId === null ? roomId : null,
       intentId: null,
       recipient: "",
       memo: "",
@@ -699,9 +691,8 @@ export class LandWorld {
     if (this.ownPricing) this.ownPricing = { ...this.ownPricing, since: now };
     this.announcePrice(now);
     this.orders.delete(order.id);
-    const links = [old, ...joined].flatMap((z) => z?.links ?? []);
     const name = [old, ...joined].find((z) => z?.name)?.name ?? "";
-    const zone: LandZone = { id, owner: order.owner, name, parts, links };
+    const zone: LandZone = { id, owner: order.owner, name, parts };
     if (old && old.name !== name) this.store.setName(id, name);
     for (const z of joined) {
       this.zones.delete(z.id);
@@ -711,8 +702,6 @@ export class LandWorld {
     this.zones.set(id, zone);
     this.grid.own(partsTiles(parts), id);
     this.layFloor([zone]);
-    // The room may have changed hands or size since. The land is theirs either way.
-    if (order.roomId && !this.linkProblem(zone.owner, zone.parts, order.roomId)) this.showRoom(zone, zone.parts, order.roomId);
     this.announce(zone, joined.map((z) => z.id));
     // Whoever had one of the old chats open now has the joined one.
     const merged = joined.length > 0 ? [id, ...joined.map((z) => z.id)] : [];
@@ -896,58 +885,89 @@ export class LandWorld {
 
   // ------------------------------------------------------------------ rooms on land
 
-  private linkProblem(owner: string, parts: LandRect[], roomId: string): string | null {
-    const room = this.host.room(roomId);
-    if (!room || room.owner !== owner) return "roomNotYours";
-    if ([...this.zones.values()].some((z) => z.links.some((l) => l.roomId === roomId))) return "roomInUse";
-    const b = room.contents().bounds;
-    return fitRoom(parts, rectWidth(b), rectDepth(b)) ? null : "roomTooBig";
+  /** The room this player may copy, read fresh each time. */
+  private roomToCopy(address: string, roomId: string, x: number, z: number, yaw = 0): { area: LandRect; copy: RoomCopy } | null {
+    const room = roomId ? this.host.room(roomId) : null;
+    if (!room || room.owner !== compact(address)) {
+      this.warn(address, "roomNotYours");
+      return null;
+    }
+    const contents = room.contents();
+    const { w, d } = rotatedFootprint(rectWidth(contents.bounds), rectDepth(contents.bounds), yaw);
+    return {
+      area: rectFrom(x, z, w, d),
+      copy: copyRoom(contents, {
+        sourceRoomId: roomId,
+        landRoomId: this.host.roomId,
+        x,
+        z,
+        yaw,
+        mayExposeRoom: (id) => this.host.mayExposeRoom(id),
+      }),
+    };
   }
 
-  private link(address: string, id: number, roomId: string): void {
-    const zone = this.ownZone(address, id);
-    if (!zone) return;
-    const free = partsWithout(zone.parts, this.liveAreas(zone).map((l) => l.area));
-    const problem = this.linkProblem(zone.owner, free, roomId);
-    if (problem) return this.warn(address, problem);
-    // A room replaces what is there, so never put it over the owner's work.
-    const built = this.blockKeysOn(partsTiles(free)).map((k) => {
-      const [x, z] = k.split(",").map(Number) as [number, number];
-      return rectFrom(x, z, 1, 1);
+  private previewRoom(address: string, roomId: string): void {
+    const found = this.roomToCopy(address, roomId, 0, 0);
+    if (!found) return;
+    const { blocks, floor, signs } = found.copy;
+    const signAt = new Map(signs.map((s) => [key(s), s.id]));
+    this.host.send(address, {
+      type: "landRoomPreview",
+      roomId,
+      blocks: [...blocks].map(([k, props]) => {
+        const [x, z, y = 0] = k.split(",").map(Number) as [number, number, number?];
+        const signboardId = signAt.get(key({ x, z }));
+        return [x, z, y, signboardId ? { ...props, signboardId } : props];
+      }),
+      floor: [...floor].map(([k, rgb]) => {
+        const [x, z] = k.split(",").map(Number) as [number, number];
+        return [x, z, rgb];
+      }),
     });
-    if (!this.showRoom(zone, partsWithout(free, built), roomId)) return this.warn(address, "clearFirst");
-    this.announce(zone);
-    this.info(address, "linked_ok");
   }
 
-  /** Show a room somewhere on `free`. False when it does not fit. */
-  private showRoom(zone: LandZone, free: readonly LandRect[], roomId: string): boolean {
-    const b = this.host.room(roomId)!.contents().bounds;
-    const at = fitRoom(free, rectWidth(b), rectDepth(b));
-    if (!at) return false;
-    const link = { roomId, ...at };
-    zone.links.push(link);
-    this.store.addLink(zone.id, link);
-    this.sync(zone);
-    return true;
+  /** Copy a room onto the owner's land, over whatever is there. From then on it is theirs to edit like anything they built. */
+  private placeRoom(address: string, roomId: string, x: number, z: number, yaw: number): void {
+    if (![x, z, yaw].every(Number.isInteger)) return;
+    const found = this.roomToCopy(address, roomId, x, z, yaw);
+    if (!found) return;
+    if (!this.isOneSpaceOf(address, found.area)) return this.warn(address, "roomOutside");
+    const before = this.contentsOf(found.area);
+    this.write(found.area, found.copy, zoneFloorRgb(compact(address)));
+    this.undo.set(address, { area: found.area, before, until: Date.now() + UNDO_MS + UNDO_GRACE_MS });
+    this.host.send(address, { type: "landRoomPlaced", undoMs: UNDO_MS });
   }
 
-  /** Owner's choice: the view goes, the room itself is untouched. */
-  private unlink(address: string, id: number, roomId: string): void {
-    const zone = this.ownZone(address, id);
-    const area = zone && this.liveAreas(zone).find((l) => l.link.roomId === roomId)?.area;
-    if (!zone || !area) return;
-    this.dropLink(zone, roomId);
-    const floor = new Map(rectTiles(area).map((t) => [key(t), zoneFloorRgb(zone.owner)]));
-    this.write(zone, area, { blocks: new Map(), floor, noWalk: new Set(), signs: [] });
-    this.sync(zone);
-    this.announce(zone);
-    this.info(address, "unlinked");
+  /** Put back what was there before the room, also over anything changed there since. */
+  private undoRoom(address: string): void {
+    const last = this.undo.get(address);
+    this.undo.delete(address);
+    this.host.send(address, { type: "landUndoGone" });
+    if (!last || last.until < Date.now() || !this.isOneSpaceOf(address, last.area)) return this.warn(address, "undoTooLate");
+    this.write(last.area, last.before, zoneFloorRgb(compact(address)));
+    this.info(address, "roomUndone");
   }
 
-  private dropLink(zone: LandZone, roomId: string): void {
-    zone.links = zone.links.filter((l) => l.roomId !== roomId);
-    this.store.removeLink(roomId);
+  /** All of it inside one space of this player: a path may never be built on. */
+  private isOneSpaceOf(address: string, area: LandRect): boolean {
+    const zone = this.zoneAt(area.minX, area.minZ);
+    return zone?.owner === compact(address) && rectTiles(area).every((t) => this.grid.zoneAt(t.x, t.z) === zone.id);
+  }
+
+  /** What is on the map there now, in the form `write` takes. */
+  private contentsOf(area: LandRect): RoomCopy {
+    const blocks = this.host.blocks();
+    const floor = this.host.floor();
+    const noWalk = this.host.noWalk();
+    const tiles = rectTiles(area);
+    const keys = tiles.map(key);
+    return {
+      blocks: new Map(this.blockKeysOn(tiles).map((k) => [k, structuredClone(blocks.get(k)!)])),
+      floor: new Map(keys.flatMap((k) => (floor.has(k) ? [[k, floor.get(k)!]] : []))),
+      noWalk: new Set(keys.filter((k) => noWalk.has(k))),
+      signs: this.host.signs(area),
+    };
   }
 
   private goTo(address: string, id: number): void {
@@ -967,93 +987,43 @@ export class LandWorld {
   }
 
   private announce(zone: LandZone, replaces: number[] = []): void {
-    for (const v of this.host.viewers()) {
-      this.host.send(v, { type: "landZone", zone: this.wire(zone, v), ...(replaces.length > 0 ? { replaces } : {}) });
-    }
+    const msg: LandOutMsg = { type: "landZone", zone: this.wire(zone), ...(replaces.length > 0 ? { replaces } : {}) };
+    for (const v of this.host.viewers()) this.host.send(v, msg);
   }
 
-  // ------------------------------------------------------------------ live links
-
-  /** Call after any edit to any room. */
-  roomChanged(roomId: string): void {
-    for (const z of this.zones.values()) if (z.links.some((l) => l.roomId === roomId)) this.dirtyRooms.add(roomId);
-  }
+  // ------------------------------------------------------------------ changing the map
 
   tick(now: number): void {
     this.tickOrders(now);
     this.announcePrice(now);
     this.tickChat(now);
-    if (now >= this.nextLinkCheckAt) {
-      this.nextLinkCheckAt = now + 1000;
-      this.checkLinks();
-      for (const who of this.watching.keys()) this.sendVisitors(who);
-    }
-    if (this.dirtyRooms.size === 0) return;
-    for (const zone of this.zones.values()) {
-      if (zone.links.some((l) => this.dirtyRooms.has(l.roomId))) this.sync(zone);
-    }
-    this.dirtyRooms.clear();
+    if (now < this.nextVisitorsAt) return;
+    this.nextVisitorsAt = now + 1000;
+    for (const [who, u] of this.undo) if (u.until < now) this.undo.delete(who);
+    for (const who of this.watching.keys()) this.sendVisitors(who);
   }
 
-  /**
-   * A linked room was deleted or handed to someone else. The zone keeps what it was showing,
-   * now as ordinary blocks its owner can edit, so nothing on the map ever disappears.
-   */
-  private checkLinks(): void {
-    for (const zone of this.zones.values()) {
-      const lost = zone.links.filter((l) => this.host.room(l.roomId)?.owner !== zone.owner);
-      for (const l of lost) this.dropLink(zone, l.roomId);
-      if (lost.length > 0) this.announce(zone);
-    }
-  }
-
-  /** Bring every room shown in this zone up to date. */
-  private sync(zone: LandZone): void {
-    const live = this.liveAreas(zone);
-    // Rooms can grow into each other. The older one stays on top, so it goes last.
-    for (let i = live.length - 1; i >= 0; i--) {
-      const { link, area } = live[i]!;
-      const contents = this.host.room(link.roomId)!.contents();
-      const next = mirrorRoom(contents, {
-        sourceRoomId: link.roomId,
-        landRoomId: this.host.roomId,
-        dx: area.minX - contents.bounds.minX,
-        dz: area.minZ - contents.bounds.minZ,
-        mayExposeRoom: (id) => this.host.mayExposeRoom(id),
-      });
-      this.write(zone, area, next, live.slice(0, i).map((l) => l.area));
-    }
-  }
-
-  /** Make `area` of a zone, except `keep`, hold exactly `next`, sending only what differs. */
-  private write(zone: LandZone, area: LandRect, next: ZoneContents, keep: readonly LandRect[] = []): void {
+  /** Make `area` hold exactly `next`, sending only what differs. Holes get `fill`: land always has floor. */
+  private write(area: LandRect, next: RoomCopy, fill: number): void {
+    const tiles = rectTiles(area);
     const e = noEdits();
     const blocks = this.host.blocks();
     const floor = this.host.floor();
     const noWalk = this.host.noWalk();
-    // Never past the zone's own edge, whatever shape room and zone have by now.
-    const tiles = rectTiles(area).filter(
-      (t) => this.grid.zoneAt(t.x, t.z) === zone.id && !keep.some((r) => rectHas(r, t.x, t.z))
-    );
-    const inside = new Set(tiles.map(key));
     for (const k of this.blockKeysOn(tiles)) if (!next.blocks.has(k)) e.removeBlocks.push(k);
+    // Players learn a sign's new id along with its post.
+    const signs = new Set(next.signs.map(key));
     for (const [k, props] of next.blocks) {
-      if (!inside.has(k.split(",", 2).join())) continue;
-      // A gate someone opened on the map stays open through unrelated edits.
-      const gateOpen = blocks.get(k)?.gateOpen;
-      const want = gateOpen && props.gate ? { ...props, gateOpen } : props;
-      if (!isDeepStrictEqual(blocks.get(k), want)) e.setBlocks.push([k, want]);
+      if (signs.has(k.split(",", 2).join()) || !isDeepStrictEqual(blocks.get(k), props)) e.setBlocks.push([k, props]);
     }
-    for (const k of inside) {
-      const rgb = next.floor.get(k);
-      if (rgb === undefined) {
-        if (floor.has(k)) e.removeFloor.push(k);
-      } else if (floor.get(k) !== rgb) e.setFloor.push([k, rgb]);
+    for (const k of tiles.map(key)) {
+      const rgb = next.floor.get(k) ?? fill;
+      if (floor.get(k) !== rgb) e.setFloor.push([k, rgb]);
       if (next.noWalk.has(k) !== noWalk.has(k)) (noWalk.has(k) ? e.removeNoWalk : e.addNoWalk).push(k);
     }
+    this.host.replaceSigns(area, next.signs);
     if (!isEmpty(e)) this.host.apply(e);
-    this.host.replaceSigns(area, next.signs.filter((s) => inside.has(key(s))));
-    if (e.setBlocks.length || e.removeFloor.length || e.addNoWalk.length) {
+    if (e.setBlocks.length || e.addNoWalk.length) {
       const mid = { x: Math.floor((area.minX + area.maxX) / 2), z: area.maxZ };
       this.host.rescueStuck(area, () => this.grid.nearestPublic(mid));
     }
@@ -1083,9 +1053,8 @@ export class LandWorld {
     const floor = this.host.floor();
     const noWalk = this.host.noWalk();
     const done = new Set<string>();
-    const plaza: LandZone = { id: 0, owner: "", name: "", parts: [this.host.plaza], links: [] };
+    const plaza: LandZone = { id: 0, owner: "", name: "", parts: [this.host.plaza] };
     for (const zone of clean ? [plaza, ...zones] : zones) {
-      const live = this.liveAreas(zone);
       for (const p of zone.parts) {
         const around = rectFrom(p.minX - LAND_GAP, p.minZ - LAND_GAP, rectWidth(p) + 2 * LAND_GAP, rectDepth(p) + 2 * LAND_GAP);
         for (const t of rectTiles(around)) {
@@ -1096,11 +1065,7 @@ export class LandWorld {
             if (now !== LAND_PATH_COLOR_RGB) e.setFloor.push([k, LAND_PATH_COLOR_RGB]);
             if (noWalk.has(k)) e.removeNoWalk.push(k);
           } else if (zone !== plaza && this.grid.zoneAt(t.x, t.z) === zone.id) {
-            // The room decides about floor under a link, holes included.
-            const byRoom = live.some((l) => rectHas(l.area, t.x, t.z));
-            if (!byRoom && (now === undefined || now === LAND_PATH_COLOR_RGB)) {
-              e.setFloor.push([k, zoneFloorRgb(zone.owner)]);
-            }
+            if (now === undefined || now === LAND_PATH_COLOR_RGB) e.setFloor.push([k, zoneFloorRgb(zone.owner)]);
           } else continue;
           done.add(k);
         }

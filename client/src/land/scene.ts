@@ -51,6 +51,7 @@ export class LandScene {
   private readonly held = this.flat(0xffffff, 0.22, 0.07);
   private readonly ghostLabel: THREE.Sprite;
   private readonly labelCanvas = document.createElement("canvas");
+  private room: THREE.Object3D | null = null;
   private labelText = "";
   private namesOn = false;
 
@@ -80,7 +81,7 @@ export class LandScene {
   }
 
   setZone(zone: LandZoneWire, mine: boolean): void {
-    const look = JSON.stringify([zone.parts, zone.ownerName, zone.live.length > 0]);
+    const look = JSON.stringify([zone.parts, zone.ownerName]);
     const old = this.views.get(zone.id);
     if (old?.look === look) {
       old.zone = zone;
@@ -132,6 +133,7 @@ export class LandScene {
     this.views.clear();
     this.ghost.visible = false;
     this.glow.stop();
+    this.setRoom(null);
     this.setHeld([]);
   }
 
@@ -147,16 +149,15 @@ export class LandScene {
     v.tag.material.dispose();
   }
 
-  /** Name plate: owner's identicon, name, and a dot while a room is shown live. */
+  /** Name plate: owner's identicon and name. */
   private makeTag(zone: LandZoneWire, edge: string): THREE.Sprite {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d")!;
     const font = `800 ${TAG_PX * 0.42}px Mulish, Muli, system-ui, sans-serif`;
     ctx.font = font;
-    const live = zone.live.length > 0;
     const textW = Math.min(ctx.measureText(zone.ownerName).width, TAG_PX * 6);
     canvas.height = TAG_PX;
-    canvas.width = Math.ceil(TAG_PX * 1.05 + textW + TAG_PX * (live ? 0.75 : 0.4));
+    canvas.width = Math.ceil(TAG_PX * 1.05 + textW + TAG_PX * 0.4);
     ctx.font = font;
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(31,35,72,.92)";
@@ -168,12 +169,6 @@ export class LandScene {
     ctx.stroke();
     ctx.fillStyle = "#fff";
     ctx.fillText(zone.ownerName, TAG_PX * 1.02, TAG_PX * 0.53, TAG_PX * 6);
-    if (live) {
-      ctx.fillStyle = "#21BCA5";
-      ctx.beginPath();
-      ctx.arc(canvas.width - TAG_PX * 0.42, TAG_PX / 2, TAG_PX * 0.12, 0, Math.PI * 2);
-      ctx.fill();
-    }
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true }));
@@ -232,6 +227,25 @@ export class LandScene {
       swap(this.ghostArea, borderGeometry(outline(g.area ? partsTiles([g.area]) : []), 0.22));
       this.setLabel(g);
     }
+    this.redraw();
+  }
+
+  /** Show a room being placed, its corner at `at`. `ok`: it may stand there. */
+  setRoom(model: THREE.Object3D | null, at: LandTile = { x: 0, z: 0 }, ok = true): void {
+    if (model !== this.room) {
+      if (this.room) this.root.remove(this.room);
+      this.room?.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
+      });
+      this.room = model;
+      if (model) this.root.add(model);
+    }
+    // The room shows its own floor.
+    this.ghostFill.visible = !model;
+    model?.position.set(at.x, 0, at.z);
+    for (const m of [this.ghostArea, this.ghostBorder]) m.material.color.setHex(model && !ok ? 0xd94432 : m === this.ghostArea ? 0xffffff : 0x21bca5);
     this.redraw();
   }
 

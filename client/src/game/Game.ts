@@ -209,6 +209,7 @@ import {
   footprintFromBbox,
   footprintTiles,
   rotateDesignOffset,
+  rotateObstacleProps,
   type DesignBbox,
   type DesignSnapshotV1,
 } from "./designFootprint.js";
@@ -318,6 +319,7 @@ import {
   normalizeRoomId,
   registerClientRoomBounds,
 } from "./roomLayouts.js";
+import { bakeRoomModel } from "../land/roomModel.js";
 import { LAND_MAX_ZOOM_FRUSTUM, isLandRoomId } from "../land/types.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import type { MinimapTile, MinimapTiles } from "../ui/roomMinimap.js";
@@ -3317,6 +3319,41 @@ export class Game {
   setBuildTileRule(rule: BuildTileRule | null): void {
     this.buildTileRule = rule;
     this.requestRender(80);
+  }
+
+  /**
+   * land: a whole room as one light model to carry around the map, counted from its corner.
+   * The caller disposes of it.
+   */
+  makeRoomModel(
+    blocks: readonly (readonly [x: number, z: number, level: number, props: BlockStyleProps])[],
+    floor: readonly (readonly [x: number, z: number, rgb: number])[]
+  ): THREE.Object3D {
+    const groups = blocks.map(([x, z, level, props]) => {
+      const g = this.makeBlockMesh(props, { ghost: true, inspectorPreview: true, floorLayer: level, tileX: x, tileZ: z });
+      g.position.set(x, level * BLOCK_SIZE + (this.obstacleHeight(props) * this.blockVisualScale) / 2, z);
+      return g;
+    });
+    const model = bakeRoomModel(groups, floor);
+    for (const g of groups) disposePlacedBlockGroupContents(g);
+    return model;
+  }
+
+  /** land: leave out the blocks in this area while something else is shown there; null shows them again. */
+  hideBlocksIn(area: DesignBbox | null): void {
+    this.syncPrefabPlaceSuppressFootprint(
+      area && footprintTiles(area.minX, area.minZ, area.maxX - area.minX + 1, area.maxZ - area.minZ + 1, 0)
+    );
+  }
+
+  countBlocksIn(area: DesignBbox): number {
+    let n = 0;
+    for (let x = area.minX; x <= area.maxX; x++) {
+      for (let z = area.minZ; z <= area.maxZ; z++) {
+        for (const k of [`${x},${z}`, `${x},${z},0`, `${x},${z},1`, `${x},${z},2`]) if (this.placedObjects.has(k)) n++;
+      }
+    }
+    return n;
   }
 
   setWorldTapInterceptor(
@@ -7659,8 +7696,9 @@ export class Game {
     this.refreshPrefabPlaceGhostPreview();
   }
 
+  /** `delta` 1 is clockwise as seen from above, like the other rotate buttons; yaw steps count the other way. */
   cycleObjectPrefabPlaceYaw(delta: -1 | 1): void {
-    this.setObjectPrefabPlaceYaw(this.prefabPlaceYawSteps + delta);
+    this.setObjectPrefabPlaceYaw(this.prefabPlaceYawSteps - delta);
   }
 
   getObjectPrefabPlaceYaw(): number {
@@ -7866,7 +7904,7 @@ export class Game {
         this.prefabPlaceYawSteps
       );
       const yLevel = Math.max(0, Math.min(2, Math.floor(obs.y)));
-      const meta = { ...obs.props } as BlockStyleProps;
+      const meta = rotateObstacleProps(obs.props as BlockStyleProps, this.prefabPlaceYawSteps);
       const h = this.obstacleHeight(meta);
       const mesh = this.makeBlockMesh(meta, {
         ghost: true,

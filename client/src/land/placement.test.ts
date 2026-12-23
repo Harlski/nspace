@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REACH_ANYWHERE, aimLand, besideZone, type LandAim } from "./placement.js";
+import { REACH_ANYWHERE, aimLand, aimRoom, besideZone, type LandAim } from "./placement.js";
 import { LAND_PLAZA, LandGrid, partsTiles, rectFrom, rectHas } from "./rules.js";
 
 const aim = (over: Partial<LandAim>): LandAim => ({ at: { x: 0, z: 0 }, w: 10, h: 10, extend: null, whole: false, reach: 8, ...over });
@@ -50,5 +50,24 @@ describe("aimLand", () => {
     expect(aimLand(grid, aim({ at: { x: x + 11, z: 4 }, w: 5, h: 5 })).problem).toBe("no_land");
     expect(besideZone(partsTiles(right.parts), [left])).toBe(true);
     expect(besideZone(partsTiles([rectFrom(x + 13, 0, 5, 5)]), [left])).toBe(false);
+  });
+});
+
+describe("aimRoom", () => {
+  const near = { id: 1, parts: [rectFrom(10, 0, 14, 14)] };
+  const far = { id: 2, parts: [rectFrom(40, 0, 8, 8)] };
+
+  it("follows the pointer and stops at the edge of the land", () => {
+    expect(aimRoom([near], { x: 16, z: 6 }, 5, 5)).toEqual({ area: rectFrom(14, 4, 5, 5), ok: true });
+    expect(aimRoom([near], { x: 23, z: 13 }, 5, 5)).toEqual({ area: rectFrom(19, 9, 5, 5), ok: true });
+    // A room as big as the land fits from any tile of it.
+    expect(aimRoom([near], { x: 10, z: 0 }, 14, 14)).toEqual({ area: rectFrom(10, 0, 14, 14), ok: true });
+  });
+
+  it("says no far from the land, and where the room does not fit", () => {
+    expect(aimRoom([near], { x: -20, z: 0 }, 5, 5).ok).toBe(false);
+    expect(aimRoom([near], { x: 16, z: 6 }, 15, 5).ok).toBe(false);
+    expect(aimRoom([near, far], { x: 43, z: 3 }, 10, 10).ok).toBe(false);
+    expect(aimRoom([near, far], { x: 43, z: 3 }, 6, 6).ok).toBe(true);
   });
 });

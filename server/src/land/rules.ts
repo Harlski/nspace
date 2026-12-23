@@ -101,14 +101,8 @@ export function tilesToParts(tiles: readonly LandTile[]): LandRect[] {
   return out;
 }
 
-/** What is left of these tiles outside `taken`. */
-export function partsWithout(parts: readonly LandRect[], taken: readonly LandRect[]): LandRect[] {
-  if (taken.length === 0) return [...parts];
-  return tilesToParts(partsTiles(parts).filter((t) => !taken.some((r) => rectHas(r, t.x, t.z))));
-}
-
-/** Where a `w` x `h` room fits completely on these tiles, as central as possible. */
-export function fitRoom(parts: readonly LandRect[], w: number, h: number): LandTile | null {
+/** Where the corner of a `w` x `h` room goes so it fits completely on these tiles, closest to `near` or else central. */
+export function fitRoom(parts: readonly LandRect[], w: number, h: number, near?: LandTile): LandTile | null {
   if (parts.length === 0) return null;
   const b = boundsOf(parts);
   const cols = rectWidth(b);
@@ -123,15 +117,15 @@ export function fitRoom(parts: readonly LandRect[], w: number, h: number): LandT
       sum[i] = sum[i]! + sum[i - 1]! + sum[i - cols - 1]! - sum[i - cols - 2]!;
     }
   }
-  const midX = Math.floor((cols - w) / 2);
-  const midZ = Math.floor((rows - h) / 2);
+  const wantX = near ? near.x - b.minX : Math.floor((cols - w) / 2);
+  const wantZ = near ? near.z - b.minZ : Math.floor((rows - h) / 2);
   let best: LandTile | null = null;
   let bestD = Infinity;
   for (let z = 0; z + h <= rows; z++) {
     for (let x = 0; x + w <= cols; x++) {
       const at = (cx: number, cz: number): number => sum[cz * (cols + 1) + cx]!;
       if (at(x + w, z + h) - at(x, z + h) - at(x + w, z) + at(x, z) !== w * h) continue;
-      const d = (x - midX) ** 2 + (z - midZ) ** 2;
+      const d = (x - wantX) ** 2 + (z - wantZ) ** 2;
       if (d < bestD) [best, bestD] = [{ x: b.minX + x, z: b.minZ + z }, d];
     }
   }

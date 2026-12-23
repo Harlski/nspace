@@ -238,10 +238,10 @@ export function adminLandPageHtml(): string {
           "<button type='submit'>Save room</button></form>" +
           "<h3>Sold land</h3>" + mapHtml(room) +
           (room.zones.length
-            ? "<div class='scroll'><table><thead><tr><th>Space</th><th>Owner</th><th class='n'>Tiles</th><th class='n'>Live rooms</th><th>Since</th><th></th></tr></thead><tbody>" +
+            ? "<div class='scroll'><table><thead><tr><th>Space</th><th>Owner</th><th class='n'>Tiles</th><th>Since</th><th></th></tr></thead><tbody>" +
               room.zones.map(function (z) {
                 return "<tr data-row='" + z.id + "'><td><span class='dot' style='background:hsl(" + z.hue + " 60% 55%)'></span><input type='text' data-name maxlength='24' value='" + esc(z.name) + "' placeholder='" + esc(z.ownerName) + "&#39;s space' aria-label='Name of the space'/></td>" +
-                  "<td>" + player(z.owner, z.ownerName) + "</td><td class='n'>" + num(z.tiles) + "</td><td class='n'>" + z.liveRooms + "</td><td>" + esc(day(z.since)) + "</td>" +
+                  "<td>" + player(z.owner, z.ownerName) + "</td><td class='n'>" + num(z.tiles) + "</td><td>" + esc(day(z.since)) + "</td>" +
                   "<td><button type='button' class='quiet' data-rename='" + z.id + "'>Rename</button></td></tr>";
               }).join("") + "</tbody></table></div>"
             : "<p>Nothing sold here yet.</p>") +

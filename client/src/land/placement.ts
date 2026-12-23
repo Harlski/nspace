@@ -3,6 +3,7 @@ import {
   LAND_GAP,
   LAND_MAX,
   LAND_MIN,
+  fitRoom,
   rectDepth,
   rectFrom,
   rectWidth,
@@ -105,4 +106,25 @@ export function aimLand(grid: LandGrid, a: LandAim): LandSpot {
     if (best) return best;
   }
   return wanted;
+}
+
+/** Where a room lands when its middle is held at `at`: its area, and whether all of it is on one of these zones. */
+export type RoomSpot = { area: LandRect; ok: boolean };
+
+/** How far outside a zone the pointer may be and still mean the edge of it. */
+const ROOM_SNAP_TILES = 8;
+
+/** The closest place on the owner's land where the whole room fits, or right at `at` when that is far off. */
+export function aimRoom(zones: readonly LandPlot[], at: LandTile, w: number, h: number, reach = Math.ceil(Math.max(w, h) / 2) + ROOM_SNAP_TILES): RoomSpot {
+  const want = { x: at.x - Math.floor((w - 1) / 2), z: at.z - Math.floor((h - 1) / 2) };
+  let best: LandTile | null = null;
+  let bestD = Infinity;
+  for (const z of zones) {
+    const spot = fitRoom(z.parts, w, h, want);
+    const d = spot ? Math.max(Math.abs(spot.x - want.x), Math.abs(spot.z - want.z)) : Infinity;
+    if (d < bestD) [best, bestD] = [spot, d];
+  }
+  const ok = best !== null && bestD <= reach;
+  const corner = ok ? best! : want;
+  return { area: rectFrom(corner.x, corner.z, w, h), ok };
 }
