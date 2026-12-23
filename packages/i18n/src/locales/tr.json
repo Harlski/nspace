@@ -387,6 +387,7 @@
   "mining.hintApproach": "Bloğa kenardan bitişik bir kareye gidin (köşe değil).",
   "mining.restricted": "Bu hesapta madencilik kısıtlı.",
   "mining.guestWallet": "Madencilikten NIM kazanmak için bir cüzdan bağlayın.",
+  "mining.jackpot": "BÜYÜK İKRAMİYE",
   "dailyEarn.limitTitle": "Günlük NIM limitine ulaşıldı",
   "dailyEarn.limitSubtitle": "Limitinizi artırmak için Başarımlar üzerinden seviye atlayın",
   "dailyEarn.openAchievements": "Başarımları aç",

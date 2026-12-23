@@ -59,6 +59,7 @@ import {
   broadcastShopAccessState,
   evictShaperVisitorsWithoutAccess,
   applyPublicRoomsHallSetting,
+  syncDayNightState,
   syncHolidayState,
   deliverAchievementUnlocksForWallet,
   notifyCosmeticUnlockGranted,
@@ -376,7 +377,9 @@ import {
 } from "./feedbackTicketStore.js";
 import {
   getAdminRuntimeSettings,
+  parseDayNightModeSetting,
   parseHolidayModeSetting,
+  type DayNightModeSetting,
   type HolidayModeSetting,
   patchAdminRuntimeSettings,
   parseLandModeSetting,
@@ -2920,6 +2923,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     landMode?: LandModeSetting;
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
+    dayNightMode?: DayNightModeSetting;
   } = {};
   if (
     body &&
@@ -2980,6 +2984,14 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     }
     patch.holidayMode = mode;
   }
+  if (body && Object.prototype.hasOwnProperty.call(body, "dayNightMode")) {
+    const mode = parseDayNightModeSetting(body.dayNightMode);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_day_night_mode" });
+      return;
+    }
+    patch.dayNightMode = mode;
+  }
   const next =
     Object.keys(patch).length > 0
       ? patchAdminRuntimeSettings(patch)
@@ -2987,6 +2999,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
   if (patch.publicRoomsHallEnabled !== undefined) applyPublicRoomsHallSetting();
   if (patch.landMode !== undefined) applyLandMode();
   if (patch.holidayMode !== undefined) syncHolidayState();
+  if (patch.dayNightMode !== undefined) syncDayNightState();
   let shaperMoved = 0;
   if (
     Object.prototype.hasOwnProperty.call(patch, "shopEnabled") ||

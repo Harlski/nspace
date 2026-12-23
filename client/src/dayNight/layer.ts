@@ -1,0 +1,251 @@
+import * as THREE from "three";
+import type { SkyLook } from "./sky.js";
+
+/**
+ * Draws the sky behind a room, hexagon clouds drifting under it, stars, and the light of the
+ * hour over everything built. Three draw calls; nothing is pickable and nothing in the room
+ * is changed.
+ *
+ * Depth does the sorting: the room uses 0..{@link ROOM_FAR}, clouds are squeezed in behind
+ * it, and empty sky stays at 1. So clouds never cut through a room, and the light sheet at
+ * exactly ROOM_FAR reaches the room and nothing else.
+ */
+
+/** Of the depth range 0..1. The camera sees 2000 units and stands well within 1800. */
+const ROOM_FAR = 0.9;
+const FADE_IN_SEC = 1.2;
+const CLOUDS = 34;
+const PUFFS = 11;
+/** Clouds repeat in a square of this many tiles around the camera (more when zoomed out). */
+const CLOUD_FIELD = 84;
+/** After blocks, avatars and snow; before sparkles, names and payout text, which stay bright. */
+const LIGHT_ORDER = 4.5;
+
+const FULLSCREEN_VERTEX = /* glsl */ `
+varying vec2 vUv;
+uniform float uDepth;
+void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, uDepth * 2.0 - 1.0, 1.0); }
+`;
+
+const SKY_FRAGMENT = /* glsl */ `
+varying vec2 vUv;
+uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uBase;
+uniform float uFade; uniform float uStars; uniform float uTime; uniform vec2 uSize; uniform vec2 uShift;
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+void main() {
+  vec3 c = mix(uLow, uTop, smoothstep(0.0, 1.0, vUv.y));
+  if (uStars > 0.0) {
+    // At most one star per cell, away from the cell's edge.
+    vec2 g = vUv * uSize / 34.0 + uShift;
+    vec2 cell = floor(g);
+    float h = hash(cell);
+    vec2 at = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.7 + 0.15;
+    float r = 0.022 + 0.045 * hash(cell + 1.3);
+    float star = step(0.62, h) * smoothstep(r, r * 0.35, distance(fract(g), at));
+    c += star * uStars * (0.55 + 0.35 * sin(uTime * (0.6 + h) + h * 40.0));
+  }
+  gl_FragColor = vec4(mix(uBase, c, uFade), 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const CLOUD_VERTEX = /* glsl */ `
+attribute vec4 aAnchor; // place in the field (0..1), then offset inside the cloud
+attribute vec3 aPuff; // radius, height, cloud seed
+uniform float uTime; uniform vec3 uCenter; uniform vec3 uSide; uniform float uZoom;
+varying vec3 vNormalW; varying float vUp; varying float vSeed;
+void main() {
+  float field = ${CLOUD_FIELD.toFixed(1)} * uZoom;
+  vec3 back = vec3(uSide.z, 0.0, -uSide.x);
+  // Clouds follow the camera part of the way, which reads as distance.
+  vec2 home = aAnchor.xy * field + uSide.xz * uTime * (0.3 + aPuff.z * 0.3) + uCenter.xz * 0.35;
+  vec2 corner = uCenter.xz - field * 0.5;
+  vec2 at = corner + mod(home - corner, field);
+  vec3 p = position * aPuff.xyx + uSide * aAnchor.z + back * aAnchor.w;
+  p = p * uZoom + vec3(at.x, (-9.0 - aPuff.z * 5.0) * uZoom, at.y);
+  vNormalW = normal; vUp = position.y + 0.5; vSeed = aPuff.z;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  float d = clamp(gl_Position.z * 0.5 + 0.5, 0.0, 1.0);
+  gl_Position.z = (${ROOM_FAR.toFixed(2)} + 0.001 + d * 0.098) * 2.0 - 1.0;
+}
+`;
+
+const CLOUD_FRAGMENT = /* glsl */ `
+uniform vec3 uCloud; uniform vec3 uCloudSide; uniform vec3 uLow; uniform vec3 uBase; uniform float uFade;
+varying vec3 vNormalW; varying float vUp; varying float vSeed;
+void main() {
+  float lit = 0.5 + 0.5 * dot(normalize(vNormalW), normalize(vec3(0.75, 0.2, 0.35)));
+  vec3 c = vNormalW.y > 0.5 ? uCloud : mix(uCloudSide, uCloud, lit * 0.45 + vUp * 0.2);
+  c = mix(c, uLow, vSeed * 0.3);
+  gl_FragColor = vec4(mix(uBase, c, uFade), 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const LIGHT_FRAGMENT = /* glsl */ `
+uniform vec3 uTint; uniform float uFade;
+void main() { gl_FragColor = vec4(mix(vec3(1.0), uTint, uFade), 1.0); }
+`;
+
+function noise(a: number, b: number): number {
+  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+function cloudGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(1, 0.86, 1, 6).rotateY(Math.PI / 6);
+  const anchor = new Float32Array(CLOUDS * PUFFS * 4);
+  const puff = new Float32Array(CLOUDS * PUFFS * 3);
+  const cols = Math.ceil(Math.sqrt(CLOUDS));
+  for (let c = 0; c < CLOUDS; c++) {
+    const x = ((c % cols) + 0.15 + noise(c, 1) * 0.7) / cols;
+    const z = (Math.floor(c / cols) + 0.15 + noise(c, 2) * 0.7) / cols;
+    const s = 0.45 + noise(c, 3) * 0.6;
+    for (let i = 0; i < PUFFS; i++) {
+      // Long across the screen, big in the middle, small at the ends.
+      const t = i / (PUFFS - 1) - 0.5;
+      const along = t * 6.4 * s + (noise(c, 10 + i) - 0.5) * 1.2 * s;
+      const across = (noise(c, 30 + i) - 0.5) * 2.6 * s * (1 - Math.abs(t));
+      const r = s * (0.5 + (0.5 - Math.abs(t)) * 1.5 + noise(c, 50 + i) * 0.45);
+      const at = c * PUFFS + i;
+      anchor.set([x, z, along, across], at * 4);
+      puff.set([r, r * (0.55 + noise(c, 70 + i) * 0.5), noise(c, 4)], at * 3);
+    }
+  }
+  geo.setAttribute("aAnchor", new THREE.InstancedBufferAttribute(anchor, 4));
+  geo.setAttribute("aPuff", new THREE.InstancedBufferAttribute(puff, 3));
+  return geo;
+}
+
+export type SkyFrame = {
+  dtSec: number;
+  camera: THREE.OrthographicCamera;
+  center: { x: number; z: number };
+  bufferHeight: number;
+  look: SkyLook;
+  /** The room's own sky, which this one fades in from. */
+  background: THREE.Color;
+  /** Clouds and stars stand still. */
+  reducedMotion: boolean;
+};
+
+export class SkyLayer {
+  readonly group = new THREE.Group();
+  private readonly u = {
+    uTop: { value: new THREE.Color() },
+    uLow: { value: new THREE.Color() },
+    uBase: { value: new THREE.Color() },
+    uCloud: { value: new THREE.Color() },
+    uCloudSide: { value: new THREE.Color() },
+    uTint: { value: new THREE.Color(1, 1, 1) },
+    uStars: { value: 0 },
+    uFade: { value: 0 },
+    uTime: { value: 0 },
+    uSize: { value: new THREE.Vector2(1, 1) },
+    uShift: { value: new THREE.Vector2() },
+    uCenter: { value: new THREE.Vector3() },
+    uSide: { value: new THREE.Vector3(1, 0, 0) },
+    uZoom: { value: 1 },
+  };
+  private readonly meshes: THREE.Mesh[];
+  private readonly light: THREE.Mesh;
+
+  constructor() {
+    const quad = new THREE.PlaneGeometry(1, 1);
+    const sky = new THREE.Mesh(
+      quad,
+      new THREE.ShaderMaterial({
+        uniforms: { ...this.u, uDepth: { value: 1 } },
+        vertexShader: FULLSCREEN_VERTEX,
+        fragmentShader: SKY_FRAGMENT,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    sky.renderOrder = -1000;
+    const clouds = new THREE.InstancedMesh(
+      cloudGeometry(),
+      new THREE.ShaderMaterial({
+        uniforms: this.u,
+        vertexShader: CLOUD_VERTEX,
+        fragmentShader: CLOUD_FRAGMENT,
+      }),
+      CLOUDS * PUFFS
+    );
+    clouds.renderOrder = -900;
+    this.light = new THREE.Mesh(
+      quad.clone(),
+      new THREE.ShaderMaterial({
+        uniforms: { ...this.u, uDepth: { value: ROOM_FAR } },
+        vertexShader: FULLSCREEN_VERTEX,
+        fragmentShader: LIGHT_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        // Only where something in the room is in front of the sheet.
+        depthFunc: THREE.GreaterDepth,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.DstColorFactor,
+        blendDst: THREE.ZeroFactor,
+      })
+    );
+    this.light.renderOrder = LIGHT_ORDER;
+    this.meshes = [sky, clouds, this.light];
+    for (const m of this.meshes) {
+      m.frustumCulled = false;
+      m.matrixAutoUpdate = false;
+      m.raycast = () => {};
+      m.userData.skipBlockPickAndBounds = true;
+      this.group.add(m);
+    }
+    this.group.name = "day-night-sky";
+  }
+
+  /** Fade in from the room's own sky again, e.g. after entering a room. */
+  restart(): void {
+    this.u.uFade.value = 0;
+  }
+
+  /** @returns true while something on screen moves. */
+  update(f: SkyFrame): boolean {
+    const u = this.u;
+    const fading = u.uFade.value < 1;
+    u.uFade.value = Math.min(1, u.uFade.value + f.dtSec / FADE_IN_SEC);
+    if (!f.reducedMotion) u.uTime.value += f.dtSec;
+    u.uTop.value.setHex(f.look.top);
+    u.uLow.value.setHex(f.look.low);
+    u.uCloud.value.setHex(f.look.cloud);
+    u.uCloudSide.value.setHex(f.look.cloudSide);
+    // Multiplied onto finished pixels, so no colour conversion.
+    u.uTint.value.setHex(f.look.tint, THREE.LinearSRGBColorSpace);
+    u.uStars.value = f.look.stars;
+    u.uBase.value.copy(f.background);
+    this.light.visible = f.look.tint !== 0xffffff;
+
+    const cam = f.camera;
+    const viewH = (cam.top - cam.bottom) / cam.zoom;
+    const viewW = (cam.right - cam.left) / cam.zoom;
+    // Keep the field wider than the ground in view, so zooming out never shows its edge.
+    u.uZoom.value = Math.max(1, ((viewW + viewH * Math.sqrt(3)) * Math.SQRT1_2 * 1.25) / CLOUD_FIELD);
+    // In CSS-like pixels, so stars are the same size on phones and big screens.
+    const px = 900 / Math.max(1, f.bufferHeight);
+    u.uSize.value.set((f.bufferHeight * viewW * px) / viewH, f.bufferHeight * px);
+    u.uCenter.value.set(f.center.x, 0, f.center.z);
+    const side = u.uSide.value.setFromMatrixColumn(cam.matrixWorld, 0);
+    side.y = 0;
+    side.normalize();
+    u.uShift.value.set(
+      (f.center.x * side.x + f.center.z * side.z) * 0.04,
+      (f.center.x * side.z - f.center.z * side.x) * 0.02
+    );
+    return fading || !f.reducedMotion;
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    for (const m of this.meshes) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+      if (m instanceof THREE.InstancedMesh) m.dispose();
+    }
+  }
+}

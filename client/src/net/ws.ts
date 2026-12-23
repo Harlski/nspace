@@ -1,3 +1,5 @@
+import type { DayNightState } from "../dayNight/sky.js";
+import type { MineTier } from "../miningFx/tiers.js";
 import type { HolidayState } from "../holiday/theme.js";
 import type { LandServerMsg } from "../land/types.js";
 import type { WildsServerMsg } from "../wilds/types.js";
@@ -345,6 +347,8 @@ export type ServerMessage =
       roomBackgroundNeutral?: RoomBackgroundNeutral | null;
       /** Seasonal decorations; null = none right now, omitted = this room never has any. */
       holiday?: HolidayState | null;
+      /** Time of day; null = switched off, omitted = this room keeps its own sky. */
+      dayNight?: DayNightState | null;
       /** Dynamic rooms: default visitor spawn tile (custom or geometric center). */
       roomJoinSpawn?: { x: number; z: number; customized: boolean };
       /** Wallet rooms + Tutorial Room: client may send `updateRoom` with `joinSpawn`. */
@@ -695,7 +699,11 @@ export type ServerMessage =
       recoverable?: boolean;
       x?: number;
       z?: number;
+      /** Stack level of the mined block. */
+      y?: number;
       amountNim?: string;
+      /** How big a show the payout gets. */
+      mineTier?: MineTier;
       /** True when Daily Earn Allowance partial-filled or zeroed this claim. */
       dailyEarnAllowanceBound?: boolean;
       /** True when claim refused because Daily Earn remaining is 0. */
@@ -867,6 +875,19 @@ export type ServerMessage =
   | {
       type: "holidayState";
       holiday: HolidayState | null;
+    }
+  | {
+      type: "dayNightState";
+      dayNight: DayNightState | null;
+    }
+  | {
+      /** Someone else in the room mined a big payout. */
+      type: "mineBurst";
+      x: number;
+      z: number;
+      y: number;
+      tier: MineTier;
+      minerAddress: string;
     }
   | {
       type: "shopAccess";

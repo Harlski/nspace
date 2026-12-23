@@ -387,6 +387,7 @@
   "mining.hintApproach": "Vá para um tile diretamente ao lado do bloco (borda, não canto).",
   "mining.restricted": "A mineração está restrita nesta conta.",
   "mining.guestWallet": "Conecte uma carteira para ganhar NIM minerando.",
+  "mining.jackpot": "JACKPOT",
   "dailyEarn.limitTitle": "Limite diário de NIM atingido",
   "dailyEarn.limitSubtitle": "Suba de nível nas Conquistas para aumentar seu limite",
   "dailyEarn.openAchievements": "Abrir Conquistas",

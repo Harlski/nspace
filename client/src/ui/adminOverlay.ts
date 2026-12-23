@@ -1,10 +1,12 @@
 import type { Game, InspectorPreviewLayoutProfileId } from "../game/Game.js";
+import type { MineTier } from "../miningFx/tiers.js";
+import { mountEffectsAdminControl } from "./effectsAdminControl.js";
 import { mountHolidayAdminControl } from "../holiday/adminControl.js";
 import type { RoomBots } from "../net/ws.js";
 
 const DEV_ENABLED = import.meta.env.VITE_ADMIN_ENABLED === "true";
 
-type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "bots" | "holiday";
+type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "bots" | "holiday" | "effects";
 
 export function installAdminOverlay(
   hudRoot: HTMLElement,
@@ -22,6 +24,8 @@ export function installAdminOverlay(
     onBots?: (count?: number) => void;
     /** Game session token for `/api/admin/settings`. */
     getAuthToken?: () => string | null;
+    /** Play a mining burst on this admin, only on their screen. */
+    onPreviewMine?: (tier: MineTier) => void;
     /** Open or clear a Mining Challenge on this admin's own wallet. */
     onMiningChallengeSelf?: (action: "open" | "clear") => void;
     /** Re-run build-dock thumbnail strip after inspector preview layout tweaks. */
@@ -73,6 +77,7 @@ export function installAdminOverlay(
       <button type="button" class="admin-overlay-tab" data-tab="watch" role="tab" aria-selected="false" id="admin-tab-watch" hidden>Watch</button>
       <button type="button" class="admin-overlay-tab" data-tab="bots" role="tab" aria-selected="false" id="admin-tab-bots" hidden>Bots</button>
       <button type="button" class="admin-overlay-tab" data-tab="holiday" role="tab" aria-selected="false" id="admin-tab-holiday" hidden>Holiday</button>
+      <button type="button" class="admin-overlay-tab" data-tab="effects" role="tab" aria-selected="false" id="admin-tab-effects" hidden>Effects</button>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="layout">
       <p class="admin-overlay-hint">Floor tile overlap - scale on shared 1×1 quads to hide subpixel blue seams. Persists locally.</p>
@@ -179,6 +184,7 @@ export function installAdminOverlay(
       <p class="admin-overlay-hint">For testing. Changes the room for everyone, until the server restarts. Bots leave at once and come back one by one. On Land, the ones not here are building in their own rooms.</p>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="holiday" id="admin-holiday-panel" hidden></div>
+    <div class="admin-overlay-tab-panel" data-panel="effects" id="admin-effects-panel" hidden></div>
     <div class="admin-overlay-status" id="admin-status"></div>
   `;
 
@@ -208,6 +214,11 @@ export function installAdminOverlay(
     $("admin-tab-holiday").hidden = false;
     $("admin-tab-bots").hidden = false;
     mountHolidayAdminControl($("admin-holiday-panel"), () => opts.getAuthToken?.() ?? null);
+    $("admin-tab-effects").hidden = false;
+    mountEffectsAdminControl($("admin-effects-panel"), {
+      getAuthToken: () => opts.getAuthToken?.() ?? null,
+      onPreviewMine: (tier) => opts.onPreviewMine?.(tier),
+    });
     let pref = false;
     try {
       pref = localStorage.getItem("NSPACE_MOVEMENT_WATCH") === "1";

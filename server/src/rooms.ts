@@ -1,3 +1,5 @@
+import { currentDayNightState, type DayNightState } from "./dayNight.js";
+import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
 import { currentHolidayState, type HolidayState } from "./holidayCalendar.js";
 import { findMapWalk } from "./mapWalk.js";
 import {
@@ -1760,6 +1762,8 @@ type OutMsg =
       roomBackgroundNeutral?: RoomBackgroundNeutral | null;
       /** Seasonal decorations; null = none right now, omitted = this room never has any. */
       holiday?: HolidayState | null;
+      /** Time of day; null = switched off, omitted = this room keeps its own sky. */
+      dayNight?: DayNightState | null;
       /** Dynamic rooms: tile used for default visitor spawn (custom or room center). */
       roomJoinSpawn?: { x: number; z: number; customized: boolean };
       /** True when this connection arrived through a teleporter and can step back onto it. */
@@ -2054,7 +2058,11 @@ type OutMsg =
       recoverable?: boolean;
       x?: number;
       z?: number;
+      /** Stack level of the mined block. */
+      y?: number;
       amountNim?: string;
+      /** How big a show the payout gets (`mineTier.ts`). */
+      mineTier?: MineTier;
       /** True when Daily Earn Allowance partial-filled or zeroed this claim. */
       dailyEarnAllowanceBound?: boolean;
       /** True when claim refused because Daily Earn remaining is 0 (hostage gate). */
@@ -2269,6 +2277,19 @@ type OutMsg =
   | {
       type: "holidayState";
       holiday: HolidayState | null;
+    }
+  | {
+      type: "dayNightState";
+      dayNight: DayNightState | null;
+    }
+  | {
+      /** Someone else in the room mined a big payout. The amount is never sent. */
+      type: "mineBurst";
+      x: number;
+      z: number;
+      y: number;
+      tier: MineTier;
+      minerAddress: string;
     }
   | {
       type: "shopAccess";
@@ -5462,6 +5483,23 @@ export function syncHolidayState(): void {
   for (const roomId of HOLIDAY_ROOM_IDS) {
     for (const c of rooms.get(roomId)?.values() ?? []) {
       wsSafeSend(c.ws, { type: "holidayState", holiday } satisfies OutMsg);
+    }
+  }
+}
+
+/** Rooms with day and night: the same two that everyone passes through. */
+const DAY_NIGHT_ROOM_IDS: ReadonlySet<string> = new Set([CHAMBER_ROOM_ID, HUB_ROOM_ID]);
+
+function dayNightStateForRoom(roomId: string): DayNightState | null | undefined {
+  return DAY_NIGHT_ROOM_IDS.has(normalizeRoomId(roomId)) ? currentDayNightState() : undefined;
+}
+
+/** After an admin changes it. Otherwise clients keep time by themselves from the welcome. */
+export function syncDayNightState(): void {
+  const dayNight = currentDayNightState();
+  for (const roomId of DAY_NIGHT_ROOM_IDS) {
+    for (const c of rooms.get(roomId)?.values() ?? []) {
+      wsSafeSend(c.ws, { type: "dayNightState", dayNight } satisfies OutMsg);
     }
   }
 }
@@ -8881,6 +8919,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       roomBackgroundHueDeg: welcomeBgState.hueDeg,
       roomBackgroundNeutral: welcomeBgState.neutral,
       holiday: holidayStateForRoom(targetRoomId),
+      dayNight: dayNightStateForRoom(targetRoomId),
       ...joinSpawnWelcomeExtras(targetRoomId, address),
       allowNoWalkFloorPaint: canPaintNoWalkFloorInRoom(targetRoomId, address),
       saleDisplays: listSaleDisplaysWire(targetRoomId, {
@@ -11157,6 +11196,7 @@ export function addClient(
       roomBackgroundHueDeg: joinWelcomeBgState.hueDeg,
       roomBackgroundNeutral: joinWelcomeBgState.neutral,
       holiday: holidayStateForRoom(roomId),
+      dayNight: dayNightStateForRoom(roomId),
       ...joinSpawnWelcomeExtras(roomId, address),
       allowNoWalkFloorPaint: canPaintNoWalkFloorInRoom(roomId, address),
       saleDisplays: listSaleDisplaysWire(roomId, {
@@ -16194,7 +16234,9 @@ export function addClient(
           ok: true,
           x: s.tileX,
           z: s.tileZ,
+          y: s.tileY,
           amountNim: (Number(tutorialClaim.rewardLuna) / 100_000).toFixed(4),
+          mineTier: mineTierForLuna(tutorialClaim.rewardLuna),
           tutorialMineComplete: true,
         } satisfies OutMsg);
         scheduleRoomSave(currentRoomId, "tutorialClaim");
@@ -16253,6 +16295,7 @@ export function addClient(
         conn.sessionId,
         claimId
       );
+      const mineTier = mineTierForLuna(claim.rewardLuna);
       const earnExtras: {
         dailyEarnAllowanceBound?: boolean;
         dailyEarnRemainingNim?: string;
@@ -16277,9 +16320,18 @@ export function addClient(
           ok: true,
           x: s.tileX,
           z: s.tileZ,
+          y: s.tileY,
           amountNim: (Number(claim.rewardLuna) / 100_000).toFixed(4),
+          mineTier,
           ...earnExtras,
         } satisfies OutMsg);
+      if (mineTierIsShared(mineTier) && !conn.adminInvisible) {
+        broadcast(
+          currentRoomId,
+          { type: "mineBurst", x: s.tileX, z: s.tileZ, y: s.tileY, tier: mineTier, minerAddress: address },
+          address
+        );
+      }
       recordBlockMined(address, achievementUnlockHandler(ws));
       if (s.claimIntent === "direct_adjacent_click") {
         recordImpatientMiner(address, achievementUnlockHandler(ws));

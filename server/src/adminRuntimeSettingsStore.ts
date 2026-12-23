@@ -55,7 +55,22 @@ export type AdminRuntimeSettings = {
    * them, a theme name shows that theme on any date.
    */
   holidayMode: HolidayModeSetting;
+  /** Day and night in the Hub and the Commons (`dayNight.ts`). */
+  dayNightMode: DayNightModeSetting;
 };
+
+/** `auto` follows the clock, `fast` is a one-minute day for testing, the rest stand still. */
+const DAY_NIGHT_MODES = ["auto", "fast", "day", "sunset", "night", "sunrise", "off"] as const;
+export type DayNightModeSetting = (typeof DAY_NIGHT_MODES)[number];
+
+export function parseDayNightModeSetting(v: unknown): DayNightModeSetting | null {
+  return DAY_NIGHT_MODES.includes(v as DayNightModeSetting) ? (v as DayNightModeSetting) : null;
+}
+
+/** On everywhere but the live server, where an admin decides. */
+export function defaultDayNightMode(nodeEnv: string | undefined): DayNightModeSetting {
+  return nodeEnv === "production" ? "off" : "auto";
+}
 
 export type HolidayModeSetting = "auto" | "off" | "christmas" | "new-year";
 
@@ -85,6 +100,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   landDefaults: DEFAULT_LAND_PRICING,
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
+  dayNightMode: defaultDayNightMode(process.env.NODE_ENV),
 };
 
 type StoreFile = { settings: AdminRuntimeSettings };
@@ -134,6 +150,8 @@ function readStore(): StoreFile {
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
     merged.holidayMode =
       parseHolidayModeSetting((s as AdminRuntimeSettings).holidayMode) ?? DEFAULTS.holidayMode;
+    merged.dayNightMode =
+      parseDayNightModeSetting((s as AdminRuntimeSettings).dayNightMode) ?? DEFAULTS.dayNightMode;
     return { settings: merged };
   } catch {
     return { settings: { ...DEFAULTS } };
@@ -186,6 +204,10 @@ export function getHolidayModeSetting(): HolidayModeSetting {
   return hotSettings().holidayMode;
 }
 
+export function getDayNightModeSetting(): DayNightModeSetting {
+  return hotSettings().dayNightMode;
+}
+
 export function getAdminRuntimeSettings(): AdminRuntimeSettings {
   return { ...readStore().settings };
 }
@@ -227,6 +249,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.holidayMode !== undefined) {
     next.holidayMode = parseHolidayModeSetting(patch.holidayMode) ?? cur.holidayMode;
+  }
+  if (patch.dayNightMode !== undefined) {
+    next.dayNightMode = parseDayNightModeSetting(patch.dayNightMode) ?? cur.dayNightMode;
   }
   writeStore({ settings: next });
   if (patch.streamObserverAddresses !== undefined) {

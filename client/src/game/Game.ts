@@ -1299,6 +1299,34 @@ function tileKeyFromInstancedPick(
   return keys?.[instanceId] ?? null;
 }
 
+/** Used when the server does not say how long a mined block rests. */
+const MINED_BLOCK_COOLDOWN_MS = 60_000;
+/** Height left right after mining, and just before the block is gold again. */
+const MINED_BLOCK_STUB = 0.2;
+const MINED_BLOCK_NEARLY = 0.9;
+const MINED_BLOCK_DARK = new THREE.Color(0x1a1a1a);
+const MINED_BLOCK_WARM = new THREE.Color(0x6e5312);
+/** Growing a block takes a minute: a few steps a second look smooth. */
+const REGROW_STEP_MS = 200;
+
+/** A mined gold block on its way back: a low dark stub that grows until it can be mined again. */
+type RegrowingBlock = {
+  body: THREE.Group;
+  mat: THREE.MeshStandardMaterial;
+  hVis: number;
+  shrinks: boolean;
+  fromMs: number;
+  durationMs: number;
+};
+
+function poseRegrowingBlock(r: RegrowingBlock, nowMs: number): void {
+  const k = Math.min(1, Math.max(0, (nowMs - r.fromMs) / r.durationMs));
+  const height = r.shrinks ? MINED_BLOCK_STUB + (MINED_BLOCK_NEARLY - MINED_BLOCK_STUB) * k : 1;
+  r.body.scale.y = height;
+  r.body.position.y = (-r.hVis / 2) * (1 - height);
+  r.mat.color.lerpColors(MINED_BLOCK_DARK, MINED_BLOCK_WARM, k * k);
+}
+
 /** GPU particles around active (minable) claimable blocks. */
 const MINEABLE_SPARKLE_COUNT = 48;
 
@@ -1536,7 +1564,9 @@ function miningRewardTextHeightPx(ctx: CanvasRenderingContext2D, label: string):
 
 function rasterMiningRewardFloatingCanvas(
   amount: string,
-  color: string
+  color: string,
+  /** Line above the amount, e.g. "JACKPOT". */
+  title?: string
 ): { canvas: HTMLCanvasElement; screenHeightPx: number } {
   const label = formatMiningRewardLabel(amount);
   const font = FLOATING_REWARD_MINING_FONT;
@@ -1554,8 +1584,15 @@ function rasterMiningRewardFloatingCanvas(
     FLOATING_REWARD_TEXT_OUTLINE_PX * 2 +
     FLOATING_REWARD_TEXT_SHADOW_PAD * 2;
   const innerW = logoW + gap + tw;
-  const w = Math.ceil(innerW + padX);
-  const h = FLOATING_REWARD_MINING_CANVAS_H;
+  const titleFont = font.replace("40px", "34px");
+  let titleW = 0;
+  if (title) {
+    ctx.font = titleFont;
+    titleW = ctx.measureText(title).width;
+  }
+  const titleH = title ? 44 : 0;
+  const w = Math.ceil(Math.max(innerW, titleW) + padX);
+  const h = FLOATING_REWARD_MINING_CANVAS_H + titleH;
   canvas.width = w;
   canvas.height = h;
 
@@ -1563,7 +1600,7 @@ function rasterMiningRewardFloatingCanvas(
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const cx = (w - innerW) / 2;
-  const midY = h / 2;
+  const midY = titleH + FLOATING_REWARD_MINING_CANVAS_H / 2;
   const lx = cx;
   const ly = midY - logoH / 2;
 
@@ -1579,7 +1616,13 @@ function rasterMiningRewardFloatingCanvas(
 
   fillTextWithWhiteOutline(ctx, label, cx + logoW + gap, midY, color);
 
-  return { canvas, screenHeightPx };
+  if (title) {
+    ctx.font = titleFont;
+    ctx.textAlign = "center";
+    fillTextWithWhiteOutline(ctx, title, w / 2, titleH / 2 + 14, "#ffffff");
+  }
+
+  return { canvas, screenHeightPx: (screenHeightPx * h) / FLOATING_REWARD_MINING_CANVAS_H };
 }
 
 type FloatingTextEntry = {
@@ -2616,6 +2659,9 @@ export class Game {
   private doorPulseTime = 0;
   /** Phase clock for active claimable (minable) block sparkle particles. */
   private mineableSparkleAnimTime = 0;
+  /** Mined gold blocks growing back (see {@link poseRegrowingBlock}). */
+  private readonly regrowingBlocks = new Set<THREE.Group>();
+  private nextRegrowStepMs = 0;
   /** Signboards (admin-placed message signs) */
   private readonly signboards = new Map<
     string,
@@ -3409,6 +3455,13 @@ export class Game {
   /** World diameter of avatar identicons. */
   avatarIdenticonDiameter(): number {
     return this.avatarIdenticonWorldDiameter();
+  }
+
+  /** Middle of a placed block, or of an empty tile at that level. */
+  placedBlockCenter(x: number, z: number, y: number): THREE.Vector3 {
+    const meta = this.getPlacedAt(x, z, y);
+    const h = (meta ? placedBlockHeight(meta) : BLOCK_SIZE) * this.blockVisualScale;
+    return new THREE.Vector3(x, y * BLOCK_SIZE + h / 2, z);
   }
 
   /** Rendered avatar position for self or a remote player. */
@@ -17106,6 +17159,22 @@ export class Game {
     } else {
       g.userData.mineableSparklePoints = undefined;
     }
+    if (meta.claimable && !meta.active && !ghost && !opts?.inspectorPreview) {
+      const body = new THREE.Group();
+      body.add(...g.children);
+      g.add(body);
+      g.userData.regrow = {
+        body,
+        mat,
+        hVis,
+        // A block standing on this one would be left hanging in the air.
+        shrinks: !this.getPlacedAt(opts?.tileX ?? NaN, opts?.tileZ ?? NaN, floorLayer + 1),
+        fromMs: meta.lastClaimedAt ?? 0,
+        durationMs: meta.cooldownMs ?? MINED_BLOCK_COOLDOWN_MS,
+      } satisfies RegrowingBlock;
+      poseRegrowingBlock(g.userData.regrow as RegrowingBlock, Date.now());
+      this.regrowingBlocks.add(g);
+    }
     g.renderOrder = placedBlockStackRenderOrder(floorLayer);
     if (
       !ghost &&
@@ -18419,6 +18488,18 @@ export class Game {
     return any;
   }
 
+  private updateRegrowingBlocks(nowMs: number): void {
+    if (this.regrowingBlocks.size === 0 || nowMs < this.nextRegrowStepMs) return;
+    this.nextRegrowStepMs = nowMs + REGROW_STEP_MS;
+    const wallMs = Date.now();
+    for (const g of this.regrowingBlocks) {
+      // Rebuilt, removed or scrolled away: the new mesh registers itself.
+      if (g.parent) poseRegrowingBlock(g.userData.regrow as RegrowingBlock, wallMs);
+      else this.regrowingBlocks.delete(g);
+    }
+    if (this.regrowingBlocks.size > 0) this.requestRender();
+  }
+
   private updateSignpostHintSprites(): boolean {
     const t = this.mineableSparkleAnimTime;
     const px = this.selfMesh?.position.x ?? this.cameraLookAt.x;
@@ -18735,6 +18816,7 @@ export class Game {
     const hasBlockClaimBar = this.syncBlockClaimProgressBar(renderNow * 0.001);
 
     const hasMineableSparkles = this.updateMineableBlockSparkles();
+    this.updateRegrowingBlocks(renderNow);
     const hasSignpostHintMotion = this.updateSignpostHintSprites();
     const hasDirectoryPortalHover = this.updateDirectoryPortalChrome(renderNow);
     const hasTutorialMineHighlight = this.tutorialMineHighlightTile !== null;
@@ -19241,7 +19323,14 @@ export class Game {
 
     const blockHeight = 1.0;
     const startY = blockHeight + 0.5;
-    if (avatarGroup) {
+    if (avatarGroup && miningReward) {
+      // Your own payout: never hidden behind a wall or tinted by glass, which is its own later draw group.
+      material.depthTest = false;
+      const front = new THREE.Group();
+      front.renderOrder = 20;
+      front.add(sprite);
+      avatarGroup.add(front);
+    } else if (avatarGroup) {
       avatarGroup.add(sprite);
     } else {
       sprite.position.set(x, startY, z);
@@ -19307,7 +19396,9 @@ export class Game {
   private removeFloatingTextEntry(key: string): void {
     const entry = this.floatingTexts.get(key);
     if (!entry) return;
+    const holder = entry.sprite.parent;
     entry.sprite.removeFromParent();
+    if (entry.miningReward && holder !== entry.avatarGroup) holder?.removeFromParent();
     entry.texture.dispose();
     entry.material.dispose();
     this.floatingTexts.delete(key);
@@ -19447,7 +19538,9 @@ export class Game {
    */
   showSelfPlayerMiningReward(
     amount: string,
-    color = MINING_REWARD_FLOAT_COLOR
+    color = MINING_REWARD_FLOAT_COLOR,
+    /** Bigger, longer and with a line above it, for big payouts. */
+    opts?: { scale?: number; durationMs?: number; title?: string }
   ): void {
     if (!this.selfMesh) return;
     const trimmed = amount.trim();
@@ -19455,16 +19548,17 @@ export class Game {
     const key = `__self_mining_reward__${Date.now()},${++this.floatingTextSeq}`;
     const { canvas, screenHeightPx } = rasterMiningRewardFloatingCanvas(
       trimmed,
-      color
+      color,
+      opts?.title
     );
     this.addFloatingTextFromCanvas(
       key,
       0,
       0,
       canvas,
-      FLOATING_REWARD_MINING_DURATION_MS,
+      opts?.durationMs ?? FLOATING_REWARD_MINING_DURATION_MS,
       "classic",
-      screenHeightPx,
+      screenHeightPx * (opts?.scale ?? 1),
       { amount: trimmed, color },
       this.selfMesh
     );

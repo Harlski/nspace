@@ -387,6 +387,7 @@
   "mining.hintApproach": "Pumunta sa tile na direktang katabi ng block (gilid, hindi sulok).",
   "mining.restricted": "Restricted ang mining sa account na ito.",
   "mining.guestWallet": "Mag-connect ng wallet para kumita ng NIM mula sa mining.",
+  "mining.jackpot": "JACKPOT",
   "dailyEarn.limitTitle": "Naabot na ang daily NIM limit",
   "dailyEarn.limitSubtitle": "Mag-level up via Achievements para tumaas ang cap mo",
   "dailyEarn.openAchievements": "Buksan ang Achievements",

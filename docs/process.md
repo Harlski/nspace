@@ -60,6 +60,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 |----------|--------|--------|
 | `JWT_SECRET` | server | Required for real auth; dev script uses a placeholder |
 | `MODERATION_STORE_FILE` | server | Optional JSON path for username bans, channel mutes, and Mining Restrictions (default `server/data/moderation.json`) |
+| `MINE_JACKPOT_MIN_NIM` | server | Payout from which a mined block shows the Jackpot burst (default `1.9`). Only changes the effect, never the amount |
 | `MINING_CHALLENGE_STORE_FILE` | server | Optional JSON path for Mining Challenge holds, 30-minute immunity, the 24-hour begin log, and Challenge Grants (default `server/data/mining-challenges.json`) |
 | `TURNSTILE_SECRET_KEY` | server | Cloudflare Turnstile secret. When unset, Mining Challenge does not open new holds |
 | `TURNSTILE_SITE_KEY` | server | Public Turnstile site key, sent on welcome as `turnstileSiteKey` so the claim bar can render the captcha |

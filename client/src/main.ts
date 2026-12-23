@@ -216,7 +216,10 @@ import {
 import { mergeStateDeltaPlayer } from "./net/mergeStateDeltaPlayer.js";
 import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
+import { mountDayNight } from "./dayNight/index.js";
 import { mountHolidayDressing } from "./holiday/index.js";
+import { mountMiningFx } from "./miningFx/index.js";
+import { isMineTier, MINE_LOOKS, type MineTier } from "./miningFx/tiers.js";
 import { createVoxelTextEditor } from "./voxelText/editor.js";
 import type { SaleDisplayEditHandlers } from "./ui/saleDisplayPanels.js";
 import type { SaleDisplayWire } from "./cosmetics/saleDisplayTypes.js";
@@ -1086,6 +1089,33 @@ function enterGame(
 
   const game = new Game(canvasHost);
   const holiday = mountHolidayDressing(game);
+  const dayNight = mountDayNight(game);
+  const miningFx = mountMiningFx(game);
+  /** Burst and payout text for a block this player mined. */
+  const showOwnMine = (
+    tier: MineTier,
+    tile: { x: number; z: number; y?: number },
+    amountNim: string
+  ): void => {
+    miningFx.play(tier, tile, selfAddress);
+    const look = MINE_LOOKS[tier];
+    game.showSelfPlayerMiningReward(amountNim, undefined, {
+      scale: look.labelScale,
+      durationMs: look.labelMs,
+      ...(tier === "jackpot" ? { title: t("mining.jackpot") } : {}),
+    });
+  };
+  /** Local look at a tier on the tile next to you: no block is mined and nothing is paid. */
+  const previewMine = (tier: MineTier): void => {
+    const p = game.getSelfPosition();
+    const amounts: Record<MineTier, string> = {
+      small: "0.2100",
+      good: "0.9400",
+      great: "1.6300",
+      jackpot: "1.9700",
+    };
+    if (p) showOwnMine(tier, { x: Math.round(p.x) - 1, z: Math.round(p.z) }, amounts[tier]);
+  };
   // The Shaper's Atelier: Hexley's vendor menu (opened from Hexley, the mirror and "Details & buy").
   const shaperVendor = createShaperVendorPanel(document.body, {
     tryOn: (slot, presetId, label) => game.tryOnAtelierPreset(slot, presetId, label),
@@ -1313,6 +1343,8 @@ function enterGame(
       tryOn: (slot: Parameters<typeof game.tryOnAtelierPreset>[0], presetId: string, label?: string) =>
         game.tryOnAtelierPreset(slot, presetId, label ?? presetId),
       pos: () => game.getSelfPosition(),
+      /** Play a mining burst on the tile next to you (nothing is paid): mine("jackpot"). */
+      mine: previewMine,
       /** The three.js scene, for headless capture scripts (hide a label, inspect objects). */
       scene: () => game.scene,
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
@@ -2799,6 +2831,7 @@ function enterGame(
       if (ws) sendAdminBots(ws, count);
     },
     getAuthToken: () => token,
+    onPreviewMine: previewMine,
     onMiningChallengeSelf: (action) => {
       if (ws && ws.readyState === WebSocket.OPEN) {
         sendMiningChallengeSelf(ws, action);
@@ -3592,6 +3625,8 @@ function enterGame(
     ws = null;
     adminOverlay.destroy();
     holiday.destroy();
+    dayNight.destroy();
+    miningFx.destroy();
     saleDisplayPanels.destroy();
     voxelTextEditor.dispose();
     persistLastSessionRoomHint();
@@ -6097,6 +6132,14 @@ function enterGame(
       holiday.show(msg.holiday);
       return;
     }
+    if (msg.type === "dayNightState") {
+      dayNight.show(msg.dayNight);
+      return;
+    }
+    if (msg.type === "mineBurst") {
+      if (isMineTier(msg.tier)) miningFx.play(msg.tier, msg, msg.minerAddress);
+      return;
+    }
     if (msg.type === "shopAccess") {
       applySessionShopAccess({
         shopOpen: msg.shopOpen,
@@ -6342,6 +6385,8 @@ function enterGame(
         neutral: msg.roomBackgroundNeutral,
       });
       holiday.show(msg.holiday);
+      dayNight.show(msg.dayNight);
+      miningFx.clear();
       game.setSelf(msg.self.address, msg.self.displayName);
       selfAddress = msg.self.address;
       syncGuestToolbarMode();
@@ -7258,7 +7303,11 @@ function enterGame(
           ? msg.amountNim
           : "1.0000";
         cancelActiveNimClaim?.();
-        game.showSelfPlayerMiningReward(reward);
+        if (isMineTier(msg.mineTier) && msg.x !== undefined && msg.z !== undefined) {
+          showOwnMine(msg.mineTier, { x: msg.x, z: msg.z, y: msg.y }, reward);
+        } else {
+          game.showSelfPlayerMiningReward(reward);
+        }
         if (
           typeof msg.dailyEarnRemainingNim === "string" &&
           typeof msg.dailyEarnCeilingNim === "string"

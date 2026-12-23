@@ -401,6 +401,7 @@
   "mining.restricted": "Mining is restricted on this account.",
   "mining.disabled": "Mining is disabled on this account.",
   "mining.guestWallet": "Connect a wallet to earn NIM from mining.",
+  "mining.jackpot": "JACKPOT",
   "dailyEarn.limitTitle": "Daily NIM limit reached",
   "dailyEarn.limitSubtitle": "Level up via Achievements to increase your cap",
   "dailyEarn.openAchievements": "Open Achievements",

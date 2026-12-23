@@ -1,0 +1,32 @@
+# Day and Night
+
+A sky for the Hub (`chamber`) and the Commons (`hub`) that goes through day, sunset, night and sunrise. One day takes 48 minutes and every player sees the same time.
+
+**Only drawn.** Rooms, blocks and saved background colors do not change. Other rooms keep their own plain sky.
+
+## Turning it on and off
+
+In-game **Admin → Effects → Day and night** (`dayNightMode`). Players in those rooms see a change right away.
+
+| Mode | Shows |
+|------|-------|
+| `auto` | The 48 minute day |
+| `fast` | A 1 minute day, for testing |
+| `day`, `sunset`, `night`, `sunrise` | That moment, standing still |
+| `off` | The room's own plain sky |
+
+Until an admin picks a mode it is `off` in production and `auto` everywhere else.
+
+To try a look in your own browser only, add `?sky=day`, `sunset`, `night`, `sunrise`, `fast` or `off` to the game address.
+
+## Parts
+
+- `client/src/dayNight/sky.ts`: colors and the timeline. `layer.ts`: the sky with stars, the clouds, and one see-through sheet over the room that tints it. No scene lights are used. `index.ts` loads the drawing code only in a room that has a sky.
+- `server/src/dayNight.ts`: the clock.
+- Wire: `welcome.dayNight` (`null` = off, omitted = this room never has it) as `{ phase, cycleMs }`, and `dayNightState` when an admin changes it. `cycleMs: null` means the time stands still. An older client ignores both.
+
+Name labels, payout numbers and fairy lights are drawn after the tint, so they stay bright at night.
+
+## Removing it
+
+Delete `client/src/dayNight/`, `server/src/dayNight.ts` and `server/test/dayNight.test.ts`, then follow the compiler or search for `dayNight`. There is no room data to clean up.

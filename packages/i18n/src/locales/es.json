@@ -387,6 +387,7 @@
   "mining.hintApproach": "Muévete a una casilla directamente junto al bloque (borde, no esquina).",
   "mining.restricted": "La minería está restringida en esta cuenta.",
   "mining.guestWallet": "Conecta una billetera para ganar NIM minando.",
+  "mining.jackpot": "¡PREMIO GORDO!",
   "dailyEarn.limitTitle": "Límite diario de NIM alcanzado",
   "dailyEarn.limitSubtitle": "Sube de nivel con Logros para aumentar tu tope",
   "dailyEarn.openAchievements": "Abrir Logros",
