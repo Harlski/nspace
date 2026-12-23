@@ -495,7 +495,7 @@ export function adminSystemPageHtml(): string {
           "<div class='sys-section'><h2>Event loop delay (max per " +
           esc(String((j.sampling && j.sampling.intervalMs) || 5000)) +
           " ms sample)</h2>" +
-          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples with stall timings, open requests and world saves to investigate spikes. Record stalls to see which code ran during each one. Starting a recording pauses the server for a moment, usually under half a second.</p>" +
+          "<p class='sys-hint'>Each bar shows the longest interval between 20 ms probes. Download the last ten minutes of samples with stall timings, open requests and world saves to investigate spikes. Record stalls to see which code ran during each one of 20 ms or more. Starting a recording pauses the server for a moment, usually under half a second.</p>" +
           barChartHtml(j.lagSeries, "maxMs", "") +
           worldSaveSummary(j.worldSaves) +
           recordingSummary(j.cpuRecording, j.stallProfiles) +

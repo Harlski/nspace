@@ -85,7 +85,7 @@ Payout WASM work runs in the sidecar - **not** on the game-server event loop.
 **Claim-id dedupe I/O:** `delivered-claim-ids.jsonl` (game outbox) and `accepted-claim-ids.jsonl` (payout service) append **one line per new claim**. Legacy `*.json` arrays are loaded once, rewritten to JSONL, and renamed to `*.json.pre-jsonl.bak`. Rewriting the full JSON array on every claim previously caused multi-MB sync writes and frequent `[event-loop] stall` lines under mining load.
 
 ```bash
-EVENT_LOOP_STALL_LOG_MS=50    # log event-loop stalls >= 50 ms (0 disables)
+EVENT_LOOP_STALL_LOG_MS=50    # log event-loop stalls >= 50 ms (0 disables); Admin → System lists them from 20 ms
 ```
 
 After deploy, confirm migration logs once, then:

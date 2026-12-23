@@ -705,7 +705,7 @@ test("recordDistinctTileWalked dedupes tiles and rejects ineligible rooms", asyn
 test("queued tiles are saved together and still unlock Marathon I", async () => {
   await withAchievementStore(async ({
     queueDistinctTilesWalked,
-    flushWalkedTiles,
+    flushPendingProgress,
     countAchievementSeenWithPrefix,
   }) => {
     const unlocked: string[] = [];
@@ -716,8 +716,8 @@ test("queued tiles are saved together and still unlock Marathon I", async () => 
     }
     queueDistinctTilesWalked(WALLET, "canvas", [{ x: 0, z: 0 }]);
     assert.equal(countAchievementSeenWithPrefix(WALLET, "tile:"), 0);
-    flushWalkedTiles();
-    flushWalkedTiles();
+    flushPendingProgress();
+    flushPendingProgress();
     assert.equal(countAchievementSeenWithPrefix(WALLET, "tile:"), 1000);
     assert.deepEqual(unlocked.filter((id) => id === "exploration-marathon-1"), ["exploration-marathon-1"]);
   });
@@ -1064,22 +1064,49 @@ test("98% is good enough is a one-time field payout badge", async () => {
   });
 });
 
-test("Billboard Audience accrues dwell milliseconds toward 60s", async () => {
+test("Billboard Audience saves ticks near a billboard together and unlocks at 60s", async () => {
   await withAchievementStore(async ({
-    recordBillboardDwellMs,
+    queueBillboardDwellMs,
+    flushPendingProgress,
     getAchievementsForWallet,
   }) => {
-    recordBillboardDwellMs(WALLET, 30_000);
-    const mid = getAchievementsForWallet(WALLET).achievements.find(
-      (a) => a.achievementId === "mining-billboard-audience"
-    );
-    assert.equal(mid?.progress, 30_000);
-    assert.equal(mid?.threshold, 60_000);
-    recordBillboardDwellMs(WALLET, 30_000);
-    const done = getAchievementsForWallet(WALLET).achievements.find(
-      (a) => a.achievementId === "mining-billboard-audience"
-    );
-    assert.equal(done?.completed, true);
+    const unlocked: string[] = [];
+    const standNearby = (ms: number) => {
+      for (let t = 0; t < ms; t += 50) {
+        queueBillboardDwellMs(WALLET, 50, (u) => unlocked.push(...u.map((a) => a.achievementId)));
+      }
+    };
+    const audience = () =>
+      getAchievementsForWallet(WALLET).achievements.find(
+        (a) => a.achievementId === "mining-billboard-audience"
+      );
+    const { getCampaignDatabase } = await import("../src/campaignStore.js");
+    const db = getCampaignDatabase();
+    const writes = () => (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
+
+    const before = writes();
+    standNearby(30_000);
+    assert.equal(writes(), before, "the tick itself never writes");
+    flushPendingProgress();
+    assert.equal(writes(), before + 1, "600 ticks are one write");
+    assert.equal(audience()?.progress, 30_000);
+    assert.equal(audience()?.threshold, 60_000);
+
+    standNearby(30_000);
+    assert.deepEqual(unlocked, []);
+    flushPendingProgress();
+    assert.equal(audience()?.completed, true);
+    assert.deepEqual(unlocked, ["mining-billboard-audience"]);
+  });
+});
+
+test("progress by prefix counts only keys that start with it", async () => {
+  await withAchievementStore(async ({ recordAchievementSeen, countAchievementSeenWithPrefix }) => {
+    for (const key of ["door:a", "door:b", "door", "doors:c", "Door:d", "room:door:e"]) {
+      recordAchievementSeen(WALLET, key);
+    }
+    recordAchievementSeen("NQ07 TEST000000000000000000000000000002", "door:a");
+    assert.equal(countAchievementSeenWithPrefix(WALLET, "door:"), 2);
   });
 });
 

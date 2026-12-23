@@ -561,6 +561,7 @@ const TERRAIN_TILE_CORE_COLOR = 0x2d3340;
 /** Pixel room implicit base tint when a tile has no explicit `baseFloorColor` entry. */
 import { pixelImplicitFloorColorRgb } from "./pixelFloorColors.js";
 import { BlockPhaseIn } from "./blockPhaseIn.js";
+import { GroundEdges } from "./groundEdges.js";
 const TERRAIN_TILE_EXTRA_COLOR = 0x3d5a4a;
 /** Door tiles glow with cyan/teal portal effect */
 const TERRAIN_TILE_DOOR_COLOR = 0x06b6d4;
@@ -2144,6 +2145,8 @@ export class Game {
   /** One record per live walkable tile (core grid + extra); void shows scene background only. */
   private readonly walkableFloorTiles = new Map<string, WalkableFloorTile>();
   private walkableFloorVisualMeshes: THREE.InstancedMesh[] = [];
+  /** Side walls under the floor's rim, so the ground looks thick. */
+  private readonly groundEdges: GroundEdges<WalkableFloorTile>;
   /** Tile key → instance index in the unified solid floor InstancedMesh (stream / large rooms). */
   private readonly walkableFloorSolidVisualIndex = new Map<string, number>();
   /** Instance index → tile key in the unified solid floor batch (for swap-remove). */
@@ -2891,6 +2894,12 @@ export class Game {
     const aspect = 16 / 9;
     this.overviewBlocks = new OverviewBatches(this.scene);
     this.overviewFloor = new OverviewBatches(this.scene);
+    this.groundEdges = new GroundEdges(this.scene, this.walkableFloorTiles, {
+      colorOf: (t) =>
+        t.isPortalGlow ? TERRAIN_TILE_DOOR_COLOR : walkableFloorTileVisualColor(t),
+      topY: WALKABLE_FLOOR_TOP_Y,
+      onMesh: (mesh) => this.blockPhaseIn.track(mesh),
+    });
     const farSignMaterial = createSignpostMaterial();
     farSignMaterial.emissive.setHex(SIGNPOST_GLOW_COLOR);
     farSignMaterial.emissiveIntensity = 0.05;
@@ -3914,6 +3923,7 @@ export class Game {
     // Floor/door visuals are residency-incremental; clearing chunk residency alone
     // does not mark prior-room tiles as "left", so dispose them explicitly.
     this.walkableFloorTiles.clear();
+    this.groundEdges.reset();
     this.disposeWalkableFloorVisualMeshes();
     for (const [, marker] of this.doorMarkerMeshes) {
       this.scene.remove(marker);
@@ -14727,6 +14737,7 @@ export class Game {
     this.extraFloorKeysByChunk.clear();
     this.disposeInstancedBlockMeshes();
     this.walkableFloorTiles.clear();
+    this.groundEdges.reset();
     this.disposeWalkableFloorVisualMeshes();
     for (const [, marker] of this.doorMarkerMeshes) {
       this.scene.remove(marker);
@@ -14736,6 +14747,7 @@ export class Game {
     this.doorMarkerMeshes.clear();
     this.clearTeleporterMarkers();
     this.voxelTexts.dispose();
+    this.groundEdges.dispose();
     this.walkableFloorTileTopGeom.dispose();
     this.walkableFloorSolidMaterial.dispose();
     this.walkableFloorPortalMaterial.dispose();
@@ -15545,7 +15557,7 @@ export class Game {
   }
 
   private removeWalkableFloorMeshAtKey(k: string): void {
-    this.walkableFloorTiles.delete(k);
+    if (this.walkableFloorTiles.delete(k)) this.groundEdges.touch(k);
     const marker = this.doorMarkerMeshes.get(k);
     if (marker) {
       this.scene.remove(marker);
@@ -15600,6 +15612,7 @@ export class Game {
         extraColorRgb: wantExtraColor,
         coreColorRgb: wantCoreColor,
       });
+      this.groundEdges.touch(k);
     }
 
     const marker = this.doorMarkerMeshes.get(k);
@@ -16768,6 +16781,7 @@ export class Game {
   private syncResidentWalkableFloors(): void {
     if (this.meshResidentChunks.size === 0) {
       this.walkableFloorTiles.clear();
+      this.groundEdges.reset();
       this.disposeWalkableFloorVisualMeshes();
       for (const [, marker] of this.doorMarkerMeshes) {
         this.scene.remove(marker);
@@ -16812,7 +16826,10 @@ export class Game {
       singleBatch &&
       !removedPortal &&
       this.patchWalkableFloorSolidBatch(removedTileKeys, []);
-    for (const k of removedTileKeys) this.walkableFloorTiles.delete(k);
+    for (const k of removedTileKeys) {
+      this.walkableFloorTiles.delete(k);
+      this.groundEdges.touch(k);
+    }
     for (const [k, marker] of [...this.doorMarkerMeshes]) {
       const parts = k.split(",").map(Number);
       if (!Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) continue;
@@ -18828,6 +18845,13 @@ export class Game {
       this.mosquitoTagHolderSprite != null ||
       this.mosquitoTagStungSprite != null;
     const meshBuildPending = this.processMeshBuildBudget();
+    // The room-entry animation moves the walls itself; changes wait until it is over.
+    if (
+      (this.blockPhaseIn.isIdle() || this.blockPhaseIn.isHolding()) &&
+      this.groundEdges.update(this.floorTileQuadSize)
+    ) {
+      this.requestRender();
+    }
     const blockPhaseInActive = this.stepBlockPhaseIn();
     // Too small to see at whole-room scale, and each would redraw the room every frame.
     const hasAmbientMotion =

@@ -21,7 +21,7 @@ To try a look in your own browser only, add `?sky=day`, `sunset`, `night`, `sunr
 
 ## Parts
 
-- `client/src/dayNight/sky.ts`: colors and the timeline. `layer.ts`: the sky with stars, the clouds, and one see-through sheet over the room that tints it. No scene lights are used. `index.ts` loads the drawing code only in a room that has a sky.
+- `client/src/dayNight/sky.ts`: colors and the timeline. `layer.ts`: the sky with stars, the clouds, and one see-through sheet over the room that tints it. No scene lights are used. Clouds and stars have a place in the world and the wind has a fixed direction, so turning the camera swings them round with the ground. They keep their size and place on screen when the camera zooms, so holding the Telescope doesn't make them rush past. `index.ts` loads the drawing code only in a room that has a sky.
 - `server/src/dayNight.ts`: the clock.
 - Wire: `welcome.dayNight` (`null` = off, omitted = this room never has it) as `{ phase, cycleMs }`, and `dayNightState` when an admin changes it. `cycleMs: null` means the time stands still. An older client ignores both.
 

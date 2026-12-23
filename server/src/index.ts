@@ -1,11 +1,11 @@
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket } from "ws";
 import dotenv from "dotenv";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { gzip } from "node:zlib";
@@ -343,7 +343,7 @@ import {
   recordFramedOrCaptionFromLoadout,
   recordPaidInStyle,
   recordTollCrossed,
-  flushWalkedTiles,
+  flushPendingProgress,
 } from "./achievementStore.js";
 import { playerLevelFromPoints } from "./playerLevel.js";
 import { peekDailyEarnRemaining } from "./dailyEarnAllowance.js";
@@ -4563,6 +4563,12 @@ function headerValue(value: string | string[] | undefined): string | undefined {
 }
 
 wss.on("connection", (ws, req) => {
+  const started = performance.now();
+  handleGameConnection(ws, req);
+  reportSlowWork("client join", started);
+});
+
+function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
   const url = new URL(req.url || "", "http://localhost");
   const token = url.searchParams.get("token") || "";
   let address: string;
@@ -4679,7 +4685,7 @@ wss.on("connection", (ws, req) => {
       xForwardedFor: headerValue(req.headers["x-forwarded-for"]),
     }),
   });
-});
+}
 
 const clientDist = path.join(__dirname, "../../client/dist");
 
@@ -4733,7 +4739,7 @@ function shutdown(signal: string): void {
   }
   console.log(`\n${signal} - flushing world state…`);
   flushPersistWorldStateSync();
-  flushWalkedTiles();
+  flushPendingProgress();
   flushEventLogSync();
   flushCanvasClaimsSync();
   flushSignboardsSync();

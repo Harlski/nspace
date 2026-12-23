@@ -19,7 +19,7 @@ import {
 const RESOLUTION_MS = 20;
 const SAMPLE_MS = 5000;
 const SERIES_CAP = 120;
-const LOG_CAP = 250;
+const LOG_CAP = 500;
 const LOG_LINE_MAX = 480;
 
 /**
@@ -28,9 +28,14 @@ const LOG_LINE_MAX = 480;
  * timestamped stalls with `[nim-payout]` / `[nim-mutex]` lines in docker logs. The 5s
  * `monitorEventLoopDelay` sampler above only reports aggregates to `/admin/system`; this
  * prints the *moment* a stall happened to the console. `EVENT_LOOP_STALL_LOG_MS=0` disables.
+ *
+ * Shorter stalls, from `STALL_NOTE_MS`, go to the admin report and CPU recordings but not to
+ * the console. The probe only sees the part of a stall after its timer was due, so it has to
+ * run well below that threshold.
  */
-const STALL_PROBE_MS = 50;
+const STALL_PROBE_MS = 10;
 const STALL_LOG_MS = Math.max(0, Number(process.env.EVENT_LOOP_STALL_LOG_MS ?? 50));
+const STALL_NOTE_MS = Math.min(20, STALL_LOG_MS);
 
 let stallTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -216,10 +221,13 @@ export function appendAdminSystemLog(level: AdminSystemLogLevel, msg: string): v
 /** Time synchronous work only. Never include player data in operation labels. */
 export function reportSlowWork(operation: string, started: number): void {
   const elapsed = performance.now() - started;
-  if (!(STALL_LOG_MS > 0 && elapsed >= STALL_LOG_MS)) return;
-  const msg = `[slow-work] ${operation} ${elapsed.toFixed(1)} ms ending at ${new Date().toISOString()}`;
+  if (!(STALL_LOG_MS > 0 && elapsed >= STALL_NOTE_MS)) return;
+  reportStall(elapsed, `[slow-work] ${operation} ${elapsed.toFixed(1)} ms ending at ${new Date().toISOString()}`);
+}
+
+function reportStall(ms: number, msg: string): void {
   appendAdminSystemLog("warn", msg);
-  console.warn(msg);
+  if (ms >= STALL_LOG_MS) console.warn(msg);
 }
 
 function sampleOnce(): void {
@@ -279,7 +287,7 @@ export function getAdminSystemSnapshot(): {
       heapUsedMiB: mu.heapUsed / (1024 * 1024),
       externalMiB: (mu.external ?? 0) / (1024 * 1024),
     },
-    sampling: { intervalMs: SAMPLE_MS, seriesCap: SERIES_CAP, resolutionMs: RESOLUTION_MS, slowWorkMs: STALL_LOG_MS },
+    sampling: { intervalMs: SAMPLE_MS, seriesCap: SERIES_CAP, resolutionMs: RESOLUTION_MS, slowWorkMs: STALL_NOTE_MS },
     lagSeries: [...lagSeries],
     memSeries: [...memSeries],
     stallProfiles: recentStallProfiles(),
@@ -307,15 +315,13 @@ function startEventLoopStallProbe(): void {
     const now = Date.now();
     const nowPerf = performance.now();
     const lateMs = Math.round(nowPerf - lastTickPerf - STALL_PROBE_MS);
-    if (lateMs >= STALL_LOG_MS) {
+    if (lateMs >= STALL_NOTE_MS) {
       noteStall(lateMs, nowPerf - lastTickPerf);
       drainGcEntries();
       const gcSummary = gcSummaryForWindow(lastTickPerf, nowPerf);
       const open = openRequestsInWindow(lastTickPerf, nowPerf);
       const requests = open.length ? `; open requests: ${open.join(", ")}` : "";
-      const msg = `[event-loop] stall ${lateMs} ms ending at ${new Date(now).toISOString()} (${gcSummary}${requests})`;
-      console.warn(msg);
-      appendAdminSystemLog("warn", msg);
+      reportStall(lateMs, `[event-loop] stall ${lateMs} ms ending at ${new Date(now).toISOString()} (${gcSummary}${requests})`);
     }
     lastTickPerf = performance.now();
     stallTimer = setTimeout(tick, STALL_PROBE_MS);

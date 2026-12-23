@@ -331,12 +331,6 @@ function rewardDisplayName(sku: string | undefined): string | null {
   return entry?.displayName ?? null;
 }
 
-function rewardPresetId(sku: string | undefined): string | null {
-  if (!sku) return null;
-  const entry = getCatalogEntry(sku);
-  return entry?.presetId ?? null;
-}
-
 function getCounterValue(wallet: string, counter: AchievementCounterKey): number {
   const w = normalizeWallet(wallet);
   const row = requireDb()
@@ -347,14 +341,23 @@ function getCounterValue(wallet: string, counter: AchievementCounterKey): number
   return row?.value ?? 0;
 }
 
+/**
+ * Bounds for "starts with `prefix`". A `LIKE` cannot use the index on `seen_key`, so it reads
+ * every key of the wallet, and people who walk a lot have tens of thousands of tile keys.
+ */
+function prefixRange(prefix: string): [from: string, before: string] {
+  const last = prefix.length - 1;
+  return [prefix, prefix.slice(0, last) + String.fromCharCode(prefix.charCodeAt(last) + 1)];
+}
+
 function listSeenKeysWithPrefix(wallet: string, prefix: string): string[] {
   const w = normalizeWallet(wallet);
   const rows = requireDb()
     .prepare(
       `SELECT seen_key FROM achievement_seen
-       WHERE wallet = ? AND seen_key LIKE ? || '%'`
+       WHERE wallet = ? AND seen_key >= ? AND seen_key < ?`
     )
-    .all(w, prefix) as Array<{ seen_key: string }>;
+    .all(w, ...prefixRange(prefix)) as Array<{ seen_key: string }>;
   return rows.map((r) => r.seen_key);
 }
 
@@ -579,9 +582,9 @@ function countSeenKeysWithPrefix(wallet: string, prefix: string): number {
   const row = requireDb()
     .prepare(
       `SELECT COUNT(*) AS count FROM achievement_seen
-       WHERE wallet = ? AND seen_key LIKE ? || '%'`
+       WHERE wallet = ? AND seen_key >= ? AND seen_key < ?`
     )
-    .get(w, prefix) as { count: number };
+    .get(w, ...prefixRange(prefix)) as { count: number };
   return row?.count ?? 0;
 }
 
@@ -716,7 +719,6 @@ function insertCompletion(
 export function ensureAchievementRewardEntitlements(wallet: string): void {
   if (!isAchievementEligibleWallet(wallet)) return;
   const w = normalizeWallet(wallet);
-  seedAchievementRewardCatalog();
   const completedIds = listCompletedAchievementIds(w);
   for (const def of ACHIEVEMENT_DEFINITIONS) {
     if (!def.rewardSku || !completedIds.has(def.id)) continue;
@@ -1291,13 +1293,14 @@ export function recordFieldGoalPayout(
   fireAchievementEvent(wallet, "paid_in_full", onUnlock);
 }
 
-export function recordBillboardDwellMs(
+/** Time spent near a billboard, from the game tick. Saved by {@link flushPendingProgress}. */
+export function queueBillboardDwellMs(
   wallet: string,
   deltaMs: number,
   onUnlock?: AchievementUnlockCallback
 ): void {
-  if (deltaMs <= 0) return;
-  bumpAchievementCounter(wallet, "billboard_dwell_ms", deltaMs, onUnlock);
+  if (!isAchievementEligibleWallet(wallet) || deltaMs <= 0) return;
+  pendingProgressFor(wallet, onUnlock).billboardMs += deltaMs;
 }
 
 export function recordPixelCornerPainted(
@@ -1402,15 +1405,36 @@ export function recordDistinctTileWalked(
   return inserted;
 }
 
-type WalkedTiles = { keys: Set<string>; onUnlock?: AchievementUnlockCallback };
-const walkedTiles = new Map<string, WalkedTiles>();
-let walkedTilesTimer: ReturnType<typeof setTimeout> | null = null;
-const WALKED_TILES_FLUSH_MS = 4_000;
-
 /**
- * {@link recordDistinctTileWalked} for the game tick: tiles are gathered and saved together a few
- * seconds later. Saving each step on its own made the tick wait for the disk, for every walker.
+ * Progress from the game tick, saved for everyone together a few seconds later. Saving it on
+ * every tick made the tick wait for the disk: each save adds to SQLite's log, and about every
+ * 1000 pages the save that fills it up also has to sync the log and copy it into the database.
  */
+type PendingProgress = {
+  tileKeys: Set<string>;
+  billboardMs: number;
+  onUnlock?: AchievementUnlockCallback;
+};
+const pendingProgress = new Map<string, PendingProgress>();
+let pendingProgressTimer: ReturnType<typeof setTimeout> | null = null;
+const PENDING_PROGRESS_FLUSH_MS = 4_000;
+
+function pendingProgressFor(
+  wallet: string,
+  onUnlock: AchievementUnlockCallback | undefined
+): PendingProgress {
+  const w = normalizeWallet(wallet);
+  let entry = pendingProgress.get(w);
+  if (!entry) {
+    entry = { tileKeys: new Set(), billboardMs: 0 };
+    pendingProgress.set(w, entry);
+  }
+  if (onUnlock) entry.onUnlock = onUnlock;
+  pendingProgressTimer ??= setTimeout(flushPendingProgress, PENDING_PROGRESS_FLUSH_MS).unref();
+  return entry;
+}
+
+/** {@link recordDistinctTileWalked} for the game tick. Saved by {@link flushPendingProgress}. */
 export function queueDistinctTilesWalked(
   wallet: string,
   roomId: string,
@@ -1420,45 +1444,50 @@ export function queueDistinctTilesWalked(
   if (!isAchievementEligibleWallet(wallet) || pathTiles.length === 0) return;
   const keys = computeDistinctTileCredits(roomId, pathTiles, () => false);
   if (keys.length === 0) return;
-  const w = normalizeWallet(wallet);
-  const entry = walkedTiles.get(w) ?? { keys: new Set<string>() };
-  for (const key of keys) entry.keys.add(key);
-  entry.onUnlock = onUnlock;
-  walkedTiles.set(w, entry);
-  walkedTilesTimer ??= setTimeout(flushWalkedTiles, WALKED_TILES_FLUSH_MS).unref();
+  const { tileKeys } = pendingProgressFor(wallet, onUnlock);
+  for (const key of keys) tileKeys.add(key);
 }
 
-/** Saves the gathered tiles now. Also called on shutdown. */
-export function flushWalkedTiles(): void {
-  if (walkedTilesTimer) clearTimeout(walkedTilesTimer);
-  walkedTilesTimer = null;
-  const batch = [...walkedTiles];
-  walkedTiles.clear();
+/** Saves the gathered progress now. Also called on shutdown. */
+export function flushPendingProgress(): void {
+  if (pendingProgressTimer) clearTimeout(pendingProgressTimer);
+  pendingProgressTimer = null;
+  const batch = [...pendingProgress];
+  pendingProgress.clear();
   if (batch.length === 0) return;
   try {
     const db = requireDb();
     const insert = db.prepare(
       `INSERT OR IGNORE INTO achievement_seen (wallet, seen_key, first_seen_ms) VALUES (?, ?, ?)`
     );
-    const grown: Array<[string, WalkedTiles]> = [];
+    const grown = new Set<string>();
     db.transaction(() => {
       const now = Date.now();
       for (const [w, entry] of batch) {
         let inserted = 0;
-        for (const key of entry.keys) inserted += insert.run(w, key, now).changes;
-        if (inserted > 0) grown.push([w, entry]);
+        for (const key of entry.tileKeys) inserted += insert.run(w, key, now).changes;
+        if (inserted > 0) grown.add(w);
+        if (entry.billboardMs > 0) {
+          setCounterValue(
+            w,
+            "billboard_dwell_ms",
+            getCounterValue(w, "billboard_dwell_ms") + entry.billboardMs
+          );
+        }
       }
     })();
     const goals = listAchievementsForDedupePrefix(MARATHON_TILE_SEEN_PREFIX);
-    for (const [w, { onUnlock }] of grown) {
-      // Counting is only worth it while there is something left to unlock.
-      if (goals.every((def) => hasCompletion(w, def.id))) continue;
+    for (const [w, { billboardMs, onUnlock }] of batch) {
       const unlocks: AchievementUnlockWire[] = [];
-      evaluateDedupePrefixAchievements(w, MARATHON_TILE_SEEN_PREFIX, unlocks);
+      if (billboardMs > 0) evaluateCounterAchievements(w, "billboard_dwell_ms", unlocks);
+      // Counting is only worth it while there is something left to unlock.
+      if (grown.has(w) && !goals.every((def) => hasCompletion(w, def.id))) {
+        evaluateDedupePrefixAchievements(w, MARATHON_TILE_SEEN_PREFIX, unlocks);
+      }
       if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
     }
   } catch (err) {
-    console.error("[achievements] could not save walked tiles", err);
+    console.error("[achievements] could not save progress", err);
   }
 }
 
@@ -1992,16 +2021,25 @@ export function getAchievementCounterValue(
   return getCounterValue(normalizeWallet(wallet), counter);
 }
 
+/** Values shared by many rows of one player's list, read once instead of once per row. */
+type ProgressSnapshot = {
+  completedAt: ReadonlyMap<string, number>;
+  counters: ReadonlyMap<string, number>;
+  totalPoints: number;
+};
+
 function buildProgressRow(
   wallet: string,
   def: AchievementDefinition,
-  completedAtMs: number | null
+  snapshot: ProgressSnapshot
 ): AchievementProgressPublic {
+  const completedAtMs = snapshot.completedAt.get(def.id) ?? null;
+  const reward = def.rewardSku ? getCatalogEntry(def.rewardSku) : null;
   const counterKey = counterKeyForDef(def);
   const threshold = counterThreshold(def);
   let progress =
     counterKey != null
-      ? Math.min(threshold, getCounterValue(wallet, counterKey))
+      ? Math.min(threshold, snapshot.counters.get(counterKey) ?? 0)
       : completedAtMs != null
         ? 1
         : 0;
@@ -2010,7 +2048,7 @@ function buildProgressRow(
       completedAtMs != null
         ? threshold
         : countOnboardingPrerequisitesComplete(
-            listCompletedAchievementIds(wallet)
+            new Set(snapshot.completedAt.keys())
           );
   } else if (def.criteria.type === "login_streak") {
     progress =
@@ -2041,12 +2079,12 @@ function buildProgressRow(
     progress =
       completedAtMs != null
         ? threshold
-        : Math.min(threshold, totalPointsForWallet(wallet));
+        : Math.min(threshold, snapshot.totalPoints);
   } else if (def.criteria.type === "player_level") {
     progress =
       completedAtMs != null
         ? threshold
-        : Math.min(threshold, playerLevelFromPoints(totalPointsForWallet(wallet)));
+        : Math.min(threshold, playerLevelFromPoints(snapshot.totalPoints));
   } else if (def.criteria.type === "rainbow_floor") {
     progress =
       completedAtMs != null
@@ -2068,7 +2106,7 @@ function buildProgressRow(
         ? threshold
         : Math.min(
             threshold,
-            getCounterValue(wallet, def.criteria.counter)
+            snapshot.counters.get(def.criteria.counter) ?? 0
           );
   }
   return {
@@ -2086,8 +2124,8 @@ function buildProgressRow(
     progress,
     threshold,
     rewardSku: def.rewardSku ?? null,
-    rewardDisplayName: rewardDisplayName(def.rewardSku),
-    rewardPresetId: rewardPresetId(def.rewardSku),
+    rewardDisplayName: reward?.displayName ?? null,
+    rewardPresetId: reward?.presetId ?? null,
     sortOrder: def.sortOrder,
     availability: achievementAvailability({
       completed: completedAtMs != null,
@@ -2119,14 +2157,19 @@ export function getAchievementsForWallet(
        WHERE wallet = ?`
     )
     .all(w) as Array<{ achievement_id: string; completed_at_ms: number }>;
-  const completedAt = new Map(
-    completionRows.map((r) => [r.achievement_id, r.completed_at_ms] as const)
-  );
+  const counterRows = requireDb()
+    .prepare(`SELECT counter_key, value FROM achievement_counters WHERE wallet = ?`)
+    .all(w) as Array<{ counter_key: string; value: number }>;
+  const snapshot: ProgressSnapshot = {
+    completedAt: new Map(completionRows.map((r) => [r.achievement_id, r.completed_at_ms])),
+    counters: new Map(counterRows.map((r) => [r.counter_key, r.value])),
+    totalPoints: totalPointsForWallet(w),
+  };
   const achievements = ACHIEVEMENT_DEFINITIONS.map((def) =>
-    buildProgressRow(w, def, completedAt.get(def.id) ?? null)
+    buildProgressRow(w, def, snapshot)
   ).sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
   return {
-    totalPoints: totalPointsForWallet(w),
+    totalPoints: snapshot.totalPoints,
     achievements,
     telescopeUnlocked: isTelescopeUnlockedForWallet(w),
   };

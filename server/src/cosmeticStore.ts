@@ -247,9 +247,9 @@ export function initCosmeticStore(): void {
       trail_sku TEXT
     );
   `);
+    runCosmeticsV2HardResetIfNeeded();
     cosmeticTablesReady = true;
   }
-  runCosmeticsV2HardResetIfNeeded();
   if (!nimUsdRateHooked) {
     nimUsdRateHooked = true;
     loadStoredNimUsdRate(database);

@@ -148,8 +148,8 @@ import {
   isAchievementEligibleWallet,
   recordBlockMined,
   recordBlockPlaced,
-  recordBillboardDwellMs,
   recordChatMessageSent,
+  queueBillboardDwellMs,
   queueDistinctTilesWalked,
   recordExplorationDoorFromSpawn,
   recordExplorationRoomEntry,
@@ -3373,7 +3373,7 @@ function tickBillboardAudienceDwell(
       }
     }
     if (!nearLive) continue;
-    recordBillboardDwellMs(
+    queueBillboardDwellMs(
       c.address,
       deltaMs,
       achievementUnlockHandlerForAddress(c.address)
@@ -10790,7 +10790,6 @@ export function addClient(
     adminInvisible?: boolean;
   }
 ): void {
-  const joinStart = performance.now();
   const streamObserver = sessionFlags?.streamObserver === true;
   const requestedRoomId = normalizeRoomId(roomIdRaw);
   let roomId = requestedRoomId;
@@ -11256,7 +11255,6 @@ export function addClient(
   }
 
   directInviteOnLobbyConnect(conn, roomId, address);
-  reportSlowWork("client join", joinStart);
 
   /** Names slow work by message type. Types come from the client, so only plain words are used. */
   let messageLabel = "WS message";
@@ -17160,7 +17158,7 @@ export function addClient(
     reportSlowWork(messageLabel, started);
   });
 
-  ws.on("close", () => {
+  const onClose = (): void => {
     if (conn.pendingBlockClaimId) {
       releaseBlockClaimSession(conn.pendingBlockClaimId);
     }
@@ -17228,6 +17226,11 @@ export function addClient(
     if (DIRECT_INVITE_ENABLED && conn.directInviteSlug) {
       directInviteOnDisconnect(conn);
     }
+  };
+  ws.on("close", () => {
+    const started = performance.now();
+    onClose();
+    reportSlowWork("client leave", started);
   });
 }
 

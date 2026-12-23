@@ -24,6 +24,7 @@ Use these to match existing floor, highlight, and blocks:
 | Element            | Approximate size / placement                                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | Walkable floor     | Instanced horizontal top quads, default **1.01×1.01** footprint (admin-tunable **tile quad scale**), centered on `(tileX, 0.01, tileZ)` — lit **`MeshStandardMaterial`** matching placed blocks; overlap hides subpixel void gaps |
+| Ground sides       | One quad per tile side with no floor next to it, **0.5** deep from the floor's top (`GROUND_DEPTH`), in the tile's colour and darker towards the bottom; one batch per room, not clickable |
 | Selection highlight| **0.92 × 0.92** at **y ≈ 0.02–0.03**                                                                                      |
 | Block (box)        | Footprint **`BLOCK_SIZE` (0.82)**, centered on tile; height = full / half / quarter of that                                 |
 | Block (hex)        | Hex prism with radius **≈ 0.47**, same xz center, **y = h/2**                                                              |
@@ -39,4 +40,5 @@ Use these to match existing floor, highlight, and blocks:
 - Grid and snapping: `client/src/game/grid.ts`
 - Tile size / camera frustum constants: `client/src/game/constants.ts`
 - Floor planes, camera offset: `client/src/game/Game.ts` (`walkableFloorMeshes`, `cameraOffset`)
+- Ground sides: `client/src/game/groundEdges.ts`
 - Block sizes and batching: `client/src/game/placedBlockInstancing.ts` (`BLOCK_SIZE`)

@@ -14,10 +14,16 @@ import type { SkyLook } from "./sky.js";
 /** Of the depth range 0..1. The camera sees 2000 units and stands well within 1800. */
 const ROOM_FAR = 0.9;
 const FADE_IN_SEC = 1.2;
-const CLOUDS = 34;
+const CLOUDS = 36;
 const PUFFS = 11;
-/** Clouds repeat in a square of this many tiles around the camera (more when zoomed out). */
-const CLOUD_FIELD = 84;
+/** Clouds repeat in a square of this many tiles around the camera, at {@link CLOUD_VIEW}. */
+const CLOUD_FIELD = 88;
+/** Tiles from top to bottom of the screen where clouds have their own size: the Hub zoomed out, without Telescope. */
+const CLOUD_VIEW = 18.9;
+/** How much of a camera move the clouds are left behind by; less than 1 reads as distance. */
+const CLOUD_PARALLAX = 0.65;
+/** Where the wind blows: to the right for a camera that hasn't been turned. */
+const WIND = { x: Math.SQRT1_2, z: -Math.SQRT1_2 };
 /** After blocks, avatars and snow; before sparkles, names and payout text, which stay bright. */
 const LIGHT_ORDER = 4.5;
 
@@ -31,17 +37,22 @@ const SKY_FRAGMENT = /* glsl */ `
 varying vec2 vUv;
 uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uBase;
 uniform float uFade; uniform float uStars; uniform float uTime; uniform vec2 uSize; uniform vec2 uShift;
+uniform vec3 uSide; uniform float uTilt;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 void main() {
   vec3 c = mix(uLow, uTop, smoothstep(0.0, 1.0, vUv.y));
   if (uStars > 0.0) {
-    // At most one star per cell, away from the cell's edge.
-    vec2 g = vUv * uSize / 34.0 + uShift;
+    // Stars lie on a floor far below, so they turn with the room. At most one per cell, away
+    // from the cell's edge; measured on screen, so they stay round.
+    vec2 screen = (vUv - 0.5) * uSize / 45.0;
+    vec2 near = vec2(-uSide.z, uSide.x);
+    vec2 g = uSide.xz * screen.x - near * screen.y / uTilt + uShift;
     vec2 cell = floor(g);
     float h = hash(cell);
     vec2 at = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.7 + 0.15;
-    float r = 0.022 + 0.045 * hash(cell + 1.3);
-    float star = step(0.62, h) * smoothstep(r, r * 0.35, distance(fract(g), at));
+    float r = 0.017 + 0.034 * hash(cell + 1.3);
+    vec2 d = fract(g) - at;
+    float star = step(0.62, h) * smoothstep(r, r * 0.35, length(vec2(dot(d, uSide.xz), dot(d, near) * uTilt)));
     c += star * uStars * (0.55 + 0.35 * sin(uTime * (0.6 + h) + h * 40.0));
   }
   gl_FragColor = vec4(mix(uBase, c, uFade), 1.0);
@@ -52,19 +63,17 @@ void main() {
 const CLOUD_VERTEX = /* glsl */ `
 attribute vec4 aAnchor; // place in the field (0..1), then offset inside the cloud
 attribute vec3 aPuff; // radius, height, cloud seed
-uniform float uTime; uniform vec3 uCenter; uniform vec3 uSide; uniform float uZoom;
+uniform float uTime; uniform vec3 uCenter; uniform float uZoom; uniform vec2 uScroll;
 varying vec3 vNormalW; varying float vUp; varying float vSeed;
 void main() {
-  float field = ${CLOUD_FIELD.toFixed(1)} * uZoom;
-  vec3 back = vec3(uSide.z, 0.0, -uSide.x);
-  // Clouds follow the camera part of the way, which reads as distance.
-  vec2 home = aAnchor.xy * field + uSide.xz * uTime * (0.3 + aPuff.z * 0.3) + uCenter.xz * 0.35;
-  vec2 corner = uCenter.xz - field * 0.5;
-  vec2 at = corner + mod(home - corner, field);
-  vec3 p = position * aPuff.xyx + uSide * aAnchor.z + back * aAnchor.w;
-  p = p * uZoom + vec3(at.x, (-9.0 - aPuff.z * 5.0) * uZoom, at.y);
+  // Clouds have a place and a wind in the world, so turning the camera swings them round with
+  // the ground. The place is a fraction of the field, so zooming never moves them on screen.
+  vec2 wind = vec2(${WIND.x.toFixed(4)}, ${WIND.z.toFixed(4)}) * uTime * (0.3 + aPuff.z * 0.3) / ${CLOUD_FIELD.toFixed(1)};
+  vec2 at = (fract(aAnchor.xy + wind + uScroll) - 0.5) * ${CLOUD_FIELD.toFixed(1)};
+  vec3 p = position * aPuff.xyx + vec3(at.x + aAnchor.z, -9.0 - aPuff.z * 5.0, at.y + aAnchor.w);
+  vec3 world = p * uZoom + uCenter;
   vNormalW = normal; vUp = position.y + 0.5; vSeed = aPuff.z;
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   float d = clamp(gl_Position.z * 0.5 + 0.5, 0.0, 1.0);
   gl_Position.z = (${ROOM_FAR.toFixed(2)} + 0.001 + d * 0.098) * 2.0 - 1.0;
 }
@@ -101,14 +110,18 @@ function cloudGeometry(): THREE.BufferGeometry {
     const x = ((c % cols) + 0.15 + noise(c, 1) * 0.7) / cols;
     const z = (Math.floor(c / cols) + 0.15 + noise(c, 2) * 0.7) / cols;
     const s = 0.45 + noise(c, 3) * 0.6;
+    // Each cloud points its own way, so the sky looks alike from every side of the room.
+    const turn = noise(c, 5) * Math.PI;
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
     for (let i = 0; i < PUFFS; i++) {
-      // Long across the screen, big in the middle, small at the ends.
+      // Big in the middle, small at the ends, and about as wide as it is long.
       const t = i / (PUFFS - 1) - 0.5;
-      const along = t * 6.4 * s + (noise(c, 10 + i) - 0.5) * 1.2 * s;
-      const across = (noise(c, 30 + i) - 0.5) * 2.6 * s * (1 - Math.abs(t));
-      const r = s * (0.5 + (0.5 - Math.abs(t)) * 1.5 + noise(c, 50 + i) * 0.45);
+      const along = t * 5 * s + (noise(c, 10 + i) - 0.5) * 1.2 * s;
+      const across = (noise(c, 30 + i) - 0.5) * 3.4 * s * (1 - Math.abs(t));
+      const r = s * (0.42 + (0.5 - Math.abs(t)) * 1.15 + noise(c, 50 + i) * 0.4);
       const at = c * PUFFS + i;
-      anchor.set([x, z, along, across], at * 4);
+      anchor.set([x, z, along * cos - across * sin, along * sin + across * cos], at * 4);
       puff.set([r, r * (0.55 + noise(c, 70 + i) * 0.5), noise(c, 4)], at * 3);
     }
   }
@@ -145,7 +158,11 @@ export class SkyLayer {
     uShift: { value: new THREE.Vector2() },
     uCenter: { value: new THREE.Vector3() },
     uSide: { value: new THREE.Vector3(1, 0, 0) },
+    /** How steeply the camera looks down: 1 = straight down. */
+    uTilt: { value: 1 },
     uZoom: { value: 1 },
+    /** How far walking has shifted the clouds, as a fraction of the field. */
+    uScroll: { value: new THREE.Vector2() },
   };
   private readonly meshes: THREE.Mesh[];
   private readonly light: THREE.Mesh;
@@ -224,19 +241,29 @@ export class SkyLayer {
     const cam = f.camera;
     const viewH = (cam.top - cam.bottom) / cam.zoom;
     const viewW = (cam.right - cam.left) / cam.zoom;
-    // Keep the field wider than the ground in view, so zooming out never shows its edge.
-    u.uZoom.value = Math.max(1, ((viewW + viewH * Math.sqrt(3)) * Math.SQRT1_2 * 1.25) / CLOUD_FIELD);
+    // Clouds keep their size on screen at any zoom: they are far away, and holding the
+    // Telescope zooms so fast that anything else looks like they rush past. The second part
+    // keeps the field wider than the view on very wide screens.
+    u.uZoom.value = Math.max(
+      viewH / CLOUD_VIEW,
+      ((viewW + viewH * Math.sqrt(3)) * Math.SQRT1_2 * 1.25) / CLOUD_FIELD
+    );
     // In CSS-like pixels, so stars are the same size on phones and big screens.
     const px = 900 / Math.max(1, f.bufferHeight);
     u.uSize.value.set((f.bufferHeight * viewW * px) / viewH, f.bufferHeight * px);
-    u.uCenter.value.set(f.center.x, 0, f.center.z);
     const side = u.uSide.value.setFromMatrixColumn(cam.matrixWorld, 0);
     side.y = 0;
     side.normalize();
-    u.uShift.value.set(
-      (f.center.x * side.x + f.center.z * side.z) * 0.04,
-      (f.center.x * side.z - f.center.z * side.x) * 0.02
-    );
+    u.uTilt.value = Math.max(0.2, Math.abs(cam.matrixWorld.elements[9]!));
+    // Walking shifts the sky a little. Added up step by step: worked out from the position, it
+    // would jump whenever the camera zooms.
+    const dx = f.center.x - u.uCenter.value.x;
+    const dz = f.center.z - u.uCenter.value.z;
+    u.uCenter.value.set(f.center.x, 0, f.center.z);
+    const perTile = CLOUD_PARALLAX / (CLOUD_FIELD * u.uZoom.value);
+    const scroll = u.uScroll.value;
+    scroll.set((scroll.x - dx * perTile) % 1, (scroll.y - dz * perTile) % 1);
+    u.uShift.value.set(f.center.x * 0.03, f.center.z * 0.03);
     return fading || !f.reducedMotion;
   }
 
