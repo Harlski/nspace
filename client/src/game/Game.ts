@@ -12874,15 +12874,72 @@ export class Game {
   }
 
   /**
+   * How far the local avatar has travelled past `from` (the last server snapshot) at `nowMs`:
+   * velocity times age, never past the walk goal and never further than the offset cap.
+   */
+  private selfExtrapOffset(
+    from: { x: number; z: number },
+    nowMs: number
+  ): { ex: number; ez: number } {
+    const ageSec = Math.min(
+      SELF_EXTRAP_MAX_AGE_SEC,
+      (nowMs - this.selfLastServerRecvMs) * 0.001
+    );
+    let ex = this.selfServerVx * ageSec;
+    let ez = this.selfServerVz * ageSec;
+
+    const pg = this.pathGoal;
+    if (pg) {
+      const speedH = Math.hypot(this.selfServerVx, this.selfServerVz);
+      if (speedH > 1e-6) {
+        const gw = this.pathGoalWorldXZ(pg);
+        const gtx = gw.x - from.x;
+        const gtz = gw.z - from.z;
+        const along =
+          (gtx * this.selfServerVx + gtz * this.selfServerVz) / speedH;
+        const forward = speedH * ageSec;
+        const buf = SELF_EXTRAP_GOAL_ALONG_BUFFER;
+        if (along <= buf) {
+          ex = ez = 0;
+        } else if (forward > along - buf) {
+          const denom = speedH * ageSec;
+          const frac = denom > 1e-8 ? Math.max(0, along - buf) / denom : 0;
+          ex *= frac;
+          ez *= frac;
+        }
+      }
+    }
+
+    const hex = Math.hypot(ex, ez);
+    const cap = this.isWorldcupFreeMoveRoom()
+      ? SELF_EXTRAP_MAX_OFFSET_XZ_FIELD
+      : SELF_EXTRAP_MAX_OFFSET_XZ;
+    if (hex > cap && hex > 1e-8) {
+      ex *= cap / hex;
+      ez *= cap / hex;
+    }
+    return { ex, ez };
+  }
+
+  /**
    * worldcup: predict local velocity immediately so movement feels continuous before the next
-   * server snapshot (straight-line pitch moves are not grid-snapped).
+   * server snapshot (straight-line pitch moves are not grid-snapped). Call before replacing
+   * `pathGoal`: the distance already covered is limited by the walk that is ending.
    */
   private predictSelfFieldMoveVelocity(wx: number, wz: number): void {
     const len = Math.hypot(wx, wz);
     if (len < 1e-6) return;
+    const now = performance.now();
+    // Restarting the extrapolation clock must also move its origin to where extrapolation has
+    // already carried us; otherwise every tap / stick emit rewinds the avatar to the last snapshot.
+    if (this.selfTargetPos) {
+      const { ex, ez } = this.selfExtrapOffset(this.selfTargetPos, now);
+      this.selfTargetPos.x += ex;
+      this.selfTargetPos.z += ez;
+    }
     this.selfServerVx = (wx / len) * SERVER_PLAYER_MOVE_SPEED;
     this.selfServerVz = (wz / len) * SERVER_PLAYER_MOVE_SPEED;
-    this.selfLastServerRecvMs = performance.now();
+    this.selfLastServerRecvMs = now;
   }
 
   /** worldcup: register the floating-joystick visual (touch hosts only); null disables it. */
@@ -13053,8 +13110,8 @@ export class Game {
     const b = this.worldcupFieldMoveBounds();
     const tx = Math.max(b.minX, Math.min(b.maxX, this.selfMesh.position.x + wx * far));
     const tz = Math.max(b.minZ, Math.min(b.maxZ, this.selfMesh.position.z + wz * far));
-    this.pathGoal = { ft: snapFloorTile(tx, tz), layer: 0, world: { x: tx, z: tz } };
     this.predictSelfFieldMoveVelocity(wx, wz);
+    this.pathGoal = { ft: snapFloorTile(tx, tz), layer: 0, world: { x: tx, z: tz } };
     this.refreshPathLine();
     this.tileClickHandler(tx, tz, 0);
   }
@@ -13116,15 +13173,15 @@ export class Game {
     const b = this.worldcupFieldMoveBounds();
     const fx = Math.max(b.minX, Math.min(b.maxX, hit.x));
     const fz = Math.max(b.minZ, Math.min(b.maxZ, hit.z));
+    this.predictSelfFieldMoveVelocity(
+      fx - this.selfMesh.position.x,
+      fz - this.selfMesh.position.z
+    );
     this.pathGoal = {
       ft: snapFloorTile(fx, fz),
       layer: 0,
       world: { x: fx, z: fz },
     };
-    this.predictSelfFieldMoveVelocity(
-      fx - this.selfMesh.position.x,
-      fz - this.selfMesh.position.z
-    );
     this.refreshPathLine();
     this.tileClickHandler(fx, fz, 0);
     return true;
@@ -18679,10 +18736,6 @@ export class Game {
         this.selfMesh.position.copy(t);
         visualActive = true;
       } else {
-        const ageSec = Math.min(
-          SELF_EXTRAP_MAX_AGE_SEC,
-          (performance.now() - this.selfLastServerRecvMs) * 0.001
-        );
         const h =
           this.selfServerVx * this.selfServerVx +
           this.selfServerVz * this.selfServerVz;
@@ -18690,39 +18743,7 @@ export class Game {
         if (h < 1e-10) {
           this.selfMesh.position.set(t.x, t.y, t.z);
         } else {
-          let ex = this.selfServerVx * ageSec;
-          let ez = this.selfServerVz * ageSec;
-
-          const pg = this.pathGoal;
-          if (pg) {
-            const speedH = Math.hypot(this.selfServerVx, this.selfServerVz);
-            if (speedH > 1e-6) {
-              const gw = this.pathGoalWorldXZ(pg);
-              const gtx = gw.x - t.x;
-              const gtz = gw.z - t.z;
-              const along =
-                (gtx * this.selfServerVx + gtz * this.selfServerVz) / speedH;
-              const forward = speedH * ageSec;
-              const buf = SELF_EXTRAP_GOAL_ALONG_BUFFER;
-              if (along <= buf) {
-                ex = ez = 0;
-              } else if (forward > along - buf) {
-                const denom = speedH * ageSec;
-                const frac = denom > 1e-8 ? Math.max(0, along - buf) / denom : 0;
-                ex *= frac;
-                ez *= frac;
-              }
-            }
-          }
-
-          const hex = Math.hypot(ex, ez);
-          const cap = this.isWorldcupFreeMoveRoom()
-            ? SELF_EXTRAP_MAX_OFFSET_XZ_FIELD
-            : SELF_EXTRAP_MAX_OFFSET_XZ;
-          if (hex > cap && hex > 1e-8) {
-            ex *= cap / hex;
-            ez *= cap / hex;
-          }
+          const { ex, ez } = this.selfExtrapOffset(t, performance.now());
 
           // Never extrapolate Y from horizontal velocity "speed top-up"; server y is
           // authoritative. Old vyExt path lifted the mesh over gaps while xz ran ahead.
