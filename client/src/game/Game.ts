@@ -1721,6 +1721,18 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 }
 
+/** Camera target and orbit, and how far the view reaches from it (world units). */
+export type SceneView = {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
 export class Game {
   readonly scene: THREE.Scene;
   readonly camera: THREE.OrthographicCamera;
@@ -2038,6 +2050,7 @@ export class Game {
   private buildFloorPickHandler: ((x: number, z: number) => void) | null = null;
   /** Readonly room layout preview (catalog / teleporter picker) - centered symmetric frustum. */
   private roomLayoutPreviewActive = false;
+  private previewView: SceneView | null = null;
   /** Layout preview, when the tile that matters is off the base floor or the room is big: the part to show. */
   private layoutPreviewFocus: RoomBounds | null = null;
   /** Rooms catalog modal only: frames the whole room, no pointer interaction. */
@@ -5650,7 +5663,34 @@ export class Game {
     this.frustumSize = halfH * 2;
   }
 
+  /** Where the camera is and how much it sees. */
+  sceneView(): SceneView {
+    const { left, right, top, bottom } = this.camera;
+    const at = this.cameraLookAt;
+    const ahead = this.cameraLookAhead;
+    return { x: at.x + ahead.x, y: at.y + ahead.y, z: at.z + ahead.z, yaw: this.cameraOrbitYawRad, left, right, top, bottom };
+  }
+
+  /** Layout previews only: aim the camera yourself (the Hub behind the login screen). */
+  setSceneView(v: SceneView): void {
+    this.previewView = v;
+    this.applyOrthographicFrustum();
+    this.requestRender();
+  }
+
   private applyLayoutPreviewFrustum(): void {
+    const view = this.previewView;
+    if (view) {
+      const { left, right, top, bottom } = view;
+      Object.assign(this.camera, { left, right, top, bottom });
+      this.frustumSize = top - bottom;
+      this.cameraOrbitYawRad = view.yaw;
+      this.cameraLookAhead.set(0, 0, 0);
+      this.cameraLookAt.set(view.x, view.y, view.z);
+      this.camera.updateProjectionMatrix();
+      this.applyCameraPose();
+      return;
+    }
     const w = this.canvasHost.clientWidth;
     const h = this.canvasHost.clientHeight;
     if (w < 1 || h < 1) return;
@@ -16916,6 +16956,20 @@ export class Game {
   /** The loading veil is gone: grow the room's blocks in once they are all built. */
   releaseRoomBlockPhaseIn(): void {
     this.blockPhaseIn.release(performance.now());
+    this.requestRender(250);
+  }
+
+  /** Every block of the room has its mesh. */
+  isRoomBuilt(): boolean {
+    return this.meshBuildQueue.length === 0;
+  }
+
+  /** Show the room whole instead of growing it in: the player is already looking at it. */
+  skipRoomBlockPhaseIn(): void {
+    this.blockPhaseIn.finish();
+    this.syncPhaseInSky(performance.now());
+    this.syncSaleDisplayFootVisibility();
+    this.invalidateSignpostHintOcclIndex();
     this.requestRender(250);
   }
 

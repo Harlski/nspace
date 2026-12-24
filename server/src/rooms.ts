@@ -1245,6 +1245,10 @@ export type ExtraFloorTile = { x: number; z: number; colorRgb?: number };
 
 interface ClientConn {
   ws: WebSocket;
+  /** Which game window this is; null from a client that does not say. See `claimAccountForWindow`. */
+  windowId: string | null;
+  /** Take the player out of the game now, once; also runs when the socket closes. */
+  leave: (o?: { keepPlaySpace?: boolean }) => void;
   address: string;
   displayName: string;
   sessionId: string;
@@ -10915,6 +10919,53 @@ export function resolveResumeLogin(address: string): {
   };
 }
 
+/** Close code: the account was opened in another window, which plays on. */
+export const WS_OPENED_ELSEWHERE = 4010;
+
+/**
+ * One window per account. Players are kept by address, so two windows would steer one player,
+ * and closing either would take it away from the other. Call before {@link addClient}, and
+ * before working out where to resume: the old window's player leaves here, so the new one
+ * starts from its spot.
+ *
+ * @returns false when this window should go to the login screen instead: it only reconnects by
+ * itself (e.g. a laptop waking up) while the player has moved on to another one.
+ */
+export function claimAccountForWindow(
+  address: string,
+  o: { windowId: string | null; autoReconnect: boolean; streamObserver: boolean; roomId: string }
+): boolean {
+  const key = compactAddress(address);
+  const others: ClientConn[] = [];
+  for (const room of rooms.values()) {
+    for (const conn of room.values()) {
+      // Watching a stream and playing are separate, also with one account.
+      if (compactAddress(conn.address) === key && Boolean(conn.streamObserver) === o.streamObserver) {
+        others.push(conn);
+      }
+    }
+  }
+  if (
+    o.autoReconnect &&
+    others.some((c) => c.windowId !== o.windowId && c.ws.readyState === 1)
+  ) {
+    return false;
+  }
+  for (const c of others) {
+    const slug = c.directInviteSlug;
+    c.leave({
+      // Going back into the same Play Space: leaving it first could close it or end a guest's stay.
+      keepPlaySpace:
+        address.startsWith("guest:") ||
+        (!!slug && `invite-lobby-${slug}` === normalizeRoomId(o.roomId)),
+    });
+    // Tabs from before this existed would reconnect at once and push the new window out again.
+    // They reload on 4001.
+    c.ws.close(c.windowId === null ? 4001 : WS_OPENED_ELSEWHERE, "opened_elsewhere");
+  }
+  return true;
+}
+
 export function addClient(
   roomIdRaw: string,
   ws: WebSocket,
@@ -10931,6 +10982,7 @@ export function addClient(
     clientIp?: string | null;
     /** Admin Invisibility requested at connect (admin + query only). */
     adminInvisible?: boolean;
+    windowId?: string | null;
   }
 ): void {
   const streamObserver = sessionFlags?.streamObserver === true;
@@ -11164,6 +11216,8 @@ export function addClient(
   );
   const conn: ClientConn = {
     ws,
+    windowId: sessionFlags?.windowId ?? null,
+    leave: (o) => onClose(o),
     address,
     displayName,
     sessionId,
@@ -11402,6 +11456,8 @@ export function addClient(
   /** Names slow work by message type. Types come from the client, so only plain words are used. */
   let messageLabel = "WS message";
   const onMessage = async (raw: RawData): Promise<void> => {
+    // Everything below finds the player by address: that is another window's by now.
+    if (left) return;
     const rawInBytes = utf8ByteLengthOfWsData(raw);
     let data: unknown;
     try {
@@ -17373,7 +17429,10 @@ export function addClient(
     reportSlowWork(messageLabel, started);
   });
 
-  const onClose = (): void => {
+  let left = false;
+  const onClose = (o?: { keepPlaySpace?: boolean }): void => {
+    if (left) return;
+    left = true;
     if (conn.pendingBlockClaimId) {
       releaseBlockClaimSession(conn.pendingBlockClaimId);
     }
@@ -17393,7 +17452,7 @@ export function addClient(
       if (sm) worldcupBroadcastPortal(sm);
     }
     // Find which room the player is currently in
-    const playerCurrentRoom = findPlayerRoom(address);
+    const playerCurrentRoom = findClientConnByWs(ws)?.roomId;
     if (playerCurrentRoom) {
       endSession(conn.sessionId, address, playerCurrentRoom, conn.sessionStartedAt);
       if (!conn.streamObserver) {
@@ -17438,7 +17497,7 @@ export function addClient(
     }
     // directInvite: detach from any Play Space (after the room delete above, so the empty
     // check sees this socket as gone) and tear the space down once it is empty.
-    if (DIRECT_INVITE_ENABLED && conn.directInviteSlug) {
+    if (DIRECT_INVITE_ENABLED && conn.directInviteSlug && !o?.keepPlaySpace) {
       directInviteOnDisconnect(conn);
     }
   };

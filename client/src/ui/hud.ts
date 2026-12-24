@@ -3087,6 +3087,7 @@ export function createHud(
     loadingOverlay.classList.remove(
       "loading-overlay--fade-out",
       "loading-overlay--cover",
+      "loading-overlay--curtain",
       "loading-overlay--quiet"
     );
     loadingOverlay.hidden = true;
@@ -19522,13 +19523,14 @@ export function createHud(
     },
     setLoadingVisible(
       visible: boolean,
-      opts?: { cover?: boolean; quiet?: boolean; onFadeStart?: () => void }
+      opts?: { cover?: boolean; curtain?: boolean; quiet?: boolean; onFadeStart?: () => void }
     ) {
       if (visible) {
         clearLoadingOverlayTimers();
         settleLoadingHidePromise();
         loadingOverlay.classList.remove("loading-overlay--fade-out");
         if (opts?.cover) loadingOverlay.classList.add("loading-overlay--cover");
+        if (opts?.curtain) loadingOverlay.classList.add("loading-overlay--curtain");
         loadingOverlay.classList.toggle("loading-overlay--quiet", opts?.quiet === true);
         loadingOverlay.hidden = false;
         syncLoadingOverlayTop();

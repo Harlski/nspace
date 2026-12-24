@@ -229,6 +229,19 @@ export class SkyLayer {
     this.u.uCenter.value.set(center.x, 0, center.z);
   }
 
+  /** Carry on where another sky is: same clouds, same stars, already faded in. */
+  continueFrom(o: SkyLayer): void {
+    this.u.uTime.value = o.u.uTime.value;
+    this.u.uScroll.value.copy(o.u.uScroll.value);
+    this.u.uCenter.value.copy(o.u.uCenter.value);
+    this.u.uFade.value = 1;
+  }
+
+  /** There at once, without fading in. */
+  appear(): void {
+    this.u.uFade.value = 1;
+  }
+
   /** True once a {@link SkyFrame.leaving} sky is gone. */
   get faded(): boolean {
     return this.u.uFade.value <= 0;

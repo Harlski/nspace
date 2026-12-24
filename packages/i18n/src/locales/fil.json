@@ -74,6 +74,7 @@
   "mainMenu.playAsGuest": "Maglaro bilang Guest",
   "mainMenu.getWallet": "Kumuha ng Wallet",
   "mainMenu.connecting": "Kumokonekta…",
+  "mainMenu.openedElsewhere": "Binuksan mo ang iyong account sa ibang window, kaya na-sign out ito. Mag-sign in dito para bumalik.",
   "achievements.collection": "Mga Achievement",
   "achievements.temporarilyUnavailable": "Pansamantalang hindi available",
   "achievements.panelTitle": "Mga Achievement",

@@ -53,6 +53,8 @@ import {
 import { listRecentSessionAddresses } from "./playerLastSessionStore.js";
 import {
   addClient,
+  claimAccountForWindow,
+  WS_OPENED_ELSEWHERE,
   broadcastRestartPendingNotice,
   broadcastForumActivity,
   broadcastHeaderAnnouncement,
@@ -172,6 +174,9 @@ import {
   patchBuiltinRoomSettings,
 } from "./builtinRoomNames.js";
 import { buildRoomPreviewLayout } from "./roomPreviewLayout.js";
+import { publicRoomScene } from "./loginScene.js";
+import { currentDayNightState } from "./dayNight.js";
+import { currentHolidayState } from "./holidayCalendar.js";
 import { renderRoomThumbnailPng } from "./roomThumbnailImage.js";
 import { adminRoomsPageHtml } from "./adminRoomsPage.js";
 import {
@@ -683,6 +688,39 @@ app.get("/api/ambient-cast", async (_req, res) => {
     console.error("[ambient-cast]", err);
     res.status(500).json({ error: "internal" });
   }
+});
+
+/** Everyone who opens the page asks for this, so one answer is shared for a few seconds. */
+const LOGIN_SCENE_TTL_MS = 10_000;
+let loginScene: { until: number; json: string; gzip: Promise<Buffer | null> } | null = null;
+
+/** The Hub as it is now, for the login screen. Public: see `loginScene.ts` for what may go out. */
+app.get("/api/login-scene", async (req, res) => {
+  if (!loginScene || loginScene.until <= Date.now()) {
+    const snapshot = getRoomLayoutSnapshot(CHAMBER_ROOM_ID);
+    if (!snapshot) {
+      res.status(404).json({ error: "room_not_found" });
+      return;
+    }
+    const json = JSON.stringify({
+      room: publicRoomScene(snapshot, (id) => canPreviewRoomLayout(id, "")),
+      dayNight: currentDayNightState(),
+      holiday: currentHolidayState(),
+    });
+    loginScene = {
+      until: Date.now() + LOGIN_SCENE_TTL_MS,
+      json,
+      gzip: new Promise((resolve) => gzip(json, { level: 5 }, (err, zipped) => resolve(err ? null : zipped))),
+    };
+  }
+  const body = loginScene;
+  // The time of day is in it: never from a cache.
+  res.setHeader("Cache-Control", "no-store");
+  res.vary("Accept-Encoding");
+  res.type("application/json");
+  const zipped = req.acceptsEncodings("gzip") === "gzip" ? await body.gzip : null;
+  if (zipped) res.setHeader("Content-Encoding", "gzip");
+  res.send(zipped ?? body.json);
 });
 
 app.get("/api/identicon/:wallet", async (req, res) => {
@@ -4627,6 +4665,18 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
     ws.close(4403, "stream_unauthorized");
     return;
   }
+  const windowId = url.searchParams.get("win")?.slice(0, 64) || null;
+  if (
+    !claimAccountForWindow(address, {
+      windowId,
+      autoReconnect: url.searchParams.get("auto") === "1",
+      streamObserver: streamRequested,
+      roomId: roomIdParam,
+    })
+  ) {
+    ws.close(WS_OPENED_ELSEWHERE, "opened_elsewhere");
+    return;
+  }
   let roomId = roomIdParam;
   // Honor an explicit Play Space target: `resume=1` must not override it back to chamber
   // (a fresh guest has no prior session, so resume would otherwise drop them in the hub).
@@ -4695,6 +4745,7 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
     guestDisplayName,
     guestId,
     explorationDoorSpawn,
+    windowId,
     adminInvisible:
       url.searchParams.get("adminInvisible") === "1" && isAdmin(address),
     clientIp: clientIpFromProxyRequest({

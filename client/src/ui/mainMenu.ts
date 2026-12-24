@@ -144,6 +144,8 @@ export type MainMenuOptions = {
   /** JWT for `/api/replay/*` (session action log). */
   authToken: string | null;
   devBypass: boolean;
+  /** Why the player is back here, when it was not their own doing. */
+  notice?: string;
   onReconnect: (address: string) => void | Promise<void>;
   onLoggedIn: (
     token: string,
@@ -175,6 +177,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   const root = document.createElement("div");
   root.className = "main-menu";
   root.innerHTML = `
+    <div class="main-menu__scene-host" aria-hidden="true"></div>
     <div class="main-menu__backdrop" aria-hidden="true"></div>
     <div class="main-menu__ambient-host" aria-hidden="true"></div>
     <div class="main-menu__content">
@@ -191,6 +194,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
           <div class="main-menu__cached" id="main-menu-cached" hidden>
             <div class="main-menu__cached-list" id="main-menu-cached-list"></div>
           </div>
+          <p class="main-menu__notice" id="main-menu-notice" role="status" hidden></p>
           <div class="main-menu__err" id="main-menu-err" hidden></div>
           <div class="main-menu__actions" id="main-menu-actions">
             <div class="main-menu__actions-swap">
@@ -305,6 +309,9 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   }
 
   const errEl = root.querySelector("#main-menu-err") as HTMLElement;
+  const noticeEl = root.querySelector("#main-menu-notice") as HTMLElement;
+  noticeEl.textContent = opts.notice ?? "";
+  noticeEl.hidden = !opts.notice;
   const showErr = (s: string): void => {
     if (!s) {
       errEl.hidden = true;
@@ -864,7 +871,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
       clearTermsRequiredIndication();
       clearCachedAccountSelection();
       for (const d of disposeCachedMenuListeners) d();
-      app.innerHTML = "";
+      root.remove();
     };
   }
 
@@ -1016,6 +1023,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     clearTermsRequiredIndication();
     clearCachedAccountSelection();
     for (const d of disposeCachedMenuListeners) d();
-    app.innerHTML = "";
+    // Not the whole app: on the way into the game this comes after the game has started.
+    root.remove();
   };
 }

@@ -49,7 +49,7 @@ import {
   CAMPAIGN_VIEWER_AFK_MS,
   visibleCampaignIdsNearPlayer,
 } from "./game/campaignBillboardVisibility.js";
-import { Game, prefersReducedMotion } from "./game/Game.js";
+import { Game, prefersReducedMotion, type SceneView } from "./game/Game.js";
 // worldcup: seasonal soccer scoreboard + country picker (feature-flagged, deletable)
 import {
   WORLDCUP_ENABLED as WORLDCUP_ENABLED_CLIENT,
@@ -132,6 +132,7 @@ import {
 import { apiUrl } from "./net/apiBase.js";
 import {
   connectGameWs,
+  WS_OPENED_ELSEWHERE,
   sendChat,
   sendWhisper,
   sendSetCountry,
@@ -277,6 +278,8 @@ import { walletDisplayName } from "./walletDisplayName.js";
 import { mountPatchnotesPage } from "./patchnotes/mountPatchnotesPage.js";
 import { runUsernamePromptGate } from "./auth/usernamePromptGate.js";
 import { mountMainMenu } from "./ui/mainMenu.js";
+import { raiseEnterCurtain, type EnterCurtain } from "./ui/enterCurtain.js";
+import { mountLoginScene, viewAcrossWindow, type LoginScene } from "./ui/loginScene.js";
 import { parseAuthQrTicketFromPath } from "./auth/qrPayLoginApi.js";
 import { mountQrPayLoginPhonePage } from "./auth/qrPayLoginPhone.js";
 import { nimiqIconUseMarkup, nimiqIconifyMarkup } from "./ui/nimiqIcons.js";
@@ -527,6 +530,10 @@ function syncPayTouchDebugInstall(): void {
 }
 
 let unmountMainMenu: (() => void) | null = null;
+/** The Hub behind the login card; kept while the card is redrawn (forgetting an account). */
+let loginScene: LoginScene | null = null;
+/** How long the first room may take to build before it is shown anyway. */
+const FIRST_ROOM_BUILD_MS = 3_000;
 let selfAddress = "";
 
 function startIdleReturnToHub(ms: number, onIdle: () => void): () => void {
@@ -620,7 +627,7 @@ function isPixelRoomId(roomId: string): boolean {
   return normalizeRoomId(roomId) === PIXEL_ROOM_ID;
 }
 
-function openMainMenu(): void {
+function openMainMenu(notice?: string): void {
   unlockScreenOrientation();
   enableMobileBrowserPlayLayout();
   payTouchDebugHooks = {
@@ -656,6 +663,7 @@ function openMainMenu(): void {
     authToken:
       hasValid && cached && !isTokenExpired(cached.token) ? cached.token : null,
     devBypass: DEV_CLIENT_BYPASS,
+    notice,
     onReconnect: async (address) => {
       const c = listCachedSessions().find((e) => e.address === address);
       if (!c || isTokenExpired(c.token)) return;
@@ -680,26 +688,52 @@ function openMainMenu(): void {
       openMainMenu();
     },
   });
+  loginScene ??= mountLoginScene();
+  app.querySelector(".main-menu__scene-host")?.append(loginScene.el);
+  app.querySelector(".main-menu")?.classList.toggle("main-menu--scene", loginScene.shows(CHAMBER_ROOM_ID));
 }
 
-function enterGame(
+type EnterGameOptions = {
+  initialRoomId?: string;
+  inviteLinkSlug?: string;
+  freshSignIn?: boolean;
+  needsTutorial?: boolean;
+};
+
+function enterGame(token: string, address: string, nimiqPay?: boolean, opts?: EnterGameOptions): void {
+  const unmount = unmountMainMenu;
+  unmountMainMenu = null;
+  const scene = loginScene ?? mountLoginScene();
+  loginScene = null;
+  const curtain = raiseEnterCurtain({
+    menu: unmount ? document.querySelector<HTMLElement>("#app > .main-menu") : null,
+    scene,
+    onGone: () => unmount?.(),
+  });
+  // Starting the game blocks for a moment: let the card begin to leave first. No frames come
+  // while the tab is hidden, e.g. behind a wallet window.
+  let started = false;
+  const start = (): void => {
+    if (started) return;
+    started = true;
+    startGame(token, address, nimiqPay, opts, curtain);
+  };
+  void waitForPaintFrames(2).then(start);
+  setTimeout(start, 150);
+}
+
+function startGame(
   token: string,
   address: string,
-  nimiqPay?: boolean,
-  opts?: {
-    initialRoomId?: string;
-    inviteLinkSlug?: string;
-    freshSignIn?: boolean;
-    needsTutorial?: boolean;
-  }
+  nimiqPay: boolean | undefined,
+  opts: EnterGameOptions | undefined,
+  curtain: EnterCurtain
 ): void {
   const app = document.getElementById("app");
-  if (!app) return;
+  if (!app) return curtain.drop();
   unlockScreenOrientation();
   enableNimiqPayViewportLayout();
   enableMobileBrowserPlayLayout();
-  unmountMainMenu?.();
-  unmountMainMenu = null;
   app.innerHTML = "";
   const hudRoot = document.createElement("div");
   hudRoot.style.height = "100%";
@@ -956,19 +990,24 @@ function enterGame(
       hud.setLoadingReturnToHubVisible(false);
     },
   });
-  function hideLoadingOverlay(opts?: {
+  async function hideLoadingOverlay(opts?: {
     onFadeStart?: () => void;
+    glideTo?: () => SceneView | null;
   }): Promise<void> {
     loadingFeedback.stop();
     clearRoomChangeGiveUp();
     game.setRoomChangePending(false);
-    return hud.setLoadingVisible(false, opts);
+    if (!curtain.isUp()) return hud.setLoadingVisible(false, opts);
+    await Promise.all([hud.setLoadingVisible(false), curtain.lower(opts)]);
   }
+  /** What hides the game before its first room: the login screen, or a plain sky after that. */
+  const firstLoadLook = (): { cover?: boolean; curtain?: boolean; quiet: boolean } =>
+    curtain.isUp() ? { curtain: true, quiet: true } : { cover: true, quiet: true };
   const resumeRoomHint = peekLastSessionRoomId();
   hud.setLoadingLabel(
     resumeRoomHint ? loadingLabelForTargetRoom(resumeRoomHint) : "Loading…"
   );
-  hud.setLoadingVisible(true, { cover: true, quiet: true });
+  hud.setLoadingVisible(true, firstLoadLook());
   loadingFeedback.start({
     targetRoomId: resumeRoomHint,
     blackout: true,
@@ -1087,7 +1126,7 @@ function enterGame(
       rememberRoomBeforeShaper();
     }
     hud.setLoadingLabel(labelOverride ?? loadingLabelForTargetRoom(roomId));
-    hud.setLoadingVisible(true, { quiet: true });
+    hud.setLoadingVisible(true, curtain.isUp() ? firstLoadLook() : { quiet: true });
     loadingFeedback.start({ targetRoomId: roomId, blackout: true });
     if (!game.isRoomChangePending()) portalOpenedAt = performance.now();
     game.setRoomChangePending(true);
@@ -3387,6 +3426,8 @@ function enterGame(
       welcomeDeadlineTimer = null;
     }
   };
+  /** Tells this window apart from others with the same account. */
+  const windowId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   /** Silent auto-reconnect after unexpected WebSocket loss (before the disconnect modal). */
   const AUTO_RECONNECT_GIVE_UP_MS = 10_000;
   const AUTO_RECONNECT_RETRY_MS = 1500;
@@ -3635,6 +3676,7 @@ function enterGame(
     idleCleanup?.();
     idleCleanup = null;
     loadingFeedback.stop();
+    curtain.drop();
     cancelActiveNimClaim?.();
     cancelActiveNimClaim = null;
     nimClaimUiRef = null;
@@ -3672,7 +3714,7 @@ function enterGame(
     hud.destroy();
   }
 
-  function disposeToMenu(): void {
+  function disposeToMenu(notice?: string): void {
     if (disposed) return;
     const appEl = document.getElementById("app");
     const fsEl = document.fullscreenElement;
@@ -3684,7 +3726,7 @@ function enterGame(
         fsEl === document.body);
     disposed = true;
     cleanupResources();
-    openMainMenu();
+    openMainMenu(notice);
     if (restoreFullscreen && appEl) {
       requestAnimationFrame(() => {
         void tryRequestFullscreen(appEl).catch(() => {});
@@ -6740,6 +6782,32 @@ function enterGame(
       if (portalMinMs > 0 && portalLeftMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, portalLeftMs));
       }
+      let glideTo: (() => SceneView | null) | undefined;
+      if (curtain.isUp()) {
+        await curtain.cardGone;
+        const until = performance.now() + FIRST_ROOM_BUILD_MS;
+        while (!game.isRoomBuilt() && performance.now() < until && arrival === arrivalSeq) {
+          await waitForPaintFrames(1);
+        }
+        if (arrival === arrivalSeq && !streamMode) {
+          // The login screen fades straight into the room, so have all of it there: blocks and sky.
+          game.skipRoomBlockPhaseIn();
+          if (!game.isRoomWarping()) await dayNight.show(msg.dayNight);
+          if (curtain.sky && curtain.shows(msg.roomId)) {
+            // The player is looking at this room already: line the two pictures up.
+            dayNight.continueFrom(curtain.sky);
+            glideTo = () =>
+              viewAcrossWindow(
+                game.sceneView(),
+                canvasHost.getBoundingClientRect(),
+                { width: window.innerWidth, height: window.innerHeight }
+              );
+          } else {
+            dayNight.startWhole();
+          }
+          await waitForPaintFrames(2);
+        }
+      }
       if (arrival === arrivalSeq) {
         let shown = false;
         const show = (): void => {
@@ -6751,7 +6819,7 @@ function enterGame(
           wilds.onRoomShown();
         };
         // Grow the room in as the first load's cover fades, or straight over the old room.
-        await hideLoadingOverlay({ onFadeStart: show });
+        await hideLoadingOverlay({ onFadeStart: show, glideTo });
         show();
         if (!updateSplashDone && !streamMode && !inviteLinkSlug && !selfAddress.startsWith("guest:")) {
           updateSplashDone = true;
@@ -7878,7 +7946,7 @@ function enterGame(
         hud.setLoadingLabel(
           hintRoom ? loadingLabelForTargetRoom(hintRoom) : "Loading…"
         );
-        hud.setLoadingVisible(true, { cover: true, quiet: true });
+        hud.setLoadingVisible(true, firstLoadLook());
         loadingFeedback.ensureStarted({
           targetRoomId: hintRoom,
           blackout: true,
@@ -7905,6 +7973,10 @@ function enterGame(
         (ev) => {
           if (myGen !== connectGen) return;
           clearWelcomeDeadlineTimer();
+          if (ev.code === WS_OPENED_ELSEWHERE) {
+            disposeToMenu(t("mainMenu.openedElsewhere"));
+            return;
+          }
           if (ev.code === 4001) {
             clearCachedSession();
             location.reload();
@@ -7986,6 +8058,8 @@ function enterGame(
               : {}),
           stream: streamMode,
           signIn,
+          windowId,
+          autoReconnect: connectOpts?.silent === true && autoReconnectActive,
           adminInvisible: Boolean(adminInvisibleWanted && isAdmin(address)),
         }
       );

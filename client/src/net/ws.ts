@@ -907,7 +907,14 @@ export type ConnectGameWsOptions = {
   signIn?: boolean;
   /** Admin Invisibility at connect (server requires isAdmin). */
   adminInvisible?: boolean;
+  /** This game window: the server keeps one per account, the last one opened. */
+  windowId: string;
+  /** Nobody asked for this connect, so it must not take over from another window. */
+  autoReconnect?: boolean;
 };
+
+/** Close code: the account was opened in another window or on another device. */
+export const WS_OPENED_ELSEWHERE = 4010;
 
 export function connectGameWs(
   token: string,
@@ -938,6 +945,10 @@ export function connectGameWs(
   }
   if (opts?.signIn) {
     q.set("signIn", "1");
+  }
+  if (opts) {
+    q.set("win", opts.windowId);
+    if (opts.autoReconnect) q.set("auto", "1");
   }
   let originBase: string;
   try {

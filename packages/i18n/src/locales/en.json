@@ -74,6 +74,7 @@
   "mainMenu.playAsGuest": "Play as Guest",
   "mainMenu.getWallet": "Get a Wallet",
   "mainMenu.connecting": "Connecting…",
+  "mainMenu.openedElsewhere": "You opened your account in another window, so this one was signed out. Sign in here to switch back.",
   "achievements.collection": "Achievements",
   "achievements.temporarilyUnavailable": "Temporarily unavailable",
   "achievements.panelTitle": "Achievements",

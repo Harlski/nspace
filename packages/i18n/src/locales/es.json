@@ -74,6 +74,7 @@
   "mainMenu.playAsGuest": "Jugar como invitado",
   "mainMenu.getWallet": "Obtener una billetera",
   "mainMenu.connecting": "Conectando…",
+  "mainMenu.openedElsewhere": "Abriste tu cuenta en otra ventana, así que esta se cerró. Entra aquí para volver a esta.",
   "achievements.collection": "Logros",
   "achievements.temporarilyUnavailable": "Temporalmente no disponible",
   "achievements.panelTitle": "Logros",

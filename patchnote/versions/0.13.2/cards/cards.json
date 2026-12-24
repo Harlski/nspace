@@ -1,0 +1,15 @@
+{
+  "date": "2026-12-24",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.13.2",
+      "line": ""
+    },
+    {
+      "file": "feat-login-transition.webp",
+      "title": "Smooth login",
+      "line": "The live Hub is behind the login screen, and a second window no longer clashes with the first"
+    }
+  ]
+}

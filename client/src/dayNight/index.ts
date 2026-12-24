@@ -13,7 +13,12 @@ const FRAME_MS = 30;
  */
 export function mountDayNight(game: Game): {
   /** What the server says about the room the player is in. */
-  show: (fromServer: DayNightState | null | undefined) => void;
+  show: (fromServer: DayNightState | null | undefined) => Promise<void>;
+  /** Take over the clouds and stars of another sky, as they are when this one next draws. */
+  continueFrom: (other: { layer: () => SkyLayer | null }) => void;
+  /** No fade-in for the sky of the first room: something else is about to fade away over it. */
+  startWhole: () => void;
+  layer: () => SkyLayer | null;
   destroy: () => void;
 } {
   const override = skyPreviewOverride(location.search);
@@ -24,7 +29,9 @@ export function mountDayNight(game: Game): {
   /** The new room has no sky of its own, but the old one is still warping away. */
   let leaving = false;
   let nextFrameMs = 0;
-  let loading = false;
+  let before: { layer: () => SkyLayer | null } | null = null;
+  let whole = false;
+  let loading: Promise<void> | null = null;
   let broken = false;
   let unhook = (): void => {};
 
@@ -57,6 +64,11 @@ export function mountDayNight(game: Game): {
         if (game.isRoomWarping()) layer.recenter(v.lookAt);
         else layer.restart();
       }
+      const from = before?.layer();
+      before = null;
+      if (from) layer.continueFrom(from);
+      else if (whole) layer.appear();
+      whole = false;
       const moving = layer.update({
         dtSec,
         camera: v.camera,
@@ -83,7 +95,6 @@ export function mountDayNight(game: Game): {
   }
 
   async function load(): Promise<void> {
-    loading = true;
     try {
       const mod = await import("./layer.js");
       if (!wanted || broken) return;
@@ -93,7 +104,7 @@ export function mountDayNight(game: Game): {
     } catch (e) {
       fail(e);
     } finally {
-      loading = false;
+      loading = null;
     }
   }
 
@@ -103,15 +114,25 @@ export function mountDayNight(game: Game): {
       const state = fromServer === undefined ? null : override === undefined ? fromServer : override;
       if (!state && wanted && layer && !broken && game.isRoomWarping()) {
         leaving = true;
-        return;
+        return Promise.resolve();
       }
       leaving = false;
       wanted = state && { state, atMs: override === undefined ? performance.now() : overrideAtMs };
-      if (broken) return;
+      if (broken) return Promise.resolve();
       if (!wanted) remove();
       else if (layer) game.overlayView().requestFrame();
-      else if (!loading) void load();
+      else return (loading ??= load());
+      return Promise.resolve();
     },
+    continueFrom(other) {
+      before = other;
+      if (layer) game.overlayView().requestFrame();
+    },
+    startWhole() {
+      whole = true;
+      if (layer) game.overlayView().requestFrame();
+    },
+    layer: () => layer,
     destroy() {
       wanted = null;
       remove();

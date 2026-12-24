@@ -74,6 +74,7 @@
   "mainMenu.playAsGuest": "Jogar como convidado",
   "mainMenu.getWallet": "Obter uma carteira",
   "mainMenu.connecting": "Conectando…",
+  "mainMenu.openedElsewhere": "Você abriu sua conta em outra janela, então esta foi desconectada. Entre aqui para voltar.",
   "achievements.collection": "Conquistas",
   "achievements.temporarilyUnavailable": "Temporariamente indisponível",
   "achievements.panelTitle": "Conquistas",

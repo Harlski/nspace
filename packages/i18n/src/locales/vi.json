@@ -74,6 +74,7 @@
   "mainMenu.playAsGuest": "Chơi với tư cách khách",
   "mainMenu.getWallet": "Tạo ví",
   "mainMenu.connecting": "Đang kết nối…",
+  "mainMenu.openedElsewhere": "Bạn đã mở tài khoản ở một cửa sổ khác nên cửa sổ này đã đăng xuất. Đăng nhập tại đây để quay lại.",
   "achievements.collection": "Thành tựu",
   "achievements.temporarilyUnavailable": "Tạm thời không khả dụng",
   "achievements.panelTitle": "Thành tựu",

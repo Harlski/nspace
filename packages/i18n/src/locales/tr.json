@@ -74,6 +74,7 @@
   "mainMenu.playAsGuest": "Misafir olarak oyna",
   "mainMenu.getWallet": "Cüzdan al",
   "mainMenu.connecting": "Bağlanıyor…",
+  "mainMenu.openedElsewhere": "Hesabını başka bir pencerede açtın, bu yüzden bu pencerede oturum kapatıldı. Geri dönmek için buradan giriş yap.",
   "achievements.collection": "Başarımlar",
   "achievements.temporarilyUnavailable": "Geçici olarak kullanılamıyor",
   "achievements.panelTitle": "Başarımlar",
