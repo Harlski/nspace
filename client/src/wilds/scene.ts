@@ -82,6 +82,27 @@ function glowMat(color: number, opacity: number): THREE.MeshBasicMaterial {
   });
 }
 
+/**
+ * Soft pool of light on the ground. Not a PointLight: a light coming or going rebuilds the
+ * shader of every lit block, which shows as missing blocks during a room change.
+ */
+function groundGlow(color: number, radius: number, strength: number): THREE.Mesh {
+  const geo = new THREE.RingGeometry(0.001, radius, 32, 8);
+  const pos = geo.attributes.position!;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const k = Math.max(0, 1 - Math.hypot(pos.getX(i), pos.getY(i)) / radius);
+    new THREE.Color(color).multiplyScalar(strength * k * k).toArray(colors, i * 3);
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.rotateX(-Math.PI / 2);
+  const mat = glowMat(0xffffff, 1);
+  mat.vertexColors = true;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.y = 0.02;
+  return mesh;
+}
+
 const easeOut = (k: number) => 1 - (1 - k) * (1 - k);
 
 /** Player identicon sprites draw at renderOrder 2: the back half goes before, the front half after. */
@@ -307,9 +328,7 @@ function makeCampfire(): { full: THREE.Object3D; depleted: THREE.Object3D } {
     f.userData.flame = true;
     full.add(f);
   }
-  const glow = new THREE.PointLight(0xff8a2a, 1.2, 3.5);
-  glow.position.y = 0.5;
-  full.add(glow);
+  full.add(groundGlow(0xff8a2a, 2, 0.3));
   return { full, depleted: new THREE.Group() };
 }
 
@@ -504,9 +523,7 @@ function makeWaystone(): THREE.Group {
   halo.rotation.x = -Math.PI / 2;
   halo.position.y = 0.03;
   halo.userData.halo = true;
-  const light = new THREE.PointLight(0x67e8f9, 1.4, 4);
-  light.position.y = 1.6;
-  g.add(base, pillar, rune, gem, halo, light);
+  g.add(base, pillar, rune, gem, halo, groundGlow(0x67e8f9, 2, 0.22));
   return g;
 }
 
@@ -535,9 +552,7 @@ function makeCampStone(): THREE.Group {
   );
   cloth.position.set(0.46, 1.2, -0.1);
   cloth.userData.wave = true;
-  const light = new THREE.PointLight(0xfbbf24, 0.9, 3);
-  light.position.set(0, 0.7, 0.5);
-  g.add(base, stone, moss, rune, flag, cloth, light);
+  g.add(base, stone, moss, rune, flag, cloth, groundGlow(0xfbbf24, 1.5, 0.18));
   return g;
 }
 
@@ -1026,7 +1041,9 @@ export class WildsScene {
   private readonly bags = new Map<string, THREE.Group>();
   private readonly telegraphs = new Map<string, TelegraphView>();
   private readonly walls = new THREE.Group();
+  /** Border and lanterns in world coordinates; `campAnchor` sits at the camp's centre. */
   private readonly camp = new THREE.Group();
+  private readonly campAnchor = new THREE.Group();
   /** Gold light curtain around the camp while an ability pick is waiting. */
   private campCurtain: { group: THREE.Group; mat: THREE.MeshBasicMaterial } | null = null;
   private campCurtainOn = false;
@@ -1058,6 +1075,7 @@ export class WildsScene {
 
   constructor() {
     this.root.name = "wilds";
+    this.campAnchor.add(this.camp);
     this.targetRing = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.5, 32),
       new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.9, depthWrite: false })
@@ -1095,10 +1113,54 @@ export class WildsScene {
       this.buildFill,
       this.buildEdges,
       this.walls,
-      this.camp,
+      this.campAnchor,
       this.progress,
       this.danger.sprite
     );
+  }
+
+  /** Everything in the zone, one object per place, for the ring of a room change. */
+  *places(): Iterable<THREE.Object3D> {
+    for (const c of this.root.children) {
+      if (c === this.walls) yield* this.walls.children;
+      else yield c;
+    }
+  }
+
+  /**
+   * Leaving the zone: give up its trees, enemies, gates… so they can stay on screen while the
+   * next room replaces them, and forget them here.
+   */
+  release(give: (obj: THREE.Object3D, dispose: () => void) => void): void {
+    const out: THREE.Object3D[] = [
+      ...[...this.nodes.values(), ...this.enemies.values()].map((v) => v.group),
+      ...this.gates.values(),
+      ...this.bags.values(),
+      ...this.walls.children,
+    ];
+    if (this.waystone) out.push(this.waystone.group);
+    if (this.campStone) out.push(this.campStone.group);
+    if (this.camp.children.length > 0) {
+      const camp = new THREE.Group();
+      camp.position.copy(this.campAnchor.position);
+      const inner = new THREE.Group();
+      inner.position.copy(this.camp.position);
+      inner.add(...this.camp.children);
+      camp.add(inner);
+      out.push(camp);
+    }
+    this.nodes.clear();
+    this.enemies.clear();
+    this.gates.clear();
+    this.bags.clear();
+    this.waystone = null;
+    this.campStone = null;
+    this.campCurtain = null;
+    for (const o of out) {
+      o.removeFromParent();
+      give(o, () => this.removeObj(o));
+    }
+    this.clear();
   }
 
   clear(): void {
@@ -1251,6 +1313,8 @@ export class WildsScene {
     const x1 = r.maxX + 0.5;
     const z0 = r.minZ - 0.5;
     const z1 = r.maxZ + 0.5;
+    this.campAnchor.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+    this.camp.position.copy(this.campAnchor.position).negate();
     const y = 0.045;
     const pts = [
       [x0, z0, x1, z0],

@@ -92,13 +92,17 @@ export class GroundEdges<Tile> {
     this.touched.add(key);
   }
 
-  /** All floor tiles are gone (room change). */
-  reset(): void {
+  /**
+   * All floor tiles are gone (room change). `keep` may take the mesh over; it then
+   * has to call `mesh.dispose()` itself.
+   */
+  reset(keep?: (mesh: THREE.InstancedMesh) => boolean): void {
     this.touched.clear();
     this.floor.clear();
     this.slots.clear();
     this.ids.length = 0;
     this.count = 0;
+    if (this.mesh && keep?.(this.mesh)) this.mesh = null;
     this.removeMesh();
   }
 

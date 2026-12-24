@@ -49,7 +49,7 @@ import {
   CAMPAIGN_VIEWER_AFK_MS,
   visibleCampaignIdsNearPlayer,
 } from "./game/campaignBillboardVisibility.js";
-import { Game } from "./game/Game.js";
+import { Game, prefersReducedMotion } from "./game/Game.js";
 // worldcup: seasonal soccer scoreboard + country picker (feature-flagged, deletable)
 import {
   WORLDCUP_ENABLED as WORLDCUP_ENABLED_CLIENT,
@@ -154,6 +154,8 @@ import {
   sendReturnFromShaper,
   sendReturnToLastRoom,
   sendListRooms,
+  sendListOnlinePlayers,
+  sendJoinPlayer,
   sendRestoreRoom,
   sendThumbRoom,
   sendUpdateRoom,
@@ -304,7 +306,7 @@ import {
 
 const DEV_CLIENT_BYPASS = import.meta.env.VITE_DEV_AUTH_BYPASS === "1";
 
-/** Let WebGL paint loaded room geometry before lifting the blackout overlay. */
+/** Let WebGL paint loaded room geometry before lifting the first load's cover. */
 function waitForPaintFrames(count = 2): Promise<void> {
   return new Promise((resolve) => {
     let painted = 0;
@@ -592,6 +594,16 @@ function startIdleReturnToHub(ms: number, onIdle: () => void): () => void {
     }
   };
 }
+
+/** No welcome after this long: give the player their room back. */
+const ROOM_CHANGE_GIVE_UP_MS = 15_000;
+/**
+ * From pressing Enter to the new room spreading out, at least. Long enough for the room to be
+ * fetched and built in most cases, so a slow load looks no different from a fast one.
+ */
+const PORTAL_MIN_MS = 1_000;
+/** The new room is taken in this long before it may show: time to build it out of sight. */
+const PORTAL_BUILD_MS = 500;
 
 function loadingLabelForTargetRoom(room: string): string {
   const id = normalizeRoomId(room);
@@ -945,18 +957,18 @@ function enterGame(
     },
   });
   function hideLoadingOverlay(opts?: {
-    skipMinWait?: boolean;
     onFadeStart?: () => void;
   }): Promise<void> {
     loadingFeedback.stop();
+    clearRoomChangeGiveUp();
+    game.setRoomChangePending(false);
     return hud.setLoadingVisible(false, opts);
   }
   const resumeRoomHint = peekLastSessionRoomId();
   hud.setLoadingLabel(
     resumeRoomHint ? loadingLabelForTargetRoom(resumeRoomHint) : "Loading…"
   );
-  hud.setLoadingProgress("indeterminate");
-  hud.setLoadingVisible(true, { blackout: true });
+  hud.setLoadingVisible(true, { cover: true, quiet: true });
   loadingFeedback.start({
     targetRoomId: resumeRoomHint,
     blackout: true,
@@ -985,13 +997,6 @@ function enterGame(
   }
   if (isNimiqPayWebViewHost()) {
     scheduleMobilePlayLayoutResync();
-  }
-  let roomTransitionProgressTimer: ReturnType<typeof setInterval> | null = null;
-  function clearRoomTransitionProgressTimer(): void {
-    if (roomTransitionProgressTimer !== null) {
-      clearInterval(roomTransitionProgressTimer);
-      roomTransitionProgressTimer = null;
-    }
   }
   /**
    * Shaper Return: the room (and approximate tile) the player was in just before entering The
@@ -1058,26 +1063,42 @@ function enterGame(
     );
   }
 
-  /** Black loading screen + progress immediately on room change (before server welcome). */
+  /** Give up on a room change the server never answered. */
+  let roomChangeGiveUpTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearRoomChangeGiveUp(): void {
+    if (roomChangeGiveUpTimer !== null) clearTimeout(roomChangeGiveUpTimer);
+    roomChangeGiveUpTimer = null;
+  }
+  /** When the portal around the player opened (`performance.now()`). */
+  let portalOpenedAt = 0;
+  /** Counts welcomes: an older one that is still waiting must not show the newer room. */
+  let arrivalSeq = 0;
+  /** False until the first welcome. */
+  let inRoom = false;
+  /**
+   * A room change is on its way: the room we are in stays on screen until the next one
+   * replaces it block by block, and a portal turns around the player meanwhile (see
+   * `PORTAL_MIN_MS`). A small label appears if that takes long.
+   */
   function beginRoomTransition(roomId: string, labelOverride?: string): void {
     // Capture where we are leaving from whenever we are about to enter The Shaper, so the
     // return target is recorded for *every* navigation path into it (Shop button, room code, …).
     if (targetsTheShaper(roomId)) {
       rememberRoomBeforeShaper();
     }
-    clearRoomTransitionProgressTimer();
     hud.setLoadingLabel(labelOverride ?? loadingLabelForTargetRoom(roomId));
-    hud.setLoadingVisible(true);
-    loadingFeedback.start({ targetRoomId: roomId, blackout: false });
-    let fake = 0.06;
-    hud.setLoadingProgress(fake);
-    roomTransitionProgressTimer = setInterval(() => {
-      fake = Math.min(0.45, fake + 0.014);
-      hud.setLoadingProgress(fake);
-    }, 140);
-  }
-  function bumpRoomLoadProgress(value: number): void {
-    hud.setLoadingProgress(Math.max(0, Math.min(1, value)));
+    hud.setLoadingVisible(true, { quiet: true });
+    loadingFeedback.start({ targetRoomId: roomId, blackout: true });
+    if (!game.isRoomChangePending()) portalOpenedAt = performance.now();
+    game.setRoomChangePending(true);
+    clearRoomChangeGiveUp();
+    roomChangeGiveUpTimer = setTimeout(() => {
+      roomChangeGiveUpTimer = null;
+      // A new connection has its own deadline (see connectToRoom).
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      void hideLoadingOverlay();
+      hud.appendChat("System", "That room did not load. Please try again.");
+    }, ROOM_CHANGE_GIVE_UP_MS);
   }
   hud.setBrandLinksPlayerAddress(address);
   const canvasHost = hudRoot.querySelector(".canvas-host") as HTMLElement;
@@ -1207,6 +1228,7 @@ function enterGame(
     },
     (x, z) => {
       if (streamMode || ws?.readyState !== WebSocket.OPEN) return;
+      if (game.isRoomChangePending()) return;
       if (game.beginMapWalk(x, z)) sendMoveNear(ws, x, z);
     }
   );
@@ -2789,6 +2811,17 @@ function enterGame(
     hud.setForumToken(selfAddress.startsWith("guest:") ? "" : token);
   };
   syncGuestToolbarMode();
+  let pendingFollow = false;
+  hud.onOnlineMenu({
+    requestPlayers: () => {
+      if (ws) sendListOnlinePlayers(ws);
+    },
+    goToPlayer: (playerAddress) => {
+      if (!ws || tagBlocksRoomChange()) return;
+      pendingFollow = true;
+      sendJoinPlayer(ws, playerAddress);
+    },
+  });
   hud.onGetWalletOpen(() => {
     showGetWalletPrompt({ onWebWallet: () => openMainMenu() });
   });
@@ -3389,7 +3422,7 @@ function enterGame(
     const label = autoReconnectModalLabel;
     stopAutoReconnect();
     abortInFlightConnect();
-    hideLoadingOverlay({ skipMinWait: true });
+    hideLoadingOverlay();
     hud.setReconnectOffer(true, { label });
     hud.setStatus("");
   };
@@ -3599,7 +3632,6 @@ function enterGame(
     }
     idleCleanup?.();
     idleCleanup = null;
-    clearRoomTransitionProgressTimer();
     loadingFeedback.stop();
     cancelActiveNimClaim?.();
     cancelActiveNimClaim = null;
@@ -4797,13 +4829,17 @@ function enterGame(
           : acceptOpts
       );
     });
-    game.setChallengeAcceptHandler((addr: string) => {
-      if (socket.readyState === WebSocket.OPEN) sendAcceptChallenge(socket, addr);
+    hud.onGameCallAction((action, call) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      if (action === "accept") {
+        sendAcceptChallenge(socket, call.address);
+      } else if (action === "cancel" && call.kind === "soccer") {
+        worldcupSelfChallengeOpen = false;
+        sendSetChallenge(socket, false);
+      } else {
+        sendMosquitoTagAction(socket, action);
+      }
     });
-    game.setTagJoinHandler(() => sendMosquitoTagAction(socket, "join"));
-    hud.onTagJoinHitClick(() => sendMosquitoTagAction(socket, "join"));
-    hud.onTagCallerStartClick(() => sendMosquitoTagAction(socket, "start"));
-    hud.onTagCallerCancelClick(() => sendMosquitoTagAction(socket, "cancel"));
 
     game.setGateContextOpener((pick) => {
       const parts = pick.blockKey.split(",").map(Number);
@@ -5903,6 +5939,15 @@ function enterGame(
   function syncPortalEnterButton(): void {
     const unlockPad = game.getAdjacentLockedUnlockPad();
     const standingDoor = game.getStandingDoor();
+    if (game.isRoomChangePending() || game.isRoomWarping()) {
+      // On the way: the button would act on the tile we land on.
+      portalAction = null;
+      if (portalEnterVisible) {
+        portalEnterVisible = false;
+        hud.setPortalEnterVisible(false);
+      }
+      return;
+    }
     const lockPortals = tagRoomLocked();
     if (standingDoor && !lockPortals) {
       const anchor = game.getSelfScreenPosition(1.15);
@@ -6058,6 +6103,56 @@ function enterGame(
     }
   }
 
+  const isMatchPitchChange = (roomId: string): boolean =>
+    [game.getRoomId(), roomId].some((id) => worldcupIsMatchPitchRoomId(normalizeRoomId(id)));
+
+  /** How long the portal has to have been open before this room shows (0 without a portal). */
+  const portalMinMsFor = (roomId: string): number =>
+    isMatchPitchChange(roomId) || !game.isRoomChangePending() || prefersReducedMotion()
+      ? 0
+      : PORTAL_MIN_MS;
+
+  /**
+   * Messages from the next room, kept back while the portal has only just opened, so the room
+   * we are in stays whole and alive (snow, lights, players) for that time. Null when not holding.
+   */
+  let heldMessages: { gen: number; msg: ServerMessage }[] | null = null;
+  const receiveServerMessage = (msg: ServerMessage, gen: number): void => {
+    if (heldMessages) {
+      if (msg.type === "welcome") clearWelcomeDeadlineTimer();
+      heldMessages.push({ gen, msg });
+      return;
+    }
+    if (msg.type === "welcome") {
+      // Moved by the server (a waystone, a knockout): open the portal now.
+      if (
+        inRoom &&
+        !streamMode &&
+        !isMatchPitchChange(msg.roomId) &&
+        !game.isRoomChangePending() &&
+        normalizeRoomId(game.getRoomId()) !== normalizeRoomId(msg.roomId)
+      ) {
+        portalOpenedAt = performance.now();
+        game.setRoomChangePending(true);
+      }
+      const waitMs =
+        portalMinMsFor(msg.roomId) - PORTAL_BUILD_MS - (performance.now() - portalOpenedAt);
+      if (waitMs > 0) {
+        clearWelcomeDeadlineTimer();
+        heldMessages = [{ gen, msg }];
+        setTimeout(() => {
+          const held = heldMessages ?? [];
+          heldMessages = null;
+          for (const h of held) {
+            if (!disposed && h.gen === connectGen) void handleServerMessage(h.msg);
+          }
+        }, waitMs);
+        return;
+      }
+    }
+    void handleServerMessage(msg);
+  };
+
   const handleServerMessage = async (msg: ServerMessage): Promise<void> => {
     if (isWildsServerMsg(msg)) {
       wilds.handleMessage(msg);
@@ -6159,14 +6254,18 @@ function enterGame(
       return;
     }
     if (msg.type === "joinRoomFailed") {
-      clearRoomTransitionProgressTimer();
-      hud.setLoadingProgress(null);
-      hideLoadingOverlay({ skipMinWait: true });
+      hideLoadingOverlay();
+      const followFailed = pendingFollow;
+      pendingFollow = false;
       if (msg.reason === "tag_round") {
         noticeTagRoomLocked();
         pendingProfileJoinRoomId = null;
         pendingModalJoinRoomId = null;
         roomsJoinSubmitBtn.disabled = false;
+        return;
+      }
+      if (followFailed) {
+        hud.showBriefToast(t("online.cantJoin"));
         return;
       }
       if (
@@ -6190,9 +6289,7 @@ function enterGame(
       return;
     }
     if (msg.type === "shaperReturnFailed") {
-      clearRoomTransitionProgressTimer();
-      hud.setLoadingProgress(null);
-      hideLoadingOverlay({ skipMinWait: true });
+      hideLoadingOverlay();
       hud.appendChat("System", "Could not leave The Shaper right now.");
       return;
     }
@@ -6254,6 +6351,8 @@ function enterGame(
     }
     if (msg.type === "welcome") {
       clearWelcomeDeadlineTimer();
+      pendingFollow = false;
+      const arrival = ++arrivalSeq;
       wilds.onRoomWelcome(msg.roomId);
       noteLandRoom(msg.roomId, msg.land === true);
       land.onRoomWelcome(msg.roomId);
@@ -6348,7 +6447,6 @@ function enterGame(
         joinCodeMatchesRoom(pendingProfileJoinRoomId, msg.roomId);
 
       if (joinedViaModalJoin) {
-        beginRoomTransition(msg.roomId);
         roomsJoinStatus.hidden = true;
         roomsJoinStatus.textContent = "";
         roomsJoinStatus.classList.remove(
@@ -6359,14 +6457,16 @@ function enterGame(
       }
 
       try {
-      clearRoomTransitionProgressTimer();
       hud.resetRoomChatDom();
       hud.clearPresenceFeed();
       hud.setReconnectOffer(false);
       hud.setFeedbackReportRoomId(msg.roomId);
       hud.setUnlockPadSettingsRoomId(msg.roomId);
-      bumpRoomLoadProgress(0.12);
       
+      clearRoomChangeGiveUp();
+      const matchPitchChange = isMatchPitchChange(msg.roomId);
+      const portalMinMs = portalMinMsFor(msg.roomId);
+      inRoom = true;
       game.applyRoomFromWelcome({
         roomId: msg.roomId,
         roomBounds: msg.roomBounds,
@@ -6374,9 +6474,10 @@ function enterGame(
         placeRadiusBlocks: Number.isFinite(msg.placeRadiusBlocks)
           ? msg.placeRadiusBlocks
           : 5,
+        // A Match Pitch swings the camera round to its own view: nothing to line up with.
+        warp: matchPitchChange ? "sky" : "room",
       });
-      roomMinimap.setRoom(msg.roomId);
-      bumpRoomLoadProgress(0.22);
+      roomMinimap.setRoom(msg.roomId, { hold: game.isRoomWarping() });
       requestAnimationFrame(() => {
         game.resize();
       });
@@ -6385,7 +6486,8 @@ function enterGame(
         neutral: msg.roomBackgroundNeutral,
       });
       holiday.show(msg.holiday);
-      dayNight.show(msg.dayNight);
+      // The sky changes with the room, not while the old one is still up.
+      if (!game.isRoomWarping()) dayNight.show(msg.dayNight);
       miningFx.clear();
       game.setSelf(msg.self.address, msg.self.displayName);
       selfAddress = msg.self.address;
@@ -6432,8 +6534,11 @@ function enterGame(
         game.setWorldcupSpectatorView(false);
         game.setWorldcupAttackGoal(null);
         game.setWorldcupMatchParticipants(null, null);
-        game.setWorldcupMatchOrientation(null);
-        worldcupAppliedMatchSide = null;
+        // Only after a match: any other room change keeps the direction the player was looking.
+        if (worldcupAppliedMatchSide !== null) {
+          game.setWorldcupMatchOrientation(null);
+          worldcupAppliedMatchSide = null;
+        }
       }
       if (
         worldcupMatchHud &&
@@ -6553,9 +6658,8 @@ function enterGame(
 
       // Extra floor before obstacles so walkable quads sit earlier in the scene graph
       // than blocks on those tiles (avoids depth-tie flicker until blocks are rebuilt).
-      bumpRoomLoadProgress(0.38);
       // Build the room's floor and blocks hidden; they grow in together once every
-      // block is built and the loading veil is gone.
+      // block is built and the server data is in.
       game.beginRoomBlockPhaseIn();
       game.applyWelcomeFloorPayload({
         extraFloorTiles: msg.extraFloorTiles,
@@ -6565,7 +6669,6 @@ function enterGame(
         spawnX: msg.self.x,
         spawnZ: msg.self.z,
       });
-      bumpRoomLoadProgress(0.62);
       game.setObstacles(msg.obstacles);
       game.setUnlockedPadInstanceIds(msg.unlockedPadInstanceIds ?? []);
       game.setSignboards(msg.signboards);
@@ -6614,7 +6717,6 @@ function enterGame(
         game.applyMoveOrder(order);
       }
       refreshWorldcupCrowdRoster();
-      bumpRoomLoadProgress(0.88);
       syncReturnHomeButton();
       await updateCanvasLeaderboard();
       const welcomeOnlineCount =
@@ -6628,16 +6730,28 @@ function enterGame(
           : roomRealPlayerCount(lastPlayers);
       syncPlayerCountHud();
       
-      bumpRoomLoadProgress(1);
       if (loadingBlackoutReveal) {
         await waitForPaintFrames(2);
       }
-      // Grow the room in under the fading veil, so black dissolves straight into content.
-      await hideLoadingOverlay({
-        skipMinWait: loadingBlackoutReveal,
-        onFadeStart: () => game.releaseRoomBlockPhaseIn(),
-      });
-      game.releaseRoomBlockPhaseIn();
+      await wilds.whenReady();
+      const portalLeftMs = portalMinMs - (performance.now() - portalOpenedAt);
+      if (portalMinMs > 0 && portalLeftMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, portalLeftMs));
+      }
+      if (arrival === arrivalSeq) {
+        let shown = false;
+        const show = (): void => {
+          if (shown || arrival !== arrivalSeq) return;
+          shown = true;
+          if (game.isRoomWarping()) dayNight.show(msg.dayNight);
+          game.releaseRoomBlockPhaseIn();
+          roomMinimap.show();
+          wilds.onRoomShown();
+        };
+        // Grow the room in as the first load's cover fades, or straight over the old room.
+        await hideLoadingOverlay({ onFadeStart: show });
+        show();
+      }
       // After the load veil has fully faded so the Exit cinematic is not spent under black.
       if (normalizeRoomId(msg.roomId) === CHAMBER_ROOM_ID) {
         flushTutorialHubWelcomeCinematic();
@@ -6883,6 +6997,10 @@ function enterGame(
     }
     if (msg.type === "movementWatchActive") {
       movementWatchActiveInRoom = msg.active === true;
+      return;
+    }
+    if (msg.type === "onlinePlayers") {
+      hud.setOnlinePlayers(msg.players);
       return;
     }
     if (msg.type === "onlineCount") {
@@ -7743,28 +7861,18 @@ function enterGame(
     clearWelcomeDeadlineTimer();
     if (connectOpts?.resume) {
       loadingBlackoutReveal = connectOpts.blackout === true;
-      clearRoomTransitionProgressTimer();
       if (connectOpts.silent) {
         loadingFeedback.stop();
         // Status line only; skip loading overlay fade during reconnect.
-      } else if (loadingBlackoutReveal) {
+      } else {
         const hintRoom = peekLastSessionRoomId();
         hud.setLoadingLabel(
           hintRoom ? loadingLabelForTargetRoom(hintRoom) : "Loading…"
         );
-        hud.setLoadingProgress("indeterminate");
-        hud.setLoadingVisible(true, { blackout: true });
+        hud.setLoadingVisible(true, { cover: true, quiet: true });
         loadingFeedback.ensureStarted({
           targetRoomId: hintRoom,
           blackout: true,
-        });
-      } else {
-        hud.setLoadingLabel("Loading…");
-        hud.setLoadingProgress("indeterminate");
-        hud.setLoadingVisible(true);
-        loadingFeedback.start({
-          targetRoomId: peekLastSessionRoomId(),
-          blackout: false,
         });
       }
     } else {
@@ -7783,7 +7891,7 @@ function enterGame(
         room,
         (msg) => {
           if (myGen !== connectGen) return;
-          void handleServerMessage(msg);
+          receiveServerMessage(msg, myGen);
         },
         (ev) => {
           if (myGen !== connectGen) return;
@@ -7794,7 +7902,7 @@ function enterGame(
             return;
           }
           if (ev.code === 4009) {
-            hideLoadingOverlay({ skipMinWait: true });
+            hideLoadingOverlay();
             hud.setReconnectOffer(false);
             hud.setStatus("");
             void runUsernamePromptGate(token, address).then((gate) => {
@@ -7830,7 +7938,7 @@ function enterGame(
             game.setStreamPresentationActive(false);
             game.setStreamObserverMode(false);
             game.setContinuousRender(false);
-            hideLoadingOverlay({ skipMinWait: true });
+            hideLoadingOverlay();
             hud.setReconnectOffer(false);
             hud.setStatus(
               "Stream view is restricted - sign in with an authorized stream wallet, or remove ?stream=1 from the URL."
@@ -7844,7 +7952,7 @@ function enterGame(
             clearTimeout(worldcupMatchEnterTimer);
             worldcupMatchEnterTimer = null;
           }
-          hideLoadingOverlay({ skipMinWait: true });
+          hideLoadingOverlay();
           hud.setInShaper(false);
           perfPingSentAt.clear();
           hud.setPerfHudLatencyMs(null);
@@ -7891,7 +7999,7 @@ function enterGame(
           return;
         }
         manualReconnectAttempt = false;
-        hideLoadingOverlay({ skipMinWait: true });
+        hideLoadingOverlay();
         hud.setReconnectOffer(true, { label: "No response" });
         hud.setStatus("");
       }, welcomeDeadlineMs);
@@ -8115,6 +8223,8 @@ function enterGame(
   }
 
   hud.onPortalEnter(() => {
+    // Already on the way: a second press would act on the tile we land on.
+    if (game.isRoomChangePending()) return;
     if (
       portalAction?.kind === "door" ||
       portalAction?.kind === "teleporter" ||
@@ -8642,10 +8752,10 @@ function enterGame(
     syncTeleporterSetButton();
     syncBuildSelectionAnchor();
     syncSignBubbleAnchor();
-    const tagHud = hud.isActionWheelOpen() ? null : game.getTagCallHudLayout();
-    hud.setTagJoinHitRect(tagHud?.join ?? null);
-    hud.setTagCallerControlRects(tagHud?.start ?? null, tagHud?.cancel ?? null);
-    hud.setTagCallParty(tagHud?.party ?? null, tagHud?.partyAddresses ?? []);
+    // Not during a room change: the players under the cards are leaving, or not shown yet.
+    const hideGameCalls =
+      hud.isActionWheelOpen() || game.isRoomChangePending() || game.isRoomWarping();
+    hud.setGameCalls(hideGameCalls ? [] : game.getGameCalls());
     if (worldcupBallEdgeMarker) {
       if (
         worldcupIsFieldLikeRoomId(worldcupCurrentRoomId) &&

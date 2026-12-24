@@ -8,6 +8,7 @@ import {
   adminPlayerLinkClientJs,
   adminPlayerLinkCss,
 } from "./adminPlayerLinkSnippet.js";
+import { adminUiClientJs, adminUiCss } from "./adminUi.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 import { nimiqHexLoaderSvg } from "./nimiqHexLoaderMarkup.js";
 
@@ -26,71 +27,14 @@ export function analyticsAdminPageHtml(): string {
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
     ${adminPlayerLinkCss()}
-    .mono { font-size: 0.84rem; }
-    .row { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; margin-top: 0.6rem; }
-    input { flex: 1 1 420px; min-width: 220px; background: #0f1622; color: #dbe6f4; border: 1px solid #2c3b52; border-radius: 6px; padding: 0.45rem 0.55rem; }
-    #panel button { background: var(--ms-accent); color: #eef6ff; border: 1px solid var(--ms-accent-hover-border); border-radius: 6px; padding: 0.4rem 0.7rem; cursor: pointer; }
-    .list { margin-top: 0.7rem; display: grid; gap: 0.35rem; }
-    .item { background: #0f1622; border: 1px solid #263348; border-radius: 6px; padding: 0.38rem 0.45rem; }
-    .item-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
-    .wallet-main { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; background: transparent; border: 0; color: #d6e0ef; padding: 0; }
-    .wallet-main .ident { width: 18px; height: 18px; border-radius: 4px; }
-    .wallet-copy-inline { display: inline-flex; align-items: center; gap: 0.3rem; }
-    .wallet-copy { background: transparent; border: 0; color: #9fb0c7; cursor: pointer; padding: 0; font-size: 0.95rem; line-height: 1; }
-    .wallet-copy:hover { color: #e6edf3; }
-    .status { margin-top: 0.55rem; color: #9fb0c7; }
-    .err { color: #f87171; }
-    .admin-pv-section { margin-bottom: 1.1rem; padding-bottom: 0.75rem; border-bottom: 1px solid #283244; }
-    .admin-pv-head { margin-bottom: 0.45rem; color: #c8d4e4; font-size: 0.92rem; }
-    .admin-pv-note { color: #6b7d95; font-weight: 400; font-size: 0.78rem; }
-    .chart-block { display: flex; align-items: flex-start; gap: 0.3rem; margin-bottom: 0.35rem; }
-    .chart-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-    .chart-axis { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; flex-shrink: 0; width: auto; min-width: 2.6rem; max-width: 4.2rem; height: 160px; padding: 0.05rem 0.15rem 0.15rem 0; box-sizing: border-box; font-size: 0.64rem; line-height: 1.1; color: #6b7d95; font-variant-numeric: tabular-nums; }
-    .chart-axis span { display: block; text-align: right; }
-    .chart-cols { display: grid; gap: 0.25rem; align-items: end; height: 160px; margin-bottom: 0.4rem; }
-    .chart-cols .col { height: 100%; background: #202a3a; border-radius: 4px 4px 0 0; position: relative; }
-    .chart-cols .col .in { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(180deg, #5aa0ff, #7dd3fc); border-radius: 4px 4px 0 0; min-height: 2px; }
-    .ticks.ticks--days { display: grid; gap: 0.08rem; align-items: end; min-height: 2.85rem; padding-top: 0.2rem; font-size: 0.62rem; color: #8092aa; }
-    .ticks.ticks--days .tick-day { display: flex; justify-content: center; align-items: flex-end; min-width: 0; writing-mode: vertical-lr; text-orientation: upright; font-variant-numeric: tabular-nums; color: #8092aa; }
-    .admin-pv-recent { margin-bottom: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid #283244; }
-    .admin-pv-recent > strong { display: block; margin-bottom: 0.35rem; color: #c8d4e4; font-size: 0.92rem; }
-    .admin-pv-recent-hint { font-size: 0.76rem; color: #6b7d95; font-weight: 400; margin-left: 0.35rem; }
-    .admin-pv-tablewrap { margin-top: 0.25rem; max-height: 300px; overflow: auto; border: 1px solid #263348; border-radius: 6px; }
-    .admin-pv-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-    .admin-pv-table th, .admin-pv-table td { text-align: left; padding: 0.32rem 0.45rem; border-bottom: 1px solid #263348; vertical-align: middle; }
-    .admin-pv-table th { color: #8b9cb3; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; position: sticky; top: 0; background: #131b27; z-index: 1; }
-    .admin-pv-table tr:last-child td { border-bottom: 0; }
-    .admin-pv-anon { color: #6b7d95; }
-    .admin-pv-anon-hint { color: #5a6578; font-size: 0.74rem; margin-left: 0.35rem; }
-    .admin-pv-walletcell { display: flex; flex-direction: column; align-items: flex-start; gap: 0.28rem; max-width: 28rem; }
-    .admin-pv-walletcell--compact { flex-direction: row; align-items: center; gap: 0.5rem; max-width: 22rem; }
-    .admin-pv-walletline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.45rem 0.6rem; }
-    .admin-pv-walletline--inline { flex-wrap: nowrap; align-items: center; gap: 0.45rem; }
-    .admin-pv-walletline--inline .ident { width: 22px; height: 22px; border-radius: 4px; display: block; flex-shrink: 0; }
-    .admin-pv-identline { line-height: 0; }
-    .admin-pv-identline .ident { width: 24px; height: 24px; border-radius: 4px; display: block; }
-    .admin-pv-copy { cursor: pointer; color: #8b9cb3; font-size: 0.78rem; text-decoration: underline; text-underline-offset: 2px; user-select: none; }
-    .admin-pv-copy:hover { color: #dce4ee; }
-    .admin-payout-section { margin-bottom: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid #283244; }
-    .admin-payout-head { margin-bottom: 0.35rem; color: #c8d4e4; font-size: 0.92rem; }
-    .admin-payout-note { font-size: 0.76rem; color: #6b7d95; font-weight: 400; margin-left: 0.35rem; }
-    .admin-payout-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.45rem 0 0.2rem; }
-    .admin-payout-tab {
-      font-size: 0.74rem; padding: 0.28rem 0.55rem; border-radius: 5px;
-      border: 1px solid #334560; background: #182231; color: #9fb0c7; cursor: pointer;
-    }
-    .admin-payout-tab:hover { border-color: #4a6285; color: #d5e0ee; }
-    .admin-payout-tab.is-active { background: #243449; border-color: #5b7aa3; color: #e8eef7; }
-    .admin-payout-tab-panel[hidden] { display: none; }
-    .admin-payout-tablewrap { margin-top: 0.35rem; max-height: min(55vh, 520px); overflow: auto; border: 1px solid #263348; border-radius: 6px; }
-    .admin-payout-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-    .admin-payout-table th, .admin-payout-table td { text-align: left; padding: 0.32rem 0.45rem; border-bottom: 1px solid #263348; vertical-align: middle; }
-    .admin-payout-table th { color: #8b9cb3; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; position: sticky; top: 0; background: #131b27; z-index: 1; }
-    .admin-payout-table tr:last-child td { border-bottom: 0; }
-    .admin-payout-table .ident { width: 22px; height: 22px; border-radius: 4px; vertical-align: middle; }
-    .admin-payout-sub { margin-top: 0.75rem; color: #9fb0c7; font-size: 0.8rem; }
-    .admin-payout-btn { font-size: 0.72rem; padding: 0.28rem 0.5rem; white-space: nowrap; }
-    .admin-payout-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    ${adminUiCss()}
+    .adm-table .mono { font-size: 0.8rem; font-weight: 400; }
+    .admin-payout-wallet-sub { color: #8b9cb3; }
+    .admin-tablewrap { max-height: min(55vh, 520px); overflow: auto; }
+    .admin-msg { margin: 0 0 1rem; padding: 0.6rem 0.9rem; border-radius: 10px; background: #14352a; font-size: 0.84rem; color: #bbf7d0; }
+    .admin-msg--err { background: #3f1d1f; color: #fecaca; }
+    .admin-wallet .ident { width: 24px; height: 24px; flex: none; }
+    .admin-wallet .mono { flex: 1; min-width: 0; font-size: 0.8rem; font-weight: 400; overflow-wrap: anywhere; }
     .admin-payout-confirm-backdrop {
       position: fixed;
       inset: 0;
@@ -190,33 +134,17 @@ export function analyticsAdminPageHtml(): string {
       opacity: 0.5;
       cursor: not-allowed;
     }
-    .admin-payout-memo {
-      max-width: 15rem;
-      font-size: 0.72rem;
-      color: #9fb0c7;
-      word-break: break-word;
-      vertical-align: top;
-    }
+    .admin-payout-memo { max-width: 15rem; font-weight: 400; color: #9fb0c7; overflow-wrap: anywhere; }
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("admin")}
   <h1 id="adminDocTitle" class="ms-doc-title">Admin</h1>
-  <div id="panel" class="ms-panel ms-mono">Loading...</div>
+  <div id="panel" class="ms-panel">Loading...</div>
   <script>
     var MS_SIGNING_HEX_SPINNER = ${msSigningHexSpinner};
     var AUTH_KEYS = ["nspace_analytics_auth_token", "nspace_pending_payouts_token"];
     var AUTH_ADDR_KEY = "nspace_analytics_auth_addr";
-    function readAuthToken() {
-      if (typeof window.__nsHydrateMainSiteAuth === "function") {
-        window.__nsHydrateMainSiteAuth();
-      }
-      for (var i = 0; i < AUTH_KEYS.length; i++) {
-        var t = sessionStorage.getItem(AUTH_KEYS[i]);
-        if (t) return t;
-      }
-      return "";
-    }
     function writeAuthToken(token) {
       for (var j = 0; j < AUTH_KEYS.length; j++) {
         sessionStorage.setItem(AUTH_KEYS[j], token);
@@ -236,24 +164,10 @@ export function analyticsAdminPageHtml(): string {
         sessionStorage.removeItem(AUTH_ADDR_KEY);
       }
     }
-    function esc(s) {
-      return String(s)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
+    ${adminUiClientJs()}
     ${adminPlayerLinkClientJs()}
     function normalizeWallet(v) {
       return String(v || "").replace(/\\s+/g, " ").trim();
-    }
-    function walletShort(walletId) {
-      var compact = String(walletId || "").replace(/\\s+/g, "").toUpperCase();
-      return compact.slice(0, 8);
-    }
-    function walletGrouped(walletId) {
-      var compact = String(walletId || "").replace(/\\s+/g, "").toUpperCase();
-      return compact.replace(/(.{4})(?=.)/g, "$1 ");
     }
     function walletConnectAs(walletId) {
       var c = String(walletId || "").replace(/\\s+/g, "").toUpperCase();
@@ -288,15 +202,15 @@ export function analyticsAdminPageHtml(): string {
     function adminPvAnonHint(anonReason) {
       var a = String(anonReason || "legacy");
       if (a === "no_token") {
-        return "No session token (request had no valid Authorization bearer).";
+        return "Not signed in";
       }
       if (a === "invalid_session") {
-        return "Invalid or expired session token.";
+        return "Expired session";
       }
       if (a === "not_on_allowlist") {
-        return "Wallet not on analytics allowlist.";
+        return "No access to analytics";
       }
-      return "Anonymous visit (legacy beacon - reason not recorded).";
+      return "Anonymous";
     }
     function parseJwtSub(token) {
       try {
@@ -305,16 +219,6 @@ export function analyticsAdminPageHtml(): string {
         var json = atob(p.replace(/-/g, "+").replace(/_/g, "/"));
         var obj = JSON.parse(json);
         return String(obj.sub || "");
-      } catch {
-        return "";
-      }
-    }
-    async function fetchIdenticon(wallet) {
-      try {
-        var r = await fetch("/api/identicon/" + encodeURIComponent(wallet));
-        if (!r.ok) return "";
-        var j = await r.json();
-        return String(j.identicon || "");
       } catch {
         return "";
       }
@@ -485,8 +389,6 @@ export function analyticsAdminPageHtml(): string {
       }
       if (docTitle) docTitle.hidden = false;
       var wallets = [];
-      var expandedWallet = "";
-      var identByWallet = {};
       var pageViewsByDay = [];
       var pageViewsRecent = [];
       var payoutAdmin = null;
@@ -557,7 +459,7 @@ export function analyticsAdminPageHtml(): string {
         var img = backdrop.querySelector("#adminManualPayoutIdent");
         var ph = backdrop.querySelector("#adminManualPayoutIdentPh");
         void (async function () {
-          var url = await fetchIdenticon(wallet);
+          var url = await admIdenticon(wallet);
           if (url && img) {
             img.src = url;
             img.removeAttribute("hidden");
@@ -579,94 +481,23 @@ export function analyticsAdminPageHtml(): string {
           void onSend();
         });
       }
-      function chartAxisTicksAdmin(maxVal, formatTick) {
-        var maxN = Math.max(1, Number(maxVal) || 1);
-        var mid = maxN / 2;
-        return (
-          "<div class='chart-axis mono' aria-hidden='true'>" +
-          "<span>" +
-          esc(formatTick(maxN)) +
-          "</span><span>" +
-          esc(formatTick(mid)) +
-          "</span><span>0</span></div>"
-        );
-      }
-      function adminDayTicks(rows) {
-        var n = Math.max(1, (rows && rows.length) || 1);
-        var style = "grid-template-columns:repeat(" + n + ",minmax(0,1fr))";
-        var inner = (rows || [])
-          .map(function (r) {
-            var d = r.dayUtc ? String(r.dayUtc).slice(8) : "";
-            return (
-              "<span class='tick-day' title='" +
-              esc(String(r.dayUtc || "") + " UTC") +
-              "'>" +
-              esc(d) +
-              "</span>"
-            );
-          })
-          .join("");
-        return "<div class='ticks ticks--days mono' style='" + style + "'>" + inner + "</div>";
-      }
       function adminAnalyticsViewsChart(rows) {
-        var list = rows && rows.length ? rows : [];
-        if (!list.length) {
-          return (
-            "<section class='admin-pv-section'>" +
-            "<div class='admin-pv-head'><strong>/analytics</strong> visits <span class='admin-pv-note'>(client beacons, UTC days)</span></div>" +
-            "<p class='status' style='margin-top:0'>No chart data (request failed or empty window).</p>" +
-            "</section>"
-          );
-        }
-        var maxV = 1;
-        list.forEach(function (r) {
-          maxV = Math.max(maxV, Number(r.views || 0));
-        });
-        var n = Math.max(1, list.length);
-        var gridStyle = "grid-template-columns:repeat(" + n + ",minmax(4px,1fr))";
-        var bars = list
-          .map(function (r) {
-            var v = Number(r.views || 0);
-            var pct = Math.max(3, Math.round((v / maxV) * 100));
-            return (
-              "<div class='col' title='" +
-              esc(r.dayUtc + " UTC - " + v + " view" + (v === 1 ? "" : "s")) +
-              "'><div class='in' style='height:" +
-              pct +
-              "%'></div></div>"
-            );
-          })
-          .join("");
-        return (
-          "<section class='admin-pv-section'>" +
-          "<div class='admin-pv-head'><strong>/analytics</strong> visits <span class='admin-pv-note'>(UTC days, last " +
-          list.length +
-          ")</span></div>" +
-          "<div class='chart-block'>" +
-          chartAxisTicksAdmin(maxV, function (x) {
-            return String(Math.round(Number(x)));
-          }) +
-          "<div class='chart-main'>" +
-          "<div class='chart-cols' style='" +
-          gridStyle +
-          "'>" +
-          bars +
-          "</div>" +
-          adminDayTicks(list) +
-          "</div></div></section>"
-        );
-      }
-      function fmtPageViewUtc(ms) {
-        var d = new Date(Number(ms) || 0);
-        return esc(d.toISOString().replace("T", " ").slice(0, 19) + " UTC");
+        var list = rows || [];
+        return "<section class='adm-card'><h2>Analytics visits, " + (list.length || 14) + " days</h2><div class='adm-body'>" +
+          (list.length
+            ? admBars(
+                list.map(function (r) { return Number(r.views || 0); }),
+                list.map(function (r) { return r.dayUtc + " · " + Number(r.views || 0) + (Number(r.views) === 1 ? " visit" : " visits"); }),
+                "",
+                "<div class='adm-chart__days' style='grid-template-columns:repeat(" + list.length + ",minmax(0,1fr))'>" +
+                  list.map(function (r) { return "<span>" + esc(String(r.dayUtc || "").slice(8)) + "</span>"; }).join("") + "</div>"
+              )
+            : "<p class='adm-empty'>No data</p>") + "</div></section>";
       }
       function adminPayoutQueueSection(p) {
         if (!p || p.mode !== "admin") {
           return (
-            "<section class='admin-payout-section'>" +
-            "<div class='admin-payout-head'><strong>Quick payout</strong></div>" +
-            "<p class='status' style='margin-top:0'>Could not load queue (try refresh).</p>" +
-            "</section>"
+            "<section class='adm-card' id='admin-quick-payout'><h2>Quick payout</h2><p class='adm-empty'>Could not load the queue</p></section>"
           );
         }
         var rows = Array.isArray(p.rows) ? p.rows : [];
@@ -687,11 +518,10 @@ export function analyticsAdminPageHtml(): string {
         var allSent = Boolean(p.allSent);
         var msg = p.message != null ? String(p.message) : "";
         var histThead =
-          "<thead><tr><th></th><th>Sent (UTC)</th><th>User</th><th>NIM</th><th>Tx</th></tr></thead>";
+          "<thead><tr><th>Player</th><th>NIM</th><th>Sent</th><th class='adm-hide-sm'>Transaction</th></tr></thead>";
         function histTableBody() {
           return hist
             .map(function (r) {
-              var t = r.time != null ? String(r.time).replace("T", " ").slice(0, 19) : "-";
               var w = r.walletId != null ? String(r.walletId) : "";
               var ident = r.identicon ? String(r.identicon) : "";
               var tx = r.txHash != null ? String(r.txHash) : "";
@@ -703,13 +533,13 @@ export function analyticsAdminPageHtml(): string {
                   "…</a>"
                 : "-";
               return (
-                "<tr><td></td><td class='mono'>" +
-                esc(t) +
-                "</td><td>" +
+                "<tr><td>" +
                 playerCell(w, r.displayName, ident, r.username) +
-                "</td><td class='mono'>" +
-                esc(String(r.amountNim != null ? r.amountNim : "-")) +
                 "</td><td>" +
+                esc(String(r.amountNim != null ? r.amountNim : "-")) +
+                "</td><td class='adm-dim adm-nowrap'>" +
+                admDate(r.time) +
+                "</td><td class='adm-hide-sm'>" +
                 txCell +
                 "</td></tr>"
               );
@@ -723,7 +553,7 @@ export function analyticsAdminPageHtml(): string {
               var jc = row.jobCount != null ? String(row.jobCount) : "0";
               var nim = row.amountNim != null ? String(row.amountNim) : "-";
               var actionCell = withPayoutBtn
-                ? "<button type='button' class='admin-payout-btn' data-manual-payout='" +
+                ? "<button type='button' class='adm-btn' data-manual-payout='" +
                   esc(w) +
                   "' data-manual-payout-nim='" +
                   esc(nim) +
@@ -731,16 +561,16 @@ export function analyticsAdminPageHtml(): string {
                   esc(jc) +
                   "' data-manual-payout-label='" +
                   esc(playerLabel(w, row.displayName)) +
-                  "'>Payout in full</button>"
-                : "<span class='admin-payout-note' style='margin:0'>Won't pay while restricted</span>";
+                  "'>Pay out</button>"
+                : "<span class='adm-dim'>Held</span>";
               return (
                 "<tr><td>" +
                 playerCell(w, row.displayName, "", row.username) +
-                "</td><td class='mono'>" +
+                "</td><td class='adm-dim'>" +
                 esc(jc) +
-                "</td><td class='mono'>" +
-                esc(nim) +
                 "</td><td>" +
+                esc(nim) +
+                "</td><td style='text-align:right'>" +
                 actionCell +
                 "</td></tr>"
               );
@@ -748,76 +578,34 @@ export function analyticsAdminPageHtml(): string {
             .join("");
         }
         var sumThead =
-          "<thead><tr><th>User</th><th>Jobs</th><th>Total NIM</th><th></th></tr></thead>";
-        var payableEmpty =
-          "<p class='status' style='margin-top:0.35rem;font-size:0.76rem;color:#8b9cb3'>" +
-          (allSent ? esc(msg || "No payable pending jobs.") : "No payable recipients.") +
-          "</p>";
-        var heldEmpty =
-          "<p class='status' style='margin-top:0.35rem;font-size:0.76rem;color:#8b9cb3'>No block-claim jobs held under Mining Restriction.</p>";
-        var payablePanel =
-          byRec.length > 0
-            ? "<div class='admin-payout-sub'><strong>Amount pending by recipient</strong> <span class='admin-payout-note'>(payable queued jobs)</span></div>" +
-              "<div class='admin-payout-tablewrap'><table class='admin-payout-table'>" +
-              sumThead +
-              "<tbody>" +
-              recipientTableBody(byRec, true) +
-              "</tbody></table></div>" +
-              "<p class='status' style='margin-top:0.35rem;font-size:0.74rem'>Payout in full sends one combined transaction and removes those pending jobs. In-flight sends are not included. Mining Restriction block-claim jobs are excluded.</p>"
-            : payableEmpty;
-        var heldPanel =
-          byRecHeld.length > 0
-            ? "<div class='admin-payout-sub'><strong>Held under Mining Restriction</strong> <span class='admin-payout-note'>(block-claim only · not sent)</span></div>" +
-              "<div class='admin-payout-tablewrap'><table class='admin-payout-table'>" +
-              sumThead +
-              "<tbody>" +
-              recipientTableBody(byRecHeld, false) +
-              "</tbody></table></div>" +
-              "<p class='status' style='margin-top:0.35rem;font-size:0.74rem'>These stay in the backlog until Mining Restriction is lifted. Maze and other non-mining rewards for the same wallet appear under Payable.</p>"
-            : heldEmpty;
-        var tabPayableActive = quickPayoutTab !== "held";
-        var tabsBlock =
-          "<div class='admin-payout-tabs' role='tablist' aria-label='Pending payout buckets'>" +
-          "<button type='button' role='tab' class='admin-payout-tab" +
-          (tabPayableActive ? " is-active" : "") +
-          "' data-quick-payout-tab='payable' aria-selected='" +
-          (tabPayableActive ? "true" : "false") +
-          "'>Payable (" +
-          esc(String(pendingN)) +
-          ")</button>" +
-          "<button type='button' role='tab' class='admin-payout-tab" +
-          (!tabPayableActive ? " is-active" : "") +
-          "' data-quick-payout-tab='held' aria-selected='" +
-          (!tabPayableActive ? "true" : "false") +
-          "'>Mining Restriction (" +
-          esc(String(heldN)) +
-          ")</button>" +
-          "</div>" +
-          "<div class='admin-payout-tab-panel' data-quick-payout-panel='payable'" +
-          (tabPayableActive ? "" : " hidden") +
-          ">" +
-          payablePanel +
-          "</div>" +
-          "<div class='admin-payout-tab-panel' data-quick-payout-panel='held'" +
-          (tabPayableActive ? " hidden" : "") +
-          ">" +
-          heldPanel +
-          "</div>";
-        var histBlock = hist.length
-          ? "<div class='admin-payout-sub'><strong>Recent completed</strong> (last 5 · newest first)</div>" +
-            "<div class='admin-payout-tablewrap'><table class='admin-payout-table'>" +
-            histThead +
-            "<tbody>" +
-            histTableBody() +
-            "</tbody></table></div>"
-          : "";
+          "<thead><tr><th>Player</th><th>Jobs</th><th>NIM</th><th></th></tr></thead>";
+        function card(title, body) {
+          return "<section class='adm-card'><h2>" + title + "</h2>" + body + "</section>";
+        }
+        function table(head, body) {
+          return "<div class='admin-tablewrap'><table class='adm-table'>" + head + "<tbody>" + body + "</tbody></table></div>";
+        }
+        function note(text) {
+          return "<div class='adm-row'><p class='adm-hint'>" + text + "</p></div>";
+        }
+        var held = quickPayoutTab === "held";
+        function tab(id, label, n) {
+          return "<button type='button' data-quick-payout-tab='" + id + "' aria-pressed='" + (held === (id === "held")) + "'>" + label + "<b>" + n + "</b></button>";
+        }
+        var queue = held
+          ? byRecHeld.length
+            ? table(sumThead, recipientTableBody(byRecHeld, false)) + note("Block rewards stay here until the mining restriction is lifted.")
+            : "<p class='adm-empty'>Nothing held</p>"
+          : byRec.length
+            ? table(sumThead, recipientTableBody(byRec, true)) + note("Sends one transaction per player. Queued jobs go out by themselves after 8 hours.")
+            : "<p class='adm-empty'>" + esc((allSent && msg) || "Nothing to pay out") + "</p>";
+        var histBlock = hist.length ? card("Latest payouts", table(histThead, histTableBody())) : "";
         var mb = Array.isArray(p.manualBulkHistory) ? p.manualBulkHistory : [];
         var mbThead =
-          "<thead><tr><th>Sent (UTC)</th><th>User</th><th>Total NIM</th><th>Jobs</th><th>State</th><th>Tx</th><th>On-chain message</th></tr></thead>";
+          "<thead><tr><th>Player</th><th>NIM</th><th>Sent</th><th class='adm-hide-sm'>Jobs</th><th class='adm-hide-sm'>State</th><th>Transaction</th><th class='adm-hide-sm'>Message</th></tr></thead>";
         var mbBody = mb.length
           ? mb
               .map(function (row) {
-                var t = row.time != null ? String(row.time).replace("T", " ").slice(0, 19) : "-";
                 var w = row.walletId != null ? String(row.walletId) : "";
                 var nim = row.amountNim != null ? String(row.amountNim) : "-";
                 var jc = row.jobsCleared != null ? String(row.jobsCleared) : "0";
@@ -835,19 +623,19 @@ export function analyticsAdminPageHtml(): string {
                 var memoFull = row.txMessage != null ? String(row.txMessage) : "";
                 var memoDisp = memoFull.length > 56 ? memoFull.slice(0, 54) + "…" : memoFull;
                 return (
-                  "<tr><td class='mono'>" +
-                  esc(t) +
-                  "</td><td>" +
+                  "<tr><td>" +
                   playerCell(w, row.displayName, "", row.username) +
-                  "</td><td class='mono'>" +
-                  esc(nim) +
-                  "</td><td class='mono'>" +
-                  esc(jc) +
-                  "</td><td class='mono'>" +
-                  esc(st) +
                   "</td><td>" +
+                  esc(nim) +
+                  "</td><td class='adm-dim adm-nowrap'>" +
+                  admDate(row.time) +
+                  "</td><td class='adm-dim adm-hide-sm'>" +
+                  esc(jc) +
+                  "</td><td class='adm-dim adm-hide-sm'>" +
+                  esc(st) +
+                  "</td><td class='adm-nowrap'>" +
                   txCell +
-                  "</td><td class='admin-payout-memo'><span title='" +
+                  "</td><td class='admin-payout-memo adm-hide-sm'><span title='" +
                   esc(memoFull) +
                   "'>" +
                   esc(memoDisp) +
@@ -856,90 +644,29 @@ export function analyticsAdminPageHtml(): string {
               })
               .join("")
           : "";
-        var mbTable =
-          mb.length > 0
-            ? "<div class='admin-payout-tablewrap'><table class='admin-payout-table'>" +
-              mbThead +
-              "<tbody>" +
-              mbBody +
-              "</tbody></table></div>"
-            : "<p class='status' style='margin-top:0.35rem;font-size:0.76rem;color:#8b9cb3'>No manual bulk payouts found (server JSONL + gameplay events with <span class='mono'>manualBulk</span>). Automatic worker sends only appear under <strong>Recent completed</strong>. Use <strong>Payout in full</strong> to record combined sends here.</p>";
-        var mbBlock =
-          "<div class='admin-payout-sub'><strong>Manual payout log</strong> <span class='admin-payout-note'>(combined sends · newest first)</span></div>" +
-          mbTable;
-        var pendingLine =
-          "<p class='status' style='margin-top:0'>" +
-          "<strong>" +
-          esc(String(pendingN)) +
-          "</strong> payable job" +
-          (pendingN === 1 ? "" : "s") +
-          (heldN > 0
-            ? " · <strong>" +
-              esc(String(heldN)) +
-              "</strong> held (Mining Restriction)"
-            : "") +
-          (allSent && pendingN === 0 && heldN === 0
-            ? " · " + esc(msg || "Queue empty.")
-            : allSent && pendingN === 0 && heldN > 0
-              ? " · " + esc(msg || "Nothing payable.")
-              : "") +
-          "</p>";
         return (
-          "<section id='admin-quick-payout' class='admin-payout-section'>" +
-          "<div class='admin-payout-head'><strong>Quick payout</strong>" +
-          "<span class='admin-payout-note'>combines queued pending jobs per wallet · auto bulk after 8h</span></div>" +
-          pendingLine +
-          tabsBlock +
-          histBlock +
-          mbBlock +
-          "</section>"
+          "<section id='admin-quick-payout' class='adm-card'><div class='adm-head'><h2>Quick payout</h2>" +
+          "<div class='adm-seg'>" + tab("payable", "Payable", pendingN) + tab("held", "Held", heldN) + "</div></div>" + queue + "</section>" +
+          (histBlock || mb.length
+            ? histBlock + (mb.length ? card("Manual payouts", table(mbThead, mbBody)) : "")
+            : "")
         );
       }
+      var VISITS_PER_PAGE = 10;
+      var visitsPage = 0;
       function adminRecentViewsTable(rows) {
-        if (!rows || !rows.length) {
-          return (
-            "<div class='admin-pv-recent'>" +
-            "<strong>Recent visits</strong><span class='admin-pv-recent-hint'>newest first</span>" +
-            "<p class='status' style='margin-top:0.35rem'>No rows in this window.</p>" +
-            "</div>"
-          );
-        }
-        var thead =
-          "<thead><tr><th>Time</th><th>Player</th></tr></thead>";
-        var body = rows
-          .map(function (r) {
-            var w = r.wallet != null && String(r.wallet) !== "" ? String(r.wallet) : "";
-            var ident = r.identicon ? String(r.identicon) : "";
-            var wCell = w
-              ? "<div class='admin-pv-walletcell admin-pv-walletcell--compact'>" +
-                "<div class='admin-pv-walletline admin-pv-walletline--inline'>" +
-                (ident !== ""
-                  ? "<img class='ident' src='" + esc(ident) + "' alt='' width='22' height='22'/>"
-                  : "") +
-                adminPlayerLinkHtml({
-                  wallet: w,
-                  username: r.username,
-                  displayName: r.displayName,
-                }) +
-                "<span class='admin-pv-copy' role='button' tabindex='0' data-copy='" +
-                esc(w) +
-                "' title='Copy full wallet address' aria-label='Copy full wallet address'>Copy</span>" +
-                "</div></div>"
-              : "<span class='admin-pv-anon' aria-hidden='true'>-</span><span class='admin-pv-anon-hint'>" +
-                esc(adminPvAnonHint(r.anonReason)) +
-                "</span>";
-            return "<tr><td class='mono'>" + fmtPageViewUtc(r.t) + "</td><td>" + wCell + "</td></tr>";
-          })
-          .join("");
-        return (
-          "<div class='admin-pv-recent'>" +
-          "<strong>Recent visits</strong><span class='admin-pv-recent-hint'>newest first · times UTC</span>" +
-          "<div class='admin-pv-tablewrap'><table class='admin-pv-table'>" +
-          thead +
-          "<tbody>" +
-          body +
-          "</tbody></table></div></div>"
-        );
+        var list = rows || [];
+        var from = visitsPage * VISITS_PER_PAGE;
+        return "<section class='adm-card' id='visits'><h2>Latest visits</h2>" +
+          (list.length
+            ? "<table class='adm-table'><tbody>" + list.slice(from, from + VISITS_PER_PAGE).map(function (r) {
+                var w = r.wallet ? String(r.wallet) : "";
+                return "<tr><td>" + (w
+                  ? playerCell(w, r.displayName, r.identicon, r.username)
+                  : "<span class='adm-dim'>" + esc(adminPvAnonHint(r.anonReason)) + "</span>") +
+                  "</td><td class='adm-dim adm-nowrap' style='text-align:right'>" + admDate(r.t) + "</td></tr>";
+              }).join("") + "</tbody></table>" + admPager(visitsPage, Math.ceil(list.length / VISITS_PER_PAGE))
+            : "<p class='adm-empty'>No visits yet</p>") + "</section>";
       }
       async function fetchWallets() {
         var r = await fetch("/api/analytics/authorized-wallets", {
@@ -950,49 +677,28 @@ export function analyticsAdminPageHtml(): string {
         if (!r.ok) throw new Error("Request failed (" + r.status + ").");
         var j = await r.json();
         wallets = Array.isArray(j.wallets) ? j.wallets.slice() : [];
-        var pairs = await Promise.all(wallets.map(async function (w) {
-          return [w, await fetchIdenticon(w)];
-        }));
-        identByWallet = {};
-        pairs.forEach(function (p) { identByWallet[p[0]] = p[1] || ""; });
       }
       function render(msg, isErr) {
+        panel.className = "";
         panel.innerHTML =
+          (msg ? "<p class='admin-msg" + (isErr ? " admin-msg--err" : "") + "' role='status'>" + esc(msg) + "</p>" : "") +
           adminPayoutQueueSection(payoutAdmin) +
-          adminAnalyticsViewsChart(pageViewsByDay) +
-          adminRecentViewsTable(pageViewsRecent) +
-          "<div><strong>Authorized analytics wallets</strong></div>" +
-          "<div class='status'>Signed in: <span class='mono'>" + esc(signed || "unknown") + "</span></div>" +
-          "<div class='row'>" +
-          "<input id='walletInput' placeholder='NQ.. wallet to authorize' />" +
-          "<button id='addBtn'>Add wallet</button>" +
-          "</div>" +
-          "<div class='status" + (isErr ? " err" : "") + "'>" + esc(msg || "") + "</div>" +
-          "<div class='list'>" +
+          "<div class='adm-cols'><div>" + adminAnalyticsViewsChart(pageViewsByDay) + adminRecentViewsTable(pageViewsRecent) + "</div>" +
+          "<section class='adm-card'><h2>Who can see analytics</h2><div class='adm-body'><form class='adm-bar' id='addForm' style='margin:0'>" +
+          "<input class='adm-input adm-input--grow' id='walletInput' placeholder='NQ… wallet' aria-label='Wallet to give access'/>" +
+          "<button class='adm-btn' id='addBtn'>Add</button></form></div>" +
           wallets.map(function (w) {
-            var expanded = expandedWallet === w;
-            return (
-              "<div class='item'>" +
-              "<div class='item-top'>" +
-              "<button class='wallet-main' data-expand='" + esc(String(w)) + "'>" +
-              (identByWallet[w] ? "<img class='ident' src='" + esc(String(identByWallet[w])) + "' alt='wallet'/>" : "") +
-              "<span class='mono'>" + esc(expanded ? walletGrouped(String(w)) : walletShort(String(w))) + "</span>" +
-              (expanded
-                ? "<span class='wallet-copy-inline'><button class='wallet-copy' title='Copy wallet' aria-label='Copy wallet' data-copy='" + esc(String(w)) + "'>⧉</button></span>"
-                : "") +
-              "</button>" +
-              "<button data-remove='" + esc(String(w)) + "'>Remove</button>" +
-              "</div>" +
-              "</div>"
-            );
-          }).join("") +
-          "</div>";
+            return "<div class='adm-row admin-wallet'>" + admIdentImg(w) + "<span class='mono'>" + esc(String(w)) + "</span>" +
+              "<button type='button' class='adm-btn adm-btn--quiet' data-remove='" + esc(String(w)) + "'>Remove</button></div>";
+          }).join("") + "</section></div>";
+        admLoadIdenticons(panel);
         var input = document.getElementById("walletInput");
         var addBtn = document.getElementById("addBtn");
         if (input && addBtn) {
-          addBtn.addEventListener("click", async function () {
+          document.getElementById("addForm").addEventListener("submit", async function (e) {
+            e.preventDefault();
             var wallet = normalizeWallet(input.value);
-            if (!wallet) return;
+            if (!/^NQ[0-9A-Z]{34}$/i.test(wallet.replace(/ /g, ""))) { admToast("Enter a full wallet address", true); return; }
             var addResp = await fetch("/api/analytics/authorized-wallets", {
               method: "POST",
               headers: {
@@ -1032,28 +738,12 @@ export function analyticsAdminPageHtml(): string {
             render("Wallet removed.", false);
           });
         });
-        panel.querySelectorAll("[data-expand]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            var wallet = String(btn.getAttribute("data-expand") || "");
-            expandedWallet = expandedWallet === wallet ? "" : wallet;
-            render(msg, isErr);
-          });
-        });
-        panel.querySelectorAll("[data-copy]").forEach(function (el) {
-          function copyWallet() {
-            var wallet = String(el.getAttribute("data-copy") || "");
-            if (!wallet) return;
-            navigator.clipboard.writeText(wallet).catch(function () {});
-          }
-          el.addEventListener("click", function () {
-            copyWallet();
-          });
-          el.addEventListener("keydown", function (e) {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              copyWallet();
-            }
-          });
+        document.getElementById("visits").addEventListener("click", function pageVisits(e) {
+          var b = e.target.closest("[data-page]");
+          if (!b) return;
+          visitsPage = Number(b.dataset.page);
+          this.outerHTML = adminRecentViewsTable(pageViewsRecent);
+          document.getElementById("visits").addEventListener("click", pageVisits);
         });
         panel.querySelectorAll("[data-quick-payout-tab]").forEach(function (btn) {
           btn.addEventListener("click", function () {
@@ -1061,7 +751,7 @@ export function analyticsAdminPageHtml(): string {
             if (next !== "payable" && next !== "held") next = "payable";
             if (quickPayoutTab === next) return;
             quickPayoutTab = next;
-            render(msg, isErr);
+            render("", false);
           });
         });
         panel.querySelectorAll("[data-manual-payout]").forEach(function (btn) {

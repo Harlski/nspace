@@ -145,15 +145,7 @@ import type { WorldcupJoystickView } from "../worldcup/joystick.js";
 import { MOSQUITO_TAG_ENABLED as MOSQUITO_TAG_ENABLED_CLIENT } from "../mosquitoTag/config.js";
 import { listHasTagAddress, sameTagAddress } from "../mosquitoTag/ids.js";
 import { stungPulseActive } from "../mosquitoTag/stungPulse.js";
-import {
-  callerStartCancelRects,
-  cameraFacingSpriteCanvasAabb,
-  controlRectCenteredAbove,
-  pickCameraFacingSpriteAtClient,
-  tagCallPartyRowRect,
-  type CanvasAabb,
-} from "./tagCallBubblePick.js";
-import { t } from "@nspace/i18n";
+import type { GameCall } from "../ui/gameCallCards.js";
 
 const LS_ZOOM_MIN = "nspace_zoom_min";
 const LS_ZOOM_MAX = "nspace_zoom_max";
@@ -561,6 +553,8 @@ const TERRAIN_TILE_CORE_COLOR = 0x2d3340;
 /** Pixel room implicit base tint when a tile has no explicit `baseFloorColor` entry. */
 import { pixelImplicitFloorColorRgb } from "./pixelFloorColors.js";
 import { BlockPhaseIn } from "./blockPhaseIn.js";
+import { PortalFx } from "./portalFx.js";
+import { RoomWarp, WARP_IN_LEAD_MS, WARP_SPREAD_MS, type RoomWarpRing } from "./roomWarp.js";
 import { GroundEdges } from "./groundEdges.js";
 const TERRAIN_TILE_EXTRA_COLOR = 0x3d5a4a;
 /** Door tiles glow with cyan/teal portal effect */
@@ -1699,6 +1693,10 @@ export type GameOverlayView = {
   bufferHeight: number;
   /** False while blocks are still being built or growing in. */
   settled: boolean;
+  /** Room change in progress. What is drawn for the last room should leave with this ring. */
+  warp: RoomWarpRing | null;
+  /** During a room change: the new blocks are all built, shown or not. */
+  built: boolean;
   /** Changes whenever placed blocks or the chunks on screen do. */
   blocksSig: string;
   /** Chunks that have meshes right now. */
@@ -1718,6 +1716,10 @@ export type BuildTileRule = {
 
 /** Teleporter picker in a big room: tiles shown each way: all of build reach. */
 const LAYOUT_PREVIEW_FOCUS_TILES = 18;
+
+export function prefersReducedMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+}
 
 export class Game {
   readonly scene: THREE.Scene;
@@ -1770,10 +1772,20 @@ export class Game {
   private readonly meshBuildQueueSet = new Set<string>();
   /** Room-entry Phase-in: holds new block and floor meshes hidden, then grows them in. */
   private readonly blockPhaseIn = new BlockPhaseIn();
-  /** The room's sky colour; the scene shows a black-to-sky blend of it during phase-in. */
+  /** Keeps the old room on screen through a teleport, until the new one replaces it. */
+  private readonly roomWarp: RoomWarp;
+  private roomChangePending = false;
+  private readonly portalFx: PortalFx;
+  private readonly portalViewDir = new THREE.Vector3();
+  /** Old-room objects owned elsewhere (Wilds), waiting for the next {@link captureRoomWarp}. */
+  private roomWarpLeftovers: { obj: THREE.Object3D; dispose: () => void }[] = [];
+  /** New-room objects owned elsewhere that should grow in with the ring. */
+  private roomGuests: (() => Iterable<THREE.Object3D>) | null = null;
+  /** The room's sky colour; the scene shows a blend from the last sky during phase-in. */
   private readonly roomSkyColor = new THREE.Color(TERRAIN_WATER_COLOR);
   private readonly phaseInSkyColor = new THREE.Color(0x000000);
-  private static readonly PHASE_IN_VEIL_COLOR = new THREE.Color(0x000000);
+  /** The sky the last room had, which the new one fades in from. */
+  private readonly phaseInFromSky = new THREE.Color(TERRAIN_WATER_COLOR);
   /** Build time per frame while blocks are held hidden (nobody sees the hitch). */
   private static readonly MESH_BUILD_HELD_BUDGET_MS = 12;
   /** Max obstacle keys to mesh per tick while filling newly resident chunks. */
@@ -1913,32 +1925,17 @@ export class Game {
   >();
   /** Shared "house keeper" identicon texture (one fixed face for every Goalie). */
   private worldcupGoalieIdenticonTex: THREE.CanvasTexture | null = null;
-  // worldcup: floating "open to 1v1" Challenge badge above players who raised one.
-  private readonly worldcupChallengeBubbles = new Map<string, THREE.Sprite>();
-  private worldcupChallengeBubbleTex: THREE.CanvasTexture | null = null;
-  private worldcupChallengeBubbleAcceptTex: THREE.CanvasTexture | null = null;
-  /** Left-click / tap the accept tick to start a 1v1 without opening the player menu. */
-  private challengeAcceptHandler: ((targetAddress: string) => void) | null = null;
-  // Mosquito Tag: Tag Call bubble, Participant Markers, Holder mosquito, Boost Pads.
+  // Mosquito Tag: Participant Markers, Holder mosquito, Boost Pads.
   private mosquitoTagSnap: MosquitoTagWire | null = null;
-  private readonly mosquitoTagCallBubbles = new Map<string, THREE.Sprite>();
   private readonly mosquitoTagParticipantMarkers = new Map<string, THREE.Group>();
   private mosquitoTagHolderSprite: THREE.Sprite | null = null;
   private mosquitoTagHolderAddr: string | null = null;
   private readonly mosquitoTagBoostPads = new Map<string, THREE.Mesh>();
-  private mosquitoTagCallBubbleTex: THREE.CanvasTexture | null = null;
-  private mosquitoTagCallBubbleMetrics: {
-    w: number;
-    h: number;
-    textX: number;
-    textY: number;
-  } | null = null;
   private mosquitoTagHolderTex: THREE.CanvasTexture | null = null;
   private mosquitoTagStungSprite: THREE.Sprite | null = null;
   private mosquitoTagStungAddr: string | null = null;
   private mosquitoTagStungTex: THREE.CanvasTexture | null = null;
   private mosquitoTagSnapRecvAt = 0;
-  private tagJoinHandler: (() => void) | null = null;
   /** Achievement Unlock Celebration: active trophy pops above avatars. */
   private readonly achievementCelebrationSprites: AchievementCelebrationSprite[] =
     [];
@@ -2457,6 +2454,8 @@ export class Game {
   
   /** Orthographic vertical half-extent (world units); smaller = zoomed in. */
   private frustumSize: number;
+  /** View height the overhead items were last sized for. */
+  private pixelSizedForHeight = 0;
   private zoomMin: number;
   private zoomMax: number;
   /** Raised for large rooms so max zoom-out can frame the full base grid (see `zoomMaxForRoomBounds`). */
@@ -2892,6 +2891,8 @@ export class Game {
     );
 
     const aspect = 16 / 9;
+    this.roomWarp = new RoomWarp(this.scene);
+    this.portalFx = new PortalFx(this.scene);
     this.overviewBlocks = new OverviewBatches(this.scene);
     this.overviewFloor = new OverviewBatches(this.scene);
     this.groundEdges = new GroundEdges(this.scene, this.walkableFloorTiles, {
@@ -2921,6 +2922,8 @@ export class Game {
       powerPreference: "high-performance",
     });
     this.renderer.setPixelRatio(1);
+    // The portal is cut in half around the player (material clipping planes).
+    this.renderer.localClippingEnabled = true;
     this.canvasHost.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.cursor = "pointer";
 
@@ -3355,6 +3358,8 @@ export class Game {
       lookAt: this.cameraLookAt,
       bufferHeight: this.renderer.domElement.height,
       settled: this.meshBuildQueue.length === 0 && this.blockPhaseIn.isIdle(),
+      warp: this.roomWarp.ring(performance.now()),
+      built: this.meshBuildQueue.length === 0 && this.placedObjects.size > 0,
       blocksSig: `${this.minimapRevision}|${this.lastMeshResidencyChunkSig}`,
       residentChunks: this.meshResidentChunks,
       blockKeysInChunk: (ck) => this.placedObjects.keysInChunk(ck),
@@ -3875,7 +3880,13 @@ export class Game {
       spawnZ: number;
     }[];
     placeRadiusBlocks?: number;
+    /**
+     * What stays on screen while the new room grows in: the whole old room, or only its sky.
+     * Leave out for an instant cut (previews).
+     */
+    warp?: "room" | "sky";
   }): void {
+    this.captureRoomWarp(msg.warp);
     this.minimapRevision++;
     const prevRoomId = this.roomId;
     this.roomId = msg.roomId;
@@ -3983,6 +3994,138 @@ export class Game {
     if (normalizeRoomId(prevRoomId) === CANVAS_ROOM_ID && normalizeRoomId(this.roomId) !== CANVAS_ROOM_ID) {
       this.clearCanvasIdenticons();
     }
+  }
+
+  /**
+   * A room change is on its way (until its blocks start to grow in): a portal turns around the
+   * player, and taps are ignored, as they belong to the old room.
+   */
+  setRoomChangePending(pending: boolean): void {
+    this.roomChangePending = pending;
+    if (!pending) return;
+    this.portalFx.start(performance.now());
+    this.requestRender();
+    this.pendingPrimaryWalk = null;
+    this.pathGoal = null;
+    this.pathPreviewGoal = null;
+    this.refreshPathLine();
+  }
+
+  /** True while the old room is still on screen, on its way out. */
+  isRoomWarping(): boolean {
+    return this.roomWarp.current() !== null;
+  }
+
+  /** True while the new room is built but not shown yet. */
+  isRoomHeld(): boolean {
+    return this.blockPhaseIn.isHolding();
+  }
+
+  isRoomChangePending(): boolean {
+    return this.roomChangePending;
+  }
+
+  /** Keep an object of the room we are leaving on screen until the ring takes it. */
+  leaveToRoomWarp(obj: THREE.Object3D, dispose: () => void): void {
+    this.roomWarpLeftovers.push({ obj, dispose });
+  }
+
+  /** Objects of the current room that are not blocks but should grow in with them. */
+  setRoomGuests(fn: (() => Iterable<THREE.Object3D>) | null): void {
+    this.roomGuests = fn;
+  }
+
+  /** Hand the old room's meshes to the warp, before the welcome tears the room down. */
+  private captureRoomWarp(warp: "room" | "sky" | undefined): void {
+    // A second teleport while the last one is still settling: end that one first.
+    this.blockPhaseIn.finish();
+    this.roomWarp.finish();
+    const leftovers = this.roomWarpLeftovers.splice(0);
+    const sky = this.scene.background;
+    if (sky instanceof THREE.Color) this.phaseInFromSky.copy(sky);
+    if (warp !== "room" || !this.selfMesh || this.streamPresentationActive) {
+      for (const l of leftovers) l.dispose();
+      return;
+    }
+    // Merged far-zoom batches hide the meshes they were made from.
+    this.overviewBlocks.clear();
+    this.overviewFloor.clear();
+    this.overviewSigns.clear();
+    const p = this.selfMesh.position;
+    this.roomWarp.capture({
+      self: { x: p.x, y: p.y, z: p.z },
+      lookOffset: {
+        x: this.cameraLookAt.x - p.x,
+        y: this.cameraLookAt.y - p.y,
+        z: this.cameraLookAt.z - p.z,
+      },
+      reach: this.roomReach(p),
+      edges: {
+        left: this.camera.left,
+        right: this.camera.right,
+        top: this.camera.top,
+        bottom: this.camera.bottom,
+      },
+    });
+    for (const l of leftovers) this.roomWarp.adopt(l.obj, l.dispose);
+    for (const g of this.blockMeshes.values()) {
+      this.roomWarp.adopt(g, () => disposePlacedBlockGroupContents(g));
+    }
+    this.blockMeshes.clear();
+    for (const list of [this.instancedBlockMeshes, this.walkableFloorVisualMeshes]) {
+      for (const mesh of list) this.roomWarp.adopt(mesh, () => mesh.dispose());
+      list.length = 0;
+    }
+    this.groundEdges.reset((mesh) => this.roomWarp.adopt(mesh, () => mesh.dispose()));
+    const portals = [
+      ...this.doorMarkerMeshes.values(),
+      ...this.teleporterMarkerMeshes.values(),
+    ];
+    this.doorMarkerMeshes.clear();
+    this.teleporterMarkerMeshes.clear();
+    for (const marker of portals) {
+      this.roomWarp.adopt(marker, () => {
+        this.disposeDirectoryNameSprite(marker);
+        marker.geometry.dispose();
+        (marker.material as THREE.Material).dispose();
+      });
+    }
+    for (const root of this.billboardRoots.values()) {
+      this.roomWarp.adopt(root, () => disposeBillboardRoot(root));
+    }
+    this.billboardRoots.clear();
+  }
+
+  /** How far the ring travels: to the edge of the view, or of the rooms if that is nearer. */
+  private roomWarpMaxDist(origin: { x: number; z: number }): number {
+    const w = this.canvasHost.clientWidth;
+    const h = this.canvasHost.clientHeight;
+    const aspect = w > 0 && h > 0 ? w / h : 1;
+    const inView = this.frustumSize * Math.max(1, aspect) * 0.75;
+    const rooms = Math.max(this.roomReach(origin), this.roomWarp.current()?.reach ?? 0);
+    return Math.max(8, Math.min(inView, rooms));
+  }
+
+  /** Distance from `p` to the farthest corner of the current room. */
+  private roomReach(p: { x: number; z: number }): number {
+    const b = this.roomBounds;
+    return Math.hypot(
+      Math.max(p.x - b.minX, b.maxX - p.x),
+      Math.max(p.z - b.minZ, b.maxZ - p.z)
+    );
+  }
+
+  /** Aim the camera at the player after a room change; a warp keeps the old framing. */
+  private snapCameraToSelf(x: number, y: number, z: number): void {
+    const warpTarget = this.roomWarp.place({ x, y, z });
+    if (warpTarget) {
+      this.cameraLookAt.copy(warpTarget);
+      // The jump between rooms is not a walk: no look-ahead kick.
+      this.selfPrevPos.set(x, y, z);
+    } else {
+      this.cameraLookAt.set(x, y, z);
+    }
+    this.applyCameraPose();
   }
 
   setRoomJoinSpawnFromWelcome(
@@ -4731,7 +4874,6 @@ export class Game {
       this.applyOrthographicFrustum();
       this.applyIdenticonTransformToAllAvatars();
       this.refreshChatBubbleVerticalPositions();
-      this.refreshWorldcupChallengeBubbleLayouts();
       this.refreshMosquitoTagOverheadLayouts();
       this.refreshAllTypingIndicatorLayouts();
       this.requestRender();
@@ -4757,7 +4899,6 @@ export class Game {
       this.applyOrthographicFrustum();
       this.refreshAllNameLabelScales();
       this.refreshChatBubbleVerticalPositions();
-      this.refreshWorldcupChallengeBubbleLayouts();
       this.refreshMosquitoTagOverheadLayouts();
       this.refreshAllTypingIndicatorLayouts();
       this.finishTelescopeReturnZoomAnim();
@@ -4961,19 +5102,40 @@ export class Game {
     for (const [, g] of this.others) apply(g);
   }
 
-  /** Vertical world distance matching `px` at current canvas height & ortho frustum. */
+  /**
+   * World height the camera shows. Not `frustumSize`: small rooms widen the view to fit
+   * (`tryExpandFrustumForRoomGround`), and a room change glides between two framings.
+   */
+  private viewWorldHeight(): number {
+    const h = (this.camera.top - this.camera.bottom) / this.camera.zoom;
+    return h > 0 ? h : this.frustumSize;
+  }
+
+  /** Name tags and other overhead items keep their size in px: redo them when the view changes. */
+  private syncPixelSizedItems(): void {
+    const h = this.viewWorldHeight();
+    if (Math.abs(h - this.pixelSizedForHeight) < h * 0.0005) return;
+    this.pixelSizedForHeight = h;
+    this.refreshAllNameLabelScales();
+    this.refreshChatBubbleVerticalPositions();
+    this.refreshMosquitoTagOverheadLayouts();
+    this.refreshAllTypingIndicatorLayouts();
+    this.refreshSignpostHintSpriteScales();
+  }
+
+  /** Vertical world distance matching `px` at current canvas height & camera view. */
   private pixelToWorldY(px: number): number {
     const h = this.canvasHost.clientHeight;
     if (h < 1) return px * 0.001;
-    return (px / h) * this.frustumSize;
+    return (px / h) * this.viewWorldHeight();
   }
 
-  /** Horizontal world distance matching `px` at current canvas width & ortho frustum. */
+  /** Horizontal world distance matching `px` at current canvas width & camera view. */
   private pixelToWorldX(px: number): number {
     const w = this.canvasHost.clientWidth;
     const h = this.canvasHost.clientHeight;
     if (w < 1) return px * 0.001;
-    return (px / w) * this.frustumSize * (w / h);
+    return (px / w) * this.viewWorldHeight() * (w / h);
   }
 
   /** Rasterize Nimiq `duotone-document` once for all signpost hint sprites. */
@@ -5327,7 +5489,6 @@ export class Game {
       this.syncChatBubbleScaleAndPosition(entry);
     }
     this.refreshAchievementCelebrationLayouts();
-    this.refreshWorldcupChallengeBubbleLayouts();
     this.refreshMosquitoTagOverheadLayouts();
   }
 
@@ -5364,20 +5525,6 @@ export class Game {
     const ch = worldH;
     const gapAboveAvatar = 0.12;
     entry.sprite.position.y = avatarTop + gapAboveAvatar + ch / 2;
-  }
-
-  /** Keeps 1v1 Challenge badges near constant on-screen size at any orthographic zoom (like chat bubbles). */
-  private refreshWorldcupChallengeBubbleLayouts(): void {
-    for (const [addr, bubble] of this.worldcupChallengeBubbles) {
-      const g =
-        this.compactWalletKey(addr) === this.compactWalletKey(this.selfAddress)
-          ? this.selfMesh
-          : this.others.get(addr) ?? null;
-      if (!g || bubble.parent !== g) continue;
-      const withAccept =
-        typeof bubble.userData["challengeAcceptAddress"] === "string";
-      this.layoutWorldcupChallengeBubbleSprites(bubble, withAccept);
-    }
   }
 
   /**
@@ -5913,6 +6060,14 @@ export class Game {
       this.camera.right = (f * aspect) / 2;
       this.camera.top = f / 2;
       this.camera.bottom = f / -2;
+    }
+    const warpFrom = this.roomWarp.current()?.edges;
+    if (warpFrom) {
+      // Rooms are framed differently: glide from the old framing instead of cutting.
+      const mix = this.roomWarp.viewMix(performance.now());
+      for (const side of ["left", "right", "top", "bottom"] as const) {
+        this.camera[side] = warpFrom[side] + (this.camera[side] - warpFrom[side]) * mix;
+      }
     }
     this.camera.updateProjectionMatrix();
     // The camera backs off as the view grows (see isoCameraDistance).
@@ -7036,56 +7191,52 @@ export class Game {
     if (!handler) this.clearOtherProfileTouchSession();
   }
 
-  /** Left-click the green tick on another player's open 1v1 Challenge badge. */
-  setChallengeAcceptHandler(handler: ((targetAddress: string) => void) | null): void {
-    this.challengeAcceptHandler = handler;
-  }
-
-  /** Left-click the Join tick on a Tag Call bubble. */
-  setTagJoinHandler(handler: (() => void) | null): void {
-    this.tagJoinHandler = handler;
-  }
-
   /**
-   * HUD anchors for a visible Tag Call: party count row, Join, Caller Start/Cancel.
+   * Open soccer Challenges and Tag Calls in view, for the cards the HUD draws above them.
+   * Each anchor clears the avatar and any chat bubble or typing dots over it.
    */
-  getTagCallHudLayout(): {
-    party: CanvasAabb;
-    partyAddresses: string[];
-    join: CanvasAabb | null;
-    start: CanvasAabb | null;
-    cancel: CanvasAabb | null;
-  } | null {
-    if (!MOSQUITO_TAG_ENABLED_CLIENT || this.mosquitoTagCallBubbles.size === 0) {
-      return null;
-    }
-    const snap = this.mosquitoTagSnap;
-    if (!snap || snap.phase !== "calling" || !snap.caller) return null;
-    this.camera.updateMatrixWorld();
-    this.camera.updateProjectionMatrix();
+  getGameCalls(): GameCall[] {
+    const out: GameCall[] = [];
+    if (this.streamBubblesHidden || this.catalogPreviewActive) return out;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return null;
-    for (const [, bubble] of this.mosquitoTagCallBubbles) {
-      const pill = cameraFacingSpriteCanvasAabb(this.camera, bubble, rect, 0);
-      if (!pill) continue;
-      const partyAddresses = [snap.caller, ...snap.joiners];
-      const party = tagCallPartyRowRect(pill, partyAddresses.length);
-      const isSelfCaller = sameTagAddress(snap.caller, this.selfAddress);
-      const alreadyJoined = listHasTagAddress(snap.joiners, this.selfAddress);
-      let join: CanvasAabb | null = null;
-      let start: CanvasAabb | null = null;
-      let cancel: CanvasAabb | null = null;
-      if (isSelfCaller) {
-        const pair = callerStartCancelRects(party);
-        cancel = pair.cancel;
-        if (snap.joiners.length >= 1) start = pair.start;
-        else cancel = controlRectCenteredAbove(party);
-      } else if (!alreadyJoined) {
-        join = controlRectCenteredAbove(party);
+    if (rect.width < 1 || rect.height < 1) return out;
+    let cameraReady = false;
+    const add = (g: THREE.Group, address: string, isSelf: boolean): void => {
+      const soccer = WORLDCUP_ENABLED_CLIENT && g.userData["challengeOpen"] === true;
+      const tag = g.userData["tagCallOpen"] === true;
+      if (!soccer && !tag) return;
+      if (!cameraReady) {
+        this.camera.updateMatrixWorld();
+        this.camera.updateProjectionMatrix();
+        cameraReady = true;
       }
-      return { party, partyAddresses, join, start, cancel };
-    }
-    return null;
+      let top = this.avatarIdenticonWorldDiameter();
+      for (const entry of [
+        this.chatBubbleByAddress.get(address),
+        this.typingIndicatorByAddress.get(address),
+      ]) {
+        if (!entry) continue;
+        top = Math.max(top, entry.sprite.position.y + entry.sprite.scale.y / 2);
+      }
+      g.updateWorldMatrix(true, false);
+      const wp = g.localToWorld(new THREE.Vector3(0, top, 0));
+      const p = this.getWorldScreenPosition(wp.x, wp.y, wp.z);
+      if (!p || p.x < 0 || p.x > rect.width || p.y < 0 || p.y > rect.height) return;
+      const snap = this.mosquitoTagSnap;
+      out.push({
+        kind: tag ? "tag" : "soccer",
+        address,
+        isSelf,
+        party: tag && snap?.caller ? [snap.caller, ...snap.joiners] : [],
+        joined: tag && !!snap && listHasTagAddress(snap.joiners, this.selfAddress),
+        x: p.x,
+        y: p.y,
+      });
+    };
+    for (const [addr, g] of this.others) add(g, addr, false);
+    // Last, so your own card paints on top of a neighbour's.
+    if (this.selfMesh) add(this.selfMesh, this.selfAddress, true);
+    return out;
   }
 
   /** Apply the room Mosquito Tag snapshot (Tag Call / Tag Round cues). */
@@ -9482,7 +9633,7 @@ export class Game {
     this.syncPhaseInSky(performance.now());
   }
 
-  /** Scene sky: the room colour, or its fade in from veil black while blocks phase in. */
+  /** Scene sky: the room colour, or its fade in from the last room's sky. */
   private syncPhaseInSky(nowMs: number): void {
     const mix = this.blockPhaseIn.skyMix(nowMs);
     if (mix === null || mix >= 1) {
@@ -9490,7 +9641,7 @@ export class Game {
       return;
     }
     this.phaseInSkyColor.lerpColors(
-      Game.PHASE_IN_VEIL_COLOR,
+      this.phaseInFromSky,
       this.roomSkyColor,
       mix
     );
@@ -13434,39 +13585,6 @@ export class Game {
     return out;
   }
 
-  /** worldcup: address of the player whose Challenge accept tick was hit, if any. */
-  private pickChallengeAcceptAt(clientX: number, clientY: number): string | null {
-    if (this.worldcupChallengeBubbles.size === 0) return null;
-    this.camera.updateMatrixWorld();
-    this.camera.updateProjectionMatrix();
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return null;
-    const { tickCx, tickCy, tickR, w, h } = Game.CHALLENGE_BUBBLE_ACCEPT_CANVAS;
-    const hitSlopPx = 10;
-    let best: { addr: string; dist: number } | null = null;
-    const wp = new THREE.Vector3();
-    for (const [addr, bubble] of this.worldcupChallengeBubbles) {
-      const acceptAddr = bubble.userData["challengeAcceptAddress"];
-      if (typeof acceptAddr !== "string" || !acceptAddr.trim()) continue;
-      bubble.updateWorldMatrix(true, false);
-      bubble.getWorldPosition(wp);
-      const local = this.getWorldScreenPosition(wp.x, wp.y, wp.z);
-      if (!local) continue;
-      const cx = rect.left + local.x;
-      const cy = rect.top + local.y;
-      const screenH = (bubble.scale.y / this.frustumSize) * rect.height;
-      const screenW = (bubble.scale.x / this.frustumSize) * rect.height;
-      const tickScreenX = cx + (tickCx / w - 0.5) * screenW;
-      const tickScreenY = cy + (tickCy / h - 0.5) * screenH;
-      const tickScreenR = (tickR / h) * screenH + hitSlopPx;
-      const dist = Math.hypot(clientX - tickScreenX, clientY - tickScreenY);
-      if (dist <= tickScreenR && (!best || dist < best.dist)) {
-        best = { addr: acceptAddr, dist };
-      }
-    }
-    return best?.addr ?? null;
-  }
-
   private pickBlockKey(clientX: number, clientY: number): string | null {
     if (!this.updateNdc(clientX, clientY)) return null;
     this.camera.updateMatrixWorld();
@@ -13873,7 +13991,7 @@ export class Game {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.catalogPreviewActive) return;
+    if (this.catalogPreviewActive || this.roomChangePending) return;
     this.requestRender(250);
     if (e.button === 2 && Game.canUseRightDragCameraOrbit(e)) {
       this.suppressAvatarContextMenuFromRightOrbit = false;
@@ -13927,33 +14045,6 @@ export class Game {
       e.preventDefault();
       e.stopPropagation();
       return;
-    }
-
-    if (
-      e.button === 0 &&
-      this.challengeAcceptHandler &&
-      WORLDCUP_ENABLED_CLIENT
-    ) {
-      const acceptAddr = this.pickChallengeAcceptAt(e.clientX, e.clientY);
-      if (acceptAddr) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.challengeAcceptHandler(acceptAddr);
-        return;
-      }
-    }
-
-    if (
-      e.button === 0 &&
-      this.tagJoinHandler &&
-      MOSQUITO_TAG_ENABLED_CLIENT
-    ) {
-      if (this.pickTagJoinAt(e.clientX, e.clientY)) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.tagJoinHandler();
-        return;
-      }
     }
 
     if (
@@ -14613,6 +14704,9 @@ export class Game {
     const label = displayName || walletDisplayName(address);
     const g = this.makeAvatar(address, label);
     this.selfMesh = g;
+    // Mid-warp the player's place in the new room is not known yet: stay put until it is.
+    const stay = this.roomWarp.current()?.self;
+    if (stay) g.position.set(stay.x, stay.y, stay.z);
     this.scene.add(g);
   }
 
@@ -14750,8 +14844,6 @@ export class Game {
     this.clearOtherProfileTouchSession();
     this.selfQuickEmojiOpener = null;
     this.otherPlayerContextOpener = null;
-    this.challengeAcceptHandler = null;
-    this.tagJoinHandler = null;
     this.clearMosquitoTagVisuals();
     this.worldTileContextOpener = null;
     this.gateDoubleOpenHandler = null;
@@ -14771,6 +14863,7 @@ export class Game {
     this.lastRemotePlayback.clear();
     this.selfMoveOrder = null;
     this.lastSelfPlayback = null;
+    this.roomWarp.finish();
     for (const [, mesh] of this.canvasIdenticonMeshes) {
       this.scene.remove(mesh);
       mesh.geometry.dispose();
@@ -16809,15 +16902,19 @@ export class Game {
   private stepBlockPhaseIn(): boolean {
     const self = this.selfMesh?.position;
     const nowMs = performance.now();
+    const origin = self
+      ? { x: self.x, z: self.z }
+      : { x: this.cameraLookAt.x, z: this.cameraLookAt.z };
+    const timing = this.roomWarp.current()
+      ? { maxDist: this.roomWarpMaxDist(origin), spreadMs: WARP_SPREAD_MS, leadMs: WARP_IN_LEAD_MS }
+      : undefined;
+    const wasHolding = this.blockPhaseIn.isHolding();
     const step = this.blockPhaseIn.step({
       nowMs,
       buildQueueEmpty: this.meshBuildQueue.length === 0,
-      origin: self
-        ? { x: self.x, z: self.z }
-        : { x: this.cameraLookAt.x, z: this.cameraLookAt.z },
-      reducedMotion:
-        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ===
-        true,
+      origin,
+      timing,
+      reducedMotion: prefersReducedMotion(),
       keepHidden: (obj) =>
         !this.buildMode &&
         Boolean(
@@ -16825,6 +16922,13 @@ export class Game {
             ?.saleDisplayId
         ),
     });
+    if (timing) {
+      if (wasHolding && step === "animating") this.roomWarp.start(nowMs, timing);
+      // "idle" too: a floor edit can end the phase-in early.
+      if (step === "animating") this.roomWarp.step(nowMs);
+      else if (step !== "holding") this.roomWarp.finish();
+      this.applyOrthographicFrustum();
+    }
     if (step !== "idle") this.syncPhaseInSky(nowMs);
     if (step === "finished") {
       this.syncSaleDisplayFootVisibility();
@@ -17765,8 +17869,7 @@ export class Game {
               this.selfTargetPos?.set(p.x, py, p.z);
               this.selfMesh.position.set(p.x, py, p.z);
             }
-            this.cameraLookAt.set(p.x, py, p.z);
-            this.applyCameraPose();
+            this.snapCameraToSelf(p.x, py, p.z);
             this.cameraFollowReady = true;
             visualChanged = true;
           } else if (
@@ -17776,18 +17879,17 @@ export class Game {
             this.selfTargetPos
           ) {
             // Path Playback already owns pose; lock camera without dropping the walk.
-            this.cameraLookAt.set(
+            this.snapCameraToSelf(
               this.selfTargetPos.x,
               this.selfTargetPos.y,
               this.selfTargetPos.z
             );
-            this.applyCameraPose();
             this.cameraFollowReady = true;
             visualChanged = true;
           }
           this.syncAvatarNameLabelFromState(this.selfMesh, this.withSelfCosmeticPreview(p));
           this.syncTypingIndicatorForGroup(this.selfMesh, p);
-          this.syncWorldcupChallengeBubble(this.selfMesh, p);
+          this.selfMesh.userData["challengeOpen"] = !!p.challengeOpen;
           this.stampMosquitoTagOnAvatar(this.selfMesh, p.address);
           syncCosmeticLoadoutVfx(
             this.selfMesh,
@@ -17846,7 +17948,7 @@ export class Game {
       }
       this.syncAvatarNameLabelFromState(g, p);
       this.syncTypingIndicatorForGroup(g, p);
-      this.syncWorldcupChallengeBubble(g, p);
+      g.userData["challengeOpen"] = !!p.challengeOpen;
       this.stampMosquitoTagOnAvatar(g, p.address);
       const moveX = Number.isFinite(p.x) ? p.x : t?.x ?? 0;
       const moveZ = Number.isFinite(p.z) ? p.z : t?.z ?? 0;
@@ -17855,7 +17957,7 @@ export class Game {
     for (const addr of this.others.keys()) {
       if (!seen.has(addr)) {
         const g = this.others.get(addr);
-        if (g) {
+        if (g && !this.roomWarp.adopt(g, () => this.disposeAvatarGroup(g))) {
           this.disposeAvatarGroup(g);
           this.scene.remove(g);
         }
@@ -18840,7 +18942,9 @@ export class Game {
     }
     this.updateTypingIndicatorAnimation();
     this.updateFloatingTexts();
-    if (this.voxelTexts.update(dt, this.camera, this.blockPhaseIn.isHolding())) {
+    const holdTexts =
+      this.blockPhaseIn.isHolding() || this.roomWarp.isEarly(performance.now());
+    if (this.voxelTexts.update(dt, this.camera, holdTexts)) {
       visualActive = true;
     }
     if (this.lateFrameHooks.size > 0) {
@@ -18862,7 +18966,6 @@ export class Game {
     const hasMosquitoTagCues =
       this.mosquitoTagBoostPads.size > 0 ||
       this.mosquitoTagParticipantMarkers.size > 0 ||
-      this.mosquitoTagCallBubbles.size > 0 ||
       this.mosquitoTagHolderSprite != null ||
       this.mosquitoTagStungSprite != null;
     const meshBuildPending = this.processMeshBuildBudget();
@@ -18874,6 +18977,13 @@ export class Game {
       this.requestRender();
     }
     const blockPhaseInActive = this.stepBlockPhaseIn();
+    if (this.portalFx.isActive()) {
+      const now = performance.now();
+      if (!this.roomChangePending && !this.blockPhaseIn.isHolding()) this.portalFx.end(now);
+      const at = this.selfMesh?.position ?? this.cameraLookAt;
+      const viewDir = this.camera.getWorldDirection(this.portalViewDir);
+      if (this.portalFx.update(now, at, prefersReducedMotion(), viewDir)) visualActive = true;
+    }
     // Too small to see at whole-room scale, and each would redraw the room every frame.
     const hasAmbientMotion =
       !this.catalogPreviewActive &&
@@ -18899,12 +19009,26 @@ export class Game {
 
     if (this.renderDirty || renderNow < this.continuousRenderUntilMono || this.continuousRenderForced) {
       this.syncOverviewBatches();
+      this.syncPixelSizedItems();
+      this.roomWarp.mask(
+        performance.now(),
+        { x: px, z: pz },
+        // The welcome makes a new avatar for the player, who never leaves the screen.
+        (obj) =>
+          obj === this.selfMesh ||
+          obj === this.portalFx.root ||
+          obj.userData["followsRoomWarp"] === true ||
+          this.blockPhaseIn.manages(obj)
+      );
+      if (this.roomGuests) this.blockPhaseIn.poseGuests(performance.now(), this.roomGuests());
       if (this.fogOfWar.getEnabled()) {
         this.fogOfWar.render(this.renderer, this.scene, this.camera);
       } else {
         this.renderer.setRenderTarget(null);
         this.renderer.render(this.scene, this.camera);
       }
+      this.blockPhaseIn.restoreGuests();
+      this.roomWarp.unmask();
       this.renderDirty = false;
     }
   }
@@ -19071,7 +19195,6 @@ export class Game {
       this.applyOrthographicFrustum();
       this.refreshAllNameLabelScales();
       this.refreshChatBubbleVerticalPositions();
-      this.refreshWorldcupChallengeBubbleLayouts();
       this.refreshMosquitoTagOverheadLayouts();
       this.refreshAllTypingIndicatorLayouts();
       if (t >= 1) {
@@ -19105,7 +19228,6 @@ export class Game {
       this.applyOrthographicFrustum();
       this.applyIdenticonTransformToAllAvatars();
       this.refreshChatBubbleVerticalPositions();
-      this.refreshWorldcupChallengeBubbleLayouts();
       this.refreshMosquitoTagOverheadLayouts();
       this.refreshAllTypingIndicatorLayouts();
       if (t >= 1) this.streamCameraPoseAnim = null;
@@ -19719,8 +19841,6 @@ export class Game {
     this.layoutTypingSprite(g, entry);
   }
 
-  // ---- worldcup: floating 1v1 Challenge badge (shared texture, one sprite per player) ----
-
   private clearAchievementCelebrations(): void {
     for (const timer of this.achievementCelebrationStaggerTimers) {
       clearTimeout(timer);
@@ -19827,194 +19947,6 @@ export class Game {
     if (active) this.requestRender(50);
   }
 
-  private static readonly CHALLENGE_BUBBLE_CANVAS = { w: 256, h: 96 } as const;
-  /** On-screen height for Challenge badges (matches chat-bubble zoom compensation). */
-  private static readonly CHALLENGE_BUBBLE_SCREEN_HEIGHT_PX = 34;
-  /** Wider badge with the accept tick drawn inside, to the right of the label. */
-  private static readonly CHALLENGE_BUBBLE_ACCEPT_CANVAS = {
-    w: 340,
-    h: 96,
-    tickCx: 286,
-    tickCy: 41,
-    tickR: 26,
-  } as const;
-
-  private drawWorldcupChallengeAcceptTick(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    r: number
-  ): void {
-    ctx.fillStyle = "#22c55e";
-    ctx.strokeStyle = "#14532d";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = Math.max(6, Math.round(r * 0.32));
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.62, cy + r * 0.06);
-    ctx.lineTo(cx - r * 0.12, cy + r * 0.58);
-    ctx.lineTo(cx + r * 0.78, cy - r * 0.52);
-    ctx.stroke();
-  }
-
-  private worldcupChallengeBubbleTexture(): THREE.CanvasTexture {
-    if (this.worldcupChallengeBubbleTex) return this.worldcupChallengeBubbleTex;
-    const w = Game.CHALLENGE_BUBBLE_CANVAS.w;
-    const h = Game.CHALLENGE_BUBBLE_CANVAS.h;
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d")!;
-    const r = 22;
-    ctx.fillStyle = "rgba(20,22,30,0.92)";
-    ctx.strokeStyle = "#18e0ff";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(r + 3, 6);
-    ctx.arcTo(w - 3, 6, w - 3, h - 16, r);
-    ctx.arcTo(w - 3, h - 16, 3, h - 16, r);
-    ctx.arcTo(3, h - 16, 3, 6, r);
-    ctx.arcTo(3, 6, w - 3, 6, r);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Little pointer toward the player below.
-    ctx.fillStyle = "rgba(20,22,30,0.92)";
-    ctx.beginPath();
-    ctx.moveTo(w / 2 - 12, h - 17);
-    ctx.lineTo(w / 2 + 12, h - 17);
-    ctx.lineTo(w / 2, h - 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#eaf6ff";
-    ctx.font = "bold 44px system-ui, 'Segoe UI Emoji', sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("\u26BD 1v1?", w / 2, (h - 14) / 2 + 4);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    this.worldcupChallengeBubbleTex = tex;
-    return tex;
-  }
-
-  private worldcupChallengeBubbleAcceptTexture(): THREE.CanvasTexture {
-    if (this.worldcupChallengeBubbleAcceptTex) return this.worldcupChallengeBubbleAcceptTex;
-    const { w, h, tickCx, tickCy, tickR } = Game.CHALLENGE_BUBBLE_ACCEPT_CANVAS;
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d")!;
-    const r = 22;
-    ctx.fillStyle = "rgba(20,22,30,0.92)";
-    ctx.strokeStyle = "#18e0ff";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(r + 3, 6);
-    ctx.arcTo(w - 3, 6, w - 3, h - 16, r);
-    ctx.arcTo(w - 3, h - 16, 3, h - 16, r);
-    ctx.arcTo(3, h - 16, 3, 6, r);
-    ctx.arcTo(3, 6, w - 3, 6, r);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "rgba(20,22,30,0.92)";
-    ctx.beginPath();
-    ctx.moveTo(w / 2 - 12, h - 17);
-    ctx.lineTo(w / 2 + 12, h - 17);
-    ctx.lineTo(w / 2, h - 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#eaf6ff";
-    ctx.font = "bold 44px system-ui, 'Segoe UI Emoji', sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("\u26BD 1v1?", 22, (h - 14) / 2 + 4);
-    this.drawWorldcupChallengeAcceptTick(ctx, tickCx, tickCy, tickR);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    this.worldcupChallengeBubbleAcceptTex = tex;
-    return tex;
-  }
-
-  private removeWorldcupChallengeBubble(addr: string): void {
-    const sprite = this.worldcupChallengeBubbles.get(addr);
-    if (!sprite) return;
-    sprite.removeFromParent();
-    const sm = sprite.material as THREE.SpriteMaterial;
-    // The badge texture is shared across players + reused - never dispose it here.
-    sm.map = null;
-    sm.dispose();
-    delete sprite.userData["challengeAcceptAddress"];
-    this.worldcupChallengeBubbles.delete(addr);
-  }
-
-  private layoutWorldcupChallengeBubbleSprites(
-    bubble: THREE.Sprite,
-    withAccept: boolean
-  ): void {
-    const canvas = withAccept
-      ? Game.CHALLENGE_BUBBLE_ACCEPT_CANVAS
-      : Game.CHALLENGE_BUBBLE_CANVAS;
-    const worldH = this.pixelToWorldY(Game.CHALLENGE_BUBBLE_SCREEN_HEIGHT_PX);
-    const mainW = worldH * (canvas.w / canvas.h);
-    bubble.scale.set(mainW, worldH, 1);
-    const avatarTop = this.avatarIdenticonWorldDiameter();
-    const centerY = avatarTop + this.pixelToWorldY(30) + worldH * 0.5;
-    bubble.position.set(0, centerY, 0);
-  }
-
-  private syncWorldcupChallengeBubble(g: THREE.Group, p: PlayerState): void {
-    const addr = p.address;
-    // Stamp the flag on the avatar so the right-click picker can offer "Accept 1v1".
-    g.userData["challengeOpen"] = !!p.challengeOpen;
-    if (!WORLDCUP_ENABLED_CLIENT || !p.challengeOpen || this.streamBubblesHidden) {
-      this.removeWorldcupChallengeBubble(addr);
-      return;
-    }
-    let sprite = this.worldcupChallengeBubbles.get(addr);
-    const isSelf =
-      this.compactWalletKey(addr) === this.compactWalletKey(this.selfAddress);
-    const withAccept = !isSelf;
-    if (!sprite) {
-      const mat = new THREE.SpriteMaterial({
-        map: withAccept
-          ? this.worldcupChallengeBubbleAcceptTexture()
-          : this.worldcupChallengeBubbleTexture(),
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-      });
-      sprite = new THREE.Sprite(mat);
-      sprite.renderOrder = 6;
-      sprite.raycast = () => {};
-      sprite.userData["skipBlockPickAndBounds"] = true;
-      g.add(sprite);
-      this.worldcupChallengeBubbles.set(addr, sprite);
-    }
-    if (withAccept) {
-      sprite.userData["challengeAcceptAddress"] = addr;
-    } else {
-      delete sprite.userData["challengeAcceptAddress"];
-    }
-    this.layoutWorldcupChallengeBubbleSprites(sprite, withAccept);
-  }
-
-  private static readonly TAG_CALL_BUBBLE_H = 96;
-  private static readonly TAG_CALL_BUBBLE_SCREEN_HEIGHT_PX = 34;
-  /** Inner inset so the mosquito emoji and "Tag" do not kiss the pill stroke. */
-  private static readonly TAG_CALL_BUBBLE_PAD_LEFT = 40;
-  private static readonly TAG_CALL_BUBBLE_PAD_RIGHT = 36;
-  private static readonly TAG_CALL_FONT =
-    "bold 36px system-ui, 'Segoe UI Emoji', sans-serif";
-
   private mosquitoTagCanvasTexture(
     w: number,
     h: number,
@@ -20029,83 +19961,6 @@ export class Game {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     return tex;
-  }
-
-  private tagCallBubbleLabel(): string {
-    return `\uD83E\uDD9F ${t("mosquitoTag.bubble")}`;
-  }
-
-  private measureTagCallBubbleLayout(): {
-    w: number;
-    h: number;
-    textX: number;
-    textY: number;
-  } {
-    const h = Game.TAG_CALL_BUBBLE_H;
-    const padL = Game.TAG_CALL_BUBBLE_PAD_LEFT;
-    const padR = Game.TAG_CALL_BUBBLE_PAD_RIGHT;
-    const measure = document.createElement("canvas").getContext("2d")!;
-    measure.font = Game.TAG_CALL_FONT;
-    const metrics = measure.measureText(this.tagCallBubbleLabel());
-    const leftHang = Math.max(0, metrics.actualBoundingBoxLeft ?? 0);
-    const rightHang = Math.max(
-      0,
-      (metrics.actualBoundingBoxRight ?? metrics.width) - metrics.width
-    );
-    const textW = Math.ceil(metrics.width + leftHang + rightHang + 8);
-    return {
-      w: padL + textW + padR,
-      h,
-      textX: padL + leftHang,
-      textY: (h - 14) / 2 + 4,
-    };
-  }
-
-  private drawTagCallBubbleChrome(
-    ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
-    withPointer: boolean
-  ): void {
-    const r = 22;
-    ctx.fillStyle = "rgba(20,22,30,0.92)";
-    ctx.strokeStyle = "#7cff4a";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(r + 3, 6);
-    ctx.arcTo(w - 3, 6, w - 3, h - 16, r);
-    ctx.arcTo(w - 3, h - 16, 3, h - 16, r);
-    ctx.arcTo(3, h - 16, 3, 6, r);
-    ctx.arcTo(3, 6, w - 3, 6, r);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    if (withPointer) {
-      ctx.fillStyle = "rgba(20,22,30,0.92)";
-      ctx.beginPath();
-      ctx.moveTo(w / 2 - 12, h - 17);
-      ctx.lineTo(w / 2 + 12, h - 17);
-      ctx.lineTo(w / 2, h - 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  private mosquitoTagCallBubbleTexture(): THREE.CanvasTexture {
-    if (!this.mosquitoTagCallBubbleTex) {
-      const layout = this.measureTagCallBubbleLayout();
-      this.mosquitoTagCallBubbleMetrics = layout;
-      const { w, h, textX, textY } = layout;
-      this.mosquitoTagCallBubbleTex = this.mosquitoTagCanvasTexture(w, h, (ctx) => {
-        this.drawTagCallBubbleChrome(ctx, w, h, false);
-        ctx.fillStyle = "#eaf6ff";
-        ctx.font = Game.TAG_CALL_FONT;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(this.tagCallBubbleLabel(), textX, textY);
-      });
-    }
-    return this.mosquitoTagCallBubbleTex;
   }
 
   private mosquitoTagHolderTexture(): THREE.CanvasTexture {
@@ -20172,16 +20027,6 @@ export class Game {
     return sprite;
   }
 
-  private layoutTagCallBubble(bubble: THREE.Sprite): void {
-    const canvas =
-      this.mosquitoTagCallBubbleMetrics ?? this.measureTagCallBubbleLayout();
-    const worldH = this.pixelToWorldY(Game.TAG_CALL_BUBBLE_SCREEN_HEIGHT_PX);
-    const mainW = worldH * (canvas.w / canvas.h);
-    bubble.scale.set(mainW, worldH, 1);
-    const avatarTop = this.avatarIdenticonWorldDiameter();
-    bubble.position.set(0, avatarTop + this.pixelToWorldY(30) + worldH * 0.5, 0);
-  }
-
   private layoutParticipantMarker(group: THREE.Group): void {
     const bounce = attentionMarkerBounceOffset(this.doorPulseTime);
     group.scale.setScalar(TAG_PARTICIPANT_MARKER_SCALE);
@@ -20204,11 +20049,6 @@ export class Game {
   }
 
   private refreshMosquitoTagOverheadLayouts(): void {
-    for (const [addr, bubble] of this.mosquitoTagCallBubbles) {
-      const g = this.avatarGroupForAddress(addr);
-      if (!g || bubble.parent !== g) continue;
-      this.layoutTagCallBubble(bubble);
-    }
     for (const [, marker] of this.mosquitoTagParticipantMarkers) {
       this.layoutParticipantMarker(marker);
     }
@@ -20218,17 +20058,6 @@ export class Game {
     if (this.mosquitoTagStungSprite) {
       this.layoutStungHalo(this.mosquitoTagStungSprite);
     }
-  }
-
-  private removeTagCallBubble(addr: string): void {
-    const sprite = this.mosquitoTagCallBubbles.get(addr);
-    if (!sprite) return;
-    sprite.removeFromParent();
-    const sm = sprite.material as THREE.SpriteMaterial;
-    sm.map = null;
-    sm.dispose();
-    delete sprite.userData["tagJoinAddress"];
-    this.mosquitoTagCallBubbles.delete(addr);
   }
 
   private removeParticipantMarker(addr: string): void {
@@ -20267,7 +20096,6 @@ export class Game {
   }
 
   private removeMosquitoTagAvatarCues(addr: string): void {
-    this.removeTagCallBubble(addr);
     this.removeParticipantMarker(addr);
     if (
       this.mosquitoTagHolderAddr &&
@@ -20284,18 +20112,12 @@ export class Game {
   }
 
   private clearMosquitoTagVisuals(): void {
-    for (const addr of [...this.mosquitoTagCallBubbles.keys()]) {
-      this.removeTagCallBubble(addr);
-    }
     for (const addr of [...this.mosquitoTagParticipantMarkers.keys()]) {
       this.removeParticipantMarker(addr);
     }
     this.clearHolderMosquito();
     this.clearStungHalo();
     this.clearBoostPads();
-    this.mosquitoTagCallBubbleTex?.dispose();
-    this.mosquitoTagCallBubbleTex = null;
-    this.mosquitoTagCallBubbleMetrics = null;
     this.mosquitoTagHolderTex?.dispose();
     this.mosquitoTagHolderTex = null;
     this.mosquitoTagStungTex?.dispose();
@@ -20318,32 +20140,6 @@ export class Game {
   private syncMosquitoTagOverheadFor(g: THREE.Group, address: string): void {
     const snap = this.mosquitoTagSnap;
     const hideBubbles = this.streamBubblesHidden || !MOSQUITO_TAG_ENABLED_CLIENT;
-    const isCaller =
-      !!snap?.caller && sameTagAddress(snap.caller, address);
-    const showCall =
-      !hideBubbles && snap?.phase === "calling" && isCaller;
-    if (!showCall) {
-      this.removeTagCallBubble(address);
-    } else {
-      const isSelf = sameTagAddress(address, this.selfAddress);
-      const withAccept = !isSelf;
-      const map = this.mosquitoTagCallBubbleTexture();
-      let sprite = this.mosquitoTagCallBubbles.get(address);
-      if (!sprite) {
-        sprite = this.attachMosquitoTagSprite(g, map, 6);
-        this.mosquitoTagCallBubbles.set(address, sprite);
-      } else {
-        const mat = sprite.material as THREE.SpriteMaterial;
-        if (mat.map !== map) {
-          mat.map = map;
-          mat.needsUpdate = true;
-        }
-      }
-      if (withAccept) sprite.userData["tagJoinAddress"] = address;
-      else delete sprite.userData["tagJoinAddress"];
-      this.layoutTagCallBubble(sprite);
-    }
-
     const inRound =
       snap?.phase === "countdown" || snap?.phase === "playing";
     const isParticipant =
@@ -20603,9 +20399,6 @@ export class Game {
     const live = new Set<string>();
     if (this.selfMesh) live.add(this.compactWalletKey(this.selfAddress));
     for (const addr of this.others.keys()) live.add(this.compactWalletKey(addr));
-    for (const addr of [...this.mosquitoTagCallBubbles.keys()]) {
-      if (!live.has(this.compactWalletKey(addr))) this.removeTagCallBubble(addr);
-    }
     for (const addr of [...this.mosquitoTagParticipantMarkers.keys()]) {
       if (!live.has(this.compactWalletKey(addr))) this.removeParticipantMarker(addr);
     }
@@ -20616,31 +20409,6 @@ export class Game {
       this.clearStungHalo();
     }
     this.syncMosquitoTagBoostPads();
-  }
-
-  private pickTagJoinAt(clientX: number, clientY: number): boolean {
-    if (this.mosquitoTagCallBubbles.size === 0) return false;
-    this.camera.updateMatrixWorld();
-    this.camera.updateProjectionMatrix();
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return false;
-    for (const [, bubble] of this.mosquitoTagCallBubbles) {
-      const joinAddr = bubble.userData["tagJoinAddress"];
-      if (typeof joinAddr !== "string" || !joinAddr.trim()) continue;
-      if (
-        pickCameraFacingSpriteAtClient(
-          this.raycaster,
-          this.camera,
-          bubble,
-          clientX,
-          clientY,
-          rect
-        )
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private refreshAllTypingIndicatorLayouts(): void {
@@ -20764,7 +20532,6 @@ export class Game {
     const addr = g.userData.address as string | undefined;
     if (addr) this.removeChatBubbleEntry(addr);
     if (addr) this.removeTypingIndicator(addr);
-    if (addr) this.removeWorldcupChallengeBubble(addr);
     if (addr) this.removeMosquitoTagAvatarCues(addr);
     disposeCosmeticTrailPuffs(g);
     g.traverse((child: THREE.Object3D) => {

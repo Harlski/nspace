@@ -24,11 +24,13 @@ export type MainSiteNavAuthStatus = {
   systemAdmin: boolean;
 };
 
+type MainSiteNavAuthKey = "advertise" | "analytics" | "admin" | "systemAdmin";
+
 type MainSiteNavItem = {
   page: MainSiteHeaderPage;
   href: string;
   label: string;
-  authKey?: string;
+  authKey?: MainSiteNavAuthKey;
 };
 
 type MainSiteNavGroup = {
@@ -37,46 +39,64 @@ type MainSiteNavGroup = {
   items: MainSiteNavItem[];
 };
 
-const MAIN_SITE_NAV_GROUPS: MainSiteNavGroup[] = [
+/** Links in the header dropdown, for everyone. */
+const SITE_NAV_ITEMS: MainSiteNavItem[] = [
+  { page: "forum", href: "/forum", label: "Forum" },
+  { page: "stats", href: "/stats", label: "My Stats" },
+  { page: "advertise", href: "/advertise", label: "Advertise", authKey: "advertise" },
+];
+
+/** Admin bar under the header, one dropdown per group. Keep server and client copies in sync (tested). */
+export const ADMIN_NAV_GROUPS: MainSiteNavGroup[] = [
   {
-    id: "site",
-    label: "Site",
-    items: [
-      { page: "forum", href: "/forum", label: "Forum" },
-      { page: "stats", href: "/stats", label: "My Stats" },
-      { page: "advertise", href: "/advertise", label: "Advertise", authKey: "advertise" },
-    ],
-  },
-  {
-    id: "admin",
-    label: "Admin",
+    id: "overview",
+    label: "Overview",
     items: [
       { page: "admin", href: "/admin", label: "Admin", authKey: "admin" },
       { page: "analytics", href: "/analytics", label: "Analytics", authKey: "analytics" },
       { page: "analyticsV2", href: "/analytics/v2", label: "Analytics 2.0", authKey: "analytics" },
-      { page: "system", href: "/admin/system", label: "System", authKey: "system" },
-      { page: "settings", href: "/admin/settings", label: "Settings", authKey: "settings" },
-      { page: "header", href: "/admin/header", label: "Header", authKey: "header" },
-      { page: "feedback", href: "/admin/feedback", label: "Feedback", authKey: "feedback" },
-      { page: "campaign", href: "/admin/campaign", label: "Campaigns", authKey: "campaign" },
-      { page: "cosmetics", href: "/admin/cosmetics", label: "Cosmetics", authKey: "cosmetics" },
-      { page: "pricing", href: "/admin/pricing", label: "Pricing", authKey: "pricing" },
-      { page: "rooms", href: "/admin/rooms", label: "Rooms", authKey: "rooms" },
-      { page: "land", href: "/admin/land", label: "Land", authKey: "land" },
-      { page: "chat", href: "/admin/chat", label: "Chat", authKey: "chat" },
-      { page: "moderation", href: "/admin/moderation", label: "Moderation", authKey: "moderation" },
+    ],
+  },
+  {
+    id: "community",
+    label: "Community",
+    items: [
+      { page: "moderation", href: "/admin/moderation", label: "Moderation", authKey: "systemAdmin" },
+      { page: "chat", href: "/admin/chat", label: "Chat", authKey: "systemAdmin" },
+      { page: "feedback", href: "/admin/feedback", label: "Feedback", authKey: "systemAdmin" },
+    ],
+  },
+  {
+    id: "world",
+    label: "World",
+    items: [
+      { page: "rooms", href: "/admin/rooms", label: "Rooms", authKey: "systemAdmin" },
+      { page: "land", href: "/admin/land", label: "Land", authKey: "systemAdmin" },
+    ],
+  },
+  {
+    id: "economy",
+    label: "Economy",
+    items: [
+      { page: "pricing", href: "/admin/pricing", label: "Pricing", authKey: "systemAdmin" },
+      { page: "cosmetics", href: "/admin/cosmetics", label: "Cosmetics", authKey: "systemAdmin" },
+      { page: "campaign", href: "/admin/campaign", label: "Campaigns", authKey: "systemAdmin" },
+    ],
+  },
+  {
+    id: "system",
+    label: "System",
+    items: [
+      { page: "system", href: "/admin/system", label: "System status", authKey: "systemAdmin" },
+      { page: "settings", href: "/admin/settings", label: "Settings", authKey: "systemAdmin" },
+      { page: "header", href: "/admin/header", label: "Header banner", authKey: "systemAdmin" },
     ],
   },
 ];
 
+/** Header dropdown label: the current site page, or "Navigate" on admin pages (the admin bar marks those). */
 export function mainSiteNavLabelForPage(page: MainSiteHeaderPage): string {
-  for (const group of MAIN_SITE_NAV_GROUPS) {
-    for (const item of group.items) {
-      if (item.page === page) return item.label;
-    }
-  }
-  if (page === "admin") return "Admin";
-  return "Navigate";
+  return SITE_NAV_ITEMS.find((item) => item.page === page)?.label ?? "Navigate";
 }
 
 export function isMainSiteNavItemVisible(
@@ -87,49 +107,55 @@ export function isMainSiteNavItemVisible(
   if (authKey === "advertise") return status.signedIn;
   if (authKey === "analytics") return status.analyticsAuthorized;
   if (authKey === "admin") return status.analyticsManager;
-  if (authKey === "system" || authKey === "settings" || authKey === "header" || authKey === "feedback" || authKey === "campaign" || authKey === "cosmetics" || authKey === "pricing" || authKey === "land" || authKey === "rooms" || authKey === "chat" || authKey === "moderation") {
-    return status.systemAdmin;
-  }
+  if (authKey === "systemAdmin") return status.systemAdmin;
   return false;
 }
 
 function navItemHtml(item: MainSiteNavItem, currentPage: MainSiteHeaderPage): string {
   const current = item.page === currentPage ? ` aria-current="page"` : "";
   const authAttrs = item.authKey ? ` data-auth-nav="${item.authKey}" hidden` : "";
-  return `<a class="main-site-nav-dropdown__link" role="menuitem" href="${item.href}"${current}${authAttrs}>${item.label}</a>`;
+  return `<a class="main-site-nav-dropdown__link" href="${item.href}"${current}${authAttrs}>${item.label}</a>`;
 }
 
 export function mainSiteNavDropdownHtml(currentPage: MainSiteHeaderPage = "analytics"): string {
-  const groupsHtml = MAIN_SITE_NAV_GROUPS.map((group) => {
-    const links = group.items.map((item) => navItemHtml(item, currentPage)).join("");
-    const extra =
-      currentPage === "admin" && group.id === "admin"
-        ? `<a class="main-site-nav-dropdown__link" role="menuitem" href="#admin-quick-payout" data-auth-nav="admin" hidden>Quick payout</a>`
-        : "";
-    return `<details class="main-site-nav-dropdown__group" data-nav-group="${group.id}" open>
-      <summary class="main-site-nav-dropdown__group-label">${group.label}</summary>
-      <div class="main-site-nav-dropdown__group-links">${links}${extra}</div>
-    </details>`;
-  }).join("");
-
-  const currentLabel = mainSiteNavLabelForPage(currentPage);
-
-  return `<div class="main-site-nav-dropdown">
+  const links = SITE_NAV_ITEMS.map((item) => navItemHtml(item, currentPage)).join("");
+  return `<div class="main-site-nav-dropdown" data-nav-menu>
     <button
       type="button"
       class="main-site-nav-dropdown__trigger"
-      id="mainSiteNavTrigger"
-      aria-haspopup="menu"
+      data-nav-trigger
       aria-expanded="false"
       aria-controls="mainSiteNavPanel"
     >
-      <span id="mainSiteNavCurrentLabel">${currentLabel}</span>
+      <span id="mainSiteNavCurrentLabel">${mainSiteNavLabelForPage(currentPage)}</span>
       <span class="main-site-nav-dropdown__chevron" aria-hidden="true">▾</span>
     </button>
-    <div class="main-site-nav-dropdown__panel" id="mainSiteNavPanel" role="menu" hidden>
-      ${groupsHtml}
-    </div>
+    <div class="main-site-nav-dropdown__panel" id="mainSiteNavPanel" hidden>${links}</div>
   </div>`;
+}
+
+/** Contents of the admin bar. Groups (and the bar) stay hidden until the wallet's access is known. */
+export function adminNavBarInnerHtml(currentPage: MainSiteHeaderPage): string {
+  return ADMIN_NAV_GROUPS.map((group) => {
+    const active = group.items.some((item) => item.page === currentPage);
+    const links = group.items.map((item) => navItemHtml(item, currentPage)).join("");
+    const extra =
+      currentPage === "admin" && group.id === "overview"
+        ? `<a class="main-site-nav-dropdown__link" href="#admin-quick-payout" data-auth-nav="admin" hidden>Quick payout</a>`
+        : "";
+    const panelId = `adminNavPanel-${group.id}`;
+    return `<div class="ms-admin-bar__group" data-nav-menu data-nav-group="${group.id}" hidden>
+      <button type="button" class="ms-admin-bar__trigger${active ? " ms-admin-bar__trigger--current" : ""}" data-nav-trigger aria-expanded="false" aria-controls="${panelId}">
+        ${group.label}
+        <span class="main-site-nav-dropdown__chevron" aria-hidden="true">▾</span>
+      </button>
+      <div class="main-site-nav-dropdown__panel" id="${panelId}" hidden>${links}${extra}</div>
+    </div>`;
+  }).join("");
+}
+
+export function adminNavBarHtml(currentPage: MainSiteHeaderPage): string {
+  return `<nav class="ms-admin-bar" aria-label="Admin" hidden>${adminNavBarInnerHtml(currentPage)}</nav>`;
 }
 
 export function mainSiteNavDropdownCss(): string {
@@ -187,6 +213,7 @@ export function mainSiteNavDropdownCss(): string {
       left: 0;
       top: calc(100% + 6px);
       z-index: 24;
+      box-sizing: border-box;
       min-width: 13.5rem;
       max-width: min(18rem, 92vw);
       max-height: min(70vh, 24rem);
@@ -199,50 +226,6 @@ export function mainSiteNavDropdownCss(): string {
     }
     .main-site-nav-dropdown__panel[hidden] {
       display: none !important;
-    }
-    .main-site-nav-dropdown__group {
-      border-bottom: 1px solid rgba(45, 60, 82, 0.75);
-      margin-bottom: 0.2rem;
-      padding-bottom: 0.2rem;
-    }
-    .main-site-nav-dropdown__group:last-child {
-      border-bottom: 0;
-      margin-bottom: 0;
-      padding-bottom: 0;
-    }
-    .main-site-nav-dropdown__group[hidden] {
-      display: none !important;
-    }
-    .main-site-nav-dropdown__group-label {
-      display: list-item;
-      list-style: none;
-      cursor: pointer;
-      padding: 0.28rem 0.45rem 0.18rem;
-      font-size: 0.68rem;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--ms-muted, #6b7d95);
-      user-select: none;
-    }
-    .main-site-nav-dropdown__group-label::-webkit-details-marker {
-      display: none;
-    }
-    .main-site-nav-dropdown__group-label::before {
-      content: "▸";
-      display: inline-block;
-      margin-right: 0.35rem;
-      font-size: 0.62rem;
-      transition: transform 0.12s ease;
-    }
-    .main-site-nav-dropdown__group[open] > .main-site-nav-dropdown__group-label::before {
-      transform: rotate(90deg);
-    }
-    .main-site-nav-dropdown__group-links {
-      display: flex;
-      flex-direction: column;
-      gap: 0.08rem;
-      padding: 0.08rem 0.2rem 0.2rem;
     }
     .main-site-nav-dropdown__link {
       display: block;
@@ -267,10 +250,65 @@ export function mainSiteNavDropdownCss(): string {
       color: #eef6ff;
       box-shadow: inset 0 0 0 1px rgba(77, 131, 208, 0.32);
     }
+    .ms-admin-bar {
+      position: relative;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+      margin-top: 0.6rem;
+      padding-top: 0.55rem;
+      border-top: 1px solid rgba(45, 60, 82, 0.75);
+    }
+    .ms-admin-bar[hidden],
+    .ms-admin-bar__group[hidden] {
+      display: none;
+    }
+    .ms-admin-bar__group {
+      position: relative;
+    }
+    .ms-admin-bar__trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      width: 100%;
+      min-height: 2rem;
+      padding: 0 0.7rem;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ms-muted-bright, #9fb0c7);
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 650;
+      line-height: 1.3;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .ms-admin-bar__trigger:hover,
+    .ms-admin-bar__trigger[aria-expanded="true"] {
+      background: #1f2a3a;
+      color: #f1f5f9;
+    }
+    .ms-admin-bar__trigger--current {
+      background: rgba(90, 160, 255, 0.12);
+      color: #eef6ff;
+    }
+    .ms-admin-bar__trigger:focus-visible {
+      outline: 2px solid var(--ms-link, #79b8ff);
+      outline-offset: 1px;
+    }
+    .ms-admin-bar .main-site-nav-dropdown__panel {
+      min-width: 11rem;
+    }
     [data-auth-nav][hidden] {
       display: none !important;
     }
     @media (max-width: 720px) {
+      .ms-admin-bar__group {
+        position: static;
+        flex: 1 1 auto;
+      }
       .main-site-nav-dropdown {
         order: 3;
         flex: 1 0 100%;
@@ -291,69 +329,70 @@ export function mainSiteNavDropdownCss(): string {
   `;
 }
 
-/** Inline script: permission-aware nav + dropdown open/close. */
+/** Inline script: permission-aware nav + dropdown open/close (header dropdown and admin bar). */
 export function mainSiteNavRuntimeScript(): string {
   return `
     (function () {
+      var ACCESS_KEY = "nspace_nav_access";
       function navItemVisible(nav, status) {
         return (
           !nav ||
           (nav === "advertise" && status.signedIn) ||
           (nav === "analytics" && status.analyticsAuthorized) ||
           (nav === "admin" && status.analyticsManager) ||
-          (nav === "system" && status.systemAdmin) ||
-          (nav === "settings" && status.systemAdmin) ||
-          (nav === "header" && status.systemAdmin) ||
-          (nav === "feedback" && status.systemAdmin) ||
-          (nav === "campaign" && status.systemAdmin) ||
-          (nav === "cosmetics" && status.systemAdmin) ||
-          (nav === "pricing" && status.systemAdmin) ||
-          (nav === "land" && status.systemAdmin) ||
-          (nav === "rooms" && status.systemAdmin) ||
-          (nav === "chat" && status.systemAdmin) ||
-          (nav === "moderation" && status.systemAdmin)
+          (nav === "systemAdmin" && status.systemAdmin)
         );
       }
       function applyNav(status) {
         document.querySelectorAll("[data-auth-nav]").forEach(function (link) {
-          var nav = link.getAttribute("data-auth-nav");
-          link.hidden = !navItemVisible(nav, status);
+          link.hidden = !navItemVisible(link.getAttribute("data-auth-nav"), status);
         });
         document.querySelectorAll("[data-nav-group]").forEach(function (group) {
-          var links = group.querySelectorAll(".main-site-nav-dropdown__link");
-          var hasVisible = false;
-          links.forEach(function (link) {
-            if (!link.hidden) hasVisible = true;
-          });
-          group.hidden = !hasVisible;
+          group.hidden = !group.querySelector("[data-auth-nav]:not([hidden])");
+        });
+        document.querySelectorAll(".ms-admin-bar").forEach(function (bar) {
+          bar.hidden = !bar.querySelector("[data-nav-group]:not([hidden])");
+        });
+        try {
+          sessionStorage.setItem(ACCESS_KEY, JSON.stringify(status));
+        } catch (_) {}
+      }
+      /* Last known access, so the bar does not pop in on every page load. Display only: the server checks access. */
+      function applyCachedNav() {
+        try {
+          var cached = JSON.parse(sessionStorage.getItem(ACCESS_KEY) || "null");
+          if (cached) applyNav(cached);
+        } catch (_) {}
+      }
+      function setOpen(trigger, open) {
+        trigger.setAttribute("aria-expanded", open ? "true" : "false");
+        var panel = document.getElementById(trigger.getAttribute("aria-controls"));
+        if (panel) panel.hidden = !open;
+      }
+      function closeOutside(target) {
+        document.querySelectorAll("[data-nav-trigger][aria-expanded='true']").forEach(function (trigger) {
+          var menu = trigger.closest("[data-nav-menu]");
+          if (!target || !menu.contains(target)) setOpen(trigger, false);
         });
       }
-      function bindNavDropdown() {
-        var trigger = document.getElementById("mainSiteNavTrigger");
-        var panel = document.getElementById("mainSiteNavPanel");
-        if (!trigger || !panel || trigger.dataset.bound === "1") return;
-        trigger.dataset.bound = "1";
-        function setOpen(open) {
-          trigger.setAttribute("aria-expanded", open ? "true" : "false");
-          panel.hidden = !open;
-        }
-        trigger.addEventListener("click", function (e) {
-          e.stopPropagation();
-          setOpen(panel.hidden);
-        });
-        panel.addEventListener("click", function (e) {
-          e.stopPropagation();
-        });
-        document.addEventListener("click", function () {
-          setOpen(false);
-        });
-        document.addEventListener("keydown", function (e) {
-          if (e.key === "Escape") setOpen(false);
-        });
-      }
+      /* Capture phase: other menus stop click propagation. */
+      document.addEventListener("click", function (e) {
+        var trigger = e.target.closest && e.target.closest("[data-nav-trigger]");
+        closeOutside(trigger);
+        if (trigger) setOpen(trigger, trigger.getAttribute("aria-expanded") !== "true");
+      }, true);
+      document.addEventListener("focusin", function (e) {
+        closeOutside(e.target);
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        var open = document.querySelector("[data-nav-trigger][aria-expanded='true']");
+        if (!open) return;
+        closeOutside(null);
+        open.focus();
+      });
       window.__nsApplyMainSiteNav = applyNav;
-      window.__nsBindMainSiteNavDropdown = bindNavDropdown;
-      bindNavDropdown();
+      applyCachedNav();
     })();
   `;
 }

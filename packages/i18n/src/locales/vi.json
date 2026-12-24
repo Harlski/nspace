@@ -855,5 +855,13 @@
   "forum.error.bad_category": "Hãy chọn danh mục trước.",
   "forum.error.not_open_yet": "Nội dung này vẫn đang chờ duyệt.",
   "forum.error.muted": "Bạn đang bị cấm nói nên chưa thể đăng bài.",
-  "forum.error.username_required": "Hãy chọn tên người dùng trong trò chơi trước rồi mới đăng bài."
+  "forum.error.username_required": "Hãy chọn tên người dùng trong trò chơi trước rồi mới đăng bài.",
+  "online.title": "Trực tuyến",
+  "online.go": "Đến",
+  "online.you": "Bạn",
+  "online.here": "Ở đây",
+  "online.private": "Riêng tư",
+  "online.prev": "Trang trước",
+  "online.next": "Trang sau",
+  "online.cantJoin": "Bạn không thể đến đó lúc này."
 }

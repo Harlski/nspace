@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { cameraFacingYaw } from "../voxelText/layer.js";
+import type { RoomWarpRing } from "../game/roomWarp.js";
 import { type DressedTree, type HolidayPlan, tileNoise } from "./plan.js";
 import { HOLIDAY_LOOKS, type HolidayLook, type HolidayState } from "./theme.js";
 
@@ -25,6 +26,24 @@ const BURST_COLORS = [0xffd27a, 0xff6a5a, 0x7cc8ff, 0xf4f8ff, 0x9be58a, 0xd79bff
 const BULB_SIZE = 0.27;
 const WALL_BULB_GAP = 0.5;
 const WIRE_COLOR = 0x1d2a24;
+
+/** On a new block a decoration waits until the block has mostly grown; it leaves a bit sooner. */
+const RING_IN_WAIT_MS = 210;
+const RING_IN_MS = 170;
+const RING_OUT_MS = 160;
+
+/** Size (0..1) of a decoration at `at` while the ring of a room change passes. */
+const RING_GLSL = /* glsl */ `
+uniform vec4 uRing; // origin x, z, farthest distance, spread in ms
+uniform vec3 uRingAt; // 0 = no ring, 1 = arriving, 2 = leaving; ms so far; extra delay
+float ringSize(vec2 at) {
+  if (uRingAt.x < 0.5) return 1.0;
+  float delay = uRingAt.z + uRing.w * min(1.0, distance(at, uRing.xy) / max(0.001, uRing.z));
+  bool arriving = uRingAt.x < 1.5;
+  float t = clamp((uRingAt.y - delay) / (arriving ? ${RING_IN_MS}.0 : ${RING_OUT_MS}.0), 0.0, 1.0);
+  return arriving ? t * (2.0 - t) : 1.0 - t * t;
+}
+`;
 
 type LightInstance = { x: number; y: number; z: number; color: number; size: number };
 
@@ -92,13 +111,15 @@ attribute vec2 aMeta; // size, phase
 uniform float uTime;
 uniform float uGrow;
 uniform float uPxPerUnit;
+${RING_GLSL}
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
+  float ring = ringSize(position.xz);
   vColor = aColor;
-  vAlpha = 0.72 + 0.28 * sin(uTime * 1.7 + aMeta.y);
-  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
-  gl_PointSize = max(2.0, aMeta.x * uGrow * uPxPerUnit);
+  vAlpha = ring * (0.72 + 0.28 * sin(uTime * 1.7 + aMeta.y));
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = max(2.0, aMeta.x * uGrow * ring * uPxPerUnit);
 }
 `;
 
@@ -109,6 +130,7 @@ uniform float uGrow;
 uniform float uPxPerUnit;
 uniform vec3 uCenter;
 uniform vec3 uBox;
+uniform float uFade;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -121,8 +143,8 @@ void main() {
   p = corner + mod(p - corner, uBox);
   vColor = vec3(1.0);
   // Appear softly at the top and melt just above the ground.
-  vAlpha = 0.8 * uGrow * smoothstep(0.0, 0.6, p.y) * smoothstep(uBox.y, uBox.y - 2.0, p.y);
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  vAlpha = 0.8 * uGrow * uFade * smoothstep(0.0, 0.6, p.y) * smoothstep(uBox.y, uBox.y - 2.0, p.y);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   gl_PointSize = max(1.5, aMeta.z * uPxPerUnit);
 }
 `;
@@ -132,6 +154,7 @@ attribute vec4 aSpark; // direction * speed, burst index
 uniform float uPxPerUnit;
 uniform vec4 uBurst[${BURSTS}]; // center, age in seconds (< 0 = none)
 uniform vec3 uBurstColor[${BURSTS}];
+uniform float uFade;
 varying vec3 vColor;
 varying float vAlpha;
 const float RISE = 0.8;
@@ -157,7 +180,8 @@ void main() {
     vAlpha = fade * (0.75 + 0.25 * sin(t * 22.0 + position.x * 9.0));
   }
   vColor = uBurstColor[i];
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  vAlpha *= uFade;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   gl_PointSize = size > 0.0 ? max(2.0, size * uPxPerUnit) : 0.0;
 }
 `;
@@ -191,6 +215,8 @@ export type HolidayFrame = {
   /** Room still loading or growing in: keep everything out of sight. */
   hidden: boolean;
   reducedMotion: boolean;
+  /** Room change in progress, and whether this layer dresses the old room or the new one. */
+  ring: { warp: RoomWarpRing; leaving: boolean } | null;
 };
 
 export class HolidayLayer {
@@ -201,6 +227,9 @@ export class HolidayLayer {
     uGrow: { value: 0 },
     uPxPerUnit: { value: 30 },
     uYaw: { value: 0 },
+    uRing: { value: new THREE.Vector4() },
+    uRingAt: { value: new THREE.Vector3() },
+    uFade: { value: 1 },
     uCenter: { value: new THREE.Vector3() },
     uBox: { value: SNOW_BOX },
     uBurst: {
@@ -215,7 +244,7 @@ export class HolidayLayer {
   private readonly solidMat = this.growingMaterial(false);
   private readonly starMat = this.growingMaterial(true);
   private readonly lightMat = pointMaterial(LIGHT_VERTEX, this.uniforms, 0.3, true);
-  private readonly wireMat = new THREE.LineBasicMaterial({ color: WIRE_COLOR });
+  private readonly wireMat = this.wireMaterial();
   /** Rebuilt with every plan. */
   private placed: (THREE.InstancedMesh | THREE.Points | THREE.LineSegments)[] = [];
   private readonly snowfall: THREE.Points;
@@ -226,6 +255,8 @@ export class HolidayLayer {
     this.group.name = "holiday-dressing";
     this.group.visible = false;
     this.group.matrixAutoUpdate = false;
+    // The shaders below take care of the ring.
+    this.group.userData.followsRoomWarp = true;
     this.snowfall = this.makeSnowfall();
     this.fireworks = this.makeFireworks();
     this.group.add(this.snowfall, this.fireworks);
@@ -251,6 +282,11 @@ export class HolidayLayer {
     this.uniforms.uGrow.value = 0;
     this.nextBurstIn = 0.5;
     for (const b of this.uniforms.uBurst.value) b.w = -1;
+  }
+
+  /** The ring brings the decorations in: no growing on top of it. */
+  skipGrow(): void {
+    this.uniforms.uGrow.value = 1;
   }
 
   setPlan(plan: HolidayPlan): void {
@@ -287,12 +323,32 @@ export class HolidayLayer {
     u.uPxPerUnit.value =
       (f.bufferHeight * f.camera.zoom) / Math.max(0.001, f.camera.top - f.camera.bottom);
     u.uYaw.value = cameraFacingYaw(f.camera);
-    u.uCenter.value.set(f.center.x, 0, f.center.z);
+    this.applyRing(f);
 
     this.snowfall.visible = look.snow && !f.reducedMotion;
     this.fireworks.visible = state.fireworks && !f.reducedMotion;
     if (this.fireworks.visible) this.stepFireworks(f);
     return growing || !f.reducedMotion;
+  }
+
+  private applyRing(f: HolidayFrame): void {
+    const u = this.uniforms;
+    const w = f.ring?.warp;
+    const leaving = f.ring?.leaving === true;
+    // The old room is drawn shifted, so that the player keeps their place on screen.
+    const shift = w && leaving ? w.shift : { x: 0, y: 0, z: 0 };
+    this.group.matrix.makeTranslation(shift.x, shift.y, shift.z);
+    this.group.matrixWorldNeedsUpdate = true;
+    u.uCenter.value.set(f.center.x - shift.x, 0, f.center.z - shift.z);
+    u.uFade.value = !w ? 1 : leaving ? 1 - w.mix : w.mix;
+    u.uRingAt.value.set(
+      !w ? 0 : leaving ? 2 : 1,
+      w?.elapsedMs ?? 0,
+      !w || leaving ? 0 : w.leadMs + RING_IN_WAIT_MS
+    );
+    if (!w) return;
+    const o = leaving ? w.from : { x: w.from.x + w.shift.x, z: w.from.z + w.shift.z };
+    u.uRing.value.set(o.x, o.z, w.maxDist, w.spreadMs);
   }
 
   dispose(): void {
@@ -314,6 +370,22 @@ export class HolidayLayer {
     return o;
   }
 
+  private wireMaterial(): THREE.LineBasicMaterial {
+    const mat = new THREE.LineBasicMaterial({ color: WIRE_COLOR });
+    mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.uniforms.uRing = this.uniforms.uRing;
+      shader.uniforms.uRingAt = this.uniforms.uRingAt;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", `#include <common>\n${RING_GLSL}\nvarying float vRing;`)
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRing = ringSize(position.xz);");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vRing;")
+        .replace("void main() {", "void main() {\nif (vRing < 0.5) discard;");
+    };
+    mat.customProgramCacheKey = () => "holiday-wire";
+    return mat;
+  }
+
   /** Lit material whose instances scale up from their own center. */
   private growingMaterial(star: boolean): THREE.MeshStandardMaterial {
     const mat = new THREE.MeshStandardMaterial({
@@ -326,14 +398,16 @@ export class HolidayLayer {
     mat.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
       shader.uniforms.uGrow = this.uniforms.uGrow;
       shader.uniforms.uYaw = this.uniforms.uYaw;
+      shader.uniforms.uRing = this.uniforms.uRing;
+      shader.uniforms.uRingAt = this.uniforms.uRingAt;
       const turn = star
         ? "transformed.xz = mat2(cos(uYaw), -sin(uYaw), sin(uYaw), cos(uYaw)) * transformed.xz;"
         : "";
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nuniform float uGrow;\nuniform float uYaw;")
+        .replace("#include <common>", `#include <common>\nuniform float uGrow;\nuniform float uYaw;\n${RING_GLSL}`)
         .replace(
           "#include <begin_vertex>",
-          `#include <begin_vertex>\n${turn}\ntransformed *= uGrow;`
+          `#include <begin_vertex>\n${turn}\ntransformed *= uGrow * ringSize(instanceMatrix[3].xz);`
         );
       // Glow in the instance's own color.
       shader.fragmentShader = shader.fragmentShader.replace(

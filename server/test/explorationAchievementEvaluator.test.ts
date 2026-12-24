@@ -21,7 +21,7 @@ import {
   teleporterPortalDoorSeenKey,
 } from "../src/explorationAchievementEvaluator.js";
 import { COSMETIC_GALLERY_ROOM_ID } from "../src/cosmeticGallery.js";
-import { CANVAS_ROOM_ID, CHAMBER_DEFAULT_SPAWN } from "../src/roomLayouts.js";
+import { CANVAS_ROOM_ID } from "../src/roomLayouts.js";
 import {
   FIELD_BOUNDS,
   FIELD_OUTFIELD_MARGIN,
@@ -131,8 +131,8 @@ test("Grand Tour daily set progress and completion", () => {
 test("resolveBuiltinDoorSeenKeyFromSpawn matches hub→chamber door spawn", () => {
   const key = resolveBuiltinDoorSeenKeyFromSpawn(
     "chamber",
-    CHAMBER_DEFAULT_SPAWN.x,
-    CHAMBER_DEFAULT_SPAWN.z
+    -6,
+    0
   );
   assert.equal(key, builtinDoorSeenKey("hub", 12, 0, "chamber"));
 });

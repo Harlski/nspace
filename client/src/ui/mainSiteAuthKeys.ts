@@ -33,14 +33,20 @@ function setSessionTokens(token: string): void {
   }
 }
 
-/** Prefer tab session; otherwise hydrate from in-game `localStorage` cache (same JWT keys). */
+/**
+ * Prefer the tab session while it is valid; otherwise hydrate from the in-game `localStorage` cache
+ * (same JWT keys). Mirrors `hydrateFromGameCache` in server `mainSiteSessionBridgeSnippet.ts`.
+ */
 export function readMainSiteAuthToken(): string {
-  for (const k of MAIN_SITE_AUTH_TOKEN_KEYS) {
-    const t = sessionStorage.getItem(k);
-    if (t) return t;
-  }
-  const cached = loadCachedSession();
-  if (!cached?.token) return "";
+  const current = MAIN_SITE_AUTH_TOKEN_KEYS.map((k) => sessionStorage.getItem(k)).find(Boolean) ?? "";
+  if (current && !isTokenExpired(current)) return current;
+  const want = normalizeMainSiteWalletKey(sessionStorage.getItem(MAIN_SITE_AUTH_ADDR_KEY) ?? "");
+  const cached =
+    listCachedSessions().find(
+      (e) => normalizeMainSiteWalletKey(e.address) === want && !isTokenExpired(e.token)
+    ) ?? loadCachedSession();
+  // An expired tab token only gives way to a valid session.
+  if (!cached?.token || (current && isTokenExpired(cached.token))) return current;
   setSessionTokens(cached.token);
   if (cached.address) {
     sessionStorage.setItem(MAIN_SITE_AUTH_ADDR_KEY, cached.address);

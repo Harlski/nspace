@@ -57,6 +57,30 @@ describe("room minimap data", () => {
     expect(minimapTileBounds(tiles)).toEqual({ minX: -3, maxX: 6, minZ: -2, maxZ: 2 });
   });
 
+  it("keeps the last map until the new room is shown", () => {
+    const parent = document.createElement("div");
+    const collect = vi.fn(() => ({
+      tiles: [],
+      partial: false,
+      roomBounds: { minX: 0, maxX: 1, minZ: 0, maxZ: 1 },
+    }));
+    const map = createRoomMinimap(parent, () => ({ footprint: null, self: null }), {
+      revision: () => 0,
+      collect,
+    });
+    const root = parent.querySelector<HTMLElement>(".room-minimap")!;
+    map.setRoom("abc123");
+    map.setRoom("dev-wilds", { hold: true });
+    expect(root.hidden).toBe(false);
+    map.show();
+    expect(root.hidden).toBe(true);
+    map.setRoom("abc123", { hold: true });
+    expect(root.hidden).toBe(true);
+    map.show();
+    expect(root.hidden).toBe(false);
+    map.dispose();
+  });
+
   it("shows in private rooms but not in the Maze, the Wilds or on the soccer pitch", () => {
     const parent = document.createElement("div");
     const map = createRoomMinimap(parent, () => ({ footprint: null, self: null }), {

@@ -37,11 +37,12 @@ export function adminUserPageHtml(): string {
     ${analyticsPageRootCss()}
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
+    html { scrollbar-gutter: stable; color-scheme: dark; }
     ${playerStatsCss()}
     ${adminPlayerCss()}
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("moderation")}
   <div id="wrap" class="ps ps--admin">
     <p class="ps-empty"><span class="ap-spin" aria-hidden="true"></span>Loading player…</p>

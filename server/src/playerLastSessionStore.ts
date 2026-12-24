@@ -76,6 +76,13 @@ export function getPlayerLastSession(
   };
 }
 
+/** Players whose last session ended within `maxAgeMs`. One small file, unlike a scan of the event logs. */
+export function listRecentSessionAddresses(maxAgeMs: number, now = Date.now()): string[] {
+  return Object.entries(readStore().sessions)
+    .filter(([, s]) => now - Number(s?.disconnectedAt) <= maxAgeMs)
+    .map(([address]) => address);
+}
+
 export function setPlayerLastSession(
   normalizedAddress: string,
   session: {

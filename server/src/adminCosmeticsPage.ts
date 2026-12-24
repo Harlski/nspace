@@ -4,6 +4,7 @@ import {
   analyticsTopbarCss,
   analyticsTopbarHtml,
 } from "./analyticsTopbar.js";
+import { adminUiCss } from "./adminUi.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 
 /**
@@ -25,14 +26,8 @@ export function adminCosmeticsPageHtml(): string {
     ${analyticsPageRootCss()}
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
-    #cxRoot.ms-panel { max-width: 82rem; }
-    .cx-btn {
-      appearance: none; border: 1px solid #334155; background: #1e293b; color: #e2e8f0;
-      border-radius: 6px; padding: 0.38rem 0.65rem; font: inherit; font-size: 0.8rem; cursor: pointer;
-    }
-    .cx-btn:disabled { opacity: 0.45; cursor: default; }
-    .cx-btn--accent { background: var(--ms-accent); border-color: var(--ms-accent-hover-border); color: #eef6ff; }
-    .cx-btn--danger { background: #3f1f1f; border-color: #7f2d2d; color: #fecaca; }
+    ${adminUiCss()}
+    .adm-btn.cx-danger { background: #3f1f1f; border-color: #7f2d2d; color: #fecaca; }
     .cx-msg { font-size: 0.8rem; color: #86efac; margin: 0.45rem 0; }
     .cx-err { font-size: 0.8rem; color: #fca5a5; margin: 0.45rem 0; }
 
@@ -45,21 +40,6 @@ export function adminCosmeticsPageHtml(): string {
     .cx-hint { font-size: 0.8rem; color: #8ea0b8; margin: 0.2rem 0 0.7rem; }
     .cx-hint code { color: #cbd5e1; }
 
-    .cx-toolbar {
-      display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.55rem;
-    }
-    .cx-chip {
-      appearance: none; border: 1px solid #334155; background: #111a27; color: #cbd5e1;
-      border-radius: 999px; padding: 0.28rem 0.7rem; font: inherit; font-size: 0.78rem; cursor: pointer;
-    }
-    .cx-chip.is-on { border-color: var(--ms-accent); background: #16263f; color: #eef6ff; }
-    .cx-chip b { font-weight: 600; color: #94a3b8; margin-left: 0.25rem; }
-    .cx-toolbar select, .cx-toolbar input {
-      background: #0a1018; color: #d8e2f0; border: 1px solid #263348; border-radius: 6px;
-      padding: 0.32rem 0.5rem; font: inherit; font-size: 0.8rem;
-    }
-    .cx-toolbar input { min-width: 12rem; }
-
     .cx-bulk {
       position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center;
       background: #0b1320ee; backdrop-filter: blur(6px); border: 1px solid #263348; border-radius: 10px;
@@ -70,7 +50,7 @@ export function adminCosmeticsPageHtml(): string {
     .cx-group { margin-bottom: 1.1rem; }
     .cx-group h2 { font-size: 0.95rem; color: #c8d4e4; margin: 0 0 0.5rem; font-weight: 600; }
     .cx-group h2 small { color: #7b8da8; font-weight: 400; margin-left: 0.4rem; }
-    .cx-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); gap: 0.6rem; }
+    .cx-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, calc(50% - 0.25rem)), 1fr)); gap: 0.5rem; }
     .cx-card {
       position: relative; display: flex; flex-direction: column; gap: 0.3rem;
       border: 1px solid #263348; border-left: 4px solid #475569; border-radius: 10px;
@@ -86,11 +66,7 @@ export function adminCosmeticsPageHtml(): string {
     .cx-card__top input { margin-top: 0.2rem; width: 1rem; height: 1rem; flex-shrink: 0; }
     .cx-card__name { font-weight: 600; color: #e8eef7; font-size: 0.9rem; line-height: 1.25; }
     .cx-card__meta { font-size: 0.74rem; color: #8ea0b8; }
-    .cx-card__desc {
-      font-size: 0.76rem; color: #a7b5c8; line-height: 1.35;
-      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-    }
-    .cx-card__foot { display: flex; align-items: center; gap: 0.4rem; margin-top: auto; padding-top: 0.2rem; }
+    .cx-card__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: auto; padding-top: 0.2rem; }
     .cx-card__price { font-size: 0.8rem; color: #e2e8f0; margin-right: auto; }
     .cx-card__price s { color: #64748b; margin-right: 0.25rem; }
     .cx-badge { font-size: 0.68rem; padding: 0.12rem 0.4rem; border-radius: 4px; background: #1e293b; color: #94a3b8; text-transform: capitalize; }
@@ -104,7 +80,7 @@ export function adminCosmeticsPageHtml(): string {
       position: fixed; top: 0; right: 0; bottom: 0; width: min(28rem, 100vw); z-index: 21;
       background: #0d141f; border-left: 1px solid #263348; overflow: auto; padding: 1rem 1rem 2rem;
     }
-    .cx-drawer h2 { margin: 0 0 0.2rem; font-size: 1.05rem; color: #e8eef7; }
+    .cx-drawer h2 { margin: 0 5rem 0.7rem 0; font-size: 1.05rem; color: #e8eef7; }
     .cx-drawer__sub { font-size: 0.76rem; color: #8ea0b8; margin-bottom: 0.8rem; word-break: break-all; }
     .cx-drawer__close { position: absolute; top: 0.7rem; right: 0.8rem; }
     .cx-field { margin-bottom: 0.6rem; }
@@ -125,37 +101,37 @@ export function adminCosmeticsPageHtml(): string {
 </head>
 <body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("cosmetics")}
-  <main class="ms-panel" id="cxRoot">
-    <h1 class="ms-panel__title">Cosmetic catalog</h1>
-    <p class="cx-hint">To see an item, go to The Shaper (room code <code>SPACER</code>): every Shaper item stands on a mannequin there, drafts included, and you can try it on. Only <strong>published</strong> items appear on the racks and in Hexley's shop.</p>
+  <h1 class="ms-doc-title">Cosmetics</h1>
+  <main id="cxRoot">
+    <p class="cx-hint">Try every item on, drafts included, in The Shaper (room code <code>SPACER</code>). Only published items are for sale.</p>
     <div id="cxErr" class="cx-err" hidden></div>
     <div id="cxMsg" class="cx-msg" hidden></div>
     <div id="cxApp" hidden>
       <div class="cx-banner" id="cxDraftBanner" hidden>
         <div><strong id="cxDraftBannerTitle"></strong><br/><span id="cxDraftBannerSub"></span></div>
-        <button type="button" class="cx-btn cx-btn--accent" id="cxPublishAllDrafts"></button>
+        <button type="button" class="adm-btn" id="cxPublishAllDrafts"></button>
       </div>
 
-      <div class="cx-toolbar" id="cxStatusChips"></div>
-      <div class="cx-toolbar">
-        <select id="cxFilterCollection" aria-label="Collection"></select>
-        <select id="cxFilterSlot" aria-label="Slot"></select>
-        <select id="cxFilterRarity" aria-label="Rarity">
+      <div class="adm-bar">
+        <div class="adm-seg" id="cxStatusChips"></div>
+        <select class="adm-input" id="cxFilterCollection" aria-label="Collection"></select>
+        <select class="adm-input" id="cxFilterSlot" aria-label="Slot"></select>
+        <select class="adm-input" id="cxFilterRarity" aria-label="Rarity">
           <option value="">All rarities</option>
           <option value="common">Common</option>
           <option value="rare">Rare</option>
           <option value="epic">Epic</option>
           <option value="legendary">Legendary</option>
         </select>
-        <input id="cxSearch" type="search" placeholder="Search name or SKU"/>
+        <input class="adm-input adm-input--grow" id="cxSearch" type="search" placeholder="Search name or SKU"/>
       </div>
 
       <div class="cx-bulk">
         <span class="cx-bulk__count" id="cxBulkCount">0 selected</span>
-        <button type="button" class="cx-btn" id="cxSelectShown">Select all shown</button>
-        <button type="button" class="cx-btn" id="cxSelectNone">Clear</button>
-        <button type="button" class="cx-btn cx-btn--accent" id="cxBulkPublish" disabled>Publish</button>
-        <button type="button" class="cx-btn cx-btn--danger" id="cxBulkArchive" disabled>Archive</button>
+        <button type="button" class="adm-btn adm-btn--quiet" id="cxSelectShown">Select all shown</button>
+        <button type="button" class="adm-btn adm-btn--quiet" id="cxSelectNone">Clear</button>
+        <button type="button" class="adm-btn" id="cxBulkPublish" disabled>Publish</button>
+        <button type="button" class="adm-btn cx-danger" id="cxBulkArchive" disabled>Archive</button>
       </div>
 
       <div id="cxGroups"></div>
@@ -171,21 +147,21 @@ export function adminCosmeticsPageHtml(): string {
           <div class="cx-field"><label>Price (NIM)</label><input id="cxNewPrice" type="number" min="0" step="0.00001" value="1"/></div>
         </div>
         <div class="cx-field"><label>Description</label><textarea id="cxNewDesc" rows="2"></textarea></div>
-        <button type="button" class="cx-btn cx-btn--accent" id="cxCreateBtn">Create draft</button>
+        <button type="button" class="adm-btn" id="cxCreateBtn">Create draft</button>
       </details>
     </div>
   </main>
 
   <div class="cx-drawer-bg" id="cxDrawerBg" hidden></div>
   <aside class="cx-drawer" id="cxDrawer" hidden aria-label="Edit entry">
-    <button type="button" class="cx-btn cx-drawer__close" id="cxDrawerClose">Close</button>
+    <button type="button" class="adm-btn adm-btn--quiet cx-drawer__close" id="cxDrawerClose">Close</button>
     <h2 id="cxEditTitle">Edit entry</h2>
     <div class="cx-drawer__sub" id="cxEditSub"></div>
     <input type="hidden" id="cxEditSku"/>
     <input type="hidden" id="cxEditSlot"/>
     <div class="cx-row">
-      <button type="button" class="cx-btn cx-btn--accent" id="cxPublishBtn">Publish</button>
-      <button type="button" class="cx-btn cx-btn--danger" id="cxArchiveBtn">Archive</button>
+      <button type="button" class="adm-btn" id="cxPublishBtn">Publish</button>
+      <button type="button" class="adm-btn cx-danger" id="cxArchiveBtn">Archive</button>
     </div>
     <div class="cx-field"><label>Display name</label><input id="cxEditName"/></div>
     <div class="cx-field"><label>Description</label><textarea id="cxEditDesc" rows="3"></textarea></div>
@@ -199,11 +175,11 @@ export function adminCosmeticsPageHtml(): string {
       <div class="cx-field"><label>Room cap</label><input id="cxEditRoomCap" type="number"/></div>
       <div class="cx-field"><label>Deploy range (tiles)</label><input id="cxEditRange" type="number"/></div>
     </div>
-    <button type="button" class="cx-btn cx-btn--accent" id="cxSaveBtn">Save changes</button>
+    <button type="button" class="adm-btn" id="cxSaveBtn">Save changes</button>
     <div class="cx-section">
       <h3>Grant to a wallet</h3>
       <div class="cx-field"><input id="cxGrantWallet" placeholder="NQ…"/></div>
-      <button type="button" class="cx-btn" id="cxGrantBtn">Grant entitlement</button>
+      <button type="button" class="adm-btn adm-btn--quiet" id="cxGrantBtn">Grant entitlement</button>
     </div>
     <div class="cx-section">
       <h3>Changelog</h3>
@@ -344,7 +320,7 @@ export function adminCosmeticsPageHtml(): string {
       [["", "All"], ["draft", "Draft"], ["published", "Published"], ["archived", "Archived"]].forEach(function (pair) {
         var b = document.createElement("button");
         b.type = "button";
-        b.className = "cx-chip" + (filter.status === pair[0] ? " is-on" : "");
+        b.setAttribute("aria-pressed", String(filter.status === pair[0]));
         b.innerHTML = esc(pair[1]) + "<b>" + (counts[pair[0]] || 0) + "</b>";
         b.onclick = function () { filter.status = pair[0]; renderAll(); };
         box.appendChild(b);
@@ -380,7 +356,6 @@ export function adminCosmeticsPageHtml(): string {
         "<div class='cx-card__top'><input type='checkbox' aria-label='Select'" + (selected.has(e.cosmeticSku) ? " checked" : "") + "/>" +
         "<div><div class='cx-card__name'>" + esc(e.displayName) + "</div>" +
         "<div class='cx-card__meta'>" + esc(slotLabel(e.slot)) + (e.rarity ? " &middot; " + esc(cap(e.rarity)) : "") + "</div></div></div>" +
-        (e.description ? "<div class='cx-card__desc'>" + esc(e.description) + "</div>" : "") +
         "<div class='cx-card__foot'><span class='cx-card__price'>" + priceHtml(e) + "</span>" +
         "<span class='cx-badge cx-badge--" + esc(e.status) + "'>" + esc(e.status) + "</span></div>";
       var cb = el.querySelector("input");

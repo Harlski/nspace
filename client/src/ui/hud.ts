@@ -43,6 +43,7 @@ import {
   mosquitoAssetUrl,
   mosquitoNeedsTwemoji,
 } from "./flags.js";
+import { GameCallCards, type GameCall, type GameCallHandler } from "./gameCallCards.js";
 import { ACTION_WHEEL_EMOTES } from "./emoteWheelEmotes.js";
 import { profileFlagChipLabels } from "./profileFlagChip.js";
 import { USERNAME_MAX_LEN } from "../auth/usernameConstants.js";
@@ -126,6 +127,8 @@ import {
 } from "./pseudoFullscreen.js";
 import { shouldUseMobileBrowserPlay } from "./mobileBrowserPlay.js";
 import type { OverlayBackStack } from "./overlayBackStack.js";
+import { createOnlinePlayersMenu } from "./onlinePlayersMenu.js";
+import type { OnlinePlayerWire } from "../net/ws.js";
 import {
   createObjectPrefabAuthoringUi,
   nimToLunaString,
@@ -440,22 +443,10 @@ export function createHud(
   setPortalEnterScreenPosition: (x: number, y: number) => void;
   /** Same pill as portal Enter; use for “Visit …” on billboard tiles. */
   setPortalEnterLabel: (text: string) => void;
-  /**
-   * Join Tag Call check, stacked inside `.hud` so the top strip paints above it.
-   */
-  setTagJoinHitRect: (
-    rect: { x: number; y: number; w: number; h: number } | null
-  ) => void;
-  onTagJoinHitClick: (fn: (() => void) | null) => void;
-  setTagCallerControlRects: (
-    start: { x: number; y: number; w: number; h: number } | null,
-    cancel: { x: number; y: number; w: number; h: number } | null
-  ) => void;
-  onTagCallerStartClick: (fn: (() => void) | null) => void;
-  onTagCallerCancelClick: (fn: (() => void) | null) => void;
-  setTagCallParty: (
-    rect: { x: number; y: number; w: number; h: number } | null,
-    addresses: string[]
+  /** Cards above players with an open Challenge or Tag Call. */
+  setGameCalls: (calls: readonly GameCall[]) => void;
+  onGameCallAction: (
+    fn: GameCallHandler | null
   ) => void;
   /** Build-mode configure pill anchored on the selected teleporter tile. */
   setTeleporterSetVisible: (visible: boolean) => void;
@@ -698,6 +689,13 @@ export function createHud(
   setForumToken: (token: string) => void;
   /** Something in the forum concerns this player (`forumActivity`). */
   onForumActivity: (activity: { newThread: boolean }) => void;
+  /** Online menu (opened from the player count): how to ask for the list and follow someone. */
+  onOnlineMenu: (handlers: {
+    requestPlayers: () => void;
+    goToPlayer: (address: string) => void;
+  }) => void;
+  /** Fresh list for the Online menu; ignored while it is closed. */
+  setOnlinePlayers: (players: OnlinePlayerWire[]) => void;
   /** Guest-only: open the Get a Wallet prompt. */
   onGetWalletOpen: (fn: () => void) => void;
   /** Player Menu: end wallet session (clears cache in host). */
@@ -1150,16 +1148,16 @@ export function createHud(
   setLoadingVisible: (
     visible: boolean,
     opts?: {
-      skipMinWait?: boolean;
-      blackout?: boolean;
-      /** Hide only: runs as the veil starts fading (or at once if it is already gone). */
+      /** Opaque backdrop: only before the first room, when there is nothing to look at yet. */
+      cover?: boolean;
+      /** Keep the label hidden for now; showing again without this reveals it. */
+      quiet?: boolean;
+      /** Hide only: runs as the overlay starts fading (or at once if it is already gone). */
       onFadeStart?: () => void;
     }
   ) => Promise<void>;
   /** Shown under the spinner while the loading overlay is visible. */
   setLoadingLabel: (text: string) => void;
-  /** Room transition progress: `indeterminate` while waiting; 0–1 while loading welcome payload. */
-  setLoadingProgress: (state: null | "indeterminate" | number) => void;
   /** Escape on a long load: Return to Hub on the loading overlay (hidden until armed). */
   setLoadingReturnToHubVisible: (visible: boolean) => void;
   /** NIM block claim: progress 0–1 while adjacent; null hides the bar. */
@@ -1679,13 +1677,13 @@ export function createHud(
   playerCount.className = "hud-player-count";
   playerCount.setAttribute("role", "button");
   playerCount.setAttribute("tabindex", "0");
+  playerCount.setAttribute("aria-haspopup", "dialog");
   playerCount.setAttribute("aria-label", "Active players");
   playerCount.innerHTML = `
     <svg class="nq-icon">
       <use href="/nimiq-style.icons.svg#nq-view"/>
     </svg>
     <span class="hud-player-count__number">0</span>
-    <span class="hud-player-count__tooltip" role="tooltip">Online now: 0 total · 0 in this room.</span>
   `;
   const nimBalance = document.createElement("div");
   nimBalance.className = "hud-nim-balance";
@@ -1709,9 +1707,6 @@ export function createHud(
   const nimBalanceValue = nimBalance.querySelector(
     ".hud-nim-balance__value"
   ) as HTMLElement | null;
-  const playerCountTip = playerCount.querySelector(
-    ".hud-player-count__tooltip"
-  ) as HTMLElement;
   const nimBalanceTip = nimBalance.querySelector(
     ".hud-nim-balance__tooltip"
   ) as HTMLElement;
@@ -1781,9 +1776,6 @@ export function createHud(
   }
 
   function repositionOpenHudStatTips(): void {
-    if (playerCount.classList.contains("hud-player-count--show-tip")) {
-      syncHudStatTooltipViewport(playerCount, playerCountTip, true);
-    }
     if (nimBalance.classList.contains("hud-nim-balance--show-tip")) {
       syncHudStatTooltipViewport(nimBalance, nimBalanceTip, true);
     }
@@ -1833,13 +1825,8 @@ export function createHud(
     nimBalance.classList.toggle("hud-nim-balance--show-tip", show);
     syncHudStatTooltipViewport(nimBalance, nimBalanceTip, show);
   };
-  const setPlayerTipVisible = (show: boolean): void => {
-    playerCount.classList.toggle("hud-player-count--show-tip", show);
-    syncHudStatTooltipViewport(playerCount, playerCountTip, show);
-  };
   const closeHudTooltips = (): void => {
     setNimTipVisible(false);
-    setPlayerTipVisible(false);
     setProfileNimiqPayTipVisible(false);
     setProfileAliasTipVisible(false);
   };
@@ -1851,22 +1838,22 @@ export function createHud(
     e.stopPropagation();
     setNimTipVisible(!nimBalance.classList.contains("hud-nim-balance--show-tip"));
   });
-  playerCount.addEventListener("mouseenter", () => setPlayerTipVisible(true));
-  playerCount.addEventListener("mouseleave", () => setPlayerTipVisible(false));
-  playerCount.addEventListener("focus", () => setPlayerTipVisible(true));
-  playerCount.addEventListener("blur", () => setPlayerTipVisible(false));
+  let onlineMenuHandlers = {
+    requestPlayers: (): void => {},
+    goToPlayer: (_address: string): void => {},
+  };
+  const openOnlineMenu = (): void => {
+    closeHudTooltips();
+    onlineMenu.open();
+  };
   playerCount.addEventListener("click", (e) => {
     e.stopPropagation();
-    setPlayerTipVisible(
-      !playerCount.classList.contains("hud-player-count--show-tip")
-    );
+    openOnlineMenu();
   });
   playerCount.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      setPlayerTipVisible(
-        !playerCount.classList.contains("hud-player-count--show-tip")
-      );
+      openOnlineMenu();
     }
   });
   document.addEventListener("click", closeHudTooltips);
@@ -2974,7 +2961,7 @@ export function createHud(
   const loadingOverlay = document.createElement("div");
   loadingOverlay.className = "loading-overlay";
   /**
-   * Room changes black out the play area only: the top strip (toolbar + marquee) stays visible
+   * The overlay covers the play area only: the top strip (toolbar + marquee) stays visible
    * above the overlay. Before the HUD is laid out (first load, menus) the strip has no height and
    * the overlay covers the whole screen as before.
    */
@@ -2992,30 +2979,12 @@ export function createHud(
     <div class="loading-overlay__content">
       ${nimiqHexLoaderSvg("loading-overlay__spinner")}
       <div class="loading-overlay__text">Loading room...</div>
-      <div class="loading-overlay__progress" hidden>
-        <div class="loading-overlay__progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
-          <div class="loading-overlay__progress-fill"></div>
-        </div>
-        <div class="loading-overlay__progress-pct" aria-hidden="true"></div>
-      </div>
       <button type="button" class="loading-overlay__return-hub nq-button-pill light-blue" hidden>Return to Hub</button>
     </div>
   `;
   const loadingOverlayText = loadingOverlay.querySelector(
     ".loading-overlay__text"
   ) as HTMLDivElement | null;
-  const loadingProgressWrap = loadingOverlay.querySelector(
-    ".loading-overlay__progress"
-  ) as HTMLElement | null;
-  const loadingProgressTrack = loadingOverlay.querySelector(
-    ".loading-overlay__progress-track"
-  ) as HTMLElement | null;
-  const loadingProgressFill = loadingOverlay.querySelector(
-    ".loading-overlay__progress-fill"
-  ) as HTMLElement | null;
-  const loadingProgressPct = loadingOverlay.querySelector(
-    ".loading-overlay__progress-pct"
-  ) as HTMLElement | null;
   const loadingReturnHubBtn = loadingOverlay.querySelector(
     ".loading-overlay__return-hub"
   ) as HTMLButtonElement | null;
@@ -3078,19 +3047,12 @@ export function createHud(
     return trimmed.endsWith(".") ? trimmed : `${trimmed}.`;
   }
 
-  const LOADING_MIN_MS = 2000;
   const LOADING_FADE_FALLBACK_MS = 550;
-  let loadingShownAt: number | null = null;
-  let loadingHideWaitTimer: ReturnType<typeof setTimeout> | null = null;
   let loadingFadeUnsub: (() => void) | null = null;
   let loadingHideResolve: (() => void) | null = null;
   let loadingHidePromise: Promise<void> | null = null;
 
   function clearLoadingOverlayTimers(): void {
-    if (loadingHideWaitTimer !== null) {
-      clearTimeout(loadingHideWaitTimer);
-      loadingHideWaitTimer = null;
-    }
     if (loadingFadeUnsub) {
       loadingFadeUnsub();
       loadingFadeUnsub = null;
@@ -3116,19 +3078,11 @@ export function createHud(
   function finishLoadingOverlayDismiss(): void {
     loadingOverlay.classList.remove(
       "loading-overlay--fade-out",
-      "loading-overlay--blackout"
+      "loading-overlay--cover",
+      "loading-overlay--quiet"
     );
     loadingOverlay.hidden = true;
-    loadingShownAt = null;
     if (loadingReturnHubBtn) loadingReturnHubBtn.hidden = true;
-    if (loadingProgressWrap) loadingProgressWrap.hidden = true;
-    loadingProgressTrack?.classList.remove(
-      "loading-overlay__progress-track--indeterminate"
-    );
-    if (loadingProgressFill) loadingProgressFill.style.width = "0%";
-    if (loadingProgressPct) loadingProgressPct.textContent = "";
-    loadingProgressTrack?.removeAttribute("aria-valuenow");
-    loadingProgressTrack?.removeAttribute("aria-valuetext");
     settleLoadingHidePromise();
   }
 
@@ -3157,29 +3111,7 @@ export function createHud(
   teleporterSetBtn.className = "hud-teleporter-set nq-button-pill light-blue";
   teleporterSetBtn.textContent = "Set";
   teleporterSetBtn.hidden = true;
-  const tagJoinHitBtn = document.createElement("button");
-  tagJoinHitBtn.type = "button";
-  tagJoinHitBtn.className = "hud-tag-join-hit";
-  tagJoinHitBtn.hidden = true;
-  tagJoinHitBtn.textContent = "\u2713";
-  const tagCallStartBtn = document.createElement("button");
-  tagCallStartBtn.type = "button";
-  tagCallStartBtn.className = "hud-tag-call-start";
-  tagCallStartBtn.hidden = true;
-  tagCallStartBtn.textContent = "\u25B6";
-  const tagCallCancelBtn = document.createElement("button");
-  tagCallCancelBtn.type = "button";
-  tagCallCancelBtn.className = "hud-tag-call-cancel";
-  tagCallCancelBtn.hidden = true;
-  tagCallCancelBtn.textContent = "\u25A0";
-  const tagCallParty = document.createElement("div");
-  tagCallParty.className = "hud-tag-call-party";
-  tagCallParty.hidden = true;
-  const tagCallPartyCount = document.createElement("span");
-  tagCallPartyCount.className = "hud-tag-call-party__count";
-  const tagCallPartyIcons = document.createElement("span");
-  tagCallPartyIcons.className = "hud-tag-call-party__icons";
-  tagCallParty.append(tagCallPartyCount, tagCallPartyIcons);
+  const gameCallCards = new GameCallCards();
   teleporterSetBtn.setAttribute("aria-label", "Set teleporter destination");
   const topActions = document.createElement("div");
   topActions.className = "hud-top-actions";
@@ -3636,10 +3568,7 @@ export function createHud(
   }
   letter.appendChild(portalEnterBtn);
   letter.appendChild(teleporterSetBtn);
-  ui.appendChild(tagJoinHitBtn);
-  ui.appendChild(tagCallStartBtn);
-  ui.appendChild(tagCallCancelBtn);
-  ui.appendChild(tagCallParty);
+  ui.appendChild(gameCallCards.root);
 
   /*
    * Action Wheel - the hexagonal self-menu (see CONTEXT.md). Right-click / long-press
@@ -11540,6 +11469,15 @@ export function createHud(
   ui.appendChild(buildBottomDock);
 
   const playerMenu = createPlayerMenu(ui);
+  const onlineMenu = createOnlinePlayersMenu(ui, {
+    requestPlayers: () => onlineMenuHandlers.requestPlayers(),
+    goToPlayer: (address) => onlineMenuHandlers.goToPlayer(address),
+    loadIdenticon: (img, address) => void loadCtxIdenticon(img, address),
+    onOpenChange: (open) => {
+      if (open) opts?.overlayBack?.push("online", () => onlineMenu.close());
+      else if (opts?.overlayBack?.isOpen("online")) opts.overlayBack.dismiss("online");
+    },
+  });
   playerMenuLayer = playerMenu;
   const usableBag = createUsableBag(ui);
   let usableBagLoadSeq = 0;
@@ -15348,75 +15286,6 @@ export function createHud(
     e.preventDefault();
     triggerTeleporterDestinationOpen();
   });
-  tagJoinHitBtn.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    e.preventDefault();
-    tagJoinHitClickHandler?.();
-  });
-  tagJoinHitBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-  });
-  tagCallStartBtn.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    e.preventDefault();
-    tagCallerStartClickHandler?.();
-  });
-  tagCallStartBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-  });
-  tagCallCancelBtn.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    e.preventDefault();
-    tagCallerCancelClickHandler?.();
-  });
-  tagCallCancelBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-  });
-
-  function placeTagCallHudRect(
-    el: HTMLElement,
-    rect: { x: number; y: number; w: number; h: number } | null,
-    ariaLabel: string
-  ): void {
-    if (!rect || rect.w < 8 || rect.h < 8) {
-      el.hidden = true;
-      return;
-    }
-    el.hidden = false;
-    el.setAttribute("aria-label", ariaLabel);
-    el.style.left = `${rect.x}px`;
-    el.style.top = `${rect.y}px`;
-    el.style.width = `${rect.w}px`;
-    el.style.height = `${rect.h}px`;
-  }
-
-  let tagCallPartySig = "";
-  function syncTagCallPartyIcons(addresses: string[]): void {
-    const sig = addresses.join("|");
-    if (sig === tagCallPartySig) return;
-    tagCallPartySig = sig;
-    tagCallPartyIcons.replaceChildren();
-    for (const addr of addresses) {
-      const img = document.createElement("img");
-      img.width = 20;
-      img.height = 20;
-      img.alt = "";
-      img.dataset.address = addr;
-      tagCallPartyIcons.appendChild(img);
-      void import("../game/identiconTexture.js").then(({ identiconDataUrl }) => {
-        void identiconDataUrl(addr).then((url) => {
-          if (img.dataset.address === addr && url) img.src = url;
-        });
-      });
-    }
-  }
-
   lobbyBtn.addEventListener("click", () => openLobbyConfirm());
   buildToggleBtn.addEventListener("click", () => onBuildToolbarToggle());
   buildQuickBtn.addEventListener("click", (e) => {
@@ -15765,9 +15634,6 @@ export function createHud(
   let panelTeleporterCommittedZ = 0;
   let teleporterOpenDestinationPicker: (() => void) | null = null;
   let teleporterSetClickHandler: (() => void) | null = null;
-  let tagJoinHitClickHandler: (() => void) | null = null;
-  let tagCallerStartClickHandler: (() => void) | null = null;
-  let tagCallerCancelClickHandler: (() => void) | null = null;
   let teleporterSetLastOpenAt = 0;
 
   function triggerTeleporterDestinationOpen(): void {
@@ -17436,41 +17302,11 @@ export function createHud(
     setPortalEnterLabel(text: string) {
       portalEnterBtn.textContent = text;
     },
-    setTagJoinHitRect(
-      rect: { x: number; y: number; w: number; h: number } | null
-    ) {
-      placeTagCallHudRect(tagJoinHitBtn, rect, t("mosquitoTag.ariaJoin"));
+    setGameCalls(calls: readonly GameCall[]) {
+      gameCallCards.sync(calls);
     },
-    onTagJoinHitClick(fn: (() => void) | null) {
-      tagJoinHitClickHandler = fn;
-    },
-    setTagCallerControlRects(
-      start: { x: number; y: number; w: number; h: number } | null,
-      cancel: { x: number; y: number; w: number; h: number } | null
-    ) {
-      placeTagCallHudRect(tagCallStartBtn, start, t("mosquitoTag.ariaStart"));
-      placeTagCallHudRect(tagCallCancelBtn, cancel, t("mosquitoTag.ariaCancel"));
-    },
-    onTagCallerStartClick(fn: (() => void) | null) {
-      tagCallerStartClickHandler = fn;
-    },
-    onTagCallerCancelClick(fn: (() => void) | null) {
-      tagCallerCancelClickHandler = fn;
-    },
-    setTagCallParty(
-      rect: { x: number; y: number; w: number; h: number } | null,
-      addresses: string[]
-    ) {
-      if (!rect || rect.w < 8 || rect.h < 8 || addresses.length === 0) {
-        tagCallParty.hidden = true;
-        return;
-      }
-      tagCallParty.hidden = false;
-      tagCallParty.style.left = `${rect.x}px`;
-      tagCallParty.style.top = `${rect.y}px`;
-      tagCallParty.style.height = `${rect.h}px`;
-      tagCallPartyCount.textContent = String(addresses.length);
-      syncTagCallPartyIcons(addresses);
+    onGameCallAction(fn: GameCallHandler | null) {
+      gameCallCards.onAction(fn);
     },
     setTeleporterSetVisible(visible: boolean) {
       teleporterSetBtn.hidden = !visible;
@@ -17798,6 +17634,12 @@ export function createHud(
       if (isGuest) usableBag.close();
       telescopeControl.setGuestMode(isGuest);
       if (mobilePlayHost) syncMobilePlayLayoutMode();
+    },
+    onOnlineMenu(handlers) {
+      onlineMenuHandlers = handlers;
+    },
+    setOnlinePlayers(players) {
+      onlineMenu.setPlayers(players);
     },
     onGetWalletOpen(fn: () => void) {
       getWalletOpenHandler = fn;
@@ -19671,27 +19513,19 @@ export function createHud(
     },
     setLoadingVisible(
       visible: boolean,
-      opts?: { skipMinWait?: boolean; blackout?: boolean; onFadeStart?: () => void }
+      opts?: { cover?: boolean; quiet?: boolean; onFadeStart?: () => void }
     ) {
       if (visible) {
         clearLoadingOverlayTimers();
         settleLoadingHidePromise();
         loadingOverlay.classList.remove("loading-overlay--fade-out");
-        loadingOverlay.classList.toggle(
-          "loading-overlay--blackout",
-          opts?.blackout === true
-        );
+        if (opts?.cover) loadingOverlay.classList.add("loading-overlay--cover");
+        loadingOverlay.classList.toggle("loading-overlay--quiet", opts?.quiet === true);
         loadingOverlay.hidden = false;
         syncLoadingOverlayTop();
-        if (opts?.blackout === true) {
-          loadingShownAt = null;
-        } else if (loadingShownAt === null) {
-          loadingShownAt = performance.now();
-        }
         return Promise.resolve();
       }
 
-      const skipMin = opts?.skipMinWait === true;
       if (
         loadingOverlay.hidden &&
         !loadingOverlay.classList.contains("loading-overlay--fade-out")
@@ -19735,70 +19569,17 @@ export function createHud(
         });
       };
 
-      if (skipMin || loadingShownAt === null) {
-        runFadeOut();
-        return hideDone;
-      }
-
-      const elapsed = performance.now() - loadingShownAt;
-      const remaining = Math.max(0, LOADING_MIN_MS - elapsed);
-      if (remaining <= 0) {
-        runFadeOut();
-        return hideDone;
-      }
-      loadingHideWaitTimer = setTimeout(() => {
-        loadingHideWaitTimer = null;
-        runFadeOut();
-      }, remaining);
+      runFadeOut();
       return hideDone;
     },
     setLoadingLabel(text: string) {
       if (loadingOverlayText) loadingOverlayText.textContent = text;
-    },
-    setLoadingProgress(state: null | "indeterminate" | number) {
-      if (!loadingProgressWrap || !loadingProgressFill || !loadingProgressTrack) {
-        return;
-      }
-      if (state === null) {
-        loadingProgressWrap.hidden = true;
-        loadingProgressTrack.classList.remove(
-          "loading-overlay__progress-track--indeterminate"
-        );
-        loadingProgressFill.style.width = "0%";
-        if (loadingProgressPct) loadingProgressPct.textContent = "";
-        loadingProgressTrack.removeAttribute("aria-valuenow");
-        loadingProgressTrack.removeAttribute("aria-valuetext");
-        return;
-      }
-      loadingProgressWrap.hidden = false;
-      if (state === "indeterminate") {
-        loadingProgressTrack.classList.add(
-          "loading-overlay__progress-track--indeterminate"
-        );
-        loadingProgressFill.style.width = "";
-        if (loadingProgressPct) loadingProgressPct.textContent = "…";
-        loadingProgressTrack.removeAttribute("aria-valuenow");
-        loadingProgressTrack.setAttribute("aria-valuetext", "Loading");
-        return;
-      }
-      loadingProgressTrack.classList.remove(
-        "loading-overlay__progress-track--indeterminate"
-      );
-      const p = Math.max(0, Math.min(1, state));
-      const pct = Math.round(p * 100);
-      loadingProgressFill.style.width = `${pct}%`;
-      if (loadingProgressPct) loadingProgressPct.textContent = `${pct}%`;
-      loadingProgressTrack.setAttribute("aria-valuenow", String(pct));
-      loadingProgressTrack.setAttribute("aria-valuetext", `${pct} percent`);
     },
     setLoadingReturnToHubVisible(visible: boolean) {
       if (loadingReturnHubBtn) loadingReturnHubBtn.hidden = !visible;
     },
     setPlayerCount(count: number, roomCount?: number) {
       const countEl = playerCount.querySelector(".hud-player-count__number");
-      const tipEl = playerCount.querySelector(
-        ".hud-player-count__tooltip"
-      ) as HTMLElement | null;
       const room = Number.isFinite(roomCount as number)
         ? Math.max(0, Math.floor(roomCount as number))
         : count;
@@ -19808,9 +19589,6 @@ export function createHud(
         } else {
           countEl.innerHTML = `<span class="hud-player-count__room-num">${room}</span><span class="hud-player-count__total-wrap" aria-hidden="true"><span class="hud-player-count__total-sep">/</span><span class="hud-player-count__total-num">${count}</span></span>`;
         }
-      }
-      if (tipEl) {
-        tipEl.textContent = `Online now: ${count} total · ${room} in this room.`;
       }
       playerCount.setAttribute(
         "aria-label",

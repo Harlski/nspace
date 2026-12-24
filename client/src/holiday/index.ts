@@ -51,6 +51,7 @@ export function mountHolidayDressing(game: Game): {
         (dtSec, nowMs) => {
           try {
             controller?.update(dtSec, nowMs);
+            if (!wanted && !controller?.isLeaving()) destroy();
           } catch (e) {
             fail(e);
           }
@@ -70,9 +71,9 @@ export function mountHolidayDressing(game: Game): {
       // `undefined` = a room that never dresses up; the address can't change that.
       wanted = fromServer === undefined ? null : override === undefined ? fromServer : override;
       if (broken) return;
-      if (!wanted) destroy();
+      if (!wanted && !game.overlayView().warp) destroy();
       else if (controller) controller.setState(wanted);
-      else if (!loading) void load();
+      else if (wanted && !loading) void load();
     },
     destroy() {
       wanted = null;

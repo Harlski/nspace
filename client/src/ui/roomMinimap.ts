@@ -36,8 +36,12 @@ export type RoomMinimapView = {
 };
 
 export type RoomMinimap = {
-  /** Point the map at the room the player just entered. */
-  setRoom(roomId: string): void;
+  /**
+   * Point the map at the room the player just entered. With `hold`, the last picture stays
+   * until {@link show}, which turns it into the new one.
+   */
+  setRoom(roomId: string, opts?: { hold?: boolean }): void;
+  show(): void;
   /**
    * Pixel: mirror floor colors the client receives (`baseFloorColorDelta.add`).
    * `remove` there only means a chunk left the player's view, so it is ignored.
@@ -68,6 +72,12 @@ const ROOM_REBUILD_MS = 250;
 const ROOM_TILE_PX = 4;
 /** Above this many tiles across, a room is drawn at 1 px per tile. */
 const ROOM_DETAIL_MAX_TILES = 128;
+/** One room's map spreads over the last one's from the player's dot, like the blocks do. */
+const SWAP_MS = 1_100;
+/** The map leaves or joins the corner (rooms without one). */
+const SLIDE_MS = 450;
+/** Give up waiting for `show`. */
+const HOLD_MAX_MS = 10_000;
 const VOID_COLOR = "#0b1120";
 
 const toggleIcon = (paths: string): string =>
@@ -188,6 +198,17 @@ export function createRoomMinimap(
   let lastViewSig = "";
   /** What the last drawn picture shows, to turn a click back into a tile. */
   let shown: { srcX: number; srcZ: number; scale: number; offX: number; offZ: number } | null = null;
+  /** Set while the last room's picture is kept: when to stop waiting. */
+  let holdUntil: number | null = null;
+  /** Last map drawn, without view outline and dots. */
+  const lastMap = document.createElement("canvas");
+  type Px = [number, number];
+  let lastView: Px[] | null = null;
+  let lastSelf: Px | null = null;
+  let hasPicture = false;
+  /** Running change from one room's picture to the next. */
+  let swap: { startMs: number; map: HTMLCanvasElement; view: Px[] | null; self: Px | null } | null = null;
+  let slide: Animation | undefined;
   const recent = new Map<string, { x: number; z: number; rgb: number; at: number }>();
 
   /** Resize the board; this also clears it. */
@@ -309,7 +330,7 @@ export function createRoomMinimap(
   function schedulePoll(delay: number): void {
     if (pollTimer) clearTimeout(pollTimer);
     pollTimer = null;
-    if (!running() || !isPixel) return;
+    if (!running() || !isPixel || holdUntil !== null) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       if (!running() || document.hidden) {
@@ -340,6 +361,11 @@ export function createRoomMinimap(
   }
 
   function draw(): void {
+    if (holdUntil !== null) {
+      if (performance.now() < holdUntil) return;
+      show();
+      return;
+    }
     if (!ctx || !running() || !syncCanvasSize()) return;
     refreshRoomBoard();
     const view = getView();
@@ -348,7 +374,7 @@ export function createRoomMinimap(
         `|${view.self ? `${view.self.x.toFixed(1)},${view.self.z.toFixed(1)}` : ""}` +
         `|${view.goal ? `${view.goal.x},${view.goal.z}` : ""}`
       : "";
-    if (!boardDirty && sig === lastViewSig) return;
+    if (!boardDirty && !swap && sig === lastViewSig) return;
     boardDirty = false;
     lastViewSig = sig;
 
@@ -375,11 +401,25 @@ export function createRoomMinimap(
     const offZ = (h - srcH * scale) / 2;
     shown = { srcX, srcZ, scale, offX, offZ };
     // Tile x covers [x - 0.5, x + 0.5] in world units.
-    const toPx = (x: number, z: number): [number, number] => [
+    const toPx = (x: number, z: number): Px => [
       offX + (x - bounds.minX + 0.5 - srcX) * scale,
       offZ + (z - bounds.minZ + 0.5 - srcZ) * scale,
     ];
 
+    const mix = swap ? Math.min(1, (performance.now() - swap.startMs) / SWAP_MS) : 1;
+    const eased = mix * mix * (3 - 2 * mix);
+    const glide = (from: Px | null | undefined, to: Px): Px =>
+      from ? [from[0] + (to[0] - from[0]) * eased, from[1] + (to[1] - from[1]) * eased] : to;
+    const self = view.self ? glide(swap?.self, toPx(view.self.x, view.self.z)) : null;
+
+    ctx.save();
+    if (swap) {
+      ctx.drawImage(swap.map, 0, 0, w, h);
+      const [cx, cz] = self ?? [w / 2, h / 2];
+      ctx.beginPath();
+      ctx.arc(cx, cz, Math.max(0.01, Math.hypot(Math.max(cx, w - cx), Math.max(cz, h - cz)) * eased), 0, Math.PI * 2);
+      ctx.clip();
+    }
     // Shrunk: averaged, so the picture reads at a glance. Enlarged: crisp tiles.
     ctx.imageSmoothingEnabled = scale < tilePx;
     ctx.imageSmoothingQuality = "high";
@@ -396,12 +436,22 @@ export function createRoomMinimap(
       srcW * scale,
       srcH * scale
     );
+    ctx.restore();
+    if (lastMap.width !== w || lastMap.height !== h) {
+      lastMap.width = w;
+      lastMap.height = h;
+    }
+    lastMap.getContext("2d")?.drawImage(canvas, 0, 0);
+    lastView = null;
+    lastSelf = self;
+    hasPicture = true;
 
     const dpr = w / Math.max(1, canvas.clientWidth);
     if (view.footprint && view.footprint.length === 4) {
+      const corners = view.footprint.map((p, i) => glide(swap?.view?.[i], toPx(p.x, p.z)));
+      lastView = corners;
       ctx.beginPath();
-      view.footprint.forEach((p, i) => {
-        const [px, pz] = toPx(p.x, p.z);
+      corners.forEach(([px, pz], i) => {
         if (i === 0) ctx.moveTo(px, pz);
         else ctx.lineTo(px, pz);
       });
@@ -427,8 +477,8 @@ export function createRoomMinimap(
       ctx.lineWidth = 2 * dpr;
       ctx.stroke();
     }
-    if (view.self) {
-      const [px, pz] = toPx(view.self.x, view.self.z);
+    if (self) {
+      const [px, pz] = self;
       ctx.beginPath();
       ctx.arc(px, pz, 3.5 * dpr, 0, Math.PI * 2);
       ctx.fillStyle = "#f43f5e";
@@ -437,6 +487,52 @@ export function createRoomMinimap(
       ctx.strokeStyle = "#ffffff";
       ctx.stroke();
     }
+    if (mix >= 1) swap = null;
+    else if (swap) requestAnimationFrame(draw);
+  }
+
+  /** Turn the last room's picture into this one's. */
+  function show(): void {
+    if (holdUntil === null) return;
+    holdUntil = null;
+    const wasShown = !root.hidden;
+    const willShow = roomId !== null;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+    if (wasShown && willShow && hasPicture && !collapsed && !still) {
+      const map = document.createElement("canvas");
+      map.width = lastMap.width;
+      map.height = lastMap.height;
+      map.getContext("2d")?.drawImage(lastMap, 0, 0);
+      swap = { startMs: performance.now(), map, view: lastView, self: lastSelf };
+    }
+    if (wasShown && !willShow && !still) {
+      slideMap(true);
+    } else {
+      syncRunning();
+      if (!wasShown && willShow && !still) slideMap(false);
+    }
+    syncZoomHint();
+  }
+
+  /** The button under the map moves with it instead of jumping. */
+  function slideMap(out: boolean): void {
+    if (typeof root.animate !== "function") {
+      if (out) syncRunning();
+      return;
+    }
+    slide?.cancel();
+    const there = { height: `${root.offsetHeight}px`, marginTop: "8px", opacity: 1 };
+    const gone = { height: "0px", marginTop: "0px", opacity: 0 };
+    const anim = root.animate(out ? [there, gone] : [gone, there], {
+      duration: SLIDE_MS,
+      easing: "ease-in-out",
+    });
+    slide = anim;
+    anim.onfinish = () => {
+      if (slide !== anim) return;
+      slide = undefined;
+      if (out) syncRunning();
+    };
   }
 
   function footprintCenter(
@@ -463,6 +559,7 @@ export function createRoomMinimap(
   }
 
   function syncRunning(): void {
+    if (roomId === null) hasPicture = false;
     root.hidden = roomId === null;
     root.classList.toggle("room-minimap--collapsed", collapsed);
     toggle.setAttribute("aria-expanded", String(!collapsed));
@@ -524,7 +621,7 @@ export function createRoomMinimap(
   root.addEventListener("pointerdown", (e) => e.stopPropagation());
 
   return {
-    setRoom(nextRoomId: string): void {
+    setRoom(nextRoomId, opts): void {
       const next = normalizeRoomId(nextRoomId.trim().toLowerCase());
       roomId = roomHasMinimap(next) ? next : null;
       shown = null;
@@ -541,9 +638,19 @@ export function createRoomMinimap(
         boardSeeded = false;
         roomRevision = -1;
       }
+      swap = null;
+      slide?.cancel();
+      slide = undefined;
+      if (opts?.hold) {
+        holdUntil = performance.now() + HOLD_MAX_MS;
+        if (!frameTimer) frameTimer = setInterval(draw, FRAME_MS);
+        return;
+      }
+      holdUntil = null;
       syncRunning();
       syncZoomHint();
     },
+    show,
     applyPaint(add): void {
       if (!isPixel) return;
       const now = Date.now();

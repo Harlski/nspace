@@ -4,6 +4,7 @@ import {
   analyticsTopbarCss,
   analyticsTopbarHtml,
 } from "./analyticsTopbar.js";
+import { adminUiCss } from "./adminUi.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 
 /** HTML shell for `/admin/pricing` - phone-first USD price per Rarity, live NIM rate. */
@@ -20,91 +21,55 @@ export function adminPricingPageHtml(): string {
     ${analyticsPageRootCss()}
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
-    #prRoot.ms-panel { max-width: 34rem; padding-bottom: 6.5rem; }
-    .pr-card { border: 1px solid #263348; border-radius: 14px; background: #0f1622; padding: 1rem; margin-bottom: 0.9rem; }
-    .pr-rate { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+    ${adminUiCss()}
     .pr-rate__value { font-size: 1.35rem; font-weight: 700; color: #eef4ff; }
-    .pr-rate__meta { font-size: 0.78rem; color: #8ea0ba; margin-top: 0.2rem; }
+    .pr-rate__meta { font-size: 0.78rem; font-weight: 400; color: #8b9cb3; }
     .pr-rate__meta.is-warn { color: #fbbf24; }
-    .pr-btn {
-      appearance: none; border: 1px solid #334155; background: #1e293b; color: #e2e8f0;
-      border-radius: 10px; padding: 0.6rem 0.9rem; font: inherit; font-size: 0.9rem; cursor: pointer;
-      min-height: 44px;
-    }
-    .pr-btn:disabled { opacity: 0.55; }
-    .pr-toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-    .pr-toggle strong { display: block; color: #e2e8f0; font-size: 1rem; }
-    .pr-toggle span { display: block; color: #8ea0ba; font-size: 0.8rem; margin-top: 0.2rem; }
-    .pr-switch { position: relative; width: 58px; height: 34px; flex-shrink: 0; }
-    .pr-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-    .pr-switch i {
-      position: absolute; inset: 0; border-radius: 999px; background: #334155; transition: background 0.15s;
-    }
-    .pr-switch i::after {
-      content: ""; position: absolute; left: 4px; top: 4px; width: 26px; height: 26px; border-radius: 50%;
-      background: #e2e8f0; transition: transform 0.15s;
-    }
-    .pr-switch input:checked + i { background: var(--ms-accent); }
-    .pr-switch input:checked + i::after { transform: translateX(24px); }
-    .pr-tier { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 0.75rem; align-items: center; padding: 0.85rem 0; border-top: 1px solid #1c2838; }
-    .pr-tier:first-of-type { border-top: 0; padding-top: 0.2rem; }
+    .pr-tier { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 0.75rem; align-items: center; padding: 0.75rem 0.9rem; border-top: 1px solid #1e293a; }
     .pr-tier__name { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; color: #e2e8f0; font-size: 1rem; }
     .pr-tier__name i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
     .pr-tier__count { font-weight: 400; color: #7b8da8; font-size: 0.78rem; }
     .pr-usd { display: flex; align-items: center; background: #0a1018; border: 1px solid #263348; border-radius: 10px; padding: 0 0.6rem; }
     .pr-usd:focus-within { border-color: var(--ms-accent); }
-    .pr-usd b { color: #8ea0ba; font-weight: 600; font-size: 1.1rem; }
+    .pr-usd b { color: #8ea0ba; font-weight: 600; }
     .pr-usd input {
       width: 5.2rem; background: transparent; border: 0; outline: 0; color: #eef4ff;
-      font: inherit; font-size: 1.25rem; font-weight: 700; padding: 0.55rem 0.3rem; text-align: right;
+      font: inherit; font-size: 1.05rem; font-weight: 700; padding: 0.4rem 0.3rem; text-align: right;
     }
     .pr-tier__nim { grid-column: 1 / -1; font-size: 0.86rem; color: #a9b8cc; }
     .pr-tier__nim strong { color: #f6ae2d; }
     .pr-tier__nim em { font-style: normal; color: #7b8da8; }
-    .pr-note { font-size: 0.78rem; color: #7b8da8; line-height: 1.45; }
-    .pr-savebar {
-      position: fixed; left: 0; right: 0; bottom: 0; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
-      background: rgba(8, 12, 20, 0.94); border-top: 1px solid #1c2838; backdrop-filter: blur(6px);
-    }
-    .pr-savebar__inner { max-width: 34rem; margin: 0 auto; display: flex; align-items: center; gap: 0.75rem; }
-    .pr-savebar__status { flex: 1; font-size: 0.82rem; color: #8ea0ba; }
-    .pr-savebar__status.is-ok { color: #86efac; }
-    .pr-savebar__status.is-err { color: #fca5a5; }
-    .pr-save { background: var(--ms-accent); border-color: var(--ms-accent-hover-border); color: #eef6ff; font-weight: 700; min-width: 7rem; }
+    .pr-foot { display: flex; align-items: center; gap: 0.75rem; padding: 0.7rem 0.9rem; border-top: 1px solid #1e293a; }
+    .pr-status { flex: 1; font-size: 0.82rem; font-weight: 400; color: #8b9cb3; }
+    .pr-status.is-ok { color: #86efac; }
+    .pr-status.is-err { color: #fca5a5; }
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("pricing")}
-  <main class="ms-panel" id="prRoot">
-    <h1 class="ms-panel__title">Shop pricing</h1>
-    <p class="ms-panel__lead">Set a USD price per rarity. Shop prices follow the live NIM rate.</p>
-
-    <section class="pr-card pr-rate">
-      <div>
-        <div class="pr-rate__value" id="prRate">-</div>
-        <div class="pr-rate__meta" id="prRateMeta">Loading...</div>
+  <h1 class="ms-doc-title">Shop pricing</h1>
+  <main id="prRoot"><div class="adm-cols">
+    <section class="adm-card">
+      <h2>Price by rarity</h2>
+      <div id="prTiers"></div>
+      <div class="pr-foot">
+        <div class="pr-status" id="prStatus" role="status"></div>
+        <button type="button" class="adm-btn" id="prSave" disabled>Save</button>
       </div>
-      <button type="button" class="pr-btn" id="prRefresh">Refresh</button>
     </section>
-
-    <section class="pr-card">
-      <label class="pr-toggle">
-        <div><strong>Price by USD</strong><span id="prToggleHint">Off: items use the NIM price set in Cosmetics.</span></div>
-        <span class="pr-switch"><input type="checkbox" id="prEnabled"/><i></i></span>
+    <section class="adm-card">
+      <h2>Rate</h2>
+      <div class="adm-row">
+        <div class="adm-label"><div class="pr-rate__value" id="prRate">-</div><div class="pr-rate__meta" id="prRateMeta">Loading...</div></div>
+        <button type="button" class="adm-btn adm-btn--quiet" id="prRefresh">Refresh</button>
+      </div>
+      <label class="adm-row">
+        <span class="adm-label">Price by USD<small id="prToggleHint"></small></span>
+        <input type="checkbox" role="switch" class="adm-switch" id="prEnabled"/>
       </label>
+      <div class="adm-row"><p class="adm-hint">Prices round to two figures: 396 becomes 400 NIM. An open checkout keeps its price.</p></div>
     </section>
-
-    <section class="pr-card" id="prTiers"></section>
-
-    <p class="pr-note" id="prNote">Prices round to two significant figures (for example 396 → 400 NIM) so they don't change with every small move. The daily deal takes its discount off this price. A checkout already open keeps the price it was quoted.</p>
-  </main>
-
-  <div class="pr-savebar">
-    <div class="pr-savebar__inner">
-      <div class="pr-savebar__status" id="prStatus"></div>
-      <button type="button" class="pr-btn pr-save" id="prSave" disabled>Save</button>
-    </div>
-  </div>
+  </div></main>
 
   <script>
   (function () {
@@ -147,7 +112,7 @@ export function adminPricingPageHtml(): string {
     function status(text, kind) {
       var el = $("prStatus");
       el.textContent = text || "";
-      el.className = "pr-savebar__status" + (kind ? " is-" + kind : "");
+      el.className = "pr-status" + (kind ? " is-" + kind : "");
     }
     function setDirty(v) {
       dirty = v;
@@ -234,8 +199,8 @@ export function adminPricingPageHtml(): string {
     function renderToggle() {
       $("prEnabled").checked = !!state.settings.enabled;
       $("prToggleHint").textContent = state.settings.enabled
-        ? "On: shop prices follow the NIM rate."
-        : "Off: items use the NIM price set in Cosmetics.";
+        ? "Shop prices follow the NIM rate"
+        : "Off: uses the NIM prices from Cosmetics";
     }
 
     function render(j) {
@@ -253,8 +218,7 @@ export function adminPricingPageHtml(): string {
       root.innerHTML = "<div class='ms-auth-gate ms-auth-gate--standalone'><div class='ms-auth-gate-msg'></div>" +
         "<p class='ms-auth-gate-hint'><a href='/admin'>Sign in via Admin</a></p></div>";
       root.querySelector(".ms-auth-gate-msg").textContent = msg;
-      document.querySelector(".pr-savebar").hidden = true;
-    }
+          }
     function handleErr(e) {
       if (e && (e.status === 401 || e.message === "not_signed_in")) return showGate("You must be signed in.");
       if (e && e.status === 403) return showGate("System admin only.");

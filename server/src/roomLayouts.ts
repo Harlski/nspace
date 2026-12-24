@@ -17,11 +17,9 @@ import {
 } from "./roomRegistry.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import {
-  DIRECTORY_HUB_RETURN,
   HUB_TO_DIRECTORY_DOOR,
   PUBLIC_DIRECTORY_DOOR,
   PUBLIC_DIRECTORY_ROOM_ID,
-  PUBLIC_DIRECTORY_SPAWN,
   getPublicDirectoryBounds,
 } from "./publicDirectory.js";
 // worldcup: seasonal soccer field room (feature-flagged, deletable)
@@ -39,7 +37,6 @@ import { TUTORIAL_ROOM_ID, TUTORIAL_STAGING_ROOM_ID } from "./tutorial/roomIds.j
 import { TUTORIAL_DEFAULT_BOUNDS } from "./tutorialTemplate/bootstrapShell.js";
 import {
   COSMETIC_GALLERY_BOUNDS,
-  COSMETIC_GALLERY_DEFAULT_SPAWN,
   COSMETIC_GALLERY_ROOM_ID,
   isCosmeticGalleryRoom,
   isShaperReachable,
@@ -195,42 +192,45 @@ export type DoorDef = {
   x: number;
   z: number;
   targetRoomId: string;
-  /** Spawn tile in the destination room when using this door (inclusive base). */
+  /** Arrival tile in the destination room: the door back, where that room has one. */
   spawnX: number;
   spawnZ: number;
 };
 
+/** Both ends of the built-in links: each door puts you on the door at the other end. */
+const HUB_CHAMBER_DOOR = { x: 12, z: 0 } as const;
+const CHAMBER_HUB_DOOR = { x: -6, z: 0 } as const;
+const HUB_CANVAS_DOOR = { x: -1, z: -12 } as const;
+const CANVAS_HUB_DOOR = { x: 0, z: 15 } as const;
+const HUB_PIXEL_DOOR = { x: 0, z: 12 } as const;
+
 const HUB_DOORS: DoorDef[] = [
   {
-    x: 12,
-    z: 0,
+    ...HUB_CHAMBER_DOOR,
     targetRoomId: CHAMBER_ROOM_ID,
-    spawnX: CHAMBER_DEFAULT_SPAWN.x,
-    spawnZ: CHAMBER_DEFAULT_SPAWN.z,
+    spawnX: CHAMBER_HUB_DOOR.x,
+    spawnZ: CHAMBER_HUB_DOOR.z,
   },
   {
-    x: -1,
-    z: -12,
+    ...HUB_CANVAS_DOOR,
     targetRoomId: CANVAS_ROOM_ID,
-    spawnX: 0,
-    spawnZ: 14,
+    spawnX: CANVAS_HUB_DOOR.x,
+    spawnZ: CANVAS_HUB_DOOR.z,
   },
   {
-    x: 0,
-    z: 12,
+    ...HUB_PIXEL_DOOR,
     targetRoomId: PIXEL_ROOM_ID,
-    spawnX: PIXEL_DEFAULT_SPAWN.x,
-    spawnZ: PIXEL_DEFAULT_SPAWN.z,
+    spawnX: PIXEL_HUB_TELEPORTER.x,
+    spawnZ: PIXEL_HUB_TELEPORTER.z,
   },
 ];
 
 const CHAMBER_DOORS: DoorDef[] = [
   {
-    x: -6,
-    z: 0,
+    ...CHAMBER_HUB_DOOR,
     targetRoomId: HUB_ROOM_ID,
-    spawnX: 11,
-    spawnZ: 0,
+    spawnX: HUB_CHAMBER_DOOR.x,
+    spawnZ: HUB_CHAMBER_DOOR.z,
   },
 ];
 
@@ -242,11 +242,10 @@ export const HUB_MAZE_EXIT_SPAWN = { x: -1, z: -11 } as const;
 
 const CANVAS_DOORS: DoorDef[] = [
   {
-    x: 0,
-    z: 15,
+    ...CANVAS_HUB_DOOR,
     targetRoomId: HUB_ROOM_ID,
-    spawnX: HUB_MAZE_EXIT_SPAWN.x,
-    spawnZ: HUB_MAZE_EXIT_SPAWN.z,
+    spawnX: HUB_CANVAS_DOOR.x,
+    spawnZ: HUB_CANVAS_DOOR.z,
   },
 ];
 
@@ -255,8 +254,8 @@ const PIXEL_DOORS: DoorDef[] = [
     x: PIXEL_HUB_TELEPORTER.x,
     z: PIXEL_HUB_TELEPORTER.z,
     targetRoomId: HUB_ROOM_ID,
-    spawnX: 0,
-    spawnZ: 11,
+    spawnX: HUB_PIXEL_DOOR.x,
+    spawnZ: HUB_PIXEL_DOOR.z,
   },
 ];
 
@@ -352,8 +351,8 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
         x: HUB_TO_DIRECTORY_DOOR.x,
         z: HUB_TO_DIRECTORY_DOOR.z,
         targetRoomId: PUBLIC_DIRECTORY_ROOM_ID,
-        spawnX: PUBLIC_DIRECTORY_SPAWN.x,
-        spawnZ: PUBLIC_DIRECTORY_SPAWN.z,
+        spawnX: PUBLIC_DIRECTORY_DOOR.x,
+        spawnZ: PUBLIC_DIRECTORY_DOOR.z,
       });
     }
     return doors;
@@ -364,8 +363,8 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
         x: PUBLIC_DIRECTORY_DOOR.x,
         z: PUBLIC_DIRECTORY_DOOR.z,
         targetRoomId: HUB_ROOM_ID,
-        spawnX: DIRECTORY_HUB_RETURN.x,
-        spawnZ: DIRECTORY_HUB_RETURN.z,
+        spawnX: HUB_TO_DIRECTORY_DOOR.x,
+        spawnZ: HUB_TO_DIRECTORY_DOOR.z,
       },
     ];
   }
@@ -377,19 +376,19 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
         x: CHAMBER_SHAPER_DOOR.x,
         z: CHAMBER_SHAPER_DOOR.z,
         targetRoomId: COSMETIC_GALLERY_ROOM_ID,
-        spawnX: COSMETIC_GALLERY_DEFAULT_SPAWN.x,
-        spawnZ: COSMETIC_GALLERY_DEFAULT_SPAWN.z,
+        spawnX: ATELIER_EXIT_DOOR.x,
+        spawnZ: ATELIER_EXIT_DOOR.z,
       },
     ];
   }
-  // The Shaper: the Atelier entry arch leads back to the Hub, next to the Shaper door.
+  // The Shaper: the Atelier entry arch leads back to the Hub, onto the Shaper door.
   if (isCosmeticGalleryRoom(id)) {
     return [
       {
         x: ATELIER_EXIT_DOOR.x,
         z: ATELIER_EXIT_DOOR.z,
         targetRoomId: CHAMBER_ROOM_ID,
-        spawnX: CHAMBER_SHAPER_DOOR.x - 1,
+        spawnX: CHAMBER_SHAPER_DOOR.x,
         spawnZ: CHAMBER_SHAPER_DOOR.z,
       },
     ];

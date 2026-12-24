@@ -21,6 +21,8 @@ export function mountDayNight(game: Game): {
   let wanted: { state: DayNightState; atMs: number } | null = null;
   let layer: SkyLayer | null = null;
   let roomId = "";
+  /** The new room has no sky of its own, but the old one is still warping away. */
+  let leaving = false;
   let nextFrameMs = 0;
   let loading = false;
   let broken = false;
@@ -29,6 +31,7 @@ export function mountDayNight(game: Game): {
   function remove(): void {
     unhook();
     unhook = () => {};
+    leaving = false;
     const l = layer;
     layer = null;
     try {
@@ -51,7 +54,8 @@ export function mountDayNight(game: Game): {
       const v = game.overlayView();
       if (v.roomId !== roomId) {
         roomId = v.roomId;
-        layer.restart();
+        if (game.isRoomWarping()) layer.recenter(v.lookAt);
+        else layer.restart();
       }
       const moving = layer.update({
         dtSec,
@@ -61,7 +65,13 @@ export function mountDayNight(game: Game): {
         look: skyAt(phaseAfter(wanted.state, nowMs - wanted.atMs)),
         background: v.scene.background instanceof THREE.Color ? v.scene.background : BLACK,
         reducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true,
+        leaving,
       });
+      if (leaving && layer.faded) {
+        wanted = null;
+        remove();
+        return false;
+      }
       if ((moving || wanted.state.cycleMs) && nowMs >= nextFrameMs) {
         nextFrameMs = nowMs + (moving ? FRAME_MS : 1000);
         v.requestFrame();
@@ -91,6 +101,11 @@ export function mountDayNight(game: Game): {
     show(fromServer) {
       // `undefined` = a room with its own sky; the address can't change that.
       const state = fromServer === undefined ? null : override === undefined ? fromServer : override;
+      if (!state && wanted && layer && !broken && game.isRoomWarping()) {
+        leaving = true;
+        return;
+      }
+      leaving = false;
       wanted = state && { state, atMs: override === undefined ? performance.now() : overrideAtMs };
       if (broken) return;
       if (!wanted) remove();

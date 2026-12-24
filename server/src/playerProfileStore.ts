@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cachedFileRead } from "./jsonFileCache.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import { isUsernameSetBanned } from "./moderationStore.js";
 import { usernameAssignmentError } from "./usernamePolicy.js";
@@ -51,7 +52,7 @@ function ensureDir(): void {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-function readStore(): StoreFile {
+function parseStore(): StoreFile {
   if (!fs.existsSync(STORE_FILE)) return { profiles: {} };
   try {
     const raw = fs.readFileSync(STORE_FILE, "utf8");
@@ -65,6 +66,9 @@ function readStore(): StoreFile {
   }
   return { profiles: {} };
 }
+
+/** Shared copy for reads. Anything that edits and writes the store starts from `parseStore()`. */
+const readStore = cachedFileRead(STORE_FILE, parseStore);
 
 function writeStore(data: StoreFile): void {
   ensureDir();
@@ -161,7 +165,7 @@ export function patchTutorialProfileRow(
 ): void {
   const key = tutorialWalletKey(normalizedAddress);
   if (!key) return;
-  const data = readStore();
+  const data = parseStore();
   const prev = rowEnsure(data.profiles[key]);
   data.profiles[key] = {
     ...prev,
@@ -182,7 +186,7 @@ export function patchTutorialProfileRow(
 export function clearTutorialProgress(normalizedAddress: string): void {
   const key = tutorialWalletKey(normalizedAddress);
   if (!key) return;
-  const data = readStore();
+  const data = parseStore();
   const prev = rowEnsure(data.profiles[key]);
   const next: Row = { ...prev };
   delete next.tutorialCompletedAt;
@@ -374,7 +378,7 @@ export function setPlayerProfileMessage(
 ): { message: string; updatedAt: number } {
   const key = profileWalletKey(normalizedAddress);
   if (!key) throw new Error("missing_address");
-  const data = readStore();
+  const data = parseStore();
   const prev = rowEnsure(data.profiles[key]);
   const updatedAt = Date.now();
   data.profiles[key] = { ...prev, message, updatedAt };
@@ -403,7 +407,7 @@ function applyUsernameChange(
   const policyErr = usernameAssignmentError(next);
   if (policyErr) return { ok: false, error: policyErr };
 
-  const data = readStore();
+  const data = parseStore();
   if (usernameTakenByOther(key, next.toLowerCase(), data)) {
     return { ok: false, error: "username_taken" };
   }
@@ -478,7 +482,7 @@ export function adminClearPlayerUsername(normalizedTarget: string): {
 } {
   const key = profileWalletKey(normalizedTarget);
   if (!key) throw new Error("missing_address");
-  const data = readStore();
+  const data = parseStore();
   const prevRow = rowEnsure(data.profiles[key]);
   const prevEffective = getEffectivePlayerDisplayName(key);
   let aliases = [...(prevRow.recentAliases ?? [])];

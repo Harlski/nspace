@@ -14,7 +14,7 @@ import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
 import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
 import { itemIconNode } from "./itemIcons.js";
-import { DEFAULT_WILDS_ENTRY_STYLE, WILDS_ENTRY_STYLES, WildsHud, type WildsEntryStyle } from "./hud.js";
+import { WildsHud } from "./hud.js";
 import { fxLab, fxLabPanelEnabled, makeFxLabPanel } from "./fxLab.js";
 import { gateName, localizeDefs, noticeText, onWildsLocaleChange, waystoneName, wt } from "./i18n.js";
 import { PlayerFx } from "./playerFx.js";
@@ -35,33 +35,15 @@ import {
   type WildsServerMsg,
 } from "./types.js";
 
-/** Lift the arrival cover anyway if the Wilds content never arrives. */
-const REVEAL_FALLBACK_MS = 5000;
+/** Show the zone anyway if the Wilds content never arrives. */
+const CONTENT_FALLBACK_MS = 5000;
 /** How long the full wind-up bar lingers after the blow (unless the telegraph ends first). */
 const WINDUP_BAR_HOLD_MS = 150;
-const LS_ENTRY_STYLE = "nspace_wilds_entry";
 
 /** `dev-wilds` is zone 1, `dev-wilds-N` zone N. */
 function zoneIndexOfRoom(roomId: string): number {
   const m = /^dev-wilds-(\d+)$/.exec(roomId);
   return m ? Number(m[1]) : 1;
-}
-
-/** Arrival look: `?wildsEntry=` (remembered) or the default. */
-function entryStyle(): WildsEntryStyle {
-  const ok = (v: string | null): v is WildsEntryStyle => !!v && (WILDS_ENTRY_STYLES as readonly string[]).includes(v);
-  try {
-    const q = new URLSearchParams(location.search).get("wildsEntry");
-    if (ok(q)) {
-      localStorage.setItem(LS_ENTRY_STYLE, q);
-      return q;
-    }
-    const saved = localStorage.getItem(LS_ENTRY_STYLE);
-    if (ok(saved)) return saved;
-  } catch {
-    /* storage optional */
-  }
-  return DEFAULT_WILDS_ENTRY_STYLE;
 }
 
 export type WildsControllerOpts = {
@@ -126,7 +108,9 @@ export class WildsController {
   private readonly swingImpact = new Map<string, { at: number; x: number; z: number; heavy: boolean }>();
   private readonly hud: WildsHud;
   private active = false;
-  private revealFallback = 0;
+  private content: Promise<void> = Promise.resolve();
+  private released = false;
+  private contentReady: () => void = () => {};
   /** Defs with names in the player's language (`rawDefs` as the server sent them). */
   private defs: WildsDefs | null = null;
   private rawDefs: WildsDefs | null = null;
@@ -187,17 +171,24 @@ export class WildsController {
     return this.active;
   }
 
-  /** Call on every `welcome`; enters or leaves Wilds mode. */
+  /**
+   * Call on every `welcome`, before the game takes the new room; enters or leaves Wilds mode.
+   * What stood in the zone we leave is handed to the game, so it goes with the old room.
+   */
   onRoomWelcome(roomId: string): void {
     const inWilds = isWildsRoomId(roomId);
+    if (this.active) this.scene.release((obj, dispose) => this.o.game.leaveToRoomWarp(obj, dispose));
     if (inWilds && !this.active) this.enter();
     else if (!inWilds && this.active) this.exit();
+    this.contentReady();
     if (inWilds) {
-      // The room's own welcome comes before the Wilds content (wildsWelcome): cover the frame
-      // now so the room is never seen empty, and reveal it once the content is drawn.
-      this.hud.coverForLoad(zoneIndexOfRoom(roomId), entryStyle());
-      clearTimeout(this.revealFallback);
-      this.revealFallback = window.setTimeout(() => this.revealZone(), REVEAL_FALLBACK_MS);
+      this.released = false;
+      this.hud.beginArrival(zoneIndexOfRoom(roomId));
+      // The room's own welcome comes before the Wilds content (wildsWelcome).
+      this.content = new Promise((resolve) => {
+        this.contentReady = resolve;
+        setTimeout(resolve, CONTENT_FALLBACK_MS);
+      });
     }
     if (!inWilds && this.pendingKnockout) {
       const lost = this.pendingKnockout;
@@ -209,6 +200,18 @@ export class WildsController {
       this.hud.showRankedResult(this.pendingRanked);
       this.pendingRanked = null;
     }
+  }
+
+  /** Resolves when the zone's trees, enemies… are in the scene (at once outside the Wilds). */
+  whenReady(): Promise<void> {
+    return this.active ? this.content : Promise.resolve();
+  }
+
+  /** The room may grow in; the title follows once it does (see the frame hook). */
+  onRoomShown(): void {
+    if (!this.active) return;
+    this.released = true;
+    this.o.game.requestRenderFor(3000);
   }
 
   /** Dev builds only: screen positions of world objects for scripted checks / screenshots. */
@@ -250,6 +253,7 @@ export class WildsController {
     this.active = true;
     this.installDebugHook();
     this.o.game.scene.add(this.scene.root);
+    this.o.game.setRoomGuests(() => this.scene.places());
     this.hud.mount();
     this.hud.addLayer(this.numbers.layer);
     this.hud.addLayer(this.pfx.layer);
@@ -278,6 +282,10 @@ export class WildsController {
       const h = this.o.game.renderer.domElement.clientHeight;
       if (cam.isOrthographicCamera && h > 0) this.scene.setWorldPerPx((cam.top - cam.bottom) / cam.zoom / h);
       this.scene.update(dt, now, this.o.game.camera);
+      if (this.released && !this.o.game.isRoomHeld()) {
+        this.released = false;
+        this.hud.showArrival();
+      }
       this.avatarFx.update(now);
       this.gather.update(now, this.gatherState());
       this.numbers.update(now, this.o.game.camera, () => this.o.game.renderer.domElement.getBoundingClientRect());
@@ -336,25 +344,9 @@ export class WildsController {
     });
   }
 
-  /** Lift the arrival cover (see onRoomWelcome). */
-  private revealZone(): void {
-    clearTimeout(this.revealFallback);
-    if (!this.active || !this.hud.isCovered()) return;
-    const game = this.o.game;
-    const me = game.getAvatarWorldPosition(this.o.selfAddress());
-    let at: { x: number; y: number } | null = null;
-    if (me) {
-      const v = new THREE.Vector3(me.x, me.y + 0.4, me.z).project(game.camera);
-      const r = game.renderer.domElement.getBoundingClientRect();
-      at = { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
-    }
-    game.requestRenderFor(3000);
-    this.hud.reveal(at);
-  }
-
   private exit(): void {
-    clearTimeout(this.revealFallback);
     this.active = false;
+    this.o.game.setRoomGuests(null);
     this.o.game.setWorldTapInterceptor(null);
     this.o.game.setWorldContextInterceptor(null);
     this.o.game.setHideSelfNameTag(false);
@@ -377,7 +369,6 @@ export class WildsController {
     this.zoneIndex = 0;
     this.safe = null;
     this.waystone = null;
-    this.hud.setInCamp(false);
   }
 
   // ------------------------------------------------------------------ input
@@ -568,8 +559,8 @@ export class WildsController {
       this.combatHp.set(me, { hp: s.hp, maxHp: s.maxHp, at: recent?.at ?? 0 });
       const bar = fxLab.hpBar;
       const hp = this.fakeHp === null ? s.hp : Math.round(s.maxHp * this.fakeHp);
-      // Always-on bar under your feet (hidden behind the arrival cover)...
-      const feet = bar !== 0 && !this.hud.isCovered() ? this.o.game.getAvatarWorldPosition(me) : null;
+      // Always-on bar under your feet (not while arriving)...
+      const feet = bar !== 0 && !this.hud.isArriving() ? this.o.game.getAvatarWorldPosition(me) : null;
       this.pfx.setBar(feet ? new THREE.Vector3(feet.x, feet.y, feet.z) : null, hp, s.maxHp, bar);
       // ...or, with the bar off, the old "hp/max" tag where the (hidden) own name tag would be.
       const p = bar === 0 && fighting ? this.o.game.getAvatarWorldPosition(me) : null;
@@ -714,11 +705,7 @@ export class WildsController {
         this.hud.setZone(msg.zone);
         this.zoneIndex = msg.zone.index;
         this.applySelf(msg.self);
-        if (this.hud.isCovered()) {
-          // Two painted frames with the new content (meshes uploaded) before lifting the cover.
-          game.requestRenderFor(400);
-          requestAnimationFrame(() => requestAnimationFrame(() => this.revealZone()));
-        }
+        this.contentReady();
         if (msg.bags.some((b) => b.mine && b.kind === "grave")) {
           this.hud.toast(wt("toast.bagHere"));
         }

@@ -1460,7 +1460,8 @@ export class WildsEngine {
     run.reached = Math.max(run.reached, next.index);
     this.host.persist();
     p.present = false;
-    this.host.travelToZone(address, next.roomId, WILDS_SPAWN.x, WILDS_SPAWN.z);
+    // Its west door leads back here: arrive on it.
+    this.host.travelToZone(address, next.roomId, WILDS_HUB_DOOR.x, WILDS_HUB_DOOR.z);
   }
 
   // ---------------------------------------------------------------- camp stone

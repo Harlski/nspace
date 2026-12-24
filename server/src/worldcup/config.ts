@@ -61,7 +61,8 @@ export const HUB_FIELD_DOOR = {
   x: -12,
   z: 6,
   targetRoomId: FIELD_ROOM_ID,
-  spawnX: -8,
+  // onto FIELD_HUB_DOOR
+  spawnX: -10,
   spawnZ: 6,
 } as const;
 
@@ -70,7 +71,8 @@ export const FIELD_HUB_DOOR = {
   x: -10,
   z: 6,
   targetRoomId: "hub",
-  spawnX: -11,
+  // onto HUB_FIELD_DOOR
+  spawnX: -12,
   spawnZ: 6,
 } as const;
 

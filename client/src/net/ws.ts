@@ -515,6 +515,7 @@ export type ServerMessage =
   | { type: "movementWatchClear"; address: string }
   | { type: "movementWatchActive"; active: boolean }
   | { type: "onlineCount"; count: number }
+  | { type: "onlinePlayers"; players: OnlinePlayerWire[] }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
   | {
       type: "obstaclesDelta";
@@ -1349,9 +1350,33 @@ export function sendPlaceTeleporterBidirectionalPair(
   );
 }
 
+/** One row of the Online menu (server `OnlinePlayerWire`). */
+export type OnlinePlayerWire = {
+  /** Wallet; "" for guests. */
+  address: string;
+  displayName: string;
+  /** Null when the room is private to the viewer. */
+  roomName: string | null;
+  self: boolean;
+  here: boolean;
+  canJoin: boolean;
+};
+
 export function sendListRooms(ws: WebSocket): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "listRooms" }));
+}
+
+/** Ask who is online (Online menu); answered with `onlinePlayers`. */
+export function sendListOnlinePlayers(ws: WebSocket): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "listOnlinePlayers" }));
+}
+
+/** Go to the room this player is in now. The server refuses rooms that can't be followed into. */
+export function sendJoinPlayer(ws: WebSocket, address: string): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "joinPlayer", address }));
 }
 
 export function sendJoinRoom(ws: WebSocket, roomId: string): void {

@@ -12,9 +12,8 @@ import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 import { nimiqHexLoaderSvg } from "./nimiqHexLoaderMarkup.js";
 
 /**
- * System-admin room manager: Official / Player Owned tabs, per-room cards with a
- * 2D thumbnail and a click-through interactive 3D preview, plus property and
- * builder-allowlist editing. Server-rendered HTML + inline JS, Bearer-authed.
+ * System-admin room manager: Official / Player tabs of small uniform tiles; a tile
+ * opens a dialog with the 3D preview, properties, owner and builders. Server-rendered HTML + inline JS, Bearer-authed.
  */
 export function adminRoomsPageHtml(): string {
   const msSigningHexSpinner = JSON.stringify(nimiqHexLoaderSvg("ms-spinner"));
@@ -31,6 +30,7 @@ export function adminRoomsPageHtml(): string {
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
     ${adminPlayerLinkCss()}
+    html { scrollbar-gutter: stable; color-scheme: dark; }
     .mono { font-size: 0.84rem; }
     .status { margin-top: 0.55rem; color: #9fb0c7; }
     .err { color: #f87171; }
@@ -56,7 +56,7 @@ export function adminRoomsPageHtml(): string {
     .room-editor { margin-top: 0.2rem; border-top: 1px solid #243044; padding-top: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; }
     .room-field { display: flex; flex-direction: column; gap: 0.2rem; }
     .room-field label { font-size: 0.72rem; color: #8b9cb3; text-transform: uppercase; letter-spacing: 0.04em; }
-    .room-field input[type="text"], .room-field input[type="number"], .room-field select { background: #0f1622; color: #dbe6f4; border: 1px solid #2c3b52; border-radius: 6px; padding: 0.4rem 0.5rem; font: inherit; font-size: 0.84rem; width: 100%; box-sizing: border-box; }
+    .room-field input[type="text"], .room-field input[type="number"], .room-field select, .room-builder-combo input { background: #0f1622; color: #dbe6f4; border: 1px solid #2c3b52; border-radius: 6px; padding: 0.4rem 0.5rem; font: inherit; font-size: 0.84rem; width: 100%; box-sizing: border-box; }
     .room-row { display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
     .room-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.82rem; color: #c8d4e4; }
     .room-field .room-inline input[type="number"] { width: 4.2rem; }
@@ -83,12 +83,32 @@ export function adminRoomsPageHtml(): string {
     .btn--ghost { background: transparent; color: #c8d4e4; border-color: #3d4f66; }
     .btn--danger { background: transparent; color: #f87171; border-color: #5a2a2a; }
     .room-card-status { font-size: 0.76rem; min-height: 1rem; }
-    .preview-backdrop { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgba(0,0,0,0.62); box-sizing: border-box; }
-    .preview-dialog { width: 100%; max-width: 920px; height: min(82vh, 720px); background: #0b1119; border: 1px solid #2d3c52; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.6); }
-    .preview-head { display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.8rem; border-bottom: 1px solid #243044; }
-    .preview-head h3 { margin: 0; font-size: 0.95rem; color: #eef6ff; }
-    .preview-close { background: transparent; border: 1px solid #3d4f66; color: #c8d4e4; border-radius: 8px; padding: 0.3rem 0.6rem; cursor: pointer; }
-    .preview-frame { flex: 1; border: 0; width: 100%; background: #0b1119; }
+    .rooms-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.9rem; }
+    .rooms-bar .rooms-tabs { margin: 0; flex: 1 1 auto; }
+    .rooms-search { flex: 0 1 15rem; min-width: 0; box-sizing: border-box; background: #0f1622; color: #dbe6f4; border: 1px solid #2c3b52; border-radius: 999px; padding: 0.4rem 0.9rem; font: inherit; font-size: 0.82rem; }
+    .room-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 0.6rem; }
+    .room-tile { display: flex; flex-direction: column; min-width: 0; padding: 0; text-align: left; font: inherit; color: inherit; background: #131b27; border: 1px solid #243044; border-radius: 10px; overflow: hidden; cursor: pointer; }
+    .room-tile:hover { border-color: var(--ms-accent-hover-border, #4d83d0); }
+    .room-tile:focus-visible, .room-dialog button:focus-visible { outline: 2px solid var(--ms-link, #79b8ff); outline-offset: 2px; }
+    .room-tile--off .room-tile__img { opacity: 0.4; }
+    .room-tile__img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; image-rendering: pixelated; background: #0b1119; }
+    .room-tile__name, .room-tile__sub { display: block; padding: 0 0.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .room-tile__name { margin-top: 0.35rem; font-size: 0.8rem; font-weight: 700; line-height: 1.35; color: #eef6ff; }
+    .room-tile__sub { margin-bottom: 0.4rem; font-size: 0.7rem; line-height: 1.4; color: #8b9cb3; }
+    .room-tile__online { color: #4ade80; font-weight: 700; }
+    @media (max-width: 720px) {
+      .rooms-search { flex: 1 1 100%; }
+      .room-tiles { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 0.45rem; }
+    }
+    .room-dialog [hidden] { display: none; }
+    .rooms-pager { display: flex; justify-content: center; align-items: center; gap: 0.6rem; margin-top: 0.9rem; font-size: 0.8rem; color: #9fb0c7; }
+    .room-dialog { width: min(34rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); box-sizing: border-box; padding: 0; color: inherit; background: #0b1119; border: 1px solid #2d3c52; border-radius: 12px; overflow: auto; }
+    .room-dialog::backdrop { background: rgba(0,0,0,0.62); }
+    .room-dialog__head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.8rem; background: #0b1119; border-bottom: 1px solid #243044; }
+    .room-dialog__head h2 { flex: 1; min-width: 0; margin: 0; font-size: 0.98rem; color: #eef6ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .room-dialog__view { position: relative; height: 13rem; background: #0b1119; }
+    .room-dialog__view img, .room-dialog__view iframe { display: block; width: 100%; height: 100%; border: 0; object-fit: contain; image-rendering: pixelated; }
+    .room-dialog__body { padding: 0.75rem 0.8rem 0.9rem; display: flex; flex-direction: column; gap: 0.65rem; }
     .template-create-card { margin-bottom: 0.85rem; }
     .template-create-preview { margin-top: 0.65rem; display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 0.75rem; align-items: stretch; }
     .template-create-preview[hidden] { display: none; }
@@ -101,10 +121,10 @@ export function adminRoomsPageHtml(): string {
     }
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("rooms")}
   <h1 id="adminDocTitle" class="ms-doc-title">Rooms</h1>
-  <div id="panel" class="ms-panel ms-mono">Loading...</div>
+  <div id="panel" class="ms-panel">Loading...</div>
   <script>
     var MS_SIGNING_HEX_SPINNER = ${msSigningHexSpinner};
     var AUTH_KEYS = ["nspace_analytics_auth_token", "nspace_pending_payouts_token"];
@@ -198,14 +218,6 @@ export function adminRoomsPageHtml(): string {
     }
     window.__nsMainSiteLoginClick = function () { void runWalletLogin(); };
 
-    async function fetchAuthStatus(token) {
-      try {
-        var r = await fetch("/api/analytics/auth-status", { headers: { authorization: "Bearer " + token }, cache: "no-store" });
-        if (!r.ok) return { systemAdmin: false };
-        return await r.json();
-      } catch (e) { return { systemAdmin: false }; }
-    }
-
     var roomsData = [];
     var templatesData = [];
     var usersData = [];
@@ -242,12 +254,6 @@ export function adminRoomsPageHtml(): string {
       return "<span class='room-tag room-tag--player'>Player</span>";
     }
 
-    function bgValue(room) {
-      if (room.backgroundNeutral) return "neutral:" + room.backgroundNeutral;
-      if (room.backgroundHueDeg != null) return "hue:" + room.backgroundHueDeg;
-      return "default";
-    }
-
     function builderListHtml(room) {
       if (!room.builderEditable) return "";
       var items = (room.builderAddresses || []).map(function (w) {
@@ -256,7 +262,7 @@ export function adminRoomsPageHtml(): string {
         return "<div class='room-builder-item'><span class='builder-label' title='" + esc(w) + "'>" + builderLinkHtml(w) + sub +
           "</span><button class='btn btn--danger' data-builder-remove='" + esc(w) + "'>Remove</button></div>";
       }).join("");
-      return "<div class='room-builders'><label>Builders (can build/edit)</label>" +
+      return "<div class='room-builders'><label>Builders</label>" +
         "<div class='room-builder-list'>" + (items || "<span class='status' style='margin:0'>No extra builders.</span>") + "</div>" +
         "<div class='room-builder-add room-builder-combo'>" +
         "<input type='text' data-builder-search placeholder='Search users by name or NQ…' autocomplete='off'/>" +
@@ -277,7 +283,7 @@ export function adminRoomsPageHtml(): string {
           builderLinkHtml(room.pendingOwnerAddress) + "<span class='mono'>" + esc(walletShort(room.pendingOwnerAddress)) + "</span></span>" +
           "<button class='btn btn--ghost' data-owner-clear>Undo</button></div>";
       }
-      return "<div class='room-builders'><label>Owner (transfer)</label>" +
+      return "<div class='room-builders'><label>Owner</label>" +
         "<div class='room-builder-list'><div class='room-builder-item'>" + current + "</div>" + pending + "</div>" +
         "<div class='room-builder-add room-builder-combo'>" +
         "<input type='text' data-owner-search placeholder='Transfer to user by name or NQ…' autocomplete='off'/>" +
@@ -310,26 +316,38 @@ export function adminRoomsPageHtml(): string {
       return "<div class='status' style='margin:0'>Land: " + nimText(room.landPricing.nowLuna) + " per tile. <a href='/admin/land?room=" + encodeURIComponent(room.id) + "' style='color:#7ab8ff'>Price and sold land</a></div>";
     }
 
-    function cardHtml(room) {
+    var PAGE_SIZE = 48;
+    var query = "";
+    var page = 0;
+
+    function tileHtml(room) {
+      var sub = room.isBuiltin ? "Built-in" : room.isOfficial ? "Official" : room.ownerName || "No owner";
+      var state = room.isDeleted ? "Deleted" : room.isPublic ? "" : "Hidden";
+      return "<button type='button' class='room-tile" + (room.isDeleted ? " room-tile--off" : "") + "' data-room-id='" + esc(room.id) + "' title='" + esc(room.displayName) + "'>" +
+        "<img class='room-tile__img' loading='lazy' decoding='async' alt='' src='" + esc(thumbSrc(room.id)) + "'/>" +
+        "<span class='room-tile__name'>" + esc(room.displayName) + "</span>" +
+        "<span class='room-tile__sub'>" + (room.playerCount ? "<span class='room-tile__online'>● " + esc(room.playerCount) + "</span> · " : "") +
+        esc(state ? state + " · " + sub : sub) + "</span></button>";
+    }
+
+    function peopleHtml(room) { return ownerTransferHtml(room) + builderListHtml(room); }
+
+    function detailHtml(room) {
       var tags = categoryTag(room) +
         (room.isPublic ? "" : "<span class='room-tag room-tag--hidden'>Hidden</span>") +
         (room.isDeleted ? "<span class='room-tag room-tag--deleted'>Deleted</span>" : "");
-      var owner = room.ownerAddress
-        ? "Owner " + builderLinkHtml(room.ownerAddress)
-        : (room.isOfficial ? "Official (no owner)" : "No owner");
       var neutralSel = room.backgroundNeutral || "";
-      var editor =
-        "<div class='room-editor'>" +
+      var fields =
         "<div class='room-field'><label>Display name</label><input type='text' data-field='displayName' value='" + esc(room.displayName) + "' maxlength='48'/></div>" +
-        "<div class='room-row'><label class='room-toggle'><input type='checkbox' data-field='isPublic' " + (room.isPublic ? "checked" : "") + "/> Public (listed in catalog)</label></div>" +
+        "<div class='room-row'><label class='room-toggle'><input type='checkbox' data-field='isPublic' " + (room.isPublic ? "checked" : "") + "/> Public</label></div>" +
         "<div class='room-field'><label>Background</label><div class='room-row'>" +
           "<select data-field='bgMode'>" +
             "<option value='default'" + (room.backgroundNeutral == null && room.backgroundHueDeg == null ? " selected" : "") + ">Default</option>" +
             "<option value='hue'" + (room.backgroundHueDeg != null ? " selected" : "") + ">Hue</option>" +
             "<option value='neutral'" + (room.backgroundNeutral != null ? " selected" : "") + ">Neutral</option>" +
           "</select>" +
-          "<input type='number' data-field='bgHue' min='0' max='359' value='" + (room.backgroundHueDeg != null ? room.backgroundHueDeg : 210) + "' style='max-width:6rem'/>" +
-          "<select data-field='bgNeutral'>" +
+          "<input type='number' data-field='bgHue' aria-label='Hue' min='0' max='359' value='" + (room.backgroundHueDeg != null ? room.backgroundHueDeg : 210) + "' style='max-width:6rem'/>" +
+          "<select data-field='bgNeutral' aria-label='Neutral color'>" +
             "<option value='gray'" + (neutralSel === "gray" ? " selected" : "") + ">Gray</option>" +
             "<option value='black'" + (neutralSel === "black" ? " selected" : "") + ">Black</option>" +
             "<option value='white'" + (neutralSel === "white" ? " selected" : "") + ">White</option>" +
@@ -337,19 +355,16 @@ export function adminRoomsPageHtml(): string {
         "</div></div>" +
         landSalesHtml(room) +
         landPricingHtml(room) +
-        ownerTransferHtml(room) +
-        builderListHtml(room) +
+        "<div class='room-builders' data-people>" + peopleHtml(room) + "</div>" +
         "<div class='room-row'><button class='btn' data-save>Save changes</button><span class='room-card-status' data-card-status></span></div>" +
+        "";
+      return "<div class='room-dialog__head'><h2>" + esc(room.displayName) + "</h2><button class='btn btn--ghost' data-close>Close</button></div>" +
+        "<div class='room-dialog__view' data-view><img alt='' src='" + esc(thumbSrc(room.id)) + "'/>" +
+        (room.isDeleted ? "" : "<button class='room-thumb-preview' data-preview>3D preview</button>") + "</div>" +
+        "<div class='room-dialog__body'>" +
+        "<div class='room-meta'>" + tags + "<span class='mono'>" + esc(room.id) + "</span><span>" + esc(String(room.playerCount)) + " online</span></div>" +
+        fields +
         "</div>";
-      return "<div class='room-card' data-room-id='" + esc(room.id) + "'>" +
-        "<div class='room-thumb'><img loading='lazy' alt='" + esc(room.displayName) + " preview' src='" + esc(thumbSrc(room.id)) + "'/>" +
-        (room.isDeleted ? "" : "<button class='room-thumb-preview' data-preview='" + esc(room.id) + "'>Open 3D preview</button>") + "</div>" +
-        "<div class='room-body'>" +
-        "<div class='room-name'>" + esc(room.displayName) + "</div>" +
-        "<div class='room-meta'>" + tags + "</div>" +
-        "<div class='room-meta'><span class='mono'>" + esc(room.id) + "</span><span>" + esc(owner) + "</span><span>" + esc(String(room.playerCount)) + " online</span><span>BG " + esc(bgValue(room)) + "</span></div>" +
-        editor +
-        "</div></div>";
     }
 
     function roomsForTab(tab) {
@@ -597,22 +612,6 @@ export function adminRoomsPageHtml(): string {
       }
     }
 
-    function openPreview(id) {
-      var room = roomsData.find(function (r) { return r.id === id; });
-      var backdrop = document.createElement("div");
-      backdrop.className = "preview-backdrop";
-      backdrop.innerHTML =
-        "<div class='preview-dialog'><div class='preview-head'><h3>" + esc(room ? room.displayName : id) +
-        " - 3D preview</h3><button class='preview-close' data-preview-close>Close</button></div>" +
-        "<iframe class='preview-frame' src='/roomPreview.html?room=" + encodeURIComponent(id) + "' title='Room preview'></iframe></div>";
-      document.body.appendChild(backdrop);
-      function close() { backdrop.remove(); document.removeEventListener("keydown", onEsc); }
-      function onEsc(e) { if (e.key === "Escape") close(); }
-      backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
-      backdrop.querySelector("[data-preview-close]").addEventListener("click", close);
-      document.addEventListener("keydown", onEsc);
-    }
-
     function collectPatch(card, room) {
       var patch = {};
       var nameEl = card.querySelector("[data-field='displayName']");
@@ -652,8 +651,8 @@ export function adminRoomsPageHtml(): string {
         });
         var j = await r.json().catch(function () { return {}; });
         if (!r.ok) throw new Error(String(j.error || ("HTTP " + r.status)));
-        statusEl.className = "room-card-status ok"; statusEl.textContent = "Saved.";
         await loadRooms();
+        openRoom(room.id, "Saved.");
       } catch (e) {
         statusEl.className = "room-card-status err"; statusEl.textContent = String((e && e.message) || e);
       }
@@ -687,7 +686,7 @@ export function adminRoomsPageHtml(): string {
         if (!/^NQ[0-9A-Z]{34}$/.test(c)) { statusEl.className = "room-card-status err"; statusEl.textContent = "Invalid NQ address."; return; }
         room.builderAddresses = room.builderAddresses || [];
         if (room.builderAddresses.indexOf(c) === -1) room.builderAddresses.push(c);
-        rerender();
+        renderPeople(card, room, statusEl);
       }
 
       function renderResults() {
@@ -757,7 +756,7 @@ export function adminRoomsPageHtml(): string {
         if (!/^NQ[0-9A-Z]{34}$/.test(c)) { statusEl.className = "room-card-status err"; statusEl.textContent = "Invalid NQ address."; return; }
         if (c === walletCompact(room.ownerAddress || "")) { statusEl.className = "room-card-status err"; statusEl.textContent = "That wallet already owns this room."; return; }
         room.pendingOwnerAddress = c;
-        rerender();
+        renderPeople(card, room, statusEl);
       }
 
       function renderResults() {
@@ -799,68 +798,150 @@ export function adminRoomsPageHtml(): string {
       });
     }
 
-    function bindCard(card) {
-      var id = card.getAttribute("data-room-id");
-      var room = roomsData.find(function (r) { return r.id === id; });
-      if (!room) return;
-      var statusEl = card.querySelector("[data-card-status]");
-      var saveBtn = card.querySelector("[data-save]");
-      if (saveBtn) saveBtn.addEventListener("click", function () { void saveRoom(card, room, statusEl); });
+    /** Redraws only owner + builders, so other unsaved fields keep their values. */
+    function renderPeople(card, room, statusEl) {
+      var box = card.querySelector("[data-people]");
+      box.innerHTML = peopleHtml(room);
+      bindPeople(card, room, statusEl);
+    }
+
+    function bindPeople(card, room, statusEl) {
       bindBuilderCombo(card, room, statusEl);
       bindOwnerCombo(card, room, statusEl);
       var ownerClearBtn = card.querySelector("[data-owner-clear]");
-      if (ownerClearBtn) ownerClearBtn.addEventListener("click", function () { room.pendingOwnerAddress = ""; rerender(); });
+      if (ownerClearBtn) ownerClearBtn.addEventListener("click", function () { room.pendingOwnerAddress = ""; renderPeople(card, room, statusEl); });
       card.querySelectorAll("[data-builder-remove]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           var w = btn.getAttribute("data-builder-remove");
           room.builderAddresses = (room.builderAddresses || []).filter(function (x) { return x !== w; });
-          rerender();
+          renderPeople(card, room, statusEl);
         });
       });
-      var prevBtn = card.querySelector("[data-preview]");
-      if (prevBtn) prevBtn.addEventListener("click", function () { openPreview(id); });
+    }
+
+    var dialog = null;
+    function roomDialog() {
+      if (dialog) return dialog;
+      dialog = document.createElement("dialog");
+      dialog.className = "room-dialog";
+      dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
+      dialog.addEventListener("close", function () { dialog.innerHTML = ""; });
+      document.body.appendChild(dialog);
+      return dialog;
+    }
+
+    function openRoom(id, savedText) {
+      var found = roomsData.find(function (r) { return r.id === id; });
+      if (!found) return;
+      // A copy: closing without saving must not leave edits behind.
+      var room = Object.assign({}, found, { builderAddresses: (found.builderAddresses || []).slice() });
+      var d = roomDialog();
+      if (savedText && !d.open) return;
+      d.innerHTML = detailHtml(room);
+      d.setAttribute("aria-label", room.displayName);
+      var statusEl = d.querySelector("[data-card-status]");
+      if (savedText) { statusEl.className = "room-card-status ok"; statusEl.textContent = savedText; }
+      d.querySelector("[data-close]").addEventListener("click", function () { d.close(); });
+      d.querySelector("[data-save]").addEventListener("click", function () { void saveRoom(d, room, statusEl); });
+      var prevBtn = d.querySelector("[data-preview]");
+      if (prevBtn) prevBtn.addEventListener("click", function () {
+        d.querySelector("[data-view]").innerHTML = "<iframe src='/roomPreview.html?room=" + encodeURIComponent(id) + "' title='3D preview'></iframe>";
+      });
+      var bgMode = d.querySelector("[data-field='bgMode']");
+      function syncBg() {
+        d.querySelector("[data-field='bgHue']").hidden = bgMode.value !== "hue";
+        d.querySelector("[data-field='bgNeutral']").hidden = bgMode.value !== "neutral";
+      }
+      bgMode.addEventListener("change", syncBg);
+      syncBg();
+      bindPeople(d, room, statusEl);
+      if (!d.open) d.showModal();
+      void loadUsers().then(function (fresh) {
+        if (fresh && d.open && d.contains(statusEl) && !d.querySelector("[data-people]").contains(document.activeElement)) renderPeople(d, room, statusEl);
+      });
+    }
+
+    function visibleRooms() {
+      var q = query.trim().toLowerCase();
+      return roomsForTab(activeTab).filter(function (r) {
+        return !q || (r.displayName + " " + r.id + " " + (r.ownerName || "") + " " + walletCompact(r.ownerAddress)).toLowerCase().indexOf(q) !== -1;
+      }).sort(function (a, b) {
+        return (a.isDeleted - b.isDeleted) || (b.playerCount - a.playerCount) || a.displayName.localeCompare(b.displayName);
+      });
+    }
+
+    function renderTiles() {
+      var box = document.querySelector("[data-tiles]");
+      if (!box) return;
+      var list = visibleRooms();
+      var pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+      page = Math.min(page, pages - 1);
+      box.innerHTML = (list.length
+        ? "<div class='room-tiles'>" + list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(tileHtml).join("") + "</div>"
+        : "<p class='status'>No rooms.</p>") +
+        (pages > 1
+          ? "<div class='rooms-pager'><button class='btn btn--ghost' data-page='-1' aria-label='Previous page'" + (page ? "" : " disabled") + ">‹</button>" +
+            (page + 1) + " / " + pages +
+            "<button class='btn btn--ghost' data-page='1' aria-label='Next page'" + (page < pages - 1 ? "" : " disabled") + ">›</button></div>"
+          : "");
+      box.querySelectorAll("[data-room-id]").forEach(function (b) {
+        b.addEventListener("click", function () { openRoom(b.getAttribute("data-room-id")); });
+      });
+      box.querySelectorAll("[data-page]").forEach(function (b) {
+        b.addEventListener("click", function () { page += Number(b.getAttribute("data-page")); renderTiles(); });
+      });
+    }
+
+    function tabHtml(id, label, count) {
+      return "<button class='rooms-tab' data-tab='" + id + "' aria-selected='" + (activeTab === id) + "'>" + label + (count == null ? "" : " " + count) + "</button>";
     }
 
     function rerender() {
       var panel = document.getElementById("panel");
-      var counts = { official: roomsForTab("official").length, player: roomsForTab("player").length, templates: templatesData.length };
-      var tabs = "<div class='rooms-tabs'>" +
-        "<button class='rooms-tab' data-tab='official' aria-selected='" + (activeTab === "official") + "'>Official rooms (" + counts.official + ")</button>" +
-        "<button class='rooms-tab' data-tab='player' aria-selected='" + (activeTab === "player") + "'>Player Owned (" + counts.player + ")</button>" +
-        "<button class='rooms-tab' data-tab='templates' aria-selected='" + (activeTab === "templates") + "'>Play Space templates (" + counts.templates + ")</button>" +
-        "</div>";
-      var body;
-      if (activeTab === "templates") {
-        body = templatesPanelHtml();
-      } else {
-        var list = roomsForTab(activeTab);
-        body = list.length
-          ? "<div class='rooms-grid'>" + list.map(cardHtml).join("") + "</div>"
-          : "<p class='status'>No rooms in this tab.</p>";
-      }
-      panel.innerHTML = tabs + body;
+      var templates = activeTab === "templates";
+      panel.innerHTML = "<div class='rooms-bar'><div class='rooms-tabs'>" +
+        tabHtml("official", "Official", roomsForTab("official").length) +
+        tabHtml("player", "Player", roomsForTab("player").length) +
+        tabHtml("templates", "Templates", null) + "</div>" +
+        (templates ? "" : "<input type='search' class='rooms-search' placeholder='Search' aria-label='Search rooms' value='" + esc(query) + "'/>") + "</div>" +
+        (templates ? templatesPanelHtml() : "<div data-tiles></div>");
       panel.querySelectorAll(".rooms-tab").forEach(function (b) {
-        b.addEventListener("click", function () { activeTab = b.getAttribute("data-tab"); rerender(); });
+        b.addEventListener("click", function () {
+          activeTab = b.getAttribute("data-tab");
+          page = 0;
+          rerender();
+          if (activeTab === "templates") loadTemplates().catch(showLoadError);
+        });
       });
-      if (activeTab === "templates") {
+      if (templates) {
         var createBtn = panel.querySelector("[data-create-template]");
         if (createBtn) createBtn.addEventListener("click", function () { void createTemplateFromRoom(panel); });
         bindTemplateCreateForm(panel);
         panel.querySelectorAll("[data-template-id]").forEach(bindTemplateCard);
       } else {
-        panel.querySelectorAll(".room-card").forEach(bindCard);
+        panel.querySelector(".rooms-search").addEventListener("input", function (e) { query = e.target.value; page = 0; renderTiles(); });
+        renderTiles();
       }
     }
 
+    function showLoadError(e) {
+      var msg = String((e && e.message) || e);
+      if (msg === "NS_ADMIN_DENIED") msg = "Access denied for this wallet.";
+      document.getElementById("panel").innerHTML = "<div class='ms-auth-gate'><div class='ms-auth-gate-msg err'>" + esc(msg) + "</div></div>";
+    }
+
+    /** Names for the owner and builder pickers; fetched once, when a room is first opened. */
     async function loadUsers() {
+      if (usersData.length) return false;
       try {
         var r = await fetch("/api/admin/users", { headers: { authorization: "Bearer " + token }, cache: "no-store" });
-        if (!r.ok) return;
+        if (!r.ok) return false;
         var j = await r.json();
         usersData = Array.isArray(j.users) ? j.users : [];
         userByWallet = {};
         usersData.forEach(function (u) { userByWallet[walletCompact(u.wallet)] = u; });
-      } catch (e) { /* non-fatal: combobox falls back to raw NQ entry */ }
+        return true;
+      } catch (e) { return false; /* non-fatal: combobox falls back to raw NQ entry */ }
     }
 
     async function loadTemplates() {
@@ -873,7 +954,7 @@ export function adminRoomsPageHtml(): string {
       if (!r.ok) throw new Error("Request failed (" + r.status + ").");
       var j = await r.json();
       templatesData = Array.isArray(j.templates) ? j.templates : [];
-      rerender();
+      if (activeTab === "templates") rerender();
     }
 
     async function loadRooms() {
@@ -901,20 +982,10 @@ export function adminRoomsPageHtml(): string {
         panel.innerHTML = "<div class='ms-auth-gate ms-auth-gate--standalone'><div class='ms-auth-gate-msg'>Your session has expired. Use <strong>Sign in again</strong> above.</div></div>";
         return;
       }
-      var status = await fetchAuthStatus(token);
-      if (!status.systemAdmin) {
-        if (docTitle) docTitle.hidden = true;
-        panel.innerHTML = "<div class='ms-auth-gate ms-auth-gate--standalone'><div class='ms-auth-gate-msg'>This page is for system admins only.</div></div>";
-        return;
-      }
       try {
-        await loadUsers();
-        await loadTemplates();
         await loadRooms();
       } catch (e) {
-        var msg = String((e && e.message) || e);
-        if (msg === "NS_ADMIN_DENIED") msg = "Access denied for this wallet.";
-        panel.innerHTML = "<div class='ms-auth-gate'><div class='ms-auth-gate-msg err'>" + esc(msg) + "</div></div>";
+        showLoadError(e);
       }
     }
     load();

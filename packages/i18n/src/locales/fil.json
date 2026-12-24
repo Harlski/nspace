@@ -855,5 +855,13 @@
   "forum.error.bad_category": "Pumili muna ng kategorya.",
   "forum.error.not_open_yet": "Hinihintay pa ang review nito.",
   "forum.error.muted": "Naka-mute ka kaya hindi ka makakapag-post ngayon.",
-  "forum.error.username_required": "Pumili muna ng username sa laro, saka ka makakapag-post."
+  "forum.error.username_required": "Pumili muna ng username sa laro, saka ka makakapag-post.",
+  "online.title": "Online",
+  "online.go": "Punta",
+  "online.you": "Ikaw",
+  "online.here": "Narito",
+  "online.private": "Pribado",
+  "online.prev": "Nakaraang pahina",
+  "online.next": "Susunod na pahina",
+  "online.cantJoin": "Hindi ka makakapunta roon ngayon."
 }

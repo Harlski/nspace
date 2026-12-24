@@ -614,4 +614,4 @@ export function patchBillboardRecord(
 
 setInterval(() => {
   if (dirty) saveBillboards();
-}, 10_000);
+}, 10_000).unref();

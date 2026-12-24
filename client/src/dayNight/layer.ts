@@ -140,6 +140,8 @@ export type SkyFrame = {
   background: THREE.Color;
   /** Clouds and stars stand still. */
   reducedMotion: boolean;
+  /** Fade out instead of in: the next room has no day and night. */
+  leaving?: boolean;
 };
 
 export class SkyLayer {
@@ -222,11 +224,22 @@ export class SkyLayer {
     this.u.uFade.value = 0;
   }
 
+  /** The view jumped to another room, but the picture did not: keep the clouds where they are. */
+  recenter(center: { x: number; z: number }): void {
+    this.u.uCenter.value.set(center.x, 0, center.z);
+  }
+
+  /** True once a {@link SkyFrame.leaving} sky is gone. */
+  get faded(): boolean {
+    return this.u.uFade.value <= 0;
+  }
+
   /** @returns true while something on screen moves. */
   update(f: SkyFrame): boolean {
     const u = this.u;
-    const fading = u.uFade.value < 1;
-    u.uFade.value = Math.min(1, u.uFade.value + f.dtSec / FADE_IN_SEC);
+    const fading = f.leaving || u.uFade.value < 1;
+    const step = f.dtSec / FADE_IN_SEC;
+    u.uFade.value = Math.min(1, Math.max(0, u.uFade.value + (f.leaving ? -step : step)));
     if (!f.reducedMotion) u.uTime.value += f.dtSec;
     u.uTop.value.setHex(f.look.top);
     u.uLow.value.setHex(f.look.low);

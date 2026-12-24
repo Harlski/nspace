@@ -1,7 +1,7 @@
 import { CHAMBER_ROOM_ID, normalizeRoomId } from "../game/roomLayouts.js";
 
-/** How long a solid black veil may stay up before the spinner and room label appear. */
-export const LOADING_SPINNER_REVEAL_MS = 1_200;
+/** How long a load may run before the room label appears (past the portal's usual second). */
+export const LOADING_SPINNER_REVEAL_MS = 3_500;
 /** How long a non-Hub load may run before offering Return to Hub on the overlay. */
 export const LOADING_RETURN_TO_HUB_MS = 8_000;
 

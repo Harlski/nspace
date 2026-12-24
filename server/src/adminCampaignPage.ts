@@ -9,6 +9,7 @@ import {
   adminPlayerLinkCss,
 } from "./adminPlayerLinkSnippet.js";
 import { advertiseBillboardPreviewModuleScript } from "./advertiseBillboardPreviewScript.js";
+import { adminUiCss } from "./adminUi.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 
 /** HTML shell for `/admin/campaign` - pending approvals + rotation set CRUD. */
@@ -28,7 +29,7 @@ export function adminCampaignPageHtml(): string {
     ${analyticsTopbarCss()}
     ${adminPlayerLinkCss()}
     .mono { font-family: "Fira Mono", ui-monospace, monospace; font-size: 0.84rem; }
-    .cp-panel { border: 1px solid #263348; border-radius: 10px; background: #0f1622; padding: 0.75rem 0.85rem; margin-bottom: 0.85rem; }
+    .cp-panel { border: 1px solid #243044; border-radius: 12px; background: #131b27; padding: 0.75rem 0.9rem; margin-bottom: 0.85rem; overflow-x: auto; }
     .cp-panel h2 { margin: 0 0 0.55rem; font-size: 0.92rem; color: #c8d4e4; font-weight: 600; }
     .cp-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
     .cp-table th, .cp-table td { text-align: left; padding: 0.35rem 0.4rem; border-bottom: 1px solid #1c2838; vertical-align: top; }
@@ -51,7 +52,7 @@ export function adminCampaignPageHtml(): string {
       width: 22px; height: 22px; border-radius: 4px; flex-shrink: 0;
       object-fit: contain; background: rgba(0, 0, 0, 0.2);
     }
-    .cp-owner__text { font-size: 0.76rem; color: #b8c5d9; word-break: break-all; }
+    .cp-owner__text { font-size: 0.76rem; color: #b8c5d9; overflow-wrap: break-word; }
     .cp-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .cp-row-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
     .cp-field { margin-bottom: 0.55rem; }
@@ -71,14 +72,13 @@ export function adminCampaignPageHtml(): string {
     .cp-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
     @media (max-width: 900px) { .cp-grid-2 { grid-template-columns: 1fr; } }
     .cp-lead { margin: 0 0 0.85rem; font-size: 0.84rem; line-height: 1.45; color: var(--ms-muted-bright); max-width: 52rem; }
-    #cpRoot.ms-panel { max-width: 72rem; }
-    .cp-tabs { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 0.85rem; }
-    .cp-tab {
-      appearance: none; border: 1px solid #334155; background: #1e293b; color: #c8d4e4;
-      border-radius: 8px; padding: 0.42rem 0.8rem; font: inherit; font-size: 0.84rem; font-weight: 600; cursor: pointer;
-    }
-    .cp-tab:hover { border-color: #4d83d0; color: #e6edf3; }
-    .cp-tab.is-active { background: var(--ms-accent); border-color: var(--ms-accent-hover-border); color: #ffffff; }
+    ${adminUiCss()}
+    #cpRoot.ms-panel { padding: 0; border: 0; background: none; }
+    .cp-tabs { display: inline-flex; flex-wrap: wrap; padding: 0.15rem; margin-bottom: 0.85rem; border: 1px solid #263348; border-radius: 9px; background: #0b1119; }
+    .cp-tab { padding: 0.3rem 0.7rem; border: 0; border-radius: 7px; background: transparent; color: #9fb0c7; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+    .cp-tab:hover { color: #e6edf3; }
+    .cp-tab.is-active { background: var(--ms-accent); color: #fff; }
+    .cp-tab:focus-visible { outline: 2px solid var(--ms-link); outline-offset: 2px; }
     .cp-tab-panel[hidden] { display: none !important; }
     .cp-tab-layout { display: grid; gap: 0.85rem; align-items: start; }
     @media (min-width: 900px) {
@@ -164,8 +164,7 @@ export function adminCampaignPageHtml(): string {
 </head>
 <body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("campaign")}
-  <h1 class="ms-doc-title">Campaign billboards</h1>
-  <p class="cp-lead">Approve funded campaigns and manage rotation sets for in-game placement.</p>
+  <h1 class="ms-doc-title">Campaigns</h1>
   <div id="cpRoot" class="ms-panel">Loading…</div>
   <script>
   (function () {
@@ -1305,7 +1304,7 @@ export function adminCampaignPageHtml(): string {
       html += '<div class="cp-panel"><h2>Approved campaigns (' + approved.length + ")</h2>";
       html += '<p class="cp-stat-note">Audience stats and balance drain use the same live-view rules (14 blocks, tab-visible, not AFK). Used balance reflects drained prepaid NIM.</p>';
       if (!approved.length) {
-        html += '<p class="cp-lead">None yet - approve funded campaigns on the Pending tab.</p>';
+        html += '<p class="cp-lead">None yet</p>';
       } else {
         html += '<table class="cp-table"><thead><tr><th>Project</th><th>Owner</th><th>Viewers</th><th>Link visits</th><th>Total funded</th><th>Used</th><th>Remaining</th><th>Time left</th><th>Live</th></tr></thead><tbody>';
         for (var ai = 0; ai < approved.length; ai++) {
@@ -1367,11 +1366,11 @@ export function adminCampaignPageHtml(): string {
       html += '<div class="cp-tab-layout">';
       html += '<div>';
       html += '<div class="cp-panel"><h2>Rotation sets (' + sets.length + ")</h2>";
-      html += '<p class="cp-lead">Create ordered slide lists for in-game campaign billboards (Build → Campaign tab). Up to 8 slides per set.</p>';
+      html += '<p class="cp-lead">Slides for the in-game campaign billboards, up to 8 per set.</p>';
       html += '<div class="cp-field"><label for="cpNewSetName">New set name</label>';
       html += '<input id="cpNewSetName" maxlength="80" placeholder="Hub carousel A"/></div>';
       html += '<div class="cp-row-actions"><button type="button" class="cp-btn cp-btn--accent" id="cpNewSetBtn">Create rotation set</button></div>';
-      html += '<p class="cp-lead" style="margin-top:0.45rem">Empty sets seed with default Nimiq placeholder adverts. Edit to reorder slides and add approved campaigns.</p>';
+      html += '<p class="cp-lead" style="margin-top:0.45rem">An empty set starts with the default Nimiq adverts.</p>';
       html += '<div id="cpNewSetMsg"></div>';
       if (!sets.length) html += '<p class="cp-lead">No rotation sets yet.</p>';
       else {
@@ -1391,7 +1390,7 @@ export function adminCampaignPageHtml(): string {
         html += '<div class="cp-field"><label for="cpSetName">Name</label><input id="cpSetName" value="' + esc(editing.name) + '"/></div>';
         html += '<div class="cp-field"><label for="cpPlaceholderDwell">Placeholder dwell (seconds)</label>' +
           '<input id="cpPlaceholderDwell" type="number" min="1" max="300" value="' + esc(String(editing.placeholderDwellSec || 10)) + '"/></div>';
-        html += '<p class="cp-lead">Order = display order. Click any slide to preview. Campaign slides use each campaign dwell (10/30/45s).</p>';
+        html += '<p class="cp-lead">Shown in this order. Click a slide to preview it. Campaign slides use their own time (10, 30 or 45 s).</p>';
         html += '<ul id="cpItemsList" class="cp-items"></ul>';
         html += '<div class="cp-row-actions" style="margin-top:0.55rem">';
         html += '<select id="cpAddPlaceholder" class="cp-btn" style="min-width:10rem">';

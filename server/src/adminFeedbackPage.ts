@@ -4,13 +4,14 @@ import {
   analyticsTopbarCss,
   analyticsTopbarHtml,
 } from "./analyticsTopbar.js";
+import { adminUiClientJs, adminUiCss } from "./adminUi.js";
 import {
   adminPlayerLinkClientJs,
   adminPlayerLinkCss,
 } from "./adminPlayerLinkSnippet.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 
-/** HTML shell for `/admin/feedback` (data via admin feedback APIs). */
+/** HTML shell for `/admin/feedback` (data via admin feedback APIs). An open ticket is in the URL hash. */
 export function adminFeedbackPageHtml(): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -24,541 +25,189 @@ export function adminFeedbackPageHtml(): string {
     ${analyticsPageRootCss()}
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
+    ${adminUiCss()}
     ${adminPlayerLinkCss()}
-    .mono { font-size: 0.84rem; }
-    .fb-panel { border: 1px solid #263348; border-radius: 10px; background: #0f1622; padding: 0.75rem 0.85rem; width: 100%; box-sizing: border-box; }
-    .fb-back {
-      appearance: none; border: none; background: transparent; color: #93c5fd;
-      font: inherit; font-size: 0.82rem; font-weight: 600; padding: 0; margin: 0 0 0.65rem;
-      cursor: pointer;
+    .fb-preview { width: 60%; overflow-wrap: anywhere; }
+    .fb-preview a { color: #e6edf7; text-decoration: none; }
+    .fb-preview small { display: none; margin-top: 0.15rem; font-size: 0.76rem; font-weight: 400; color: #8b9cb3; }
+    @media (max-width: 640px) {
+      .fb-preview small { display: block; }
+      .fb-preview a { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     }
-    .fb-back:hover { color: #bfdbfe; }
-    .fb-panel h2 { margin: 0 0 0.55rem; font-size: 0.92rem; color: #c8d4e4; font-weight: 600; }
-    .fb-filters { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.65rem; align-items: center; }
-    .fb-filters select, .fb-filters input {
-      background: #0a1018; color: #d8e2f0; border: 1px solid #263348; border-radius: 6px;
-      padding: 0.35rem 0.5rem; font: inherit; font-size: 0.8rem;
-    }
-    .fb-filters button {
-      background: var(--ms-accent); color: #eef6ff; border: 1px solid var(--ms-accent-hover-border);
-      border-radius: 6px; padding: 0.35rem 0.65rem; cursor: pointer; font: inherit; font-size: 0.8rem;
-    }
-    .fb-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-    .fb-table th, .fb-table td { text-align: left; padding: 0.35rem 0.4rem; border-bottom: 1px solid #1c2838; vertical-align: top; }
-    .fb-table tr[data-id] { cursor: pointer; }
-    .fb-table tr[data-id]:hover, .fb-table tr.is-selected { background: #152030; }
-    .fb-wallet { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; }
-    .fb-ident { width: 22px; height: 22px; border-radius: 4px; flex-shrink: 0; object-fit: contain; background: rgba(0,0,0,0.2); }
-    .fb-wallet__text { font-size: 0.76rem; color: #b8c5d9; word-break: break-all; }
-    .fb-submitter {
-      display: flex; align-items: center; gap: 0.55rem; margin: 0.35rem 0 0.75rem;
-      padding: 0.5rem 0.6rem; border: 1px solid #263348; border-radius: 8px; background: #0a1018;
-    }
-    .fb-submitter__ident { width: 40px; height: 40px; border-radius: 6px; object-fit: contain; flex-shrink: 0; }
-    .fb-submitter__wallet { font-size: 0.8rem; color: #d8e2f0; word-break: break-all; }
-    .fb-submitter__name { font-size: 0.88rem; color: #eef6ff; font-weight: 600; }
-    .fb-report {
-      margin: 0.65rem 0 0.85rem; padding: 0.55rem 0.65rem;
-      border: 1px solid #3d2a14; border-radius: 8px; background: #141008;
-    }
-    .fb-report h3 { margin: 0 0 0.45rem; font-size: 0.82rem; color: #fcd34d; font-weight: 600; }
-    .fb-report__player {
-      display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.55rem;
-      padding: 0.45rem 0.55rem; border: 1px solid #263348; border-radius: 8px; background: #0a1018;
-    }
-    .fb-report__player-ident { width: 36px; height: 36px; border-radius: 6px; object-fit: contain; flex-shrink: 0; }
-    .fb-report__quoted {
-      white-space: pre-wrap; word-break: break-word; line-height: 1.45;
-      color: #e8dcc8; padding: 0.45rem 0.55rem; border-radius: 6px;
-      border: 1px solid #4a3820; background: #0c0a06;
-    }
-    .fb-chat-history { margin: 0.75rem 0 0.85rem; }
-    .fb-chat-history h3 { margin: 0 0 0.45rem; font-size: 0.82rem; color: #c8d4e4; font-weight: 600; }
-    .fb-chat-history__list {
-      max-height: 14rem; overflow: auto; display: flex; flex-direction: column; gap: 0.35rem;
-      padding: 0.45rem; border: 1px solid #263348; border-radius: 8px; background: #0a1018;
-    }
-    .fb-chat-history__line {
-      font-size: 0.76rem; line-height: 1.4; color: #b8c5d9; padding: 0.25rem 0.35rem;
-      border-radius: 4px;
-    }
-    .fb-chat-history__line--reported {
-      background: #2a2010; border: 1px solid #4a3820; color: #f5e6c8;
-    }
-    .fb-chat-history__time { color: #6b7d95; margin-right: 0.35rem; }
-    .fb-badge { display: inline-block; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.03em; }
-    .fb-badge--open { background: #1e3a5f; color: #93c5fd; }
-    .fb-badge--answered { background: #3b2f14; color: #fcd34d; }
-    .fb-badge--integrated { background: #14352a; color: #86efac; }
-    .fb-badge--closed { background: #2a2a2a; color: #a3a3a3; }
-    .fb-thread { max-height: 22rem; overflow: auto; display: flex; flex-direction: column; gap: 0.55rem; margin: 0.5rem 0; padding-right: 0.25rem; }
-    .fb-msg { border: 1px solid #223044; border-radius: 8px; padding: 0.45rem 0.55rem; background: #0a1018; }
-    .fb-msg--admin { border-color: #2d4a3a; background: #0c1512; }
-    .fb-msg__meta { font-size: 0.72rem; color: #6b7d95; margin-bottom: 0.25rem; }
-    .fb-msg__body { white-space: pre-wrap; word-break: break-word; line-height: 1.45; color: #d8e2f0; }
-    .fb-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
-    .fb-actions button, .fb-reply button {
-      background: #1a2738; color: #d8e2f0; border: 1px solid #334155; border-radius: 6px;
-      padding: 0.35rem 0.6rem; cursor: pointer; font: inherit; font-size: 0.78rem;
-    }
-    .fb-actions button.primary, .fb-reply button.primary {
-      background: var(--ms-accent); color: #eef6ff; border-color: var(--ms-accent-hover-border);
-    }
-    .fb-reply textarea {
-      width: 100%; box-sizing: border-box; min-height: 4.5rem; resize: vertical;
-      background: #0a1018; color: #d8e2f0; border: 1px solid #263348; border-radius: 6px;
-      padding: 0.45rem 0.55rem; font: inherit; font-size: 0.82rem; line-height: 1.45;
-    }
-    .fb-reward { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; margin-top: 0.5rem; }
-    .fb-reward input {
-      width: 6rem; background: #0a1018; color: #d8e2f0; border: 1px solid #263348;
-      border-radius: 6px; padding: 0.35rem 0.5rem; font: inherit; font-size: 0.82rem;
-    }
-    .err { color: #f87171; font-size: 0.82rem; }
-    .ok { color: #86efac; font-size: 0.78rem; }
-    .hint { color: #6b7d95; font-size: 0.76rem; line-height: 1.45; }
-    #panel.ms-panel { max-width: 72rem; }
+    .fb-back { display: inline-block; margin: 0 0 0.75rem; font-size: 0.84rem; color: var(--ms-link); text-decoration: none; }
+    .fb-player { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; }
+    .ms-site .fb-player .ident { width: 36px; height: 36px; }
+    .fb-player small { display: block; font-size: 0.74rem; font-weight: 400; color: #8b9cb3; }
+    .fb-msg { margin: 0 0 0.6rem; padding: 0.55rem 0.75rem; border-radius: 10px; background: #0b1119; font-size: 0.86rem; font-weight: 400; }
+    .fb-msg--admin { margin-left: 2rem; background: #12283f; }
+    .fb-msg__meta { margin-bottom: 0.2rem; font-size: 0.74rem; color: #8b9cb3; }
+    .fb-msg__body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; color: #d8e2f0; }
+    .fb-quote { margin: 0.7rem 0 0; padding: 0.5rem 0.7rem; border-radius: 8px; background: #2a2010; font-size: 0.84rem; font-weight: 400; color: #f5e6c8; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .fb-history { max-height: 14rem; overflow: auto; margin-top: 0.7rem; font-size: 0.78rem; font-weight: 400; color: #b8c5d9; }
+    .fb-history div { padding: 0.25rem 0.4rem; border-radius: 6px; overflow-wrap: anywhere; }
+    .fb-history .is-reported { background: #2a2010; color: #f5e6c8; }
+    .fb-history span { color: #8b9cb3; }
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("feedback")}
-  <h1 id="fbDocTitle" class="ms-doc-title">Feedback</h1>
-  <div id="panel" class="ms-panel mono">Loading…</div>
+  <h1 class="ms-doc-title">Feedback</h1>
+  <div id="gate"></div>
+  <div id="inbox" hidden>
+    <div class="adm-bar">
+      <div class="adm-seg" id="status"></div>
+      <select class="adm-input" id="kind" aria-label="Kind">
+        <option value="">All kinds</option><option value="bug">Bugs</option><option value="feature">Features</option><option value="suggestion">Suggestions</option>
+      </select>
+      <input class="adm-input adm-input--grow" id="player" type="search" placeholder="Username or wallet" aria-label="Username or wallet" autocomplete="off"/>
+    </div>
+    <section class="adm-card" id="list"></section>
+  </div>
+  <div id="ticket" hidden></div>
   <script>
-    var AUTH_KEYS = ["nspace_analytics_auth_token", "nspace_pending_payouts_token"];
-    var selectedId = "";
-    var view = "list";
-    var filterStatus = "";
-    var filterKind = "";
-    var filterWallet = "";
-    var identiconCache = {};
-    function walletShort(wallet) {
-      var w = String(wallet || "").replace(/\\s+/g, "").trim();
-      if (w.length <= 12) return w;
-      return w.slice(0, 6) + "…" + w.slice(-4);
+(function () {
+  ${adminUiClientJs()}
+  ${adminPlayerLinkClientJs()}
+  var PER_PAGE = 20;
+  var STATUS = [["", "All"], ["open", "Open"], ["answered", "Answered"], ["integrated", "Integrated"], ["closed", "Closed"]];
+  var TONE = { open: "blue", answered: "amber", integrated: "green" };
+  var status = "";
+  var page = 0;
+  /** Only the latest request may draw: filters and tickets can be switched faster than they load. */
+  var turn = 0;
+  function $(id) { return document.getElementById(id); }
+  function badge(s) { return "<span class='adm-badge" + (TONE[s] ? " adm-badge--" + TONE[s] : "") + "'>" + esc(s || "open") + "</span>"; }
+  function link(wallet, username, name) { return adminPlayerLinkHtml({ wallet: wallet, username: username, displayName: name }); }
+  function playerHtml(wallet, username, name, note) {
+    return "<div class='fb-player'>" + admIdentImg(wallet) + "<div>" + link(wallet, username, name) + "<small>" + esc(note) + "</small></div></div>";
+  }
+  function gate(code) {
+    $("inbox").hidden = $("ticket").hidden = true;
+    $("gate").innerHTML = admGate(code);
+  }
+
+  function rowHtml(t) {
+    return "<tr data-href='#" + esc(t.id) + "'><td>" + badge(t.status) + "</td>" +
+      "<td class='fb-preview'><a href='#" + esc(t.id) + "'>" + esc(t.preview || "(empty)") + "</a><small>" + esc(t.displayName) + " · " + esc(t.kind) + "</small></td>" +
+      "<td class='adm-nowrap adm-hide-sm'>" + admIdentImg(t.wallet) + link(t.wallet, t.username, t.displayName) + "</td>" +
+      "<td class='adm-dim adm-hide-sm'>" + esc(t.kind) + "</td>" +
+      "<td class='adm-dim adm-nowrap'>" + admDate(t.updatedAtMs) + "</td></tr>";
+  }
+  async function showInbox() {
+    var mine = ++turn;
+    $("status").innerHTML = STATUS.map(function (s) {
+      return "<button type='button' data-status='" + s[0] + "' aria-pressed='" + (s[0] === status) + "'>" + s[1] + "</button>";
+    }).join("");
+    var q = new URLSearchParams({ limit: PER_PAGE, offset: page * PER_PAGE, status: status, kind: $("kind").value, wallet: $("player").value.trim() });
+    var out = await admApi("/api/admin/feedback?" + q);
+    if (mine !== turn) return;
+    if (!out.ok) { gate(out.status || "network error"); return; }
+    var tickets = out.body.tickets || [];
+    if (!tickets.length && page > 0) { page = 0; void showInbox(); return; }
+    $("list").innerHTML = tickets.length
+      ? "<table class='adm-table'><thead><tr><th>Status</th><th>Message</th><th class='adm-hide-sm'>Player</th><th class='adm-hide-sm'>Kind</th><th>Updated</th></tr></thead><tbody>" +
+        tickets.map(rowHtml).join("") + "</tbody></table>" + admPager(page, Math.ceil((out.body.total || 0) / PER_PAGE))
+      : "<p class='adm-empty'>No tickets</p>";
+    $("gate").innerHTML = "";
+    $("ticket").hidden = true;
+    $("inbox").hidden = false;
+    admLoadIdenticons($("list"));
+  }
+
+  function reportHtml(ctx) {
+    if (!ctx || typeof ctx !== "object") return "";
+    var quoted = String(ctx.reportedMessage || "").trim();
+    var history = (Array.isArray(ctx.reportedUserChatHistory) ? ctx.reportedUserChatHistory.slice() : [])
+      .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    return "<section class='adm-card'><h2>Reported player</h2><div class='adm-body'>" +
+      (ctx.reportedWallet ? playerHtml(ctx.reportedWallet, ctx.reportedUsername, ctx.reportedDisplayName, adminWalletShort(ctx.reportedWallet)) : "") +
+      (quoted ? "<div class='fb-quote'>" + esc(quoted) + "</div>" : "") +
+      (history.length
+        ? "<div class='fb-history'>" + history.map(function (l) {
+            var hit = quoted && l.text === quoted && (!ctx.reportedAtMs || Math.abs((l.at || 0) - ctx.reportedAtMs) < 5000);
+            return "<div" + (hit ? " class='is-reported'" : "") + "><span>" + admDate(l.at) + "</span> " + esc(l.text) + "</div>";
+          }).join("") + "</div>"
+        : "<p class='adm-hint' style='margin-top:0.6rem'>No recent chat was saved</p>") + "</div></section>";
+  }
+  function ticketHtml(t) {
+    var msgs = (t.messages || []).slice().sort(function (a, b) { return (a.createdAtMs || 0) - (b.createdAtMs || 0); });
+    return "<a class='fb-back' href='#'>← Inbox</a><div class='adm-cols adm-cols--side'><section class='adm-card'>" +
+      "<div class='adm-head'><h2>" + esc(t.kind) + (t.source === "report" ? " · report" : "") + "</h2>" + badge(t.status) + "</div><div class='adm-body'>" +
+      msgs.map(function (m) {
+        return "<div class='fb-msg" + (m.isAdmin ? " fb-msg--admin" : "") + "'><div class='fb-msg__meta'>" +
+          (m.isAdmin ? "Admin" : link(m.authorWallet, m.authorUsername, m.authorDisplayName)) + " · " + admDate(m.createdAtMs) +
+          "</div><div class='fb-msg__body'>" + esc(m.body) + "</div></div>";
+      }).join("") +
+      "<textarea class='adm-text' id='reply' rows='4' maxlength='700' placeholder='Reply' aria-label='Reply'></textarea>" +
+      "<div class='adm-bar' style='margin:0.5rem 0 0'><button type='button' class='adm-btn' data-do='reply'>Send reply</button></div></div></section><div>" +
+      "<section class='adm-card'><h2>From</h2><div class='adm-body'>" + playerHtml(t.wallet, t.username, t.displayName, adminWalletShort(t.wallet)) + "</div></section>" +
+      "<section class='adm-card'><h2>Mark as</h2><div class='adm-body'><div class='adm-seg'>" +
+      STATUS.slice(2).map(function (s) { return "<button type='button' data-do='status' data-value='" + s[0] + "' aria-pressed='" + (s[0] === t.status) + "'>" + s[1] + "</button>"; }).join("") + "</div>" +
+      (t.rewardLuna ? "<p class='adm-hint' style='margin-top:0.7rem'>Rewarded " + esc(Number(t.rewardLuna) / 100000) + " NIM</p>"
+        : t.status === "integrated"
+          ? "<div class='adm-bar' style='margin:0.7rem 0 0'><input class='adm-input' type='number' id='nim' min='0.1' max='2' step='0.01' value='0.25' aria-label='NIM reward'/><button type='button' class='adm-btn' data-do='reward'>Send NIM</button></div>"
+          : "") + "</div></section>" + reportHtml(t.reportContext) + "</div></div>";
+  }
+  async function showTicket(id) {
+    var mine = ++turn;
+    var out = await admApi("/api/admin/feedback/" + encodeURIComponent(id));
+    if (mine !== turn) return;
+    if (out.status === 404) { admToast("Ticket not found", true); location.hash = ""; return; }
+    if (!out.ok || !out.body.ticket) { gate(out.status || "network error"); return; }
+    $("ticket").innerHTML = ticketHtml(out.body.ticket);
+    $("gate").innerHTML = "";
+    $("inbox").hidden = true;
+    $("ticket").hidden = false;
+    admLoadIdenticons($("ticket"));
+  }
+  $("ticket").addEventListener("click", async function (e) {
+    var b = e.target.closest("[data-do]");
+    if (!b) return;
+    var id = location.hash.slice(1);
+    var path = "/api/admin/feedback/" + id;
+    var out;
+    if (b.dataset.do === "reply") {
+      var text = $("reply").value.trim();
+      if (!text) return;
+      b.disabled = true;
+      out = await admApi(path + "/messages", "POST", { message: text });
+    } else if (b.dataset.do === "status") {
+      if ($("reply").value.trim() && !confirm("Discard the reply you started?")) return;
+      b.disabled = true;
+      out = await admApi(path, "PATCH", { status: b.dataset.value });
+    } else {
+      var nim = Number($("nim").value);
+      if (!(nim >= 0.1 && nim <= 2)) { admToast("Enter 0.1 to 2 NIM", true); return; }
+      if (!confirm("Send " + nim + " NIM to this player?")) return;
+      b.disabled = true;
+      out = await admApi(path + "/reward", "POST", { amountNim: nim });
     }
-    function identImg(wallet, size) {
-      var w = escHtml(String(wallet || "").trim());
-      if (!w) return "";
-      var px = size || 22;
-      return (
-        '<img class="fb-ident" data-fb-wallet="' + w + '" alt="" width="' + px +
-        '" height="' + px + '" />'
-      );
-    }
-    async function fetchIdenticon(wallet) {
-      var w = String(wallet || "").trim();
-      if (!w) return "";
-      if (identiconCache[w]) return identiconCache[w];
-      try {
-        var r = await fetch("/api/identicon/" + encodeURIComponent(w), { cache: "force-cache" });
-        if (!r.ok) return "";
-        var j = await r.json();
-        var url = String(j.identicon || "");
-        identiconCache[w] = url;
-        return url;
-      } catch (e) {
-        return "";
-      }
-    }
-    async function hydrateIdenticons(root) {
-      if (!root) return;
-      var imgs = root.querySelectorAll("img[data-fb-wallet]");
-      for (var i = 0; i < imgs.length; i++) {
-        var img = imgs[i];
-        var w = img.getAttribute("data-fb-wallet") || "";
-        if (!w || img.dataset.fbLoaded === "1") continue;
-        var url = await fetchIdenticon(w);
-        if (url) img.src = url;
-        img.dataset.fbLoaded = "1";
-      }
-    }
-    function readAuthToken() {
-      if (typeof window.__nsHydrateMainSiteAuth === "function") {
-        window.__nsHydrateMainSiteAuth();
-      }
-      for (var i = 0; i < AUTH_KEYS.length; i++) {
-        var t = sessionStorage.getItem(AUTH_KEYS[i]);
-        if (t) return t;
-      }
-      return "";
-    }
-    function escHtml(s) {
-      return String(s || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/"/g, "&quot;");
-    }
-    ${adminPlayerLinkClientJs()}
-    function walletCell(ticketOrWallet) {
-      var w = "";
-      var username = null;
-      var displayName = "";
-      if (ticketOrWallet && typeof ticketOrWallet === "object") {
-        w = String(ticketOrWallet.wallet || "").trim();
-        username = ticketOrWallet.username || null;
-        displayName = String(ticketOrWallet.displayName || "").trim();
-      } else {
-        w = String(ticketOrWallet || "").trim();
-      }
-      if (!w) return "-";
-      return (
-        '<span class="fb-wallet">' + identImg(w, 22) +
-        '<span class="fb-wallet__text">' +
-        adminPlayerLinkHtml({ wallet: w, username: username, displayName: displayName }) +
-        "</span></span>"
-      );
-    }
-    function fmtTime(ms) {
-      if (!ms) return "-";
-      try { return new Date(ms).toISOString().replace("T", " ").slice(0, 19) + " UTC"; }
-      catch { return String(ms); }
-    }
-    function badge(status) {
-      var cls = "fb-badge fb-badge--" + escHtml(status || "open");
-      return '<span class="' + cls + '">' + escHtml(status || "open") + "</span>";
-    }
-    function authGateHtml(msg) {
-      return (
-        "<div class='ms-auth-gate ms-auth-gate--standalone'>" +
-        "<div class='ms-auth-gate-msg'>" + escHtml(msg || "You must be signed in.") + "</div>" +
-        "</div>"
-      );
-    }
-    async function api(token, path, opts) {
-      opts = opts || {};
-      var headers = Object.assign(
-        { authorization: "Bearer " + token },
-        opts.headers || {}
-      );
-      var fetchOpts = Object.assign({}, opts, { headers: headers, cache: "no-store" });
-      var r = await fetch(path, fetchOpts);
-      var body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
-      return { status: r.status, body: body };
-    }
-    function renderReportContext(ticket) {
-      var ctx = ticket.reportContext;
-      if (!ctx || typeof ctx !== "object") return "";
-      var wallet = String(ctx.reportedWallet || "").trim();
-      var name = String(ctx.reportedDisplayName || "").trim() || "Unknown";
-      var username = ctx.reportedUsername || null;
-      var quoted = String(ctx.reportedMessage || "").trim();
-      var history = Array.isArray(ctx.reportedUserChatHistory)
-        ? ctx.reportedUserChatHistory.slice()
-        : [];
-      history.sort(function (a, b) {
-        return (a.at || 0) - (b.at || 0);
-      });
-      var historyHtml = "";
-      if (history.length) {
-        var lines = history.map(function (line) {
-          var text = String(line.text || "");
-          var at = line.at || 0;
-          var isReported =
-            quoted &&
-            text === quoted &&
-            (!ctx.reportedAtMs || Math.abs(at - ctx.reportedAtMs) < 5000);
-          return (
-            '<div class="fb-chat-history__line' +
-            (isReported ? " fb-chat-history__line--reported" : "") +
-            '"><span class="fb-chat-history__time">' +
-            fmtTime(at) +
-            "</span>" +
-            escHtml(text) +
-            "</div>"
-          );
-        }).join("");
-        historyHtml =
-          '<div class="fb-chat-history"><h3>Recent chat from reported player</h3>' +
-          '<div class="fb-chat-history__list">' +
-          lines +
-          "</div></div>";
-      } else if (ticket.source === "report") {
-        historyHtml =
-          '<p class="hint">No recent chat history was captured for this player (messages may have expired from the server backlog).</p>';
-      }
-      return (
-        '<div class="fb-report"><h3>Chat report</h3>' +
-        (wallet
-          ? '<div class="fb-report__player">' +
-            identImg(wallet, 36) +
-            '<div><div class="fb-submitter__name">' +
-            adminPlayerLinkHtml({ wallet: wallet, username: username, displayName: name }) +
-            "</div><div class='hint mono' title='" +
-            escHtml(wallet) +
-            "'>" +
-            escHtml(walletShort(wallet)) +
-            "</div></div></div>"
-          : "") +
-        (quoted
-          ? '<div class="fb-report__quoted">' + escHtml(quoted) + "</div>"
-          : '<p class="hint">No quoted message.</p>') +
-        historyHtml +
-        "</div>"
-      );
-    }
-    function renderDetail(token, ticket) {
-      if (!ticket) {
-        return '<p class="hint">Could not load this ticket.</p>';
-      }
-      var msgs = (ticket.messages || []).slice().sort(function (a, b) {
-        return (b.createdAtMs || 0) - (a.createdAtMs || 0);
-      }).map(function (m) {
-        var who = m.isAdmin
-          ? "Admin"
-          : adminPlayerLinkHtml({
-              wallet: m.authorWallet,
-              username: m.authorUsername,
-              displayName: m.authorDisplayName,
-            });
-        return (
-          '<div class="fb-msg' + (m.isAdmin ? " fb-msg--admin" : "") + '">' +
-          '<div class="fb-msg__meta">' + who + " · " + fmtTime(m.createdAtMs) + "</div>" +
-          '<div class="fb-msg__body">' + escHtml(m.body) + "</div></div>"
-        );
-      }).join("");
-      var reward = "";
-      if (ticket.rewardLuna) {
-        var nim = (Number(ticket.rewardLuna) / 100000).toFixed(4);
-        reward = '<p class="ok">Rewarded: ' + escHtml(nim) + " NIM</p>";
-      } else if (ticket.status === "integrated") {
-        reward =
-          '<div class="fb-reward">' +
-          '<label>NIM reward <input type="number" id="fb-reward-nim" min="0.1" max="2" step="0.01" value="0.25"/></label>' +
-          '<button type="button" class="primary" id="fb-reward-btn">Send NIM</button>' +
-          "</div>";
-      }
-      var submitter = String(ticket.wallet || "").trim();
-      return (
-        '<button type="button" class="fb-back" id="fb-back-btn">← Back to inbox</button>' +
-        '<h2>Ticket ' + escHtml(ticket.id.slice(0, 8)) + "…</h2>" +
-        '<p class="hint">' + badge(ticket.status) + " · " + escHtml(ticket.kind) +
-        (ticket.source === "report" ? " · report" : "") +
-        " · updated " + fmtTime(ticket.updatedAtMs) + "</p>" +
-        (submitter
-          ? '<div class="fb-submitter">' + identImg(submitter, 40) +
-            '<div><div class="fb-submitter__name">Reporter: ' +
-            adminPlayerLinkHtml({
-              wallet: submitter,
-              username: ticket.username,
-              displayName: ticket.displayName,
-            }) +
-            "</div><div class='hint mono' title='" +
-            escHtml(submitter) +
-            "'>" +
-            escHtml(walletShort(submitter)) +
-            "</div></div></div>"
-          : "") +
-        renderReportContext(ticket) +
-        '<div class="fb-thread">' + msgs + "</div>" +
-        '<div class="fb-actions">' +
-        '<button type="button" data-status="answered">Mark answered</button>' +
-        '<button type="button" data-status="integrated">Mark integrated</button>' +
-        '<button type="button" data-status="closed">Close</button>' +
-        "</div>" +
-        reward +
-        '<div class="fb-reply">' +
-        '<textarea id="fb-reply-text" maxlength="700" placeholder="Admin reply…"></textarea>' +
-        '<div style="margin-top:0.45rem;display:flex;gap:0.45rem;align-items:center;">' +
-        '<button type="button" class="primary" id="fb-reply-btn">Send reply</button>' +
-        '<span id="fb-detail-msg" class="ok" hidden></span>' +
-        "</div></div>"
-      );
-    }
-    function renderList(tickets, total) {
-      if (!tickets.length) {
-        return '<p class="hint">No tickets match filters.</p>';
-      }
-      var rows = tickets.map(function (t) {
-        return (
-          "<tr data-id=\\"" + escHtml(t.id) + "\\">" +
-          "<td>" + badge(t.status) + "</td>" +
-          "<td>" + escHtml(t.kind) + "</td>" +
-          "<td>" + walletCell(t) + "</td>" +
-          "<td>" + escHtml((t.preview || "").slice(0, 48)) + "</td>" +
-          "<td>" + fmtTime(t.updatedAtMs) + "</td></tr>"
-        );
-      }).join("");
-      return (
-        '<p class="hint">' + total + " ticket(s)</p>" +
-        '<table class="fb-table"><thead><tr><th>Status</th><th>Kind</th><th>Player</th><th>Preview</th><th>Updated</th></tr></thead>' +
-        "<tbody>" + rows + "</tbody></table>"
-      );
-    }
-    async function loadList(token) {
-      var q = "?limit=80";
-      if (filterStatus) q += "&status=" + encodeURIComponent(filterStatus);
-      if (filterKind) q += "&kind=" + encodeURIComponent(filterKind);
-      if (filterWallet.trim()) q += "&wallet=" + encodeURIComponent(filterWallet.trim());
-      return api(token, "/api/admin/feedback" + q);
-    }
-    function renderInboxPanel(tickets, total) {
-      return (
-        '<div class="fb-panel"><h2>Inbox</h2>' +
-        '<div class="fb-filters">' +
-        '<select id="fb-filter-status"><option value="">All statuses</option>' +
-        '<option value="open">open</option><option value="answered">answered</option>' +
-        '<option value="integrated">integrated</option><option value="closed">closed</option></select>' +
-        '<select id="fb-filter-kind"><option value="">All kinds</option>' +
-        '<option value="bug">bug</option><option value="feature">feature</option>' +
-        '<option value="suggestion">suggestion</option></select>' +
-        '<input id="fb-filter-wallet" placeholder="Wallet filter" />' +
-        '<button type="button" id="fb-filter-btn">Apply</button></div>' +
-        '<div id="fb-list">' + renderList(tickets, total) + "</div></div>"
-      );
-    }
-    function wireInbox(token) {
-      var statusEl = document.getElementById("fb-filter-status");
-      var kindEl = document.getElementById("fb-filter-kind");
-      var walletEl = document.getElementById("fb-filter-wallet");
-      if (statusEl) statusEl.value = filterStatus;
-      if (kindEl) kindEl.value = filterKind;
-      if (walletEl) walletEl.value = filterWallet;
-      document.getElementById("fb-filter-btn")?.addEventListener("click", function () {
-        filterStatus = statusEl ? statusEl.value : "";
-        filterKind = kindEl ? kindEl.value : "";
-        filterWallet = walletEl ? walletEl.value : "";
-        view = "list";
-        void refresh(token);
-      });
-      document.querySelectorAll(".fb-table tr[data-id]").forEach(function (row) {
-        row.addEventListener("click", function () {
-          selectedId = row.getAttribute("data-id") || "";
-          view = "detail";
-          void refresh(token);
-        });
-      });
-    }
-    async function loadDetail(token, id) {
-      return api(token, "/api/admin/feedback/" + encodeURIComponent(id));
-    }
-    function wireDetail(token, ticket) {
-      if (!ticket) return;
-      document.getElementById("fb-back-btn")?.addEventListener("click", function () {
-        view = "list";
-        void refresh(token);
-      });
-      panel.querySelectorAll("[data-status]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var st = btn.getAttribute("data-status");
-          void (async function () {
-            var out = await api(token, "/api/admin/feedback/" + encodeURIComponent(ticket.id), {
-              method: "PATCH",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ status: st }),
-            });
-            if (out.status === 200) {
-              await refresh(token);
-            } else if (out.status === 401) {
-              await load();
-            }
-          })();
-        });
-      });
-      var replyBtn = document.getElementById("fb-reply-btn");
-      if (replyBtn) {
-        replyBtn.addEventListener("click", function () {
-          var ta = document.getElementById("fb-reply-text");
-          var msg = ta ? ta.value.trim() : "";
-          if (!msg) return;
-          void (async function () {
-            var out = await api(token, "/api/admin/feedback/" + encodeURIComponent(ticket.id) + "/messages", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ message: msg }),
-            });
-            if (out.status === 200) {
-              await refresh(token);
-            } else if (out.status === 401) {
-              await load();
-            }
-          })();
-        });
-      }
-      var rewardBtn = document.getElementById("fb-reward-btn");
-      if (rewardBtn) {
-        rewardBtn.addEventListener("click", function () {
-          var inp = document.getElementById("fb-reward-nim");
-          var nim = inp ? Number(inp.value) : 0;
-          if (!Number.isFinite(nim) || nim < 0.1 || nim > 2) return;
-          void (async function () {
-            var out = await api(token, "/api/admin/feedback/" + encodeURIComponent(ticket.id) + "/reward", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ amountNim: nim }),
-            });
-            if (out.status === 200) {
-              await refresh(token);
-            } else if (out.status === 401) {
-              await load();
-            }
-          })();
-        });
-      }
-    }
-    async function refresh(token) {
-      var panel = document.getElementById("panel");
-      var docTitle = document.getElementById("fbDocTitle");
-      if (!panel) return;
-      var listOut = await loadList(token);
-      if (listOut.status === 401) {
-        if (docTitle) docTitle.hidden = true;
-        panel.innerHTML = authGateHtml("You must be signed in.");
-        return;
-      }
-      if (listOut.status === 403) {
-        if (docTitle) docTitle.hidden = false;
-        panel.innerHTML = "<p class='err'>Forbidden</p><p class='hint'>Server admin wallet only.</p>";
-        return;
-      }
-      if (listOut.status !== 200) {
-        if (docTitle) docTitle.hidden = false;
-        panel.innerHTML = "<p class='err'>Could not load feedback (" + listOut.status + ").</p>";
-        return;
-      }
-      if (docTitle) docTitle.hidden = false;
-      var tickets = listOut.body.tickets || [];
-      var total = listOut.body.total || tickets.length;
-      if (view === "detail" && selectedId) {
-        var dOut = await loadDetail(token, selectedId);
-        if (dOut.status === 401) {
-          if (docTitle) docTitle.hidden = true;
-          panel.innerHTML = authGateHtml("You must be signed in.");
-          return;
-        }
-        if (dOut.status !== 200 || !dOut.body.ticket) {
-          view = "list";
-          selectedId = "";
-          panel.innerHTML = renderInboxPanel(tickets, total);
-          void hydrateIdenticons(panel);
-          wireInbox(token);
-          return;
-        }
-        panel.innerHTML =
-          '<div class="fb-panel" id="fb-detail">' + renderDetail(token, dOut.body.ticket) + "</div>";
-        void hydrateIdenticons(panel);
-        wireDetail(token, dOut.body.ticket);
-        return;
-      }
-      view = "list";
-      panel.innerHTML = renderInboxPanel(tickets, total);
-      void hydrateIdenticons(panel);
-      wireInbox(token);
-    }
-    async function load() {
-      var panel = document.getElementById("panel");
-      var docTitle = document.getElementById("fbDocTitle");
-      if (!panel) return;
-      var token = readAuthToken();
-      if (!token) {
-        if (docTitle) docTitle.hidden = true;
-        panel.innerHTML = authGateHtml("You must be signed in.");
-        return;
-      }
-      await refresh(token);
-    }
-    load();
+    b.disabled = false;
+    if (!out.ok) { admToast(admError(out), true); return; }
+    admToast(b.dataset.do === "status" ? "Saved" : "Sent");
+    if (location.hash.slice(1) === id) void showTicket(id);
+  });
+
+  function route() {
+    var id = location.hash.slice(1);
+    window.scrollTo(0, 0);
+    void (id ? showTicket(id) : showInbox());
+  }
+  $("status").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-status]");
+    if (b) { status = b.dataset.status; page = 0; void showInbox(); }
+  });
+  $("kind").addEventListener("change", function () { page = 0; void showInbox(); });
+  $("player").addEventListener("change", function () { page = 0; void showInbox(); });
+  $("list").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-page]");
+    var tr = e.target.closest("tr[data-href]");
+    if (b) { page = Number(b.dataset.page); void showInbox(); }
+    else if (tr && !e.target.closest("a")) location.hash = tr.dataset.href;
+  });
+  window.addEventListener("hashchange", route);
+  if (readAuthToken()) route(); else gate(0);
+})();
   </script>
 </body>
 </html>`;

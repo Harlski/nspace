@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cachedFileRead } from "./jsonFileCache.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,7 +24,7 @@ function ensureDir(): void {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-function readStore(): StoreFile {
+function parseStore(): StoreFile {
   if (!fs.existsSync(STORE_FILE)) {
     return { usernameSetBanned: {}, channelMuted: {}, miningBanned: {} };
   }
@@ -51,6 +52,9 @@ function readStore(): StoreFile {
     return { usernameSetBanned: {}, channelMuted: {}, miningBanned: {} };
   }
 }
+
+/** Shared copy for reads. Anything that edits and writes the store starts from `parseStore()`. */
+const readStore = cachedFileRead(STORE_FILE, parseStore);
 
 function writeStore(data: StoreFile): void {
   ensureDir();
@@ -100,7 +104,7 @@ export function setUsernameSetBanned(
 ): void {
   const k = normalizeKey(target);
   if (!k) throw new Error("missing_address");
-  const data = readStore();
+  const data = parseStore();
   if (banned) {
     data.usernameSetBanned[k] = { at: Date.now(), by: actorCompact };
   } else {
@@ -116,7 +120,7 @@ export function setChannelMuted(
 ): void {
   const k = normalizeKey(target);
   if (!k) throw new Error("missing_address");
-  const data = readStore();
+  const data = parseStore();
   if (muted) {
     data.channelMuted[k] = { at: Date.now(), by: actorCompact };
   } else {
@@ -133,7 +137,7 @@ export function setMiningBanned(
 ): void {
   const k = normalizeKey(target);
   if (!k) throw new Error("missing_address");
-  const data = readStore();
+  const data = parseStore();
   if (banned) {
     const row: MiningBanRow = { at: Date.now(), by: actorCompact };
     const sanitized = sanitizeMiningBanNote(note);

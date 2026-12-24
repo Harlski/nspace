@@ -81,24 +81,36 @@ export function mainSiteSessionBridgeSnippet(): string {
       return entries;
     }
   }
-  function pickCachedSession() {
+  function walletKey(address) {
+    return String(address || "").replace(/\\s+/g, "").toUpperCase();
+  }
+  /* A valid session for the tab's own wallet wins, then the most recent valid one. */
+  function pickCachedSession(address) {
     var entries = migrateLegacy(readAccountEntries());
     if (!entries.length) return null;
+    var want = walletKey(address);
+    for (var w = 0; want && w < entries.length; w++) {
+      if (walletKey(entries[w].address) === want && !tokenExpired(entries[w].token)) return entries[w];
+    }
     for (var i = 0; i < entries.length; i++) {
       if (!tokenExpired(entries[i].token)) return entries[i];
     }
     return entries[0];
   }
-  function sessionHasToken() {
+  function tabToken() {
     for (var i = 0; i < AUTH_KEYS.length; i++) {
-      if (sessionStorage.getItem(AUTH_KEYS[i])) return true;
+      var t = sessionStorage.getItem(AUTH_KEYS[i]);
+      if (t) return t;
     }
-    return false;
+    return "";
   }
   function hydrateFromGameCache() {
-    if (sessionHasToken()) return false;
-    var pick = pickCachedSession();
+    var current = tabToken();
+    if (current && !tokenExpired(current)) return false;
+    var pick = pickCachedSession(sessionStorage.getItem(AUTH_ADDR_KEY));
     if (!pick || !pick.token) return false;
+    /* An expired tab token only gives way to a valid session. */
+    if (current && tokenExpired(pick.token)) return false;
     for (var j = 0; j < AUTH_KEYS.length; j++) {
       sessionStorage.setItem(AUTH_KEYS[j], pick.token);
     }

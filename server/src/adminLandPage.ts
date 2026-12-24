@@ -4,6 +4,7 @@ import {
   analyticsTopbarCss,
   analyticsTopbarHtml,
 } from "./analyticsTopbar.js";
+import { adminUiClientJs, adminUiCss } from "./adminUi.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 
 /** HTML shell for `/admin/land` - who can enter, prices, what is sold in each room, and late payments. */
@@ -20,40 +21,26 @@ export function adminLandPageHtml(): string {
     ${analyticsPageRootCss()}
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
-    .ms-panel.land { max-width: 64rem; margin-bottom: 1rem; font-size: 0.86rem; line-height: 1.5; }
-    .land h2 { font-size: 1rem; margin: 0 0 0.6rem; color: var(--ms-text-heading); }
-    .land h3 { font-size: 0.88rem; margin: 1.3rem 0 0.5rem; color: var(--ms-text-heading); }
+    ${adminUiCss()}
+    .land { padding: 0 0.9rem 0.9rem; font-size: 0.86rem; }
+    .land > h2, .land .adm-cols h2 { margin: 0; padding: 0.7rem 0 0.4rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b9cb3; }
+    .land h3 { margin: 1.1rem 0 0.5rem; font-size: 0.86rem; color: var(--ms-text-heading); }
     .land a { color: var(--ms-link); }
-    .hint { font-size: 0.8rem; color: #8b9cb3; margin: 0 0 0.8rem; }
-    [hidden] { display: none !important; }
-    #status { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); max-width: 90vw; padding: 0.6rem 1rem; border-radius: 8px; background: #14532d; color: #ecfdf3; font-size: 0.86rem; z-index: 20; }
-    #status.bad { background: #7f1d1d; color: #fff1f1; }
-    .err { color: #f87171; font-size: 0.82rem; }
+    .hint { margin: 0 0 0.7rem; font-size: 0.78rem; font-weight: 400; color: #8b9cb3; }
     .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0 0 0.6rem; }
-    .row > span { color: #b8c5d9; }
-    .land input[type=text], .land input[type=number], .land select { background: #0b111b; color: #e6edf3; border: 1px solid #2a394f; border-radius: 6px; padding: 0.4rem 0.55rem; font: inherit; min-width: 0; }
-    .land input[type=number] { width: 7rem; }
+    .row > span { font-weight: 400; color: #b8c5d9; }
+    .land input[type=checkbox]:not(.adm-switch), .land input[type=radio] { accent-color: var(--ms-accent); }
     .land input.short { width: 4.5rem; }
     .land input[data-name] { width: 16rem; max-width: 100%; }
-    .land button { background: var(--ms-accent); color: #eef6ff; border: 1px solid var(--ms-accent-hover-border); border-radius: 6px; padding: 0.4rem 0.75rem; cursor: pointer; font: inherit; }
-    .land button.quiet { background: transparent; border-color: #2a394f; color: #c8d4e4; }
-    .land button:disabled { opacity: 0.5; cursor: default; }
-    .land :focus-visible { outline: 2px solid var(--ms-link); outline-offset: 2px; }
     .tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; }
-    .land .tabs button { background: transparent; border-color: #2a394f; color: #c8d4e4; text-align: left; }
-    .land .tabs button[aria-pressed=true] { background: var(--ms-accent); border-color: var(--ms-accent-hover-border); color: #fff; }
-    .tabs small { display: block; opacity: 0.8; }
-    .stats { display: flex; flex-wrap: wrap; gap: 0.5rem 1.6rem; margin: 0 0 0.4rem; }
-    .stats b { display: block; font-size: 1.05rem; color: #e6edf3; }
-    .stats span { color: #8b9cb3; font-size: 0.78rem; }
-    .map { display: block; width: 100%; height: 22rem; background: #0b111b; border: 1px solid #263348; border-radius: 10px; }
+    .tabs button { text-align: left; }
+    .tabs button[aria-pressed=true] { background: var(--ms-accent); border-color: var(--ms-accent-hover-border); color: #fff; }
+    .tabs small { display: block; font-weight: 400; opacity: 0.8; }
+    .map { display: block; width: 100%; height: 17rem; background: #0b111b; border: 1px solid #263348; border-radius: 10px; }
     .map .plot { cursor: pointer; }
     .map rect { shape-rendering: crispEdges; vector-effect: non-scaling-stroke; stroke-width: 2; }
     .map .plot--on rect { stroke: #fff; }
-    .scroll { overflow: auto; max-height: 26rem; }
-    .land table { width: 100%; border-collapse: collapse; }
-    .land th { text-align: left; font-size: 0.74rem; color: #8b9cb3; font-weight: 600; padding: 0.3rem 0.5rem; white-space: nowrap; }
-    .land td { padding: 0.35rem 0.5rem; border-top: 1px solid #1f2a3b; }
+    .scroll { overflow: auto; max-height: 26rem; border: 1px solid #1e293a; border-radius: 10px; }
     .land td.n, .land th.n { text-align: right; font-variant-numeric: tabular-nums; }
     tr.on td { background: rgba(90, 160, 255, 0.12); }
     .dot { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 3px; margin-right: 0.4rem; }
@@ -62,16 +49,15 @@ export function adminLandPageHtml(): string {
     .late--done { opacity: 0.6; }
     .late b { font-size: 1rem; }
     .late .mono { overflow-wrap: anywhere; font-size: 0.78rem; color: #b8c5d9; }
-    .late button { margin-top: 0.5rem; }
+    .late .adm-btn { margin-top: 0.5rem; }
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("land")}
   <h1 class="ms-doc-title">Land</h1>
-  <section id="general" class="ms-panel land">Loading…</section>
-  <section id="rooms" class="ms-panel land" hidden></section>
-  <section id="late" class="ms-panel land" hidden></section>
-  <div id="status" role="status" hidden></div>
+  <section id="general" class="adm-card land">Loading…</section>
+  <section id="rooms" class="adm-card land" hidden></section>
+  <section id="late" class="adm-card land" hidden></section>
   <script>
     var query = new URLSearchParams(location.search);
     var pickedOrder = query.get("order");
@@ -82,30 +68,16 @@ export function adminLandPageHtml(): string {
     var roomsEl = document.getElementById("rooms");
     var lateEl = document.getElementById("late");
     var LUNA = 100000;
-    var MODES = [["off", "Off: closed to everyone"], ["admin", "Admin only: for testing, players don't see it"], ["on", "On: open to everyone"]];
+    var MODES = [["off", "Off"], ["admin", "Admins"], ["on", "Everyone"]];
 
-    function readAuthToken() {
-      if (typeof window.__nsHydrateMainSiteAuth === "function") window.__nsHydrateMainSiteAuth();
-      return sessionStorage.getItem("nspace_analytics_auth_token") || sessionStorage.getItem("nspace_pending_payouts_token") || "";
-    }
-    function esc(s) {
-      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    }
+    ${adminUiClientJs()}
     function num(n) { return Number(n).toLocaleString("en-US"); }
     function nim(luna) { return (Number(luna) / LUNA).toLocaleString("en-US", { maximumFractionDigits: 5 }) + " NIM"; }
     function when(ms) { return new Date(ms).toLocaleString(); }
     function day(ms) { return ms ? new Date(ms).toLocaleDateString() : ""; }
     function player(address, name) { return "<a href='/admin/user/" + encodeURIComponent(address) + "'>" + esc(name) + "</a>"; }
     function currentRoom() { return data.rooms.find(function (r) { return r.id === pickedRoom; }) || data.rooms[0]; }
-    var sayTimer = 0;
-    function say(text, bad) {
-      var el = document.getElementById("status");
-      el.className = bad ? "bad" : "";
-      el.textContent = text;
-      el.hidden = false;
-      clearTimeout(sayTimer);
-      sayTimer = setTimeout(function () { el.hidden = true; }, bad ? 9000 : 3500);
-    }
+    var say = admToast;
 
     async function api(path, body) {
       var r = await fetch(path, {
@@ -115,7 +87,7 @@ export function adminLandPageHtml(): string {
         cache: "no-store",
       });
       var j = await r.json().catch(function () { return {}; });
-      if (!r.ok) throw new Error(r.status === 403 ? "Server admin wallet only." : String(j.error || "Failed (" + r.status + ")."));
+      if (!r.ok) throw Object.assign(new Error(String(j.error || "Failed (" + r.status + ").")), { status: r.status });
       return j;
     }
 
@@ -123,10 +95,10 @@ export function adminLandPageHtml(): string {
 
     function pricingHtml(p) {
       function input(key, value, min, max, label, cls) {
-        return "<input type='number' data-price='" + key + "' value='" + value + "' min='" + min + "' max='" + max + "' step='" + (key === "price" ? "any" : "1") + "' class='" + (cls || "") + "' aria-label='" + label + "'/>";
+        return "<input type='number' data-price='" + key + "' value='" + value + "' min='" + min + "' max='" + max + "' step='" + (key === "price" ? "any" : "1") + "' class='adm-input " + (cls || "") + "' aria-label='" + label + "'/>";
       }
       return "<div class='row'>" + input("price", p.priceLuna / LUNA, 0.00001, 1000000, "NIM per tile") + "<span>NIM per tile</span></div>" +
-        "<div class='row'>" + input("maxTiles", p.maxTiles, 0, 1000000, "Most tiles per player") + "<span>most tiles one player can own in a room (0 = no limit)</span></div>" +
+        "<div class='row'>" + input("maxTiles", p.maxTiles, 0, 1000000, "Most tiles per player") + "<span>tiles at most per player and room (0 = no limit)</span></div>" +
         "<div class='row'><label><input type='checkbox' data-price='on'" + (p.discountOn ? " checked" : "") + "/> Lower the price while nobody buys</label></div>" +
         "<div class='row' data-discount" + (p.discountOn ? "" : " hidden") + "><span>Every</span>" + input("days", p.everyDays, 1, 365, "Days without a sale", "short") +
         "<span>days without a sale, take off</span>" + input("step", p.stepPercent, 1, 90, "Percent off per step", "short") +
@@ -154,11 +126,11 @@ export function adminLandPageHtml(): string {
       var mode = data.mode === "public" ? "on" : data.mode;
       var follow = data.rooms.filter(function (r) { return r.pricing.usesDefault; }).length;
       general.innerHTML =
-        "<h2>Who can enter</h2><div class='row'><select id='mode' aria-label='Who can enter'>" +
-        MODES.map(function (m) { return "<option value='" + m[0] + "'" + (m[0] === mode ? " selected" : "") + ">" + m[1] + "</option>"; }).join("") +
-        "</select></div><p class='hint'>Counts for every room with land, at once. Admins who buy while testing pay real NIM.</p>" +
-        "<h3>Default price</h3><p class='hint'>For every room without a price of its own (" + follow + " of " + data.rooms.length + " now).</p>" +
-        "<form id='defaults' novalidate>" + pricingHtml(data.defaults) + "<button type='submit'>Save default</button></form>";
+        "<div class='adm-cols'><div><h2>Who can enter</h2><div class='row'><div class='adm-seg' role='radiogroup' aria-label='Who can enter'>" +
+        MODES.map(function (m) { return "<label><input type='radio' name='mode' value='" + m[0] + "'" + (m[0] === mode ? " checked" : "") + "/><span>" + m[1] + "</span></label>"; }).join("") +
+        "</div></div><p class='hint'>All rooms with land. Admins also pay real NIM.</p></div>" +
+        "<div><h2>Default price</h2><p class='hint'>Used by " + follow + " of " + data.rooms.length + (data.rooms.length === 1 ? " room" : " rooms") + "</p>" +
+        "<form id='defaults' novalidate>" + pricingHtml(data.defaults) + "<button type='submit' class='adm-btn'>Save default</button></form></div></div>";
       var form = document.getElementById("defaults");
       bindDiscount(form);
       form.addEventListener("submit", async function (e) {
@@ -169,15 +141,18 @@ export function adminLandPageHtml(): string {
           say("Default price saved.");
         } catch (err) { say(err.message, true); }
       });
-      var select = document.getElementById("mode");
-      select.addEventListener("change", async function () {
-        var ask = select.value === "on" ? "Open land to all players?" : "Players in rooms with land are moved out at once. Land they own stays theirs. Continue?";
-        if (!(mode !== "on" && select.value === "admin") && !confirm(ask)) { select.value = mode; return; }
-        try {
-          await api("/api/admin/settings", { landMode: select.value });
-          await refresh(true);
-          say("Saved.");
-        } catch (err) { select.value = mode; say(err.message, true); }
+      general.querySelectorAll("[name=mode]").forEach(function (radio) {
+        radio.addEventListener("change", async function () {
+          function back() { general.querySelector("[name=mode][value=" + mode + "]").checked = true; }
+          var next = radio.value;
+          var ask = next === "on" ? "Open land to all players?" : "Players in rooms with land are moved out at once. Land they own stays theirs. Continue?";
+          if (!(mode !== "on" && next === "admin") && !confirm(ask)) { back(); return; }
+          try {
+            await api("/api/admin/settings", { landMode: next });
+            await refresh(true);
+            say("Saved.");
+          } catch (err) { back(); say(err.message, true); }
+        });
       });
     }
 
@@ -205,11 +180,11 @@ export function adminLandPageHtml(): string {
       roomsEl.hidden = false;
       var room = currentRoom();
       var add = data.addable.length
-        ? "<h3>Sell land around another room</h3><div class='row'><select id='add' aria-label='Official room'>" +
+        ? "<h3>Sell land around another room</h3><div class='row'><select class='adm-input' id='add' aria-label='Official room'>" +
           data.addable.map(function (r) { return "<option value='" + esc(r.id) + "'>" + esc(r.name) + "</option>"; }).join("") +
-          "</select><button type='button' class='quiet' id='add-go'>Sell land there</button></div>"
+          "</select><button type='button' class='adm-btn adm-btn--quiet' id='add-go'>Sell land there</button></div>"
         : "";
-      var addHint = "<p class='hint'>New rooms: in the game, Rooms, Create a room, Official room, Sell land around it.</p>";
+      var addHint = "<p class='hint'>New land rooms are made in the game: Rooms, Create a room, Official room.</p>";
       if (!room) {
         roomsEl.innerHTML = "<h2>Rooms</h2><p>" + (data.mode === "off" ? "No rooms with land yet. Set who can enter to Admin only or On first." : "No rooms with land yet.") + "</p>" +
           (data.mode === "off" ? "" : add + addHint);
@@ -222,31 +197,31 @@ export function adminLandPageHtml(): string {
         if (p.discountOn) now += " (" + (p.nowPercentOff ? p.nowPercentOff + "% off, " : "") + p.waitedDays + (p.waitedDays === 1 ? " day" : " days") + " without a sale)";
         roomsEl.innerHTML =
           "<h2>Rooms</h2><div class='tabs'>" + data.rooms.map(function (r) {
-            return "<button type='button' data-room='" + esc(r.id) + "' aria-pressed='" + (r.id === room.id) + "'>" + esc(r.name) + "<small>" + nim(r.pricing.nowLuna) + " per tile" + (r.selling ? "" : ", not selling") + "</small></button>";
+            return "<button type='button' class='adm-btn adm-btn--quiet' data-room='" + esc(r.id) + "' aria-pressed='" + (r.id === room.id) + "'>" + esc(r.name) + "<small>" + nim(r.pricing.nowLuna) + " per tile" + (r.selling ? "" : ", not selling") + "</small></button>";
           }).join("") + "</div>" +
-          "<div class='stats'>" + [[num(room.zones.length), "spaces"], [num(owners), "owners"], [num(tiles), "tiles sold"], [nim(room.sales.luna), "paid in " + num(room.sales.count) + (room.sales.count === 1 ? " sale" : " sales")], [num(room.online), "here now"]].map(function (s) {
-            return "<div><b>" + s[0] + "</b><span>" + s[1] + "</span></div>";
+          "<div class='adm-stats'>" + [[num(room.zones.length), "spaces"], [num(owners), "owners"], [num(tiles), "tiles sold"], [nim(room.sales.luna), "paid in " + num(room.sales.count) + (room.sales.count === 1 ? " sale" : " sales")], [num(room.online), "here now"]].map(function (s) {
+            return "<div class='adm-stat'><b>" + s[0] + "</b><span>" + s[1] + "</span></div>";
           }).join("") + "</div>" +
-          "<form id='room-form' novalidate><h3>Room</h3>" +
-          "<div class='row'><input type='text' data-room-name maxlength='48' value='" + esc(room.name) + "' aria-label='Room name'/><span>name players see</span></div>" +
+          "<div class='adm-cols'><form id='room-form' novalidate><h2>Room</h2>" +
+          "<div class='row'><input type='text' class='adm-input' data-room-name maxlength='48' value='" + esc(room.name) + "' aria-label='Room name'/><span>name players see</span></div>" +
           "<div class='row'><label><input type='checkbox' data-public" + (room.isPublic ? " checked" : "") + "/> Listed in the Rooms menu</label></div>" +
           (room.canStop ? "<div class='row'><label><input type='checkbox' data-selling" + (room.selling ? " checked" : "") + "/> Selling land</label></div>" : "") +
-          "<h3>Price</h3><p class='hint'>" + esc(now) + ". A new price counts at once; orders already open keep theirs.</p>" +
+          "<h3>Price</h3><p class='hint'>" + esc(now) + ". Open orders keep their price.</p>" +
           "<div class='row'><label><input type='radio' name='own' value='0'" + (p.usesDefault ? " checked" : "") + "/> Use the default (" + nim(data.defaults.priceLuna) + ")</label>" +
           "<label><input type='radio' name='own' value='1'" + (p.usesDefault ? "" : " checked") + "/> Its own price</label></div>" +
           "<div id='own-price'" + (p.usesDefault ? " hidden" : "") + ">" + pricingHtml(p) + "</div>" +
-          "<button type='submit'>Save room</button></form>" +
-          "<h3>Sold land</h3>" + mapHtml(room) +
+          "<button type='submit' class='adm-btn'>Save room</button></form>" +
+          "<div><h2>Sold land</h2>" + mapHtml(room) + "</div></div>" +
           (room.zones.length
-            ? "<div class='scroll'><table><thead><tr><th>Space</th><th>Owner</th><th class='n'>Tiles</th><th>Since</th><th></th></tr></thead><tbody>" +
+            ? "<h3>Spaces</h3><div class='scroll'><table class='adm-table'><thead><tr><th>Space</th><th>Owner</th><th class='n'>Tiles</th><th>Since</th><th></th></tr></thead><tbody>" +
               room.zones.map(function (z) {
-                return "<tr data-row='" + z.id + "'><td><span class='dot' style='background:hsl(" + z.hue + " 60% 55%)'></span><input type='text' data-name maxlength='24' value='" + esc(z.name) + "' placeholder='" + esc(z.ownerName) + "&#39;s space' aria-label='Name of the space'/></td>" +
+                return "<tr data-row='" + z.id + "'><td><span class='dot' style='background:hsl(" + z.hue + " 60% 55%)'></span><input type='text' class='adm-input' data-name maxlength='24' value='" + esc(z.name) + "' placeholder='" + esc(z.ownerName) + "&#39;s space' aria-label='Name of the space'/></td>" +
                   "<td>" + player(z.owner, z.ownerName) + "</td><td class='n'>" + num(z.tiles) + "</td><td>" + esc(day(z.since)) + "</td>" +
-                  "<td><button type='button' class='quiet' data-rename='" + z.id + "'>Rename</button></td></tr>";
+                  "<td><button type='button' class='adm-btn adm-btn--quiet' data-rename='" + z.id + "'>Rename</button></td></tr>";
               }).join("") + "</tbody></table></div>"
-            : "<p>Nothing sold here yet.</p>") +
+            : "") +
           (room.sales.latest.length
-            ? "<h3>Latest sales</h3><div class='scroll'><table><thead><tr><th>When</th><th>Player</th><th class='n'>Tiles</th><th class='n'>Paid</th></tr></thead><tbody>" +
+            ? "<h3>Latest sales</h3><div class='scroll'><table class='adm-table'><thead><tr><th>When</th><th>Player</th><th class='n'>Tiles</th><th class='n'>Paid</th></tr></thead><tbody>" +
               room.sales.latest.map(function (o) {
                 return "<tr><td>" + esc(when(o.at)) + "</td><td>" + player(o.owner, o.ownerName) + "</td><td class='n'>" + num(o.tiles) + "</td><td class='n'>" + nim(o.amountLuna) + "</td></tr>";
               }).join("") + "</tbody></table></div>"
@@ -337,15 +312,15 @@ export function adminLandPageHtml(): string {
         "Refund to " + player(o.owner, o.ownerName) + "<br/>" +
         "<span class='mono'>" + esc(o.owner) + "</span>" +
         (o.txHash ? "<br/><span class='mono'>Paid in tx " + esc(o.txHash) + "</span>" : "") + "<br/>" +
-        (o.refundedAt ? "Marked refunded " + esc(when(o.refundedAt)) : "<button type='button' data-done='" + esc(o.id) + "'>Mark as refunded</button>") +
+        (o.refundedAt ? "Marked refunded " + esc(when(o.refundedAt)) : "<button type='button' class='adm-btn' data-done='" + esc(o.id) + "'>Mark as refunded</button>") +
         "</div>";
     }
     async function loadLate() {
       var orders = (await api("/api/admin/land/late")).orders;
       lateEl.hidden = false;
       lateEl.innerHTML = "<h2>Late payments</h2>" +
-        "<p class='hint'>These players paid after their reservation ran out and someone else had bought the land. Send the NIM back from your wallet, then mark it here. Marking sends nothing by itself.</p>" +
-        (orders.length ? orders.map(orderHtml).join("") : "<p>No late payments.</p>");
+        "<p class='hint'>Paid too late for land someone else bought. Send the NIM back yourself, then mark it here.</p>" +
+        (orders.length ? orders.map(orderHtml).join("") : "<p class='hint'>None</p>");
       var el = pickedOrder && document.getElementById("o-" + pickedOrder);
       if (el) el.scrollIntoView({ block: "center" });
       lateEl.querySelectorAll("[data-done]").forEach(function (b) {
@@ -366,14 +341,15 @@ export function adminLandPageHtml(): string {
     async function start() {
       token = readAuthToken();
       if (!token) {
-        general.innerHTML = "<p class='err'>Not signed in.</p><p class='hint'>Open <a href='/admin'>Admin</a>, sign in, then return here.</p>";
+        general.outerHTML = admGate(0);
         return;
       }
       try {
         await refresh(true);
         await loadLate();
       } catch (e) {
-        general.innerHTML = "<p class='err'>" + esc(e.message || "Network error.") + "</p>";
+        if (data) say(e.message, true);
+        else general.outerHTML = admGate(e.status || "network error");
       }
     }
     void start();

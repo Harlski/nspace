@@ -2,6 +2,7 @@ import { mainSiteSessionBridgeSnippet } from "./mainSiteSessionBridgeSnippet.js"
 import { browserTermsPrivacyRuntimeScript } from "./browserTermsPrivacyAuthSnippet.js";
 import { mainSiteAuthTopbarRuntimeScript } from "./mainSiteAuthTopbar.js";
 import {
+  adminNavBarHtml,
   mainSiteNavDropdownCss,
   mainSiteNavDropdownHtml,
   mainSiteNavRuntimeScript,
@@ -195,6 +196,7 @@ export function analyticsTopbarHtml(currentPage: MainSiteHeaderPage = "analytics
         <div id="authUser" class="auth-user" style="display:none"></div>
       </div>
     </div>
+    ${adminNavBarHtml(currentPage)}
   </header>
   <script>${mainSiteSessionBridgeSnippet()}</script>
   <script>${browserTermsPrivacyRuntimeScript()}</script>
@@ -260,9 +262,6 @@ export function analyticsTopbarHtml(currentPage: MainSiteHeaderPage = "analytics
           });
       }
       window.__nsRefreshMainSiteNavFromSession = refreshNavFromSession;
-      if (typeof window.__nsBindMainSiteNavDropdown === "function") {
-        window.__nsBindMainSiteNavDropdown();
-      }
       refreshNavFromSession();
     })();
   </script>

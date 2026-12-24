@@ -89,14 +89,11 @@ const CSS = `
 .wilds-hud,.wilds-modal,.wilds-menu{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .wilds-top,.wilds-rail{transition:opacity .8s ease}
 .wilds-hud.intro .wilds-top,.wilds-hud.intro .wilds-rail{opacity:0}
-/* Covers the play area below the game's top bar, a few px past the frame edges so no seam shows. */
-.wilds-intro{position:absolute;inset:calc(var(--wilds-top,0px) - 1px) -3px -3px -3px;pointer-events:none;overflow:hidden;display:none}
+.wilds-hud.leaving{opacity:0;transition:opacity .5s ease}
+.wilds-hud.leaving *{pointer-events:none!important}
+/* Zone title, over the zone as it grows in. */
+.wilds-intro{position:absolute;inset:0;pointer-events:none;overflow:hidden;display:none}
 .wilds-intro.on{display:block}
-.wilds-cover{position:absolute;inset:0;background:#05060d;opacity:0;transition:opacity .9s ease}
-.wilds-intro.cover .wilds-cover{opacity:1;transition:none}
-.wilds-intro.s-mist .wilds-cover{inset:-20%;background:radial-gradient(ellipse at center,rgba(223,230,255,.85) 0,#eef1ff 45%,#fff 80%);transition:opacity 1.3s ease,transform 1.6s ease}
-.wilds-intro.s-mist:not(.cover) .wilds-cover{transform:scale(1.4)}
-.wilds-intro.s-iris .wilds-cover{opacity:1;transition:none;-webkit-mask:radial-gradient(circle at var(--ix,50%) var(--iy,50%),transparent var(--ir,0px),#000 calc(var(--ir,0px) + 3px));mask:radial-gradient(circle at var(--ix,50%) var(--iy,50%),transparent var(--ir,0px),#000 calc(var(--ir,0px) + 3px))}
 .wilds-intro-t{position:absolute;left:0;right:0;top:32%;text-align:center;opacity:0;transform:translateY(8px);transition:opacity .8s ease,transform .8s ease;font-family:Muli,Mulish,system-ui,sans-serif}
 .wilds-intro-t small{display:block;font-size:12px;font-weight:800;letter-spacing:.3em;color:#E9B213;text-shadow:0 1px 6px rgba(0,0,0,.7)}
 .wilds-intro-t b{display:block;font-size:clamp(30px,8vw,46px);font-weight:800;line-height:1.15;color:var(--zc,#fff);text-shadow:0 2px 14px rgba(0,0,0,.7),0 0 22px var(--zg,transparent)}
@@ -297,13 +294,8 @@ export type WildsHudActions = {
   frameRect(): DOMRect | null;
 };
 
-/**
- * How arriving in a Wilds room looks (see `coverForLoad` / `reveal`). Pick one to compare with
- * `?wildsEntry=title|ready|mist|iris` (remembered in localStorage).
- */
-export type WildsEntryStyle = "title" | "ready" | "mist" | "iris";
-export const WILDS_ENTRY_STYLES: readonly WildsEntryStyle[] = ["title", "ready", "mist", "iris"];
-export const DEFAULT_WILDS_ENTRY_STYLE: WildsEntryStyle = "title";
+/** The HUD fades out with the zone (`.wilds-hud.leaving`), then is taken away. */
+const LEAVE_FADE_MS = 500;
 /** Blocks in the voxel HP bar. */
 const HP_SEGMENTS = 10;
 
@@ -368,13 +360,13 @@ export class WildsHud {
   /** Offer just picked: ignore it if a stale update shows it again before the server's reply. */
   private pickedKey = "";
   private inCamp = false;
-  /** Zone title card: shown on arrival; the picker waits until it has faded. */
+  /** Zone title: shown on arrival; the picker waits until it has faded. */
   private readonly intro: HTMLElement;
   private readonly introName: HTMLElement;
   private introTimers: number[] = [];
   private introUntil = 0;
-  private coverStyle: WildsEntryStyle | null = null;
-  private coverAt = 0;
+  /** Between `beginArrival` and `showArrival`: the zone is not on screen yet. */
+  private arriving = false;
   private eatReadyAt = 0;
   private eatCdMs = 4000;
   private readonly sheet: HTMLElement;
@@ -395,6 +387,8 @@ export class WildsHud {
   private removeMode = false;
   private raf = 0;
   private mounted = false;
+  /** Set while the HUD fades out after `unmount`. */
+  private leaveTimer: number | null = null;
 
   constructor(private readonly actions: WildsHudActions) {
     if (!document.getElementById(STYLE_ID)) {
@@ -472,7 +466,7 @@ export class WildsHud {
     this.introName = el("b");
     this.introKicker = el("small");
     introText.append(this.introKicker, this.introName);
-    this.intro.append(el("div", "wilds-cover"), introText);
+    this.intro.append(introText);
 
     this.root.innerHTML = HEX_DEFS;
     this.root.append(this.hurt, top, rail, this.sheet, this.buildBar, this.intro);
@@ -513,7 +507,11 @@ export class WildsHud {
 
   mount(): void {
     if (this.mounted) return;
+    // Back before the last fade-out ended: start clean.
+    if (this.leaveTimer !== null) this.finishLeaving();
     this.mounted = true;
+    // Hidden from its first frame: added visible, it would fade out before `showArrival` fades it in.
+    this.root.classList.add("intro");
     document.body.appendChild(this.root);
     document.addEventListener("contextmenu", blockContextMenu, true);
     const loop = () => {
@@ -523,12 +521,26 @@ export class WildsHud {
     this.raf = requestAnimationFrame(loop);
   }
 
+  /** Stops the HUD at once; what it shows stays as it is while it fades out. */
   unmount(): void {
     if (!this.mounted) return;
     this.mounted = false;
     cancelAnimationFrame(this.raf);
     document.removeEventListener("contextmenu", blockContextMenu, true);
+    this.clearIntroTimers();
+    this.closeMenu();
+    this.closeStone();
+    this.boardModal?.remove();
+    this.boardModal = null;
+    this.root.classList.add("leaving");
+    this.leaveTimer = window.setTimeout(() => this.finishLeaving(), LEAVE_FADE_MS);
+  }
+
+  private finishLeaving(): void {
+    if (this.leaveTimer !== null) clearTimeout(this.leaveTimer);
+    this.leaveTimer = null;
     this.root.remove();
+    this.root.classList.remove("leaving");
     this.panel = null;
     this.armed = null;
     this.removeMode = false;
@@ -537,20 +549,14 @@ export class WildsHud {
     this.sheet.classList.remove("on");
     this.buildBar.classList.remove("on");
     this.toasts.replaceChildren();
-    this.closeMenu();
     this.pick?.remove();
     this.pick = null;
     this.pickKey = "";
-    this.inCamp = false;
-    for (const t of this.introTimers) clearTimeout(t);
-    this.introTimers = [];
+    this.setInCamp(false);
     this.introUntil = 0;
-    this.coverStyle = null;
+    this.arriving = false;
     this.intro.className = "wilds-intro";
     this.root.classList.remove("intro");
-    this.closeStone();
-    this.boardModal?.remove();
-    this.boardModal = null;
     this.rankedSince = null;
     this.rankedChip.classList.remove("on");
   }
@@ -625,96 +631,38 @@ export class WildsHud {
   }
 
   /**
-   * Arrival in a Wilds room, step 1 (on the room `welcome`, before any Wilds content exists):
-   * an opaque cover over the game frame, under the global loading screen, so the room is never
-   * seen empty. `reveal` lifts it once the zone's trees, rocks and enemies are drawn.
-   * The look is one of {@link WildsEntryStyle}.
+   * Arrival in a Wilds room, step 1 (on the room `welcome`): the HUD steps aside while the
+   * last room is still on screen.
    */
-  coverForLoad(zoneIndex: number, style: WildsEntryStyle): void {
+  beginArrival(zoneIndex: number): void {
     this.clearIntroTimers();
-    this.coverStyle = style;
-    this.coverAt = performance.now();
+    this.arriving = true;
     const [color, glow] = ZONE_TINT[zoneIndex] ?? ["#ffffff", "rgba(255,255,255,.4)"];
     this.intro.style.setProperty("--zc", color);
     this.intro.style.setProperty("--zg", glow);
     this.introName.textContent = zoneName(zoneIndex, "");
-    this.intro.style.removeProperty("--ir");
-    this.intro.className = `wilds-intro on cover s-${style}`;
+    this.intro.className = "wilds-intro on";
     this.root.classList.add("intro");
     this.introUntil = Infinity;
     this.syncPick();
-    // Title-first looks show the zone name while the room loads behind the cover.
-    if (style === "title" || style === "mist") this.at(style === "title" ? 300 : 150, () => this.intro.classList.add("title"));
   }
 
-  /** True between `coverForLoad` and `reveal`. */
-  isCovered(): boolean {
-    return this.coverStyle !== null;
+  isArriving(): boolean {
+    return this.arriving;
   }
 
-  /**
-   * Step 2: the zone is drawn behind the cover. `iris` is the player's position in the game
-   * frame (px), where the iris look opens from.
-   */
-  reveal(iris: { x: number; y: number } | null): void {
-    const style = this.coverStyle;
-    if (!style) return;
-    this.coverStyle = null;
-    // Title-first: give the name a moment on its own before the room comes up.
-    const minTitle = style === "title" ? 1400 : style === "mist" ? 900 : 0;
-    const wait = Math.max(0, this.coverAt + minTitle - performance.now());
-    this.at(wait, () => this.runReveal(style, iris));
-  }
-
-  private runReveal(style: WildsEntryStyle, iris: { x: number; y: number } | null): void {
-    const t: Record<WildsEntryStyle, { title: [number, number] | null; hud: number; end: number }> = {
-      // black + name -> room fades in -> name out -> HUD
-      title: { title: null, hud: 1300, end: 2100 },
-      // black until ready -> room fades in -> HUD with the name
-      ready: { title: [700, 2300], hud: 700, end: 2900 },
-      // name in the mist while loading -> mist clears -> HUD
-      mist: { title: null, hud: 1100, end: 2000 },
-      // black until ready -> circle opens from the player -> name + HUD
-      iris: { title: [350, 2100], hud: 1000, end: 2600 },
-    };
-    const tl = t[style];
-    if (style === "iris") this.openIris(iris, 950);
-    else this.intro.classList.remove("cover");
-    if (tl.title) {
-      const [on, off] = tl.title;
-      this.at(on, () => this.intro.classList.add("title"));
-      this.at(off, () => this.intro.classList.remove("title"));
-    } else {
-      this.at(tl.hud - 300, () => this.intro.classList.remove("title"));
-    }
-    this.at(tl.hud, () => this.root.classList.remove("intro"));
-    this.introUntil = performance.now() + tl.end;
-    this.at(tl.end, () => {
+  /** Step 2: the zone has started to grow in: its name, then the HUD. */
+  showArrival(): void {
+    if (!this.arriving) return;
+    this.arriving = false;
+    this.at(250, () => this.intro.classList.add("title"));
+    this.at(1100, () => this.root.classList.remove("intro"));
+    this.at(2300, () => this.intro.classList.remove("title"));
+    this.introUntil = performance.now() + 3000;
+    this.at(3000, () => {
       this.intro.className = "wilds-intro";
-      this.intro.style.removeProperty("--ir");
       this.syncPick();
     });
-  }
-
-  private openIris(at: { x: number; y: number } | null, ms: number): void {
-    // `at` is in client px; the iris is centred in the cover's own box.
-    const box = this.intro.getBoundingClientRect();
-    const w = box.width || window.innerWidth;
-    const h = box.height || window.innerHeight;
-    const x = at ? at.x - box.left : w / 2;
-    const y = at ? at.y - box.top : h / 2;
-    this.intro.style.setProperty("--ix", `${Math.round(x)}px`);
-    this.intro.style.setProperty("--iy", `${Math.round(y)}px`);
-    const far = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)) + 4;
-    const t0 = performance.now();
-    const step = () => {
-      const k = Math.min(1, (performance.now() - t0) / ms);
-      // Small pop to show where you are, then ease out to the corners.
-      const e = k < 0.18 ? (k / 0.18) * 0.07 : 0.07 + 0.93 * (1 - Math.pow(1 - (k - 0.18) / 0.82, 3));
-      this.intro.style.setProperty("--ir", `${(e * far).toFixed(1)}px`);
-      if (k < 1 && this.intro.classList.contains("s-iris")) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
   }
 
   private at(ms: number, fn: () => void): void {

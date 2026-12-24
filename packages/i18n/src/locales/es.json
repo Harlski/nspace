@@ -855,5 +855,13 @@
   "forum.error.bad_category": "Elige primero una categoría.",
   "forum.error.not_open_yet": "Esto aún está en revisión.",
   "forum.error.muted": "Estás silenciado y no puedes publicar por ahora.",
-  "forum.error.username_required": "Elige primero un nombre en el juego y podrás publicar."
+  "forum.error.username_required": "Elige primero un nombre en el juego y podrás publicar.",
+  "online.title": "En línea",
+  "online.go": "Ir",
+  "online.you": "Tú",
+  "online.here": "Aquí",
+  "online.private": "Privado",
+  "online.prev": "Página anterior",
+  "online.next": "Página siguiente",
+  "online.cantJoin": "No puedes ir allí ahora."
 }

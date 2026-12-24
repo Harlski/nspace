@@ -17,7 +17,6 @@ import {
 import { nimiqIconUseMarkup } from "./nimiqIcons.js";
 import {
   applyMainSiteNavAuth,
-  bindMainSiteNavDropdown,
   mountMainSiteNav,
   type MainSiteNavPage,
 } from "./mainSiteNav.js";
@@ -167,7 +166,6 @@ export async function renderMainSiteTopbar(
   opts?: RenderMainSiteTopbarOpts
 ): Promise<void> {
   mountMainSiteNav(currentPage);
-  bindMainSiteNavDropdown();
 
   const authUserEl = document.getElementById("authUser");
   if (!authUserEl) return;

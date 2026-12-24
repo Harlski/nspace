@@ -855,5 +855,13 @@
   "forum.error.bad_category": "Önce bir kategori seç.",
   "forum.error.not_open_yet": "Bu hâlâ inceleme bekliyor.",
   "forum.error.muted": "Susturuldun, şu anda yazamazsın.",
-  "forum.error.username_required": "Yazmak için önce oyunda bir kullanıcı adı seç."
+  "forum.error.username_required": "Yazmak için önce oyunda bir kullanıcı adı seç.",
+  "online.title": "Çevrimiçi",
+  "online.go": "Git",
+  "online.you": "Sen",
+  "online.here": "Burada",
+  "online.private": "Özel",
+  "online.prev": "Önceki sayfa",
+  "online.next": "Sonraki sayfa",
+  "online.cantJoin": "Şu anda oraya gidemezsin."
 }

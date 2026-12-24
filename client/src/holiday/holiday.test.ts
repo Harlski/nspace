@@ -116,6 +116,8 @@ describe("mountHolidayDressing", () => {
       lookAt: new THREE.Vector3(),
       bufferHeight: 900,
       settled: true,
+      warp: null,
+      built: true,
       blocksSig: "1",
       residentChunks: new Set(["0,0"]),
       blockKeysInChunk: (ck) => (ck === "0,0" ? new Set(blocks.keys()) : new Set()),
@@ -151,6 +153,37 @@ describe("mountHolidayDressing", () => {
     h.show(null);
     expect(hooks.size).toBe(0);
     expect(scene.children).toHaveLength(0);
+  });
+
+  it("keeps the last room's decorations until the ring has taken them", async () => {
+    const h = mountHolidayDressing(game);
+    h.show({ theme: "christmas", fireworks: false });
+    await vi.waitFor(() => expect(hooks.size).toBe(1));
+    frame(1000);
+    const old = scene.children[0]!;
+    const placed = old.children.length;
+    const before = view;
+    const warp = {
+      seq: 1,
+      elapsedMs: -1,
+      from: { x: 0, z: 0 },
+      shift: { x: 7, y: 0, z: 0 },
+      mix: 0,
+      maxDist: 10,
+      spreadMs: 900,
+      leadMs: 170,
+    };
+    view = () => ({ ...before(), roomId: "chamber", settled: false, warp });
+    h.show(null); // the next room is not dressed up
+    frame(1016);
+    expect(scene.children).toContain(old);
+    expect(old.visible).toBe(true);
+    expect(old.children).toHaveLength(placed);
+    expect(new THREE.Vector3().setFromMatrixPosition(old.matrix).x).toBe(7);
+    view = () => ({ ...before(), roomId: "chamber" });
+    frame(3000);
+    expect(scene.children).toHaveLength(0);
+    expect(hooks.size).toBe(0);
   });
 
   it("switches itself off on an error instead of breaking the frame", async () => {

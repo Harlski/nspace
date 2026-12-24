@@ -50,6 +50,7 @@ import {
   isInviteLobbyRoomId,
   makeInviteLobbyRoomId,
 } from "./directInvite/config.js";
+import { listRecentSessionAddresses } from "./playerLastSessionStore.js";
 import {
   addClient,
   broadcastRestartPendingNotice,
@@ -81,6 +82,7 @@ import {
   isClosedLand,
   markLandOrderRefunded,
   getRoomLayoutSnapshot,
+  listOnlineRealPlayers,
   getWildsLeaderboardJson,
   getWalletCurrentRoomId,
   canPreviewRoomLayout,
@@ -3194,7 +3196,9 @@ app.get("/api/admin/users", requireSystemAdminWallet, (_req, res) => {
       .toUpperCase();
     if (/^NQ[0-9A-Z]{34}$/.test(w)) wallets.add(w);
   };
-  for (const addr of listRecentPlayerAddresses(30, 1000)) addWallet(addr);
+  // Not from the event logs: reading 30 days of them blocks the game loop for seconds.
+  for (const addr of listRecentSessionAddresses(30 * 24 * 60 * 60 * 1000)) addWallet(addr);
+  for (const p of listOnlineRealPlayers()) addWallet(p.address);
   for (const { wallet } of listKnownPlayerUsernames()) addWallet(wallet);
   for (const d of listRoomDefinitions()) {
     addWallet(d.ownerAddress);
@@ -3223,6 +3227,8 @@ app.get("/api/admin/users", requireSystemAdminWallet, (_req, res) => {
 });
 
 app.get("/api/admin/rooms", requireSystemAdminWallet, (_req, res) => {
+  const ownerName = (wallet: string | null): string | null =>
+    wallet ? adminPlayerIdentity(wallet).displayName : null;
   const active = listRoomDefinitions().map((d) => {
     const category: "builtin" | "official" | "player" = d.isBuiltin
       ? "builtin"
@@ -3233,6 +3239,7 @@ app.get("/api/admin/rooms", requireSystemAdminWallet, (_req, res) => {
       id: d.id,
       displayName: d.displayName,
       ownerAddress: d.ownerAddress,
+      ownerName: ownerName(d.ownerAddress),
       category,
       isBuiltin: d.isBuiltin,
       isOfficial: Boolean(d.isOfficial),
@@ -3256,6 +3263,7 @@ app.get("/api/admin/rooms", requireSystemAdminWallet, (_req, res) => {
     id: d.id,
     displayName: d.displayName,
     ownerAddress: d.ownerAddress,
+    ownerName: ownerName(d.ownerAddress),
     category: (d.isOfficial ? "official" : "player") as "official" | "player",
     isBuiltin: false,
     isOfficial: Boolean(d.isOfficial),
@@ -3389,6 +3397,11 @@ app.get("/api/admin/rooms/:id/layout", requireSystemAdminWallet, (req, res) => {
   res.json(snapshot);
 });
 
+/** Drawn thumbnails, so opening the Rooms page does not redraw every room on the game thread. */
+const roomThumbnails = new Map<string, { body: Buffer; until: number }>();
+const ROOM_THUMBNAIL_TTL_MS = 5 * 60_000;
+const ROOM_THUMBNAIL_MAX = 500;
+
 /**
  * 2D top-down thumbnail PNG. Authenticated via `?token=` query (so an `<img>`
  * tag can load it) restricted to system admins.
@@ -3407,8 +3420,18 @@ app.get("/api/admin/rooms/:id/thumbnail.png", async (req, res) => {
     return;
   }
   const roomId = normalizeRoomId(String(req.params.id ?? ""));
+  const sendPng = (png: Buffer): void => {
+    res.setHeader("Cache-Control", `private, max-age=${ROOM_THUMBNAIL_TTL_MS / 1000}`);
+    res.type("image/png").send(png);
+  };
+  const cached = roomThumbnails.get(roomId);
+  if (cached && cached.until > Date.now()) {
+    sendPng(cached.body);
+    return;
+  }
   const snapshot = getRoomLayoutSnapshot(roomId);
   if (!snapshot) {
+    roomThumbnails.delete(roomId);
     res.status(404).type("text/plain").send("room not found");
     return;
   }
@@ -3438,8 +3461,10 @@ app.get("/api/admin/rooms/:id/thumbnail.png", async (req, res) => {
       })),
     });
   }
-  res.setHeader("Cache-Control", "no-store");
-  res.type("image/png").send(body);
+  roomThumbnails.delete(roomId);
+  roomThumbnails.set(roomId, { body, until: Date.now() + ROOM_THUMBNAIL_TTL_MS });
+  if (roomThumbnails.size > ROOM_THUMBNAIL_MAX) roomThumbnails.delete(roomThumbnails.keys().next().value!);
+  sendPng(body);
 });
 
 /** Patch room properties (and, for dynamic rooms, the builder allowlist). */
@@ -3731,7 +3756,10 @@ app.get("/api/admin/feedback", requireSystemAdminWallet, (req, res) => {
     kindRaw === "bug" || kindRaw === "feature" || kindRaw === "suggestion"
       ? kindRaw
       : undefined;
-  const wallet = String(req.query.wallet ?? "").trim() || undefined;
+  // A wallet or a username.
+  const player = String(req.query.wallet ?? "").trim();
+  const resolved = player ? resolveAdminPlayerTarget(player) : null;
+  const wallet = resolved?.ok ? resolved.wallet : player || undefined;
   const limit = Number(req.query.limit);
   const offset = Number(req.query.offset);
   const out = listFeedbackTicketsAdmin({
@@ -4089,43 +4117,18 @@ app.post("/api/admin/moderation", requireSystemAdminWallet, (req, res) => {
 
 function enrichModerationSnapshotWithUsernames() {
   const snap = listModerationSnapshot();
+  const withPlayer = <T extends { address: string; by?: string }>(r: T) => {
+    const { username, displayName, profilePath } = adminPlayerIdentity(r.address);
+    const byName = r.by?.startsWith("NQ") ? adminPlayerIdentity(r.by).displayName : r.by;
+    return { ...r, byName, username, displayName, profilePath };
+  };
   return {
-    usernameBans: snap.usernameBans.map((r) => {
-      const id = adminPlayerIdentity(r.address);
-      return {
-        ...r,
-        username: id.username,
-        displayName: id.displayName,
-        profilePath: id.profilePath,
-      };
-    }),
-    channelMutes: snap.channelMutes.map((r) => {
-      const id = adminPlayerIdentity(r.address);
-      return {
-        ...r,
-        username: id.username,
-        displayName: id.displayName,
-        profilePath: id.profilePath,
-      };
-    }),
-    miningRestrictions: snap.miningRestrictions.map((r) => {
-      const id = adminPlayerIdentity(r.address);
-      return {
-        ...r,
-        username: id.username,
-        displayName: id.displayName,
-        profilePath: id.profilePath,
-      };
-    }),
+    usernameBans: snap.usernameBans.map(withPlayer),
+    channelMutes: snap.channelMutes.map(withPlayer),
+    miningRestrictions: snap.miningRestrictions.map(withPlayer),
     challengeGrants: listChallengeGrants().map((row) => {
-      const id = adminPlayerIdentity(row.address);
-      return {
-        wallet: row.address,
-        grantedAt: row.at,
-        username: id.username,
-        displayName: id.displayName,
-        profilePath: id.profilePath,
-      };
+      const { username, displayName, profilePath } = adminPlayerIdentity(row.address);
+      return { wallet: row.address, grantedAt: row.at, username, displayName, profilePath };
     }),
   };
 }

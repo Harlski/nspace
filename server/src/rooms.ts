@@ -1,5 +1,12 @@
 import { currentDayNightState, isNight, type DayNightState } from "./dayNight.js";
 import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
+import {
+  isEarnedEntryRoom,
+  listOnlinePlayersFor,
+  type OnlinePlayerWire,
+  type OnlineRealPlayer,
+  type OnlineRoomAccess,
+} from "./onlinePlayers.js";
 import { currentHolidayState, type HolidayState } from "./holidayCalendar.js";
 import { findMapWalk } from "./mapWalk.js";
 import {
@@ -15,6 +22,7 @@ import {
   parsePlacedKey,
   type TeleporterLandingContext,
 } from "./teleporterLanding.js";
+import { pickReturnTile, type ReturnTeleporter } from "./teleporterReturn.js";
 import {
   blockKey,
   canPlaceTeleporterAt,
@@ -301,6 +309,7 @@ import {
   HUB_MAZE_EXIT_SPAWN,
   PIXEL_ROOM_ID,
   PIXEL_DEFAULT_SPAWN,
+  PIXEL_HUB_TELEPORTER,
 } from "./roomLayouts.js";
 // worldcup: seasonal soccer (feature-flagged, deletable - grep "worldcup")
 import {
@@ -341,6 +350,7 @@ import {
   WILDS_INBOUND_TYPES,
   WILDS_NIM_REWARD_SCALE,
   WILDS_ROOM_ID,
+  WILDS_HUB_DOOR,
   WILDS_SPAWN,
   WILDS_TICK_MS,
   WILDS_ZONES,
@@ -1881,6 +1891,7 @@ type OutMsg =
   | PoseHeartbeatOutMsg
   | MovementWatchOutMsg
   | { type: "onlineCount"; count: number }
+  | { type: "onlinePlayers"; players: OnlinePlayerWire[] }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
   | {
       type: "obstaclesDelta";
@@ -3055,6 +3066,43 @@ function wildsDoorTargetFor(
   return { targetRoomId: originId, spawnX: spawn.x, spawnZ: spawn.z };
 }
 
+/** Placed teleporters of a room that have a destination, one per tile (what you can stand on). */
+function configuredTeleporters(roomId: string): ReturnTeleporter[] {
+  const placed = placedMap(roomId);
+  const out: ReturnTeleporter[] = [];
+  for (const [key, props] of placed) {
+    const tp = props.teleporter;
+    const at = tp && "targetRoomId" in tp ? parsePlacedKey(key) : null;
+    if (!at || !teleporterStillOnTile(roomId, at.x, at.z)) continue;
+    const { targetRoomId, targetX, targetZ } = tp as Extract<typeof tp, { targetRoomId: string }>;
+    out.push({ x: at.x, z: at.z, targetRoomId: normalizeRoomId(targetRoomId), targetX, targetZ });
+  }
+  return out;
+}
+
+/** Arrive on the door or teleporter back to where you came from, if the room has one. */
+function arrivalTile(
+  fromRoomId: string,
+  from: { x: number; z: number },
+  toRoomId: string,
+  landing: { x: number; z: number }
+): { x: number; z: number } {
+  const to = normalizeRoomId(toRoomId);
+  const fromId = normalizeRoomId(fromRoomId);
+  if (to === fromId) return landing;
+  return (
+    pickReturnTile({
+      fromRoomId: fromId,
+      from,
+      landing,
+      authoredLanding: isPlayerCreatedRoom(to),
+      doors: getDoorsForRoom(to).map((d) => ({ ...d, targetRoomId: normalizeRoomId(d.targetRoomId) })),
+      teleporters: configuredTeleporters(to),
+      canStandOn: (t) => isWalkableForRoom(to, t.x, t.z),
+    }) ?? landing
+  );
+}
+
 function welcomeDoorsForRoom(roomId: string, wallet: string) {
   const wildsDoor = isWildsRoomId(roomId) ? wildsDoorTargetFor(roomId, wallet) : null;
   return doorsForWelcomeWithTutorialExit(
@@ -3063,7 +3111,13 @@ function welcomeDoorsForRoom(roomId: string, wallet: string) {
     getDoorsForRoom(roomId),
     placedMap(roomId)
   )
-    .map((d) => (wildsDoor ? { ...d, ...wildsDoor } : d))
+    .map((d) => {
+      if (wildsDoor) return { ...d, ...wildsDoor };
+      // The Hub has no door to the Land map or the Wilds, but may have a teleporter there.
+      if (!isLandRoomId(roomId) && !isWildsRoomId(roomId)) return d;
+      const back = arrivalTile(roomId, d, d.targetRoomId, { x: d.spawnX, z: d.spawnZ });
+      return { ...d, spawnX: back.x, spawnZ: back.z };
+    })
     .map((d) => ({
     x: d.x,
     z: d.z,
@@ -5899,12 +5953,7 @@ export function getRoomFloorColorMapForThumbnail(roomIdRaw: string): {
   };
 }
 
-export type OnlineRealPlayer = {
-  address: string;
-  displayName: string;
-  roomId: string;
-  nimiqPay: boolean;
-};
+export type { OnlineRealPlayer };
 
 /** Real players currently in a room (no stream observers, hidden admins, or NPCs). */
 export function listOnlineRealPlayers(): OnlineRealPlayer[] {
@@ -5923,6 +5972,32 @@ export function listOnlineRealPlayers(): OnlineRealPlayer[] {
     }
   }
   return out;
+}
+
+/**
+ * What a viewer may learn about, and do with, the room another player is in.
+ * Private rooms stay unnamed, and no room id is ever sent: a private room's id is its join code.
+ */
+function onlineRoomAccess(
+  roomIdRaw: string,
+  viewer: string
+): OnlineRoomAccess {
+  const roomId = normalizeRoomId(roomIdRaw);
+  const wallet = !viewer.startsWith("guest:");
+  if (isCosmeticGalleryRoom(roomId)) {
+    const open = wallet && canEnterShaper(viewer);
+    return { roomName: open ? "The Shaper" : null, canJoin: open };
+  }
+  if (isInviteLobbyRoomId(roomId) || worldcupIsMatchPitch(roomId)) {
+    return { roomName: null, canJoin: false };
+  }
+  const def = listRoomDefinitions().find((d) => d.id === roomId);
+  if (!def) return { roomName: null, canJoin: false };
+  const { displayName: roomName } = def;
+  if (!isWildsRoomId(roomId) && !canPreviewRoomLayout(roomId, viewer)) {
+    return { roomName: null, canJoin: false };
+  }
+  return { roomName, canJoin: wallet && !isEarnedEntryRoom(roomId) };
 }
 
 export function countOnlineRealPlayers(): number {
@@ -8797,7 +8872,10 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
     return;
   }
 
-  if (nTarget === PIXEL_ROOM_ID) {
+  if (
+    nTarget === PIXEL_ROOM_ID &&
+    (x !== PIXEL_HUB_TELEPORTER.x || z !== PIXEL_HUB_TELEPORTER.z)
+  ) {
     const t = snapToTile(PIXEL_DEFAULT_SPAWN.x, PIXEL_DEFAULT_SPAWN.z);
     x = t.x;
     z = t.z;
@@ -11518,6 +11596,17 @@ export function addClient(
         return;
       }
     }
+    if (msg.type === "listOnlinePlayers") {
+      if (conn.streamObserver) return;
+      wsSafeSend(ws, {
+        type: "onlinePlayers",
+        players: listOnlinePlayersFor(address, currentRoomId, listOnlineRealPlayers(), (roomId) =>
+          onlineRoomAccess(roomId, address)
+        ),
+      } satisfies OutMsg);
+      return;
+    }
+
     if (msg.type === "listRooms") {
       sendRoomCatalog(ws, address);
       return;
@@ -12579,8 +12668,25 @@ export function addClient(
       return;
     }
 
-    if (msg.type === "joinRoom") {
+    if (msg.type === "joinRoom" || msg.type === "joinPlayer") {
       if (conn.streamObserver) return;
+      // Online menu: go to where a player is now, under the menu's own rules.
+      let followRoomId: string | null = null;
+      if (msg.type === "joinPlayer") {
+        const wanted = compactAddress(String(msg.address ?? ""));
+        const target = wanted
+          ? listOnlineRealPlayers().find((p) => compactAddress(p.address) === wanted)
+          : undefined;
+        if (!target || !onlineRoomAccess(target.roomId, address).canJoin) {
+          wsSafeSend(ws, {
+            type: "joinRoomFailed",
+            roomId: "",
+            reason: target ? "forbidden" : "not_found",
+          } satisfies OutMsg);
+          return;
+        }
+        followRoomId = normalizeRoomId(target.roomId);
+      }
       // Guests are confined to their Play Space; they cannot navigate to other rooms.
       if (address.startsWith("guest:")) {
         wsSafeSend(ws, {
@@ -12590,7 +12696,8 @@ export function addClient(
         } satisfies OutMsg);
         return;
       }
-      const targetRoomId = resolveJoinRoomTarget(String(msg.roomId ?? ""), address);
+      const targetRoomId =
+        followRoomId ?? resolveJoinRoomTarget(String(msg.roomId ?? ""), address);
       // The Shaper: closed rooms look missing; admin-only mode (`SHAPER_ENABLED=admin`) lets admins in.
       if (
         (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) ||
@@ -12605,9 +12712,11 @@ export function addClient(
         return;
       }
       // wilds: reached through an admin-placed teleporter (players) and later zones through
-      // their waystone; admins may still join zone 1 directly for testing.
+      // their waystone; admins may still join zone 1 directly for testing, and anyone may follow
+      // a player into zone 1 (`onlineRoomAccess`).
       if (
         isWildsRoomId(targetRoomId) &&
+        !followRoomId &&
         (!isAdmin(address) || !wildsWorld()?.canEnter(address, normalizeRoomId(targetRoomId)))
       ) {
         wsSafeSend(ws, {
@@ -13097,16 +13206,22 @@ export function addClient(
             destinationRoomId,
             achievementUnlockHandler(ws)
           );
-          const landing = resolveTeleporterLandingInRoom(
-            normalizeRoomId(t.targetRoomId),
-            t.targetX,
-            t.targetZ
+          const landing = arrivalTile(
+            currentRoomId,
+            here,
+            destinationRoomId,
+            resolveTeleporterLandingInRoom(destinationRoomId, t.targetX, t.targetZ)
           );
           conn.tutorialViaTeleporter = isTutorialRuntimeRoomId(
             normalizeRoomId(t.targetRoomId)
           );
-          // wilds: always arrive at the zone's spawn so a landing tile can't skip the barriers
-          const wildsLanding = isWildsRoomId(destinationRoomId) ? wildsSpawnFor(destinationRoomId) : null;
+          // wilds: always arrive at the zone's start so a landing tile can't skip the barriers;
+          // zone 1's west door is the way back here, so arrive on that
+          const wildsLanding = !isWildsRoomId(destinationRoomId)
+            ? null
+            : destinationRoomId === WILDS_ROOM_ID
+              ? { x: WILDS_HUB_DOOR.x, z: WILDS_HUB_DOOR.z }
+              : wildsSpawnFor(destinationRoomId);
           // wilds: remember this teleporter so the zone 1 door brings you back onto it
           if (wildsLanding && !isWildsRoomId(currentRoomId)) {
             wildsEntryOrigin.set(address, { roomId: normalizeRoomId(currentRoomId), x: here.x, z: here.z });

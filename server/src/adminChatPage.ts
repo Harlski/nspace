@@ -28,7 +28,7 @@ export function adminChatPageHtml(): string {
     ${mainSiteShellCss()}
     ${analyticsTopbarCss()}
     ${adminPlayerLinkCss()}
-    body.ms-site { max-width: 1320px; }
+    html { scrollbar-gutter: stable; color-scheme: dark; }
     .cm { --cm-line: #1d2939; --cm-panel: #111925; --cm-input: #0b121c; --cm-warn: #fbbf24;
       --cm-danger: #f87171; --cm-danger-bg: rgba(248, 113, 113, 0.1); --cm-whisper: #c4b5fd; --cm-ok: #4ade80; }
     .cm[hidden], .cm [hidden] { display: none !important; }
@@ -194,7 +194,7 @@ export function adminChatPageHtml(): string {
     }
   </style>
 </head>
-<body class="ms-site">
+<body class="ms-site ms-site--wide">
   ${analyticsTopbarHtml("chat")}
   <div id="gate"></div>
   <main class="cm" id="cm" hidden>

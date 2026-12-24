@@ -882,7 +882,7 @@ test("recordExplorationDoorFromSpawn credits built-in hub→chamber door", async
     recordExplorationDoorFromSpawn,
     countAchievementSeenWithPrefix,
   }) => {
-    recordExplorationDoorFromSpawn(WALLET, "chamber", -5, 0);
+    recordExplorationDoorFromSpawn(WALLET, "chamber", -6, 0);
     assert.equal(countAchievementSeenWithPrefix(WALLET, "door:"), 1);
   });
 });
