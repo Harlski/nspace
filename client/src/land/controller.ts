@@ -309,7 +309,7 @@ export class LandController {
   }
 
   private onFrame(nowMs: number): boolean {
-    const moving = this.scene.update(this.o.game.camera as OrthographicCamera, nowMs);
+    const moving = this.scene.update(this.o.game.camera as OrthographicCamera, nowMs, this.o.game.revealedArea());
     this.hud.syncFrame();
     const p = this.o.game.getSelfPosition();
     if (p) {

@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-24",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.13.0",
+      "line": "",
+      "in": "patchnotes"
+    },
+    {
+      "file": "overview-players.webp",
+      "title": "What's new in 0.13.0",
+      "line": "",
+      "in": "game"
+    },
+    {
+      "file": "room-warp.webp",
+      "title": "Room Warp",
+      "line": "One room turns into the next around you"
+    },
+    {
+      "file": "feature-online-menu.webp",
+      "title": "See who's online",
+      "line": "Find your friends and go to their room"
+    },
+    {
+      "file": "feat-minigame-invites.webp",
+      "title": "Clearer game invites",
+      "line": "Soccer 1v1 and Mosquito Tag, one tap away"
+    },
+    {
+      "file": "feature-admin-nav-bar.webp",
+      "title": "Admin pages",
+      "line": "One layout, and much faster",
+      "in": "patchnotes"
+    }
+  ]
+}

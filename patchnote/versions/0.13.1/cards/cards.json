@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-24",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.13.1",
+      "line": ""
+    },
+    {
+      "file": "fix-land-outline-reveal.webp",
+      "title": "Smoother room changes",
+      "line": "The new room now grows in all the way to the edge of your screen"
+    },
+    {
+      "file": "feat-updates-in-game.webp",
+      "title": "See what's new",
+      "line": "Every update, shown when you log in"
+    }
+  ]
+}

@@ -1557,6 +1557,8 @@ function enterGame(
   let tutorialWelcome: TutorialWelcome | undefined;
   let tutorialSocialSuppressed = false;
   let pendingTutorialHubWelcome = false;
+  /** One look per login, in the first room the player lands in. */
+  let updateSplashDone = false;
 
   /** Mark Hub arrival for the Exit cinematic (door or Exit Teleporter). */
   function maybeArmTutorialHubWelcome(targetRoomId: string): boolean {
@@ -6751,6 +6753,13 @@ function enterGame(
         // Grow the room in as the first load's cover fades, or straight over the old room.
         await hideLoadingOverlay({ onFadeStart: show });
         show();
+        if (!updateSplashDone && !streamMode && !inviteLinkSlug && !selfAddress.startsWith("guest:")) {
+          updateSplashDone = true;
+          void hud.showUpdateSplash({
+            newPlayer: tutorialWelcome?.needsTutorial === true || tutorialWelcome?.lessonMode === true,
+            stillWanted: () => arrival === arrivalSeq,
+          });
+        }
       }
       // After the load veil has fully faded so the Exit cinematic is not spent under black.
       if (normalizeRoomId(msg.roomId) === CHAMBER_ROOM_ID) {

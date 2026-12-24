@@ -39,6 +39,9 @@ import {
 } from "./view.js";
 import { quoteForReply } from "./text.js";
 import type { OverlayBackStack } from "../ui/overlayBackStack.js";
+import { updateSummary, type GameUpdate } from "../updates/collect.js";
+import { GAME_UPDATES } from "../updates/data.js";
+import { updateDate } from "../updates/viewer.js";
 
 /** Fallback for a missed socket nudge; live updates come through {@link ForumPanel.onActivity}. */
 const POLL_MS = 180_000;
@@ -46,7 +49,8 @@ const NUDGE_MS = 8_000;
 /** A new topic reaches every client at once; spread their refetches over this window. */
 const SPREAD_MS = 8_000;
 
-type View = { name: "home"; tab: "you" | "latest" } | { name: "thread"; id: number; post?: number } | { name: "new" };
+type HomeTab = "you" | "latest" | "updates";
+type View = { name: "home"; tab: HomeTab } | { name: "thread"; id: number; post?: number } | { name: "new" };
 
 export type ForumPanel = {
   button: HTMLButtonElement;
@@ -70,6 +74,8 @@ export function createForumPanel(o: {
   menuRoot: HTMLElement;
   menuTriggerRow: HTMLElement | null;
   openPrivate: () => void;
+  /** Shows the cards of a release on top of the panel. */
+  openUpdate: (update: GameUpdate) => void;
   /** Shows a player's profile card on top of the panel. */
   openProfile: (address: string, name: string) => void;
   /** Lets the phone back button step back and close instead of leaving the game. */
@@ -223,7 +229,7 @@ export function createForumPanel(o: {
     closeBtn.setAttribute("aria-label", t("common.close"));
     fullLink.title = t("forum.openFull");
     fullLink.setAttribute("aria-label", t("forum.openFull"));
-    fullLink.href = next.name === "thread" ? forumThreadPath(next.id) : next.name === "new" ? "/forum/new" : "/forum";
+    fullLink.href = next.name === "thread" ? forumThreadPath(next.id) : next.name === "new" ? "/forum/new" : next.tab === "updates" ? "/patchnotes" : "/forum";
     heading.textContent = next.name === "new" ? t("forum.newTopic") : next.name === "home" ? t("forum.title") : "";
     main.scrollTop = 0;
     try {
@@ -260,10 +266,32 @@ export function createForumPanel(o: {
     );
   }
 
-  async function showHome(tab: "you" | "latest", stale: () => boolean): Promise<void> {
-    const tabBtn = (id: "you" | "latest", label: string): HTMLElement =>
+  /** A release of the game; its cards open on top of the panel. */
+  function updateRow(u: GameUpdate): HTMLElement {
+    return h(
+      "button.fm-row.fm-update",
+      { onclick: () => o.openUpdate(u) },
+      h("img.fm-update__pic", { src: u.cards[0]!.src, alt: "", width: 96, height: 54, loading: "lazy", decoding: "async" }),
+      h(
+        "span.fm-update__text",
+        null,
+        h("span.fm-row__title", null, h("span", null, u.version)),
+        h("span.fm-update__about", null, updateSummary(u)),
+        h("span.fm-meta", null, updateDate(u))
+      )
+    );
+  }
+
+  async function showHome(tab: HomeTab, stale: () => boolean): Promise<void> {
+    const tabBtn = (id: HomeTab, label: string): HTMLElement =>
       h("button.fm-tab", { role: "tab", "aria-selected": String(id === tab), onclick: () => void show({ name: "home", tab: id }) }, label);
-    const tabs = h("div.fm-tabs", { role: "tablist" }, tabBtn("you", t("forum.tab.forYou")), tabBtn("latest", t("forum.tab.latest")));
+    const tabs = h(
+      "div.fm-tabs",
+      { role: "tablist" },
+      tabBtn("you", t("forum.tab.forYou")),
+      tabBtn("latest", t("forum.tab.latest")),
+      GAME_UPDATES.length > 0 && tabBtn("updates", t("forum.tab.updates"))
+    );
     const list = h("div.fm-list", null, skeleton(5));
     main.replaceChildren(tabs, list);
 
@@ -287,6 +315,11 @@ export function createForumPanel(o: {
         h("button.fm-btn.fm-btn--primary", { onclick: () => void show({ name: "new" }) }, icon("plus", 16), t("forum.newTopic"))
       )
     );
+
+    if (tab === "updates") {
+      list.replaceChildren(...GAME_UPDATES.map(updateRow));
+      return;
+    }
 
     const latest = tab === "latest" ? await api.threads({ sort: "active" }) : null;
     if (!latest) await refresh({ nudge: false });

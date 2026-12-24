@@ -165,6 +165,9 @@ import {
 } from "./paletteSvPicker.js";
 import { mountHeaderMarquee } from "./headerMarquee.js";
 import { createForumPanel } from "../forum/panel.js";
+import { GAME_UPDATES } from "../updates/data.js";
+import { markUpdateSeen, shouldShowSplash } from "../updates/seen.js";
+import { loadFirstCard, openUpdate } from "../updates/viewer.js";
 import { createPlayerMenu, type PlayerMenuItemId } from "./playerMenu.js";
 import { createTelescopeControl } from "./telescopeControl.js";
 import { createAchievementPanel } from "../achievements/panel.js";
@@ -687,6 +690,11 @@ export function createHud(
   setGuestToolbarMode: (isGuest: boolean) => void;
   /** Session token for the forum button and panel; "" (guests) hides them. */
   setForumToken: (token: string) => void;
+  /**
+   * After login: the cards of the newest release, once, unless the player turned that off.
+   * `newPlayer`: everything is new to them, so it only counts as seen.
+   */
+  showUpdateSplash: (o: { newPlayer: boolean; stillWanted: () => boolean }) => Promise<void>;
   /** Something in the forum concerns this player (`forumActivity`). */
   onForumActivity: (activity: { newThread: boolean }) => void;
   /** Online menu (opened from the player count): how to ask for the list and follow someone. */
@@ -11537,6 +11545,7 @@ export function createHud(
     menuRoot: playerMenu.root,
     menuTriggerRow: playerMenuTriggerRow,
     openPrivate: () => showFeedbackOverlay(),
+    openUpdate: (update) => openUpdate(update, { parent: frame, overlayBack: opts?.overlayBack }),
     openProfile: openPlayerProfileByAddress,
     overlayBack: opts?.overlayBack,
   });
@@ -19614,6 +19623,14 @@ export function createHud(
     },
     setForumToken(token: string) {
       forumPanel.setToken(token);
+    },
+    async showUpdateSplash({ newPlayer, stillWanted }) {
+      const latest = GAME_UPDATES[0];
+      if (!latest || !shouldShowSplash(latest.version)) return;
+      if (newPlayer) return markUpdateSeen(latest.version);
+      if ((await loadFirstCard(latest)) && stillWanted()) {
+        openUpdate(latest, { parent: frame, overlayBack: opts?.overlayBack, splash: true });
+      }
     },
     onForumActivity(activity: { newThread: boolean }) {
       forumPanel.onActivity(activity);

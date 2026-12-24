@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-22",
+  "cards": [
+    {
+      "file": "room-minimap.webp",
+      "title": "Your room on a map",
+      "line": "Player rooms have a minimap in the corner"
+    }
+  ]
+}

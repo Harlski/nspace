@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-21",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "Smoother and handier",
+      "line": "Build on top of blocks, open your Bag, and move around more smoothly"
+    },
+    {
+      "file": "smoother-rooms.webp",
+      "title": "Smoother rooms",
+      "line": "Shorter pauses, even in a busy room"
+    },
+    {
+      "file": "build-on-top.webp",
+      "title": "Build on top",
+      "line": "Point at the top of a block and place the next one there"
+    },
+    {
+      "file": "your-bag.webp",
+      "title": "Your Bag",
+      "line": "Fireworks, confetti and more, one key away"
+    }
+  ]
+}

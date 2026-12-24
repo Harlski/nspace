@@ -161,3 +161,24 @@ describe("BlockPhaseIn", () => {
     expect(p.skyMix(5000)).toBeNull();
   });
 });
+
+describe("BlockPhaseIn revealedArea", () => {
+  it("never runs ahead of the blocks", () => {
+    const phase = new BlockPhaseIn();
+    expect(phase.revealedArea(0).radius).toBe(Infinity);
+    phase.begin(0);
+    expect(phase.revealedArea(500).radius).toBe(0);
+    const timing = { maxDist: 20, spreadMs: 900, leadMs: 170 };
+    phase.release(1000);
+    phase.step({ ...stepOpts(1000), origin: { x: 3, z: 4 }, timing });
+    for (let ms = 0; ms < 170 + 900 + PHASE_IN_DURATION_MS; ms += 50) {
+      const area = phase.revealedArea(1000 + ms);
+      expect(area).toMatchObject({ x: 3, z: 4 });
+      for (let dist = 0; dist < area.radius && dist <= 40; dist++) {
+        expect(phaseInPose(ms + 1e-6, 170 + phaseInDelayMs(dist, 20, 900)).scale).toBeGreaterThanOrEqual(1);
+      }
+    }
+    phase.step({ ...stepOpts(3000), timing });
+    expect(phase.revealedArea(3000).radius).toBe(Infinity);
+  });
+});

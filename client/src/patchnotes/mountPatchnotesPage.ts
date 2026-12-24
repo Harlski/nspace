@@ -5,6 +5,8 @@ import {
   type PatchnoteTier,
 } from "./collectPatchnotes.js";
 import { PATCHNOTE_RELEASES } from "./patchnoteData.js";
+import { PATCHNOTES_UPDATES } from "../updates/data.js";
+import { openUpdate } from "../updates/viewer.js";
 import { siteDocFooterHtml } from "../ui/docPageSiteFooterHtml.js";
 
 function escapeAttr(s: string): string {
@@ -25,6 +27,20 @@ function defaultGlobalTierId(
 
 function tierLabel(id: string): string {
   return (PATCHNOTE_TIER_LABEL as Record<string, string>)[id] ?? id;
+}
+
+/** The release's cards. Lazy, so only the version on screen fetches its pictures. */
+function cardsHtml(version: string): string {
+  const cards = PATCHNOTES_UPDATES.find((u) => u.version === version)?.cards ?? [];
+  if (cards.length === 0) return "";
+  return `<div class="patchnotes-page__cards">${cards
+    .map(
+      (c, i) =>
+        `<button type="button" class="patchnotes-page__card" data-card-idx="${String(i)}" data-version="${escapeAttr(version)}"><img src="${escapeAttr(
+          c.src
+        )}" alt="${escapeAttr([c.title, c.line].filter(Boolean).join(". "))}" width="1600" height="900" loading="lazy" decoding="async"></button>`
+    )
+    .join("")}</div>`;
 }
 
 /** Display tag for a semver folder name (matches former `<summary>` styling). */
@@ -171,6 +187,7 @@ export function mountPatchnotesPage(app: HTMLElement): () => void {
               .join("");
             return `
             <div class="patchnotes-page__rel-panel" data-version-idx="${String(idx)}"${idx === 0 ? "" : " hidden"}>
+              ${cardsHtml(rel.version)}
               <div class="patchnotes-page__body">
                 <div class="patchnotes-page__tier-view">${panels}</div>
               </div>
@@ -215,6 +232,12 @@ export function mountPatchnotesPage(app: HTMLElement): () => void {
   const versionTrigger = root.querySelector("#patchnotes-version-trigger") as HTMLButtonElement | null;
   const versionMenu = root.querySelector("#patchnotes-version-menu") as HTMLUListElement | null;
   const pops = [...root.querySelectorAll(".patchnotes-page__tier-pop")] as HTMLElement[];
+
+  root.querySelector(".patchnotes-page__list")?.addEventListener("click", (ev) => {
+    const card = (ev.target as HTMLElement).closest<HTMLElement>(".patchnotes-page__card");
+    const update = card && PATCHNOTES_UPDATES.find((u) => u.version === card.dataset.version);
+    if (update) openUpdate(update, { parent: root, start: Number(card.dataset.cardIdx) });
+  });
 
   let tierMenuOpen = false;
   let versionMenuOpen = false;

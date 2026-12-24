@@ -31,3 +31,8 @@ export function isoGroundHalfExtent(
 ): number {
   return (viewHalfW + viewHalfH * Math.sqrt(3)) * Math.SQRT1_2;
 }
+
+/** Distance over the ground from the middle of the view to its corners. */
+export function isoGroundReach(viewHalfW: number, viewHalfH: number): number {
+  return Math.hypot(viewHalfW, viewHalfH * Math.sqrt(3));
+}

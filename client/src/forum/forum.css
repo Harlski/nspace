@@ -836,3 +836,30 @@
     animation: none;
   }
 }
+
+/* Updates tab: a release and what it brought */
+.fm-scope .fm-update {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.fm-update__pic {
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #1a1d42;
+}
+.fm-update__text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.fm-update__about {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fm-muted);
+  font-size: 13px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

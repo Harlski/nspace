@@ -336,7 +336,7 @@ import {
   VIEW_INTEREST_PADDING_TILES,
   type ViewInterestRect,
 } from "./interestChunks.js";
-import { isoCameraDistance, isoGroundHalfExtent } from "./isoCameraReach.js";
+import { isoCameraDistance, isoGroundHalfExtent, isoGroundReach } from "./isoCameraReach.js";
 import { nextResidentChunks } from "./meshResidency.js";
 import {
   BLOCK_SIZE,
@@ -552,7 +552,7 @@ const TERRAIN_WATER_COLOR = 0xa8d8ea;
 const TERRAIN_TILE_CORE_COLOR = 0x2d3340;
 /** Pixel room implicit base tint when a tile has no explicit `baseFloorColor` entry. */
 import { pixelImplicitFloorColorRgb } from "./pixelFloorColors.js";
-import { BlockPhaseIn } from "./blockPhaseIn.js";
+import { BlockPhaseIn, type RevealedArea } from "./blockPhaseIn.js";
 import { PortalFx } from "./portalFx.js";
 import { RoomWarp, WARP_IN_LEAD_MS, WARP_SPREAD_MS, type RoomWarpRing } from "./roomWarp.js";
 import { GroundEdges } from "./groundEdges.js";
@@ -4035,6 +4035,14 @@ export class Game {
     this.roomGuests = fn;
   }
 
+  /**
+   * How much of the room has grown in, for flat things on the ground that cut themselves off at
+   * the ring. Their root also needs `userData.followsRoomWarp`.
+   */
+  revealedArea(): RevealedArea {
+    return this.blockPhaseIn.revealedArea(performance.now());
+  }
+
   /** Hand the old room's meshes to the warp, before the welcome tears the room down. */
   private captureRoomWarp(warp: "room" | "sky" | undefined): void {
     // A second teleport while the last one is still settling: end that one first.
@@ -4096,19 +4104,29 @@ export class Game {
     this.billboardRoots.clear();
   }
 
-  /** How far the ring travels: to the edge of the view, or of the rooms if that is nearer. */
+  /**
+   * How far the ring travels: past the corners of the view, or to the edge of the rooms if that
+   * is nearer. Everything beyond appears at once, so nothing beyond may be on screen.
+   */
   private roomWarpMaxDist(origin: { x: number; z: number }): number {
-    const w = this.canvasHost.clientWidth;
-    const h = this.canvasHost.clientHeight;
-    const aspect = w > 0 && h > 0 ? w / h : 1;
-    const inView = this.frustumSize * Math.max(1, aspect) * 0.75;
-    const rooms = Math.max(this.roomReach(origin), this.roomWarp.current()?.reach ?? 0);
+    const old = this.roomWarp.current();
+    const now = this.roomFrustumEdges();
+    let halfW = 0;
+    let halfH = 0;
+    // The view glides from the old framing to the new one: cover both.
+    for (const e of old ? [old.edges, now] : [now]) {
+      halfW = Math.max(halfW, Math.abs(e.left), Math.abs(e.right));
+      halfH = Math.max(halfH, Math.abs(e.top), Math.abs(e.bottom));
+    }
+    const offCentre = old ? Math.hypot(old.lookOffset.x, old.lookOffset.z) : 0;
+    const inView = isoGroundReach(halfW, halfH) + offCentre;
+    const rooms = Math.max(this.roomReach(origin), old?.reach ?? 0);
     return Math.max(8, Math.min(inView, rooms));
   }
 
-  /** Distance from `p` to the farthest corner of the current room. */
+  /** Distance from `p` to the farthest corner of the current room, floor added around it included. */
   private roomReach(p: { x: number; z: number }): number {
-    const b = this.roomBounds;
+    const b = this.walkBounds;
     return Math.hypot(
       Math.max(p.x - b.minX, b.maxX - p.x),
       Math.max(p.z - b.minZ, b.maxZ - p.z)
@@ -6036,6 +6054,22 @@ export class Game {
     this.renderer.setSize(viewW, viewH, false);
   }
 
+  /** The view this room asks for, without the glide of a room change. */
+  private roomFrustumEdges(): { left: number; right: number; top: number; bottom: number } {
+    const w = this.canvasHost.clientWidth;
+    const h = this.canvasHost.clientHeight;
+    const aspect = w > 0 && h > 0 ? w / h : 16 / 9;
+    const f = this.frustumSize;
+    return (
+      this.tryExpandFrustumForRoomGround(aspect, f) ?? {
+        left: (f * aspect) / -2,
+        right: (f * aspect) / 2,
+        top: f / 2,
+        bottom: f / -2,
+      }
+    );
+  }
+
   private applyOrthographicFrustum(): void {
     if (this.roomLayoutPreviewActive) {
       this.applyLayoutPreviewFrustum();
@@ -6043,24 +6077,11 @@ export class Game {
     }
     const w = this.canvasHost.clientWidth;
     const h = this.canvasHost.clientHeight;
-    const aspect = w > 0 && h > 0 ? w / h : 16 / 9;
     if (this.streamPresentationActive) {
       this.applyStreamOrthographicFrustum(w, h);
       return;
     }
-    const f = this.frustumSize;
-    const expanded = this.tryExpandFrustumForRoomGround(aspect, f);
-    if (expanded) {
-      this.camera.left = expanded.left;
-      this.camera.right = expanded.right;
-      this.camera.top = expanded.top;
-      this.camera.bottom = expanded.bottom;
-    } else {
-      this.camera.left = (f * aspect) / -2;
-      this.camera.right = (f * aspect) / 2;
-      this.camera.top = f / 2;
-      this.camera.bottom = f / -2;
-    }
+    Object.assign(this.camera, this.roomFrustumEdges());
     const warpFrom = this.roomWarp.current()?.edges;
     if (warpFrom) {
       // Rooms are framed differently: glide from the old framing instead of cutting.

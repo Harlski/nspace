@@ -1,0 +1,176 @@
+.gu {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: grid;
+  place-items: center;
+  padding: max(12px, env(safe-area-inset-top, 0px)) 12px max(12px, env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  color: #e6edf3;
+  font-size: 14px;
+  pointer-events: auto;
+}
+.gu * {
+  box-sizing: border-box;
+}
+.gu [hidden] {
+  display: none !important;
+}
+.gu__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+}
+.gu__dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* The card keeps its shape, so a low screen makes the whole dialog narrower. */
+  width: min(960px, 100%, max(280px, (100dvh - 150px) * 16 / 9));
+  max-height: 100%;
+  overflow: auto;
+  border: 1px solid #2a3547;
+  border-radius: 14px;
+  background: #121823;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5);
+  outline: none;
+}
+.gu__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 16px;
+}
+.gu__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+.gu__date {
+  margin-right: auto;
+  color: #9fb0c7;
+  font-size: 13px;
+}
+.gu__card {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #1a1d42;
+  touch-action: pan-y;
+  user-select: none;
+}
+/* The card says it itself; on a phone its small text is too small to read. */
+.gu__caption {
+  display: none;
+}
+.gu__foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.gu__left {
+  flex: 1;
+  min-width: 0;
+}
+.gu__never {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.gu__never input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #2b6cc4;
+}
+.gu__hint {
+  display: block;
+  color: #9fb0c7;
+  font-size: 12.5px;
+}
+.gu__pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.gu__count {
+  min-width: 42px;
+  text-align: center;
+  color: #9fb0c7;
+  font-variant-numeric: tabular-nums;
+}
+.gu button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.gu .gu__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0 0 3px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font-size: 24px;
+  line-height: 1;
+}
+.gu .gu__icon:hover:not(:disabled) {
+  background: #1a2230;
+}
+.gu .gu__icon:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.gu .gu__done {
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 9px;
+  background: #2b6cc4;
+  color: #fff;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.gu .gu__done:hover {
+  background: #357ad6;
+}
+.gu :is(button, input):focus-visible {
+  outline: 2px solid #79b8ff;
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .gu__caption {
+    display: block;
+    min-height: 84px;
+    padding: 12px 16px 0;
+    line-height: 1.4;
+  }
+  .gu__caption b {
+    display: block;
+    font-size: 16px;
+  }
+  .gu__caption span {
+    color: #c3cfdf;
+  }
+  .gu__foot {
+    flex-wrap: wrap;
+  }
+  .gu__left {
+    flex: 1 0 100%;
+  }
+  .gu__left:empty {
+    display: none;
+  }
+  .gu__done {
+    margin-left: auto;
+  }
+}

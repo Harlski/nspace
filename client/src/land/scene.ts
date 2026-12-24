@@ -1,5 +1,6 @@
 /** What the Land map draws on top of the room: zone borders, owner tags and the purchase preview. */
 import * as THREE from "three";
+import type { RevealedArea } from "../game/blockPhaseIn.js";
 import { identiconDataUrl } from "../game/identiconTexture.js";
 import { BorderGlow, outline, type Edge } from "./borderGlow.js";
 import { landOwnerHue, partsTiles, rectDepth, rectWidth, tilesToParts, type LandRect, type LandTile } from "./rules.js";
@@ -41,6 +42,8 @@ export type LandGhost = { area: LandRect | null; tiles: readonly LandTile[]; pat
 
 export class LandScene {
   readonly root = new THREE.Group();
+  /** Centre x and z, and radius, of the ground that has grown in. Nothing flat is drawn beyond it. */
+  private readonly revealed = { value: new THREE.Vector3(0, 0, 0) };
   private readonly views = new Map<number, ZoneView>();
   private readonly glow = new BorderGlow();
   private readonly ghost = new THREE.Group();
@@ -56,6 +59,9 @@ export class LandScene {
   private namesOn = false;
 
   constructor(private readonly redraw: () => void) {
+    // Zones span the map, so the ring of a room change cuts through them instead of showing them whole.
+    this.root.userData.followsRoomWarp = true;
+    this.cutAtRing(this.held.material);
     this.ghost.visible = false;
     this.ghostBorder.renderOrder = 21;
     this.ghostArea.renderOrder = 21;
@@ -80,6 +86,23 @@ export class LandScene {
     return m;
   }
 
+  /** Draw `material` only where the ground has grown in. */
+  private cutAtRing(material: THREE.Material): void {
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uRevealed = this.revealed;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vGroundAt;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGroundAt = (modelMatrix * vec4(position, 1.0)).xz;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform vec3 uRevealed;\nvarying vec2 vGroundAt;")
+        .replace(
+          "#include <clipping_planes_fragment>",
+          "if (distance(vGroundAt, uRevealed.xy) >= uRevealed.z) discard;\n#include <clipping_planes_fragment>"
+        );
+    };
+    material.customProgramCacheKey = () => "land-cut-at-ring";
+  }
+
   setZone(zone: LandZoneWire, mine: boolean): void {
     const look = JSON.stringify([zone.parts, zone.ownerName]);
     const old = this.views.get(zone.id);
@@ -96,6 +119,7 @@ export class LandScene {
       new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide })
     );
     border.position.y = BORDER_Y;
+    this.cutAtRing(border.material);
     const tag = this.makeTag(zone, `#${colour.getHexString()}`);
     tag.visible = this.namesOn;
     group.add(border, tag);
@@ -189,7 +213,8 @@ export class LandScene {
   }
 
   /** Each frame: keeps each tag at the corner nearest the camera, whichever way the view is turned. True while something moves. */
-  update(camera: THREE.OrthographicCamera, nowMs: number): boolean {
+  update(camera: THREE.OrthographicCamera, nowMs: number, revealed: RevealedArea): boolean {
+    this.revealed.value.set(revealed.x, revealed.z, Math.min(revealed.radius, 1e6));
     const viewHeight = (camera.top - camera.bottom) / camera.zoom;
     const size = Math.max(TAG_MIN, Math.min(TAG_MAX, viewHeight * TAG_VIEW_SHARE));
     const e = camera.matrixWorld.elements;
@@ -211,7 +236,8 @@ export class LandScene {
     }
     const label = size * 1.25;
     this.ghostLabel.scale.set((label * this.labelCanvas.width) / this.labelCanvas.height, label, 1);
-    return this.glow.update(nowMs);
+    // Arriving inside a zone: its border lights up once the room is there, not over an empty screen.
+    return revealed.radius === Infinity && this.glow.update(nowMs);
   }
 
   setGhost(g: LandGhost | null): void {

@@ -16,6 +16,8 @@ export const PHASE_IN_DURATION_MS = 380;
 export const PHASE_IN_SPREAD_MS = 650;
 /** How far below its resting place a block starts (world units). */
 export const PHASE_IN_RISE = 0.45;
+/** By then a block is full size and all but in place: flat things on it may show. */
+export const PHASE_IN_STANDS_MS = PHASE_IN_DURATION_MS / 2;
 /** Scale a block starts at. */
 export const PHASE_IN_START_SCALE = 0.2;
 /** After release, reveal anyway once this long has passed with the queue still busy. */
@@ -121,6 +123,9 @@ export function phaseInSkyMix(elapsedMs: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** The part of a room that has finished growing in: everything within `radius` of the centre. */
+export type RevealedArea = { x: number; z: number; radius: number };
+
 export class BlockPhaseIn {
   private state: "idle" | "holding" | "animating" = "idle";
   private held = new Set<THREE.Object3D>();
@@ -155,6 +160,18 @@ export class BlockPhaseIn {
     if (this.state === "idle") return null;
     if (this.state === "holding") return 0;
     return phaseInSkyMix(nowMs - this.animStartMs);
+  }
+
+  /**
+   * Where the ground already stands, for flat things drawn on it (zone borders in the Land):
+   * radius 0 while holding, Infinity when no phase-in runs.
+   */
+  revealedArea(nowMs: number): RevealedArea {
+    const { x, z, maxDist, spreadMs, leadMs } = this.ring;
+    if (this.state === "idle") return { x, z, radius: Infinity };
+    if (this.state === "holding") return { x, z, radius: 0 };
+    const t = (nowMs - this.animStartMs - leadMs - PHASE_IN_STANDS_MS) / spreadMs;
+    return { x, z, radius: t >= 1 ? Infinity : Math.max(0, t) * maxDist };
   }
 
   /** True while `obj` is a held (not yet revealed) block. */
