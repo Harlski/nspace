@@ -1,4 +1,6 @@
 import { getSharedTranslator, t } from "@nspace/i18n";
+import { feedbackFound, showFeedbackHint } from "./feedbackApi.js";
+import { createSoundFeedbackView } from "./feedbackView.js";
 import { windowClosed, windowOpened } from "../ui/oneWindow.js";
 import { getSoundSettings, setSoundChannel, type SoundChannel } from "./settings.js";
 
@@ -9,7 +11,7 @@ const CHANNELS: readonly { id: SoundChannel; labelKey: string }[] = [
   { id: "effects", labelKey: "sound.effects" },
 ];
 
-/** Player menu > Sound: a switch and a volume for music and for effects. */
+/** Player menu > Sound: a switch and a volume for music and for effects, and feedback on each sound. */
 export function createSoundModal(parent: HTMLElement): SoundModal {
   const root = document.createElement("div");
   root.className = "external-visit-confirm sound-modal";
@@ -30,6 +32,11 @@ export function createSoundModal(parent: HTMLElement): SoundModal {
   title.id = "sound-modal-title";
   dialog.append(title);
 
+  const settings = document.createElement("div");
+  const feedback = createSoundFeedbackView();
+  feedback.root.hidden = true;
+  dialog.append(settings, feedback.root);
+
   const rows = CHANNELS.map(({ id, labelKey }) => {
     const row = document.createElement("div");
     row.className = "sound-modal__row";
@@ -48,7 +55,7 @@ export function createSoundModal(parent: HTMLElement): SoundModal {
     volume.max = "100";
     volume.step = "5";
     row.append(label, volume);
-    dialog.append(row);
+    settings.append(row);
 
     on.addEventListener("change", () => {
       // Switched on with the slider at zero would still be silent.
@@ -73,43 +80,78 @@ export function createSoundModal(parent: HTMLElement): SoundModal {
     };
   });
 
+  const feedbackBtn = document.createElement("button");
+  feedbackBtn.type = "button";
+  feedbackBtn.className = "sound-modal__feedback";
+  settings.append(feedbackBtn);
+
   const actions = document.createElement("div");
   actions.className = "external-visit-confirm__actions";
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "external-visit-confirm__btn external-visit-confirm__btn--cancel";
-  actions.append(closeBtn);
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.className = "external-visit-confirm__btn external-visit-confirm__btn--cancel sound-modal__back";
+  actions.append(backBtn, closeBtn);
   dialog.append(actions);
   root.append(backdrop, dialog);
   parent.append(root);
 
   function sync(): void {
-    title.textContent = t("sound.title");
+    const rating = !feedback.root.hidden;
+    title.textContent = t(rating ? "sound.feedback.title" : "sound.title");
+    feedbackBtn.textContent = t("sound.feedback.open");
+    feedbackBtn.classList.toggle("sound-modal__feedback--new", showFeedbackHint());
+    backBtn.textContent = t("common.back");
+    backBtn.hidden = !rating;
     closeBtn.textContent = t("common.close");
     for (const r of rows) r.sync();
+  }
+  function showFeedback(on: boolean): void {
+    feedback.root.hidden = !on;
+    settings.hidden = on;
+    dialog.classList.toggle("sound-modal__dialog--feedback", on);
+    if (on) feedback.show();
+    else feedback.hide();
+    sync();
   }
   function onKeydown(e: KeyboardEvent): void {
     if (e.key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
-    close();
+    if (feedback.root.hidden) close();
+    else back();
+  }
+  function back(): void {
+    showFeedback(false);
+    feedbackBtn.focus();
   }
   function close(): void {
+    feedback.hide();
     root.hidden = true;
     windowClosed("sound");
     window.removeEventListener("keydown", onKeydown, true);
   }
   function open(): void {
     windowOpened("sound", close);
-    sync();
+    showFeedback(false);
     root.hidden = false;
     window.addEventListener("keydown", onKeydown, true);
     closeBtn.focus();
   }
+  feedbackBtn.addEventListener("click", () => {
+    feedbackFound();
+    showFeedback(true);
+    backBtn.focus();
+  });
+  backBtn.addEventListener("click", back);
   backdrop.addEventListener("click", close);
   closeBtn.addEventListener("click", close);
   getSharedTranslator().subscribe(() => {
-    if (!root.hidden) sync();
+    if (root.hidden) return;
+    sync();
+    if (!feedback.root.hidden) feedback.show();
   });
   return { root, open, close, isOpen: () => !root.hidden };
 }

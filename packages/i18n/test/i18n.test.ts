@@ -132,3 +132,17 @@ describe("forum strings", () => {
     }
   });
 });
+
+describe("sound catalog", () => {
+  const read = (loc: string) =>
+    JSON.parse(readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), "utf8")) as Record<string, string>;
+
+  it("has every sound key in every locale", () => {
+    const keys = Object.keys(read("en")).filter((k) => k.startsWith("sound."));
+    assert.ok(keys.length > 40);
+    for (const loc of SUPPORTED_LOCALES) {
+      const cat = read(loc);
+      assert.deepEqual(keys.filter((k) => !(k in cat)), [], `${loc} is missing sound keys`);
+    }
+  });
+});

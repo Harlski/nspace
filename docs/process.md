@@ -69,6 +69,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `TERMS_PRIVACY_ACCEPTANCE_STORE_FILE` | server | Optional JSON path for per-wallet Terms/Privacy acknowledgement (default `server/data/terms-privacy-acceptance.json`; merged read with legacy `legal-consent.json` when unset) |
 | `PLAYER_LAST_SESSION_STORE_FILE` | server | Optional JSON path for last disconnect room/tile per wallet (default `server/data/player-last-sessions.json`; used by `resume=1` reconnect within **10 minutes**) |
 | `FORUM_SQLITE_PATH` | server | Optional SQLite path for the player forum (default `server/data/forum.sqlite`) |
+| `SOUND_FEEDBACK_SQLITE_PATH` | server | Optional SQLite path for players' feedback on music and sounds (default `server/data/sound-feedback.sqlite`) |
 | `FEEDBACK_STORE_FILE` | server | Optional JSON path for player feedback tickets (default `server/data/feedback/tickets.json`) |
 | `DAILY_EARN_ALLOWANCE_FILE` | server | Optional JSON path for per-wallet UTC-day gameplay NIM spent toward **Daily Earn Allowance** (default `server/data/daily-earn-allowance.json`) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | server | Optional — ping on **new** feedback tickets, **username set** (`Name Update: wallet -> name`), the **hourly activity digest**, and the **end-of-day stats report** (not the authoritative store) |

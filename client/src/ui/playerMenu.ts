@@ -7,6 +7,7 @@ import {
 import { createFlagImg } from "./flags.js";
 import { hudBarIcon } from "./hudBarIcons.js";
 import { createLanguageModal } from "./languageModal.js";
+import { onFeedbackHint, showFeedbackHint } from "../sound/feedbackApi.js";
 import { createSoundModal } from "../sound/soundModal.js";
 
 export type PlayerMenuItemId =
@@ -332,6 +333,8 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
 
   function renderList(): void {
     syncBar();
+    const soundHint = !guestMode && showFeedbackHint();
+    root.classList.toggle("player-menu--sound-hint", soundHint);
     list.replaceChildren();
     for (const item of menuItems()) {
       const btn = document.createElement("button");
@@ -359,6 +362,11 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
         btn.classList.add("player-menu__item--unread");
         btn.setAttribute("aria-label", t("forum.menuUnread"));
         btn.title = t("forum.menuUnread");
+      }
+      if (item.id === "sound" && soundHint) {
+        btn.classList.add("player-menu__item--hint");
+        btn.title = t("sound.feedback.hint");
+        btn.setAttribute("aria-label", btn.title);
       }
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -619,6 +627,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   applyChromeCopy();
   renderList();
 
+  onFeedbackHint(renderList);
   getSharedTranslator().subscribe(() => {
     applyChromeCopy();
     syncBar();

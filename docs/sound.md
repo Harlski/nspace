@@ -1,6 +1,6 @@
 # Music and sound effects
 
-Quiet music in every room and twelve sound effects. Client only: the server and the wire did not change.
+Quiet music in every room and twelve sound effects. The game server and the wire know nothing about them; only [feedback](#feedback-from-players) is stored on the server.
 
 Players set both under **Player menu → Sound** (a switch and a volume each, kept in `localStorage` as `nspace_sound`). Music starts at 40, effects at 60. Switched off, music is not downloaded.
 
@@ -39,9 +39,23 @@ A track is 1.2 to 2.5 MB. It is downloaded when the player heads for its room; u
 
 No sound on purpose: footsteps, room chat, emotes, other people building, painting pixels, joining and leaving, buttons and menus.
 
+## Feedback from players
+
+**Player menu → Sound → Give feedback on the sounds** lists every track and effect. A player listens (also with that channel switched off), rates it (Love it, It is fine, Change it), picks reasons (too loud, too often, ...) and can write up to 500 characters. **Ideas** takes a comment about anything else. One opinion per player, sound and version; sending again replaces it. Guests can listen but not send, because feedback is credited to a wallet. A red dot on the avatar, the Sound entry and the button leads there until the player has opened it once (kept in `localStorage` as `nspace_sound_feedback_found`; not shown to guests).
+
+**`/admin/sound`** (system admins) shows the ratings per sound, the single answers, and:
+
+- **For AI:** a brief to copy, for all sounds or for one. It holds ratings, reasons and quoted comments, with players only as P1, P2, ... and no names or wallets.
+- **New / Used / Skip** on each answer. *Used* marks that it shaped a sound. *Skip* leaves it out of the ratings and the brief.
+- **Contributors:** who gave feedback, with the same P numbers, used first, and names to copy. Credit is shown nowhere else.
+
+Each answer keeps the version of the sound it was about. **When a sound file changes, set its new `version` in `server/src/sound/catalog.ts`** (a test fails and names the value): the ratings then start again for the new sound, and the old answers and the credit stay. A new sound also needs an entry in `client/src/sound/feedbackCatalog.ts` and a `sound.item.<id>` text in every language.
+
+Routes: `GET /api/sound-feedback/mine`, `PUT /api/sound-feedback/:sound` (40 per player in 10 minutes), `GET /api/admin/sound`, `GET /api/admin/sound/:sound`, `POST /api/admin/sound/feedback/:id/review`. Stored in `server/data/sound-feedback.sqlite` (`SOUND_FEEDBACK_SQLITE_PATH`).
+
 ## Parts
 
-- `client/src/sound/index.ts`: what the game calls (`sound.goal()`), with the limits. `rules.ts`: the pure decisions. `engine.ts`: Web Audio. `settings.ts` and `soundModal.ts`: volumes.
+- `client/src/sound/index.ts`: what the game calls (`sound.goal()`), with the limits. `rules.ts`: the pure decisions. `engine.ts`: Web Audio. `settings.ts` and `soundModal.ts`: volumes. `feedbackView.ts` and `feedbackApi.ts`: feedback; the server side is `server/src/sound/`.
 - Browsers allow no sound before a tap or key press, so it starts with the press on Enter, or with the first tap after a reload.
 - Stream observers (`?stream`) are silent.
 - In a dev build: `__nspaceDev.sound.try("goal")` plays an effect, `__nspaceDev.sound.status()` says what plays. The names are in `ClipId` (`engine.ts`).

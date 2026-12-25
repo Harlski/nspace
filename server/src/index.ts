@@ -210,6 +210,9 @@ import { reportBotScript } from "./roomBots.js";
 import { LAND_ROOM_ID, changePricing, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
 import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
+import { adminSoundPageHtml } from "./adminSoundPage.js";
+import { SoundFeedbackStore } from "./sound/feedbackStore.js";
+import { registerSoundFeedbackRoutes } from "./sound/routes.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
 import { initForumStore } from "./forum/forumStore.js";
 import { adminChatPageHtml } from "./adminChatPage.js";
@@ -1520,6 +1523,10 @@ app.get("/admin/header", (_req, res) => {
 
 app.get("/admin/feedback", (_req, res) => {
   res.type("html").send(adminFeedbackPageHtml());
+});
+
+app.get("/admin/sound", (_req, res) => {
+  res.type("html").send(adminSoundPageHtml());
 });
 
 app.get("/admin/campaign", (_req, res) => {
@@ -4574,6 +4581,15 @@ registerForumRoutes(app, {
   },
   adminPath: (wallet) => adminPlayerIdentity(wallet).profilePath,
   siteUrl: PUBLIC_BASE_URL.replace(/\/$/, ""),
+});
+registerSoundFeedbackRoutes(app, {
+  store: new SoundFeedbackStore(),
+  walletFromReq: (req) => {
+    const sub = jwtAddressFromReq(req);
+    return sub ? normalizeWalletId(sub) : null;
+  },
+  requireAdmin: requireSystemAdminWallet,
+  identity: adminPlayerIdentity,
 });
 
 const server = createServer(app);

@@ -525,6 +525,39 @@ html.nspace-mobile-landscape .player-menu__trigger {
   box-shadow: 0 0 0 2px #1c2436;
 }
 
+/* Red: leads to the feedback on the sounds until the player has found it. */
+.player-menu.player-menu--sound-hint .player-menu__trigger-row::after,
+.player-menu__item--hint::after {
+  content: "";
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #e5484d;
+  box-shadow: 0 0 0 2px #0f1117;
+  pointer-events: none;
+}
+
+.player-menu.player-menu--sound-hint .player-menu__trigger-row::after {
+  top: 5px;
+  left: 30px;
+}
+
+.player-menu--compact.player-menu--sound-hint .player-menu__trigger-row::after {
+  right: 1px;
+  left: auto;
+}
+
+.player-menu__item--hint::after {
+  top: calc(50% - 5px);
+  right: 12px;
+}
+
+.player-menu--compact .player-menu__item--hint::after {
+  top: 10px;
+  right: calc(50% - 20px);
+}
+
 /* These are laid over the whole HUD, so they would cover the drawer. */
 html.nspace-player-drawer-open :is(.wilds-hud, .land-hud) {
   opacity: 0;

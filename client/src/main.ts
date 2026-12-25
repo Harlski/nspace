@@ -214,6 +214,7 @@ import { mergeStateDeltaPlayer } from "./net/mergeStateDeltaPlayer.js";
 import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
 import { mountDayNight } from "./dayNight/index.js";
+import { setSoundFeedbackHost } from "./sound/feedbackApi.js";
 import { mountGameSound } from "./sound/index.js";
 import { windowClosed, windowOpened } from "./ui/oneWindow.js";
 import { mountHolidayDressing } from "./holiday/index.js";
@@ -1150,6 +1151,10 @@ function startGame(
   const miningFx = mountMiningFx(game);
   const sound = mountGameSound({ selfPosition: () => game.getSelfPosition(), muted: streamMode });
   game.setRoomGrowsInHandler(() => sound.roomGrowsIn());
+  setSoundFeedbackHost({
+    token: () => ((selfAddress || address).startsWith("guest:") ? "" : token),
+    preview: sound.preview,
+  });
   /** Burst and payout text for a block this player mined. */
   const showOwnMine = (
     tier: MineTier,
@@ -3712,6 +3717,7 @@ function startGame(
     adminOverlay.destroy();
     holiday.destroy();
     dayNight.destroy();
+    setSoundFeedbackHost(null);
     sound.destroy();
     miningFx.destroy();
     saleDisplayPanels.destroy();

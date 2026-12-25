@@ -1,5 +1,6 @@
 /** Plays the files: one music track at a time on a shared clock, and one-shot effects. */
-import { channelGain, type SoundSettings } from "./settings.js";
+import type { SoundSample } from "./feedbackCatalog.js";
+import { DEFAULT_SOUND_SETTINGS, channelGain, type SoundChannel, type SoundSettings } from "./settings.js";
 import { TRACK_SECONDS, type TrackId } from "./rules.js";
 
 export type ClipId =
@@ -55,6 +56,9 @@ export class SoundEngine {
   /** Context time at which every track is at its first beat. */
   private clockZero = 0;
   private hidden = false;
+  private limiter: AudioNode | null = null;
+  /** Another track plays for the player to judge: the music of the room waits. */
+  private sampling = false;
   private disposed = false;
 
   constructor(private settings: SoundSettings) {}
@@ -78,6 +82,7 @@ export class SoundEngine {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.1;
     limiter.connect(ctx.destination);
+    this.limiter = limiter;
     this.musicGain = ctx.createGain();
     this.effectsGain = ctx.createGain();
     this.musicGain.gain.value = 0;
@@ -137,6 +142,66 @@ export class SoundEngine {
     }
   }
 
+  /**
+   * Plays one sound for the player to judge, also while its channel is switched off, as loud as the
+   * game would play it. Returns how to stop it.
+   */
+  preview(sample: SoundSample, onEnd: () => void): (() => void) | null {
+    this.unlock();
+    const { ctx, limiter } = this;
+    if (!ctx || !limiter) return null;
+    const channel: SoundChannel = "track" in sample ? "music" : "effects";
+    const out = ctx.createGain();
+    out.gain.value = channelGain({ on: true, volume: this.settings[channel].volume || DEFAULT_SOUND_SETTINGS[channel].volume });
+    out.connect(limiter);
+    let over = false;
+    let halt = (): void => {};
+    const finish = (): void => {
+      if (over) return;
+      over = true;
+      halt();
+      out.disconnect();
+      if (channel === "music") {
+        this.sampling = false;
+        this.applyGains();
+      }
+      onEnd();
+    };
+    if ("track" in sample) {
+      // Streamed: decoding a whole track takes 20 to 40 MB.
+      const audio = new Audio(fileUrl(`music-${sample.track}`));
+      const source = ctx.createMediaElementSource(audio);
+      source.connect(out);
+      halt = () => {
+        audio.pause();
+        audio.removeAttribute("src");
+        source.disconnect();
+      };
+      audio.addEventListener("ended", finish);
+      audio.addEventListener("error", finish);
+      this.sampling = true;
+      this.applyGains();
+      audio.play().catch(finish);
+    } else {
+      const sources: AudioBufferSourceNode[] = [];
+      halt = () => sources.forEach((s) => s.stop());
+      Promise.all(sample.clips.map((id) => this.clip(id))).then((clips) => {
+        if (over || this.disposed) return;
+        const at = ctx.currentTime + 0.05;
+        clips.forEach(({ buffer, from }, i) => {
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.connect(out);
+          source.start(at + i, from); // a countdown: one a second
+          sources.push(source);
+        });
+        const last = sources.at(-1);
+        if (last) last.onended = finish;
+      }, finish);
+    }
+    return finish;
+  }
+
   /** For testing in the console and in headless checks. */
   status(): { context: string; track: TrackId | null; musicGain: number; position: number } {
     const ctx = this.ctx;
@@ -169,7 +234,7 @@ export class SoundEngine {
 
   private applyGains(): void {
     const now = this.ctx?.currentTime ?? 0;
-    this.musicGain?.gain.setTargetAtTime(this.hidden ? 0 : channelGain(this.settings.music), now, 0.08);
+    this.musicGain?.gain.setTargetAtTime(this.hidden || this.sampling ? 0 : channelGain(this.settings.music), now, 0.08);
     this.effectsGain?.gain.setTargetAtTime(channelGain(this.settings.effects), now, 0.03);
   }
 

@@ -1,0 +1,15 @@
+{
+  "date": "2026-12-25",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.14.1",
+      "line": ""
+    },
+    {
+      "file": "feat-sound-feedback.webp",
+      "title": "Shape the sound",
+      "line": "Rate every tune and effect, and share your ideas"
+    }
+  ]
+}

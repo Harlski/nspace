@@ -7,6 +7,7 @@ export type MainSiteHeaderPage =
   | "settings"
   | "header"
   | "feedback"
+  | "sound"
   | "campaign"
   | "cosmetics"
   | "pricing"
@@ -64,6 +65,7 @@ export const ADMIN_NAV_GROUPS: MainSiteNavGroup[] = [
       { page: "moderation", href: "/admin/moderation", label: "Moderation", authKey: "systemAdmin" },
       { page: "chat", href: "/admin/chat", label: "Chat", authKey: "systemAdmin" },
       { page: "feedback", href: "/admin/feedback", label: "Feedback", authKey: "systemAdmin" },
+      { page: "sound", href: "/admin/sound", label: "Sound", authKey: "systemAdmin" },
     ],
   },
   {

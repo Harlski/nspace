@@ -6,6 +6,7 @@ import { skyPreviewOverride, type DayNightState } from "../dayNight/sky.js";
 import { normalizeRoomId } from "../game/roomLayouts.js";
 import { WARP_TOTAL_MS } from "../game/roomWarp.js";
 import { SoundEngine, type ClipId } from "./engine.js";
+import type { SoundSample } from "./feedbackCatalog.js";
 import { BallKicks, CueLimiter, PITCH_STEPS, distanceGain, isNight, trackForRoom } from "./rules.js";
 import { getSoundSettings, onSoundSettings } from "./settings.js";
 
@@ -194,6 +195,9 @@ export function mountGameSound(opts: {
     wildsLevelUp(): void {
       cue("level-up", 500);
     },
+
+    /** Sound window: hear a sound to judge it. Null without audio. */
+    preview: (sample: SoundSample, onEnd: () => void) => engine?.preview(sample, onEnd) ?? null,
 
     /** Dev console: `__nspaceDev.sound.try("goal")`. */
     try: (clip: ClipId) => engine?.play(clip),
