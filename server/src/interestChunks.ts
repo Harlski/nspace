@@ -12,6 +12,12 @@ export const NON_ADMIN_MAX_ZOOM_FRUSTUM = 22.92;
 export const NON_ADMIN_MAX_INTEREST_HALF_TILES =
   NON_ADMIN_MAX_ZOOM_FRUSTUM / 2 + VIEW_INTEREST_PADDING_TILES;
 /**
+ * Largest half-extent a non-admin may ask for: Telescope doubles the zoom-out while held.
+ * Matches client `TELESCOPE_MAX_INTEREST_HALF_TILES`.
+ */
+export const TELESCOPE_MAX_INTEREST_HALF_TILES =
+  NON_ADMIN_MAX_ZOOM_FRUSTUM + VIEW_INTEREST_PADDING_TILES;
+/**
  * Half-extent (tiles) used before the client reports camera interest (the
  * welcome payload). The largest view a non-admin can have, so a join sends
  * only what can be on screen; admins and stream observers widen it with

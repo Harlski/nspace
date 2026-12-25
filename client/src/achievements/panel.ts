@@ -1,3 +1,4 @@
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
 import { fetchMyAchievements, type AchievementProgress, type AchievementUnlockMessage } from "./api.js";
 import { hydratePresetSwatches, presetSwatchMarkup } from "../cosmetics/presetSwatch.js";
 import type { OverlayBackStack } from "../ui/overlayBackStack.js";
@@ -435,6 +436,7 @@ export function createAchievementPanel(
   function close(fromHistory = false): void {
     if (!openState) return;
     openState = false;
+    windowClosed("achievements");
     setDropupOpen(false);
     root.hidden = true;
     root.setAttribute("aria-hidden", "true");
@@ -445,6 +447,7 @@ export function createAchievementPanel(
 
   async function open(): Promise<void> {
     if (!openState) {
+      windowOpened("achievements", close);
       opts?.overlayBack?.push("achievements", () => {
         if (handleDismissLayer()) return true;
         close(true);
@@ -475,7 +478,7 @@ export function createAchievementPanel(
     closeBtn.focus({ preventScroll: true });
   }
 
-  closeBtn.addEventListener("click", close);
+  closeBtn.addEventListener("click", () => close());
   root.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (dropupOpen) {

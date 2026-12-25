@@ -1,11 +1,12 @@
 /**
- * The forum inside the game: a button above the Player Menu, a short "what's new" nudge, and a
+ * The forum inside the game: a button in the Bottom Bar, a short "what's new" nudge, and a
  * compact panel to read, reply and open a topic. Anything bigger opens `/forum` in a new tab, so
  * the game keeps running.
  *
  * Non-modal on desktop: the player can keep walking and chatting with it open. On phones it is a
  * bottom sheet that rides above the keyboard (CSS in `forum.css`).
  */
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
 import "./forum.css";
 import { getSharedTranslator, t } from "@nspace/i18n";
 import {
@@ -41,6 +42,7 @@ import { quoteForReply } from "./text.js";
 import type { OverlayBackStack } from "../ui/overlayBackStack.js";
 import { updateSummary, type GameUpdate } from "../updates/collect.js";
 import { GAME_UPDATES } from "../updates/data.js";
+import { isUpdateNew, markUpdateSeen, onUpdateSeen } from "../updates/seen.js";
 import { updateDate } from "../updates/viewer.js";
 
 /** Fallback for a missed socket nudge; live updates come through {@link ForumPanel.onActivity}. */
@@ -70,9 +72,8 @@ export type ForumPanel = {
 
 export function createForumPanel(o: {
   parent: HTMLElement;
-  /** Where the button goes: directly above the Player Menu identicon. */
-  menuRoot: HTMLElement;
-  menuTriggerRow: HTMLElement | null;
+  /** Where the button and nudge go: the Forum place in the Bottom Bar. */
+  buttonSlot: HTMLElement;
   openPrivate: () => void;
   /** Shows the cards of a release on top of the panel. */
   openUpdate: (update: GameUpdate) => void;
@@ -87,10 +88,11 @@ export function createForumPanel(o: {
   // --- button and nudge ----------------------------------------------------------------------
 
   const badge = h("span.fm-badge", { hidden: true });
-  const button = h("button.fm-hud-btn", { hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false" }, icon("forum", 22), badge);
+  const buttonLabel = h("span.hud-bar-btn__label", null, t("forum.title"));
+  const button = h("button.fm-hud-btn.hud-bar-btn", { hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false" }, h("span.fm-hud-btn__icon", null, icon("forum", 20), badge), buttonLabel);
   const nudge = h("button.fm-nudge", { hidden: true });
   const slot = h("div.fm-hud", null, nudge, button);
-  o.menuRoot.insertBefore(slot, o.menuTriggerRow);
+  o.buttonSlot.append(slot);
 
   const root = h("section.fm-panel.fm-scope", { hidden: true, role: "dialog", "aria-label": t("forum.title") });
   const backBtn = h("button.fm-iconbtn", { onclick: () => goBack() }, icon("back"));
@@ -118,22 +120,32 @@ export function createForumPanel(o: {
   let openThread: { refresh: () => Promise<void> } | null = null;
 
   const isOpen = (): boolean => !root.hidden;
+  /** The newest release, while this player has not looked at it. */
+  const newUpdate = (): GameUpdate | null => {
+    const latest = GAME_UPDATES[0];
+    return token && latest && isUpdateNew(latest.version) ? latest : null;
+  };
 
   function syncBadge(): void {
     const count = (summary?.unread ?? 0) + (privateUnread ? 1 : 0);
     const fresh = summary?.newThreads.count ?? 0;
-    badge.hidden = !count && !fresh;
+    const update = newUpdate();
+    badge.hidden = !count && !fresh && !update;
     // A number is about you. A plain dot only says there is something new to read.
     badge.textContent = count ? (count > 9 ? "9+" : String(count)) : "";
     badge.classList.toggle("fm-badge--dot", !count);
     const label = count
       ? t("forum.button.unread", { count })
-      : fresh
-        ? t("forum.button.new", { count: fresh })
-        : t("forum.title");
+      : update
+        ? t("updates.whatsNew", { version: update.version })
+        : fresh
+          ? t("forum.button.new", { count: fresh })
+          : t("forum.title");
     button.setAttribute("aria-label", label);
     button.title = label;
-    unreadChanged(count > 0 || fresh > 0);
+    buttonLabel.textContent = t("forum.title");
+    unreadChanged(count > 0 || fresh > 0 || update !== null);
+    root.querySelector(".fm-tab--updates")?.toggleAttribute("data-unread", update !== null);
   }
 
   function showNudge(text: string, topic: string | null, go: () => void): void {
@@ -181,6 +193,7 @@ export function createForumPanel(o: {
   // --- navigation ----------------------------------------------------------------------------
 
   function openAt(v: View): void {
+    windowOpened("forum", close);
     root.hidden = false;
     o.overlayBack?.push("forum", () => {
       if (view.name === "home") {
@@ -197,7 +210,8 @@ export function createForumPanel(o: {
   }
 
   function open(): void {
-    openAt({ name: "home", tab: summary && !summary.unread && !summary.suggested.length ? "latest" : "you" });
+    const quiet = summary && !summary.unread && !summary.suggested.length;
+    openAt({ name: "home", tab: newUpdate() && !summary?.unread ? "updates" : quiet ? "latest" : "you" });
   }
 
   function close(fromHistory = false): void {
@@ -205,6 +219,7 @@ export function createForumPanel(o: {
     if (!fromHistory) o.overlayBack?.dismiss("forum");
     const hadFocus = root.contains(document.activeElement);
     root.hidden = true;
+    windowClosed("forum");
     seq++;
     openThread = null;
     main.replaceChildren();
@@ -270,7 +285,7 @@ export function createForumPanel(o: {
   function updateRow(u: GameUpdate): HTMLElement {
     return h(
       "button.fm-row.fm-update",
-      { onclick: () => o.openUpdate(u) },
+      { onclick: () => o.openUpdate(u), "data-unread": isUpdateNew(u.version) },
       h("img.fm-update__pic", { src: u.cards[0]!.src, alt: "", width: 96, height: 54, loading: "lazy", decoding: "async" }),
       h(
         "span.fm-update__text",
@@ -284,7 +299,16 @@ export function createForumPanel(o: {
 
   async function showHome(tab: HomeTab, stale: () => boolean): Promise<void> {
     const tabBtn = (id: HomeTab, label: string): HTMLElement =>
-      h("button.fm-tab", { role: "tab", "aria-selected": String(id === tab), onclick: () => void show({ name: "home", tab: id }) }, label);
+      h(
+        `button.fm-tab.fm-tab--${id}`,
+        {
+          role: "tab",
+          "aria-selected": String(id === tab),
+          "data-unread": id === "updates" && newUpdate() !== null,
+          onclick: () => void show({ name: "home", tab: id }),
+        },
+        label
+      );
     const tabs = h(
       "div.fm-tabs",
       { role: "tablist" },
@@ -318,6 +342,8 @@ export function createForumPanel(o: {
 
     if (tab === "updates") {
       list.replaceChildren(...GAME_UPDATES.map(updateRow));
+      // The rows keep their mark until the next visit; the dots go now.
+      markUpdateSeen(GAME_UPDATES[0]!.version);
       return;
     }
 
@@ -611,6 +637,7 @@ export function createForumPanel(o: {
     syncBadge();
     if (isOpen()) void show(view);
   });
+  const stopSeen = onUpdateSeen(syncBadge);
   syncBadge();
 
   return {
@@ -654,6 +681,7 @@ export function createForumPanel(o: {
       clearTimeout(spreadTimer);
       clearTimeout(nudgeTimer);
       unsubscribe();
+      stopSeen();
       document.removeEventListener("visibilitychange", onVisible);
       window.visualViewport?.removeEventListener("resize", syncKeyboard);
       window.visualViewport?.removeEventListener("scroll", syncKeyboard);

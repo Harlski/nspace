@@ -424,39 +424,19 @@
   position: relative;
   pointer-events: none;
 }
-.fm-hud-btn {
+/* The button itself is a `.hud-bar-btn` (ui/hudBar.css). */
+.fm-hud-btn__icon {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(15, 23, 42, 0.88);
-  box-shadow:
-    0 0 0 2px rgba(100, 116, 139, 0.45),
-    0 4px 14px rgba(0, 0, 0, 0.35);
-  color: #e2e8f0;
-  cursor: pointer;
-  pointer-events: auto;
+  display: block;
 }
-.fm-hud-btn:hover,
-.fm-hud-btn[aria-expanded="true"] {
-  box-shadow:
-    0 0 0 2px rgba(121, 184, 255, 0.8),
-    0 6px 18px rgba(0, 0, 0, 0.4);
-}
-.fm-hud-btn:focus-visible,
 .fm-nudge:focus-visible {
   outline: 2px solid var(--fm-link);
   outline-offset: 3px;
 }
 .fm-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: -9px;
+  left: 7px;
   min-width: 19px;
   height: 19px;
   padding: 0 5px;
@@ -469,8 +449,8 @@
   text-align: center;
 }
 .fm-badge--dot {
-  top: 1px;
-  right: 1px;
+  top: -3px;
+  left: 13px;
   min-width: 11px;
   width: 11px;
   height: 11px;
@@ -480,8 +460,8 @@
 }
 .fm-nudge {
   position: absolute;
-  top: 4px;
-  right: 54px;
+  bottom: calc(100% + 16px);
+  left: 0;
   width: max-content;
   max-width: min(260px, calc(100vw - 90px));
   min-height: 36px;
@@ -518,7 +498,7 @@
 @keyframes fm-nudge {
   from {
     opacity: 0;
-    transform: translateX(8px);
+    transform: translateY(8px);
   }
 }
 
@@ -526,12 +506,12 @@
 .fm-panel {
   position: absolute;
   z-index: 13;
-  right: calc(max(10px, env(safe-area-inset-right, 0px)) + 64px);
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px) + var(--hud-build-dock-height, 0px));
+  right: max(10px, env(safe-area-inset-right, 0px));
+  bottom: calc(max(var(--hud-bar-height, 0px), var(--hud-build-dock-height, 0px)) + 10px);
   display: flex;
   flex-direction: column;
   width: 376px;
-  height: min(600px, calc(100% - var(--hud-below-top-wrap, 52px) - var(--hud-build-dock-height, 0px) - 24px));
+  height: min(600px, calc(100% - var(--hud-below-top-wrap, 52px) - max(var(--hud-bar-height, 0px), var(--hud-build-dock-height, 0px)) - 20px));
   overflow: hidden;
   border: 1px solid var(--fm-line);
   border-radius: 14px;
@@ -653,6 +633,24 @@
 .fm-scope .fm-tab[aria-selected="true"] {
   border-color: var(--fm-link);
   color: var(--fm-text);
+}
+.fm-tab[data-unread]::after,
+.fm-update[data-unread] .fm-row__title::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fm-new);
+}
+.fm-update[data-unread] .fm-row__title > span {
+  flex: none;
+}
+.fm-tab[data-unread]::after {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: middle;
 }
 .fm-section {
   display: flex;

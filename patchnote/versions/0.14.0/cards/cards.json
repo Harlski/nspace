@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-25",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.14.0",
+      "line": ""
+    },
+    {
+      "file": "feat-one-bar.webp",
+      "title": "One bar for everything",
+      "line": "Chat, your menus and your avatar, all along the bottom"
+    },
+    {
+      "file": "feat-game-sound.webp",
+      "title": "Music and sound",
+      "line": "Quiet music in every room, and effects for big moments"
+    },
+    {
+      "file": "fix-pixel-telescope-zoom.webp",
+      "title": "Better Telescope",
+      "line": "See the art around you, not a tiny speck"
+    },
+    {
+      "file": "fix-online-teleport.webp",
+      "title": "Go right to your friends",
+      "line": "Press Go and land next to them, at once"
+    },
+    {
+      "file": "fix-update-unread-dot.webp",
+      "title": "Never miss an update",
+      "line": "A dot on the Forum when there is something new"
+    }
+  ]
+}

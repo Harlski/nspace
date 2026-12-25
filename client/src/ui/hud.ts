@@ -168,14 +168,33 @@ import { createForumPanel } from "../forum/panel.js";
 import { GAME_UPDATES } from "../updates/data.js";
 import { markUpdateSeen, shouldShowSplash } from "../updates/seen.js";
 import { loadFirstCard, openUpdate } from "../updates/viewer.js";
-import { createPlayerMenu, type PlayerMenuItemId } from "./playerMenu.js";
+import "./hudBar.css";
+import {
+  createPlayerMenu,
+  type PlayerMenuDensity,
+  type PlayerMenuItemId,
+} from "./playerMenu.js";
 import { createTelescopeControl } from "./telescopeControl.js";
 import { createAchievementPanel } from "../achievements/panel.js";
 import { localizedAchievementTitle } from "../achievements/localized.js";
 import { t } from "@nspace/i18n";
 import type { WardrobeResponse } from "../cosmetics/api.js";
 import { bindCopyToClipboardControl } from "../util/copyText.js";
+import { hudBarIcon } from "./hudBarIcons.js";
+import { closeWindows, onWindowsChanged, topWindow, windowClosed, windowOpened } from "./oneWindow.js";
 import { createUsableBag, type UsableBag } from "./usableBag.js";
+
+/** How long a status message stays: long enough to read it. */
+const STATUS_BASE_MS = 3000;
+const STATUS_PER_CHAR_MS = 50;
+const STATUS_MAX_MS = 9000;
+
+/** Bottom Bar: room kept for the chat field, side margins, and the width below which it is compact. */
+const HUD_BAR_CHAT_PX = 400;
+const HUD_BAR_GAPS_PX = 36;
+const HUD_BAR_COMPACT_BELOW_PX = 600;
+/** Free width beside the menu from which Return to Hub shows its label next to the chat field. */
+const HUD_BAR_RETURN_LABEL_PX = 480;
 
 const LS_HUD_CHAT_MINIMIZED = "nspace_hud_chat_minimized";
 
@@ -378,7 +397,9 @@ export function createHud(
     ) => void;
   }
 ): {
-  setStatus: (s: string) => void;
+  /** A short message under the top UI. It fades by itself; `sticky` ones wait for the next call. */
+  setStatus: (s: string, opts?: { sticky?: boolean }) => void;
+  /** The message on screen now, or "". */
   getStatus: () => string;
   appendChat: (
     from: string,
@@ -1640,7 +1661,9 @@ export function createHud(
   topStripMid.className = "hud-top-strip__mid";
 
   const statusSub = document.createElement("div");
-  statusSub.className = "hud-status-sub hud-status-sub--empty";
+  statusSub.className = "hud-status-toast";
+  statusSub.hidden = true;
+  let statusTimer: ReturnType<typeof setTimeout> | null = null;
   statusSub.setAttribute("role", "status");
   statusSub.setAttribute("aria-live", "polite");
   statusSub.textContent = "";
@@ -2682,7 +2705,7 @@ export function createHud(
   
   topWrap.appendChild(restartBanner);
   topWrap.appendChild(topStrip);
-  topWrap.appendChild(statusSub);
+  ui.appendChild(statusSub);
 
   const tutorialStepCoach = document.createElement("div");
   tutorialStepCoach.className = "tutorial-step-coach";
@@ -3099,9 +3122,16 @@ export function createHud(
   topBar.className = "hud-top";
   const returnHomeBtn = document.createElement("button");
   returnHomeBtn.type = "button";
-  returnHomeBtn.className = "hud-return-home";
-  returnHomeBtn.textContent = t("playerMenu.returnToHub");
-  returnHomeBtn.setAttribute("aria-label", t("playerMenu.returnToHub"));
+  returnHomeBtn.className = "hud-bar-btn hud-return-home";
+  const returnHomeLabel = document.createElement("span");
+  returnHomeLabel.className = "hud-bar-btn__label";
+  returnHomeBtn.append(hudBarIcon("return-to-hub"), returnHomeLabel);
+  function setReturnHomeText(text: string): void {
+    returnHomeLabel.textContent = text;
+    returnHomeBtn.title = text;
+    returnHomeBtn.setAttribute("aria-label", text);
+  }
+  setReturnHomeText(t("playerMenu.returnToHub"));
   returnHomeBtn.hidden = true;
   // In-world affordance for leaving The Shaper (shown only while inside it); pairs with the
   // Player Menu "Leave the Shaper" entry so players always have a way back to where they were.
@@ -3567,7 +3597,6 @@ export function createHud(
   }
 
   ui.appendChild(signboardTooltip);
-  topBar.appendChild(returnHomeBtn);
   topBar.appendChild(leaveShaperBtn);
   topBar.appendChild(topActions);
   ui.appendChild(topBar);
@@ -5408,6 +5437,7 @@ export function createHud(
       "aria-expanded",
       tab === "achievements" ? "true" : "false"
     );
+    syncBarWindow();
     setProfileRoomsPanelOpen(tab === "rooms");
     oppAchievements.hidden = tab !== "achievements";
     const showSelfWardrobe = isSelf && (tab === "wardrobe" || tab === "shop");
@@ -5738,6 +5768,7 @@ export function createHud(
     if (!fromHistory && opts?.overlayBack?.isOpen("profile")) {
       opts.overlayBack.dismiss("profile");
     }
+    windowClosed("profile");
     hideProfileRoomJoinConfirm();
     setProfileNimiqPayTipVisible(false);
     setProfileAliasTipVisible(false);
@@ -6598,6 +6629,8 @@ export function createHud(
       });
     }
     attachProfileEscape();
+    // A player looked up from the Forum: the topic stays open underneath.
+    windowOpened("profile", closeOtherPlayerProfile, kind === "other" ? "forum" : undefined);
     opts?.overlayBack?.push("profile", () => {
       if (handleProfileDismissLayer()) return true;
       closeOtherPlayerProfile(true);
@@ -7469,6 +7502,7 @@ export function createHud(
   chatRestoreBtn.textContent = "Chat";
   chatRestoreBtn.hidden = true;
   chatRow.appendChild(chatRestoreBtn);
+  chatRow.appendChild(returnHomeBtn);
 
   let chatHiddenForTutorial = false;
 
@@ -7506,6 +7540,12 @@ export function createHud(
     if (chatHiddenForTutorial === hidden) return;
     chatHiddenForTutorial = hidden;
     applyChatMinimizedUi(chatMinimized);
+    syncMenuReturnHome();
+  }
+
+  /** The menu offers the way back only while the chat row, and the button beside it, is hidden. */
+  function syncMenuReturnHome(): void {
+    playerMenu.setReturnToHubVisible(!returnHomeBtn.hidden && chatHiddenForTutorial);
   }
 
   function setChatMinimizedState(min: boolean, persist: boolean): void {
@@ -7941,6 +7981,10 @@ export function createHud(
   bottomLeftStack.appendChild(chatRow);
   bottomLeftStack.appendChild(chatPanel);
   bottomLeftStack.appendChild(presenceFeed);
+  // The strip behind the chat field and the Player Menu (see hudBar.css).
+  const hudBar = document.createElement("div");
+  hudBar.className = "hud-bar";
+  ui.appendChild(hudBar);
   ui.appendChild(bottomLeftStack);
   ui.appendChild(barAdvancedPopover);
 
@@ -11483,6 +11527,8 @@ export function createHud(
     goToPlayer: (address) => onlineMenuHandlers.goToPlayer(address),
     loadIdenticon: (img, address) => void loadCtxIdenticon(img, address),
     onOpenChange: (open) => {
+      if (open) windowOpened("online", () => onlineMenu.close());
+      else windowClosed("online");
       if (open) opts?.overlayBack?.push("online", () => onlineMenu.close());
       else if (opts?.overlayBack?.isOpen("online")) opts.overlayBack.dismiss("online");
     },
@@ -11516,13 +11562,17 @@ export function createHud(
     }
   }
   usableBag.onOpenChange((open) => {
-    if (open) void loadUsableBagItems();
+    if (!open) {
+      windowClosed("bag");
+      return;
+    }
+    windowOpened("bag", usableBag.close);
+    void loadUsableBagItems();
   });
   usableBag.onOpenShop(() => {
-    usableBag.close();
     openOwnPlayerProfileFromBar("shop");
   });
-  const telescopeControl = createTelescopeControl(playerMenu.root);
+  const telescopeControl = createTelescopeControl(playerMenu.tools);
 
   const buildQuickBtn = document.createElement("button");
   buildQuickBtn.type = "button";
@@ -11535,16 +11585,10 @@ export function createHud(
     "hud-mode-icon",
     "build-quick-control__icon"
   );
-  const playerMenuTriggerRow = playerMenu.trigger.parentElement;
-  if (playerMenuTriggerRow) {
-    playerMenu.root.insertBefore(buildQuickBtn, playerMenuTriggerRow);
-  } else {
-    playerMenu.root.appendChild(buildQuickBtn);
-  }
+  playerMenu.tools.appendChild(buildQuickBtn);
   const forumPanel = createForumPanel({
     parent: ui,
-    menuRoot: playerMenu.root,
-    menuTriggerRow: playerMenuTriggerRow,
+    buttonSlot: playerMenu.forumSlot,
     openPrivate: () => showFeedbackOverlay(),
     openUpdate: (update) => openUpdate(update, { parent: frame, overlayBack: opts?.overlayBack }),
     openProfile: openPlayerProfileByAddress,
@@ -13598,6 +13642,7 @@ export function createHud(
   }
 
   function hideFeedbackOverlay(): void {
+    windowClosed("private-messages");
     feedbackOverlay.hidden = true;
     feedbackOverlay.setAttribute("aria-hidden", "true");
     resetFeedbackForm();
@@ -13628,7 +13673,7 @@ export function createHud(
       reportedAtMs?: number;
     };
   }): void {
-    closeOtherPlayerProfile();
+    windowOpened("private-messages", hideFeedbackOverlay);
     setFeedbackError(null);
     resetFeedbackForm();
     setFeedbackView("new");
@@ -13908,16 +13953,13 @@ export function createHud(
         openOwnPlayerProfileFromBar();
         break;
       case "wardrobe":
-        opts?.onAchievementUiSignal?.("open_wardrobe");
-        if (isOwnPlayerProfileOpen() && profileActiveTab === "wardrobe") {
+      case "shop":
+        if (isOwnPlayerProfileOpen() && profileActiveTab === id) {
           closeOtherPlayerProfile();
           break;
         }
-        openOwnPlayerProfileFromBar("wardrobe");
-        break;
-      case "shop":
         opts?.onAchievementUiSignal?.("open_wardrobe");
-        openOwnPlayerProfileFromBar("shop");
+        openOwnPlayerProfileFromBar(id);
         break;
       case "bag":
         usableBag.toggle();
@@ -13926,7 +13968,7 @@ export function createHud(
         leaveShaperHandler();
         break;
       case "achievements":
-        achievementPanel.open();
+        toggleAchievementsPanelOpen();
         break;
       case "rooms":
         roomsOpenHandler();
@@ -13944,11 +13986,24 @@ export function createHud(
         resetTutorialHandler();
         break;
       case "get-wallet":
+        closeWindows();
         getWalletOpenHandler();
         break;
       default:
         break;
     }
+  });
+
+  /** Mark the bar button whose window is open: pressing it again closes that window. */
+  function syncBarWindow(): void {
+    const top = topWindow();
+    playerMenu.setOpenWindow(
+      top !== "profile" ? top : isOwnPlayerProfileOpen() ? profileActiveTab : null
+    );
+  }
+  const offWindowsChanged = onWindowsChanged(() => {
+    if (topWindow()) playerMenu.close();
+    syncBarWindow();
   });
 
   playerMenu.onConfirm((kind) => {
@@ -15384,8 +15439,34 @@ export function createHud(
     letter.style.setProperty("--hud-above-bottom-band", value);
   }
 
+  /** Give the Player Menu as much of the Bottom Bar as the chat field leaves free. */
+  function fitHudBar(): void {
+    const width = letter.clientWidth;
+    const menu = playerMenu.root;
+    if (width <= 0 || menu.offsetWidth <= 0) return;
+    let density: PlayerMenuDensity = "compact";
+    if (width >= HUD_BAR_COMPACT_BELOW_PX) {
+      const free = width - Math.min(HUD_BAR_CHAT_PX, width / 2) - HUD_BAR_GAPS_PX;
+      const fits = (["full", "icons"] as const).find((d) => {
+        playerMenu.setDensity(d);
+        return menu.offsetWidth <= free;
+      });
+      density = fits ?? "compact";
+    }
+    playerMenu.setDensity(density);
+    letter.classList.toggle("letterbox--bar-compact", density === "compact");
+    letter.style.setProperty("--hud-bar-menu-width", `${menu.offsetWidth}px`);
+    letter.style.setProperty("--hud-frame-width", `${width}px`);
+    letter.classList.toggle(
+      "letterbox--bar-wide",
+      density !== "compact" && width - menu.offsetWidth >= HUD_BAR_RETURN_LABEL_PX
+    );
+    letter.style.setProperty("--hud-frame-height", `${letter.clientHeight}px`);
+  }
+
   function syncHudLayoutInsets(): void {
     syncHudBelowTopWrap();
+    fitHudBar();
     syncHudAboveBottomBand();
   }
 
@@ -15523,6 +15604,8 @@ export function createHud(
   ro.observe(buildModeStrip);
   ro.observe(buildBottomDock);
   ro.observe(bottomLeftStack);
+  ro.observe(letter);
+  ro.observe(playerMenu.root);
 
   if (mobilePlayHost) {
     layoutLetterbox(frame, letter, streamCinemaFillViewport, mobilePlayLayoutMode);
@@ -17129,26 +17212,18 @@ export function createHud(
   }
 
   return {
-    setStatus(s: string) {
-      const t = s.trim();
-      const visible = !!t;
-      if (
-        statusSub.textContent === t &&
-        statusSub.classList.contains("hud-status-sub--empty") === !visible &&
-        ui.classList.contains("hud--has-status-sub") === visible
-      ) {
-        return;
-      }
-      statusSub.textContent = t;
-      statusSub.classList.toggle("hud-status-sub--empty", !visible);
-      ui.classList.toggle("hud--has-status-sub", visible);
-      // The Public Directory countdown rewrites this strip every second.
-      // Leave it out of the live region so a screen reader does not speak each tick.
-      statusSub.setAttribute(
-        "aria-live",
-        t.startsWith("Room rankings update in ") ? "off" : "polite"
-      );
-      syncHudLayoutInsets();
+    setStatus(s: string, opts?: { sticky?: boolean }) {
+      const text = s.trim();
+      if (statusTimer) clearTimeout(statusTimer);
+      statusTimer = null;
+      statusSub.textContent = text;
+      statusSub.hidden = !text;
+      if (!text || opts?.sticky) return;
+      statusTimer = setTimeout(() => {
+        statusTimer = null;
+        statusSub.hidden = true;
+        statusSub.textContent = "";
+      }, Math.min(STATUS_MAX_MS, STATUS_BASE_MS + text.length * STATUS_PER_CHAR_MS));
     },
     getStatus(): string {
       return statusSub.textContent ?? "";
@@ -17289,12 +17364,8 @@ export function createHud(
     },
     setReturnHomeVisible(visible: boolean, lastRoom = false) {
       returnHomeBtn.hidden = !visible;
-      const label = t(
-        lastRoom ? "playerMenu.returnToLastRoom" : "playerMenu.returnToHub"
-      );
-      returnHomeBtn.textContent = label;
-      returnHomeBtn.setAttribute("aria-label", label);
-      playerMenu.setReturnToHubVisible(visible);
+      setReturnHomeText(t(lastRoom ? "playerMenu.returnToLastRoom" : "playerMenu.returnToHub"));
+      syncMenuReturnHome();
       playerMenu.setReturnToLastRoom(lastRoom);
     },
     setRoomNavLocked(locked: boolean) {
@@ -19628,8 +19699,9 @@ export function createHud(
     },
     async showUpdateSplash({ newPlayer, stillWanted }) {
       const latest = GAME_UPDATES[0];
-      if (!latest || !shouldShowSplash(latest.version)) return;
+      if (!latest) return;
       if (newPlayer) return markUpdateSeen(latest.version);
+      if (!shouldShowSplash(latest.version)) return;
       if ((await loadFirstCard(latest)) && stillWanted()) {
         openUpdate(latest, { parent: frame, overlayBack: opts?.overlayBack, splash: true });
       }
@@ -19939,6 +20011,9 @@ export function createHud(
       chatHoverZone.removeEventListener("contextmenu", onChatHoverZoneContextMenu);
       hideBrandLinksOverlay();
       hideFeedbackOverlay();
+      if (statusTimer) clearTimeout(statusTimer);
+      offWindowsChanged();
+      closeWindows();
       forumPanel.destroy();
       hideSignReadModal();
       if (translateClipboardHintTimer) {

@@ -318,8 +318,8 @@ import type { MinimapTile, MinimapTiles } from "../ui/roomMinimap.js";
 import {
   effectiveZoomMax as computeEffectiveZoomMax,
   normalZoomMax as computeNormalZoomMax,
-  roomSupportsTelescopeBoost,
   telescopeHoldTargetFrustum as computeTelescopeHoldTargetFrustum,
+  telescopeHoldWouldWiden,
   type ZoomLimitContext,
 } from "./zoomLimits.js";
 import { isMobilePortraitDocument } from "../ui/pseudoFullscreen.js";
@@ -330,6 +330,7 @@ import {
   interestChunksForTileKeys,
   interestChunksFromRect,
   NON_ADMIN_MAX_INTEREST_HALF_TILES,
+  TELESCOPE_MAX_INTEREST_HALF_TILES,
   NON_ADMIN_MAX_ZOOM_FRUSTUM,
   roomUsesSpatialInterest,
   tileChunkKey,
@@ -1790,6 +1791,7 @@ export class Game {
   private readonly portalFx: PortalFx;
   private readonly portalViewDir = new THREE.Vector3();
   /** Old-room objects owned elsewhere (Wilds), waiting for the next {@link captureRoomWarp}. */
+  private roomGrowsInHandler: () => void = () => {};
   private roomWarpLeftovers: { obj: THREE.Object3D; dispose: () => void }[] = [];
   /** New-room objects owned elsewhere that should grow in with the ring. */
   private roomGuests: (() => Iterable<THREE.Object3D>) | null = null;
@@ -2479,7 +2481,6 @@ export class Game {
   private zoomLockedFrustum: number | null = null;
   private telescopeCapabilityUnlocked = false;
   private telescopeHoldRestoreFrustum: number | null = null;
-  private telescopeHoldSavedMapOverview = false;
   private telescopeHoldActive = false;
   /** HUD / Shift Telescope hold (achievement-gated). */
   private telescopeHoldFromHud = false;
@@ -4038,6 +4039,11 @@ export class Game {
     return this.roomChangePending;
   }
 
+  /** Called when a new room, held back until it was built, starts to grow in. */
+  setRoomGrowsInHandler(fn: () => void): void {
+    this.roomGrowsInHandler = fn;
+  }
+
   /** Keep an object of the room we are leaving on screen until the ring takes it. */
   leaveToRoomWarp(obj: THREE.Object3D, dispose: () => void): void {
     this.roomWarpLeftovers.push({ obj, dispose });
@@ -4415,32 +4421,22 @@ export class Game {
       return;
     }
     const target = this.telescopeHoldTargetFrustum();
-    if (target == null || !roomSupportsTelescopeBoost(this.zoomLimitContext(false))) {
+    // Pressed again while still easing back: judge by the zoom it was easing back to.
+    const from = this.telescopeHoldRestoreFrustum ?? this.frustumSize;
+    if (target == null || !telescopeHoldWouldWiden(this.zoomLimitContext(false), from)) {
       return;
     }
     this.telescopeHoldActive = true;
     this.telescopeReturnAnimPending = false;
-    if (this.telescopeHoldRestoreFrustum === null) {
-      this.telescopeHoldRestoreFrustum = this.frustumSize;
-      this.telescopeHoldSavedMapOverview = this.mapOverviewUnlocked;
-    }
-    if (
-      !this.mapOverviewUnlocked &&
-      roomUsesSpatialInterest(this.roomBounds)
-    ) {
-      this.setMapOverviewUnlocked(true);
-    }
+    this.telescopeHoldRestoreFrustum = from;
     this.animateZoomFrustumTo(target, TELESCOPE_HOLD_ZOOM_MS);
+    this.refreshStreamViewInterest();
   }
 
   private applyTelescopeHoldEnd(): void {
     if (!this.telescopeHoldActive) return;
     this.telescopeHoldActive = false;
     const restore = this.telescopeHoldRestoreFrustum;
-    const hadOverview = this.telescopeHoldSavedMapOverview;
-    if (!hadOverview) {
-      this.setMapOverviewUnlocked(false);
-    }
     if (restore == null || this.zoomLocked || this.streamPresentationActive) {
       this.telescopeHoldRestoreFrustum = null;
       this.telescopeReturnAnimPending = false;
@@ -4455,7 +4451,6 @@ export class Game {
     if (!this.telescopeReturnAnimPending || this.telescopeHoldActive) return;
     this.telescopeReturnAnimPending = false;
     this.telescopeHoldRestoreFrustum = null;
-    this.telescopeHoldSavedMapOverview = false;
     if (!this.zoomLocked && !this.streamPresentationActive) {
       localStorage.setItem(LS_ZOOM_FRUSTUM, String(this.frustumSize));
     }
@@ -4654,14 +4649,59 @@ export class Game {
 
   getViewInterestRect(): ViewInterestRect | null {
     if (!roomUsesSpatialInterest(this.roomBounds)) return null;
-    return this.getClientResidencyRect();
+    return this.getViewRect();
   }
 
   /**
-   * Frustum + padding rect used for **mesh residency** in every room (including
-   * Commons). Same math as server view interest; not gated on spatial room size.
+   * Rect used for **mesh residency** in every room (including Commons). Not gated on
+   * spatial room size.
    */
   getClientResidencyRect(): ViewInterestRect {
+    const rect = this.getViewRect();
+    if (
+      this.streamPresentationActive ||
+      this.catalogPreviewWindow ||
+      !roomUsesSpatialInterest(this.roomBounds)
+    ) {
+      return rect;
+    }
+    // Wide screens see more ground than the rect the server is asked for. That rect comes
+    // with a spare ring of chunks, so the paint for these tiles is already here.
+    const w = this.canvasHost.clientWidth;
+    const h = this.canvasHost.clientHeight;
+    const viewHalfH = this.viewInterestFrustum() / 2;
+    const ground = this.groundHalfExtent(viewHalfH * (w > 0 && h > 0 ? w / h : 1), viewHalfH);
+    return {
+      ...rect,
+      halfW: Math.max(rect.halfW, ground),
+      halfH: Math.max(rect.halfH, ground),
+    };
+  }
+
+  /** Ground the camera covers, or will cover with the given half-extents if those are larger. */
+  private groundHalfExtent(minHalfW = 0, minHalfH = 0): number {
+    const cam = this.camera;
+    return (
+      isoGroundHalfExtent(
+        Math.max(-cam.left, cam.right, minHalfW),
+        Math.max(-cam.bottom, cam.top, minHalfH)
+      ) + Game.RESIDENCY_CHECK_MOVE_TILES
+    );
+  }
+
+  private spatialTelescopeHold(): boolean {
+    return this.telescopeHoldActive && roomUsesSpatialInterest(this.roomBounds);
+  }
+
+  /** Telescope: load the tiles it will show at once, not as the view gets there. */
+  private viewInterestFrustum(): number {
+    return this.spatialTelescopeHold()
+      ? Math.max(this.frustumSize, this.zoomFrustumAnim?.to ?? 0)
+      : this.frustumSize;
+  }
+
+  /** Frustum + padding rect. Spatial rooms subscribe to it on the server. */
+  private getViewRect(): ViewInterestRect {
     if (this.catalogPreviewWindow) {
       // The payload is already trimmed to what the preview can show: mesh all of it.
       const win = this.catalogPreviewWindow;
@@ -4692,21 +4732,19 @@ export class Game {
       const w = this.canvasHost.clientWidth;
       const h = this.canvasHost.clientHeight;
       const aspect = w > 0 && h > 0 ? w / h : 1;
-      halfH = this.frustumSize / 2 + pad;
+      halfH = this.viewInterestFrustum() / 2 + pad;
       halfW = halfH * aspect + pad;
       // land: its views are wider than other rooms allow, so load everything they show.
       if (!this.mapOverviewUnlocked && !isLandRoomId(this.roomId)) {
-        halfH = Math.min(halfH, NON_ADMIN_MAX_INTEREST_HALF_TILES);
-        halfW = Math.min(halfW, NON_ADMIN_MAX_INTEREST_HALF_TILES);
+        const cap = this.spatialTelescopeHold()
+          ? TELESCOPE_MAX_INTEREST_HALF_TILES
+          : NON_ADMIN_MAX_INTEREST_HALF_TILES;
+        halfH = Math.min(halfH, cap);
+        halfW = Math.min(halfW, cap);
       } else if (!roomUsesSpatialInterest(this.roomBounds)) {
         // The tilted view reaches further over the ground than its on-screen height.
         // (Spatial rooms keep the rect they subscribe to on the server.)
-        const cam = this.camera;
-        const ground =
-          isoGroundHalfExtent(
-            Math.max(-cam.left, cam.right),
-            Math.max(-cam.bottom, cam.top)
-          ) + Game.RESIDENCY_CHECK_MOVE_TILES;
+        const ground = this.groundHalfExtent();
         halfW = Math.max(halfW, ground);
         halfH = Math.max(halfH, ground);
       }
@@ -17005,6 +17043,7 @@ export class Game {
       this.applyOrthographicFrustum();
     }
     if (step !== "idle") this.syncPhaseInSky(nowMs);
+    if (wasHolding && step !== "holding") this.roomGrowsInHandler();
     if (step === "finished") {
       this.syncSaleDisplayFootVisibility();
       this.invalidateSignpostHintOcclIndex();

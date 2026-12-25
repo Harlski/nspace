@@ -1,0 +1,566 @@
+/*
+ * Bottom Bar: one strip along the bottom edge for the chat field (left) and the Player Menu (right).
+ * `.hud-bar` is only the strip. The chat stack and the menu stay separate elements on top of it, as
+ * the menu moves above the player's own profile while that is open.
+ * How much of the menu shows (full / icons / compact) is measured in hud.ts, `fitHudBar`.
+ */
+html {
+  --hud-bar-content: 52px;
+  --hud-bar-inset: env(safe-area-inset-bottom, 0px);
+  --hud-bar-height: calc(var(--hud-bar-content) + var(--hud-bar-inset));
+  --hud-bar-bg: rgba(15, 17, 23, 0.95);
+  --hud-bar-line: #33415c;
+}
+
+/* Phone browsers and Pay often report no safe area: keep a little clear of the home indicator. */
+html.nspace-mobile-play-host {
+  --hud-bar-inset: max(14px, env(safe-area-inset-bottom, 0px));
+}
+
+html.nspace-mobile-portrait {
+  --hud-bar-content: 56px;
+}
+
+html.nspace-mobile-landscape {
+  --hud-bar-content: 44px;
+  --hud-bar-inset: max(6px, env(safe-area-inset-bottom, 0px));
+}
+
+.hud-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  height: var(--hud-bar-height);
+  border-top: 1px solid var(--hud-bar-line);
+  background: var(--hud-bar-bg);
+  pointer-events: auto;
+}
+
+.hud.hud--stream-cinema .hud-bar,
+.hud.hud--build-bottom-dock-visible .hud-bar {
+  display: none;
+}
+
+/* --- Chat field --------------------------------------------------------------------------- */
+.hud-bottom-left {
+  --chat-row-height: 36px;
+  left: max(10px, env(safe-area-inset-left, 0px));
+  bottom: calc(var(--hud-bar-inset) + (var(--hud-bar-content) - var(--chat-row-height)) / 2);
+  gap: calc((var(--hud-bar-content) - var(--chat-row-height)) / 2 + 8px);
+}
+
+.hud-bottom-left .chat-row {
+  height: var(--chat-row-height);
+}
+
+.chat-field[hidden] {
+  display: none;
+}
+
+.hud-bottom-left .chat-row:has(.chat-input[hidden]) .chat-row__restore {
+  flex: none;
+  padding: 0 16px;
+}
+
+/* Compact: the field takes everything the menu leaves; the log above it stays narrower. */
+.letterbox--bar-compact .hud-bottom-left {
+  --chat-row-height: 42px;
+  right: auto;
+  width: calc(var(--hud-frame-width, 100vw) - var(--hud-bar-menu-width, 120px) - 28px);
+  max-width: none;
+  align-items: stretch;
+}
+
+.letterbox--bar-compact .hud-bottom-left .chat-row {
+  width: 100%;
+  max-width: none;
+}
+
+.letterbox--bar-compact .hud-bottom-left .chat-panel {
+  width: 100%;
+  max-width: 280px;
+}
+
+.letterbox--bar-compact .chat-field {
+  padding-left: 10px;
+  border-radius: 21px;
+}
+
+.letterbox--bar-compact :is(.chat-row__minimize, .chat-row__restore) {
+  min-width: 36px;
+  border-radius: 21px;
+}
+
+/* Return to Hub sits right of the chat field, which gives up the width for it. */
+.hud-bottom-left .hud-return-home {
+  flex: none;
+  align-self: center;
+  height: var(--chat-row-height);
+}
+
+.letterbox:not(.letterbox--bar-wide) .hud-return-home .hud-bar-btn__label {
+  display: none;
+}
+
+.letterbox:not(.letterbox--bar-compact) .hud-bottom-left:has(.hud-return-home:not([hidden])) .chat-row {
+  width: min(560px, calc(var(--hud-frame-width, 100vw) - var(--hud-bar-menu-width, 50vw) - 32px));
+  max-width: none;
+}
+
+.letterbox:not(.letterbox--bar-compact) .chat-row .chat-field {
+  max-width: 358px;
+}
+
+.letterbox--bar-compact .hud-return-home {
+  width: 42px;
+  min-width: 42px;
+  padding: 0;
+  border: 1px solid #2c3447;
+  border-radius: 21px;
+  background: #0b0e16;
+}
+
+.letterbox--bar-compact .hud-bottom-left:has(.chat-input:focus) .hud-return-home {
+  display: none;
+}
+
+/* While typing on a phone the field has the whole bar. */
+.letterbox--bar-compact .hud-bottom-left:has(.chat-input:focus) {
+  width: calc(var(--hud-frame-width, 100vw) - 20px);
+}
+
+.letterbox--bar-compact .hud:has(.chat-input:focus) .player-menu {
+  visibility: hidden;
+}
+
+/* Rooms leaves the bar free, so that its button there also closes it. */
+.letterbox:not(.letterbox--bar-compact):not(:has(.hud--build-bottom-dock-visible)) .rooms-modal {
+  bottom: var(--hud-bar-height);
+}
+
+/* --- Player Menu -------------------------------------------------------------------------- */
+.player-menu {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right, 0px));
+  bottom: var(--hud-bar-inset);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--hud-bar-content);
+  pointer-events: none;
+}
+
+html.nspace-mobile-play-host .player-menu {
+  z-index: 12;
+}
+
+.player-menu--compact {
+  gap: 8px;
+}
+
+.player-menu__bar,
+.player-menu__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.player-menu__forum-slot:not(:has(.fm-hud-btn:not([hidden]))) .hud-bar-btn {
+  display: none;
+}
+
+.hud-bar-icon {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hud-bar-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  box-sizing: border-box;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #e8eaef;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.hud-bar-btn[hidden] {
+  display: none;
+}
+
+.hud-bar-btn > :is(.hud-bar-icon, .fm-hud-btn__icon) {
+  color: #a9b8cf;
+}
+
+.hud-bar-btn:hover,
+.hud-bar-btn[aria-expanded="true"] {
+  background: rgba(56, 72, 102, 0.75);
+}
+
+.hud-bar-btn:hover > :is(.hud-bar-icon, .fm-hud-btn__icon),
+.hud-bar-btn[aria-expanded="true"] > :is(.hud-bar-icon, .fm-hud-btn__icon) {
+  color: #e8eaef;
+}
+
+.hud-bar-btn:focus-visible,
+.player-menu__trigger-row :focus-visible,
+.player-menu__item:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
+}
+
+.player-menu:not(.player-menu--full) .hud-bar-btn__label {
+  display: none;
+}
+
+.player-menu--compact .hud-bar-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #2c3447;
+  border-radius: 12px;
+  background: #0b0e16;
+}
+
+/* Forum lives in the drawer when compact; its slot stays for the nudge. */
+.player-menu--compact .player-menu__forum-slot .hud-bar-btn {
+  display: none;
+}
+
+/* Telescope and Build: flat in the bar, round and floating above it when compact. */
+.player-menu:not(.player-menu--compact) :is(.telescope-control, .build-quick-control) {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+.player-menu:not(.player-menu--compact)
+  :is(.telescope-control, .build-quick-control):not(:hover, :active, .telescope-control--active, [aria-pressed="true"]) {
+  background: none;
+  box-shadow: none;
+}
+
+.player-menu--compact .player-menu__tools {
+  position: absolute;
+  right: 2px;
+  bottom: calc(100% + 10px);
+  flex-direction: column;
+  gap: 8px;
+}
+
+.player-menu--compact.player-menu--open .player-menu__tools {
+  display: none;
+}
+
+.player-menu .build-quick-control__icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* --- Identicon and name ------------------------------------------------------------------- */
+.player-menu__trigger-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  pointer-events: none;
+}
+
+.player-menu--full .player-menu__trigger-row {
+  margin-left: 6px;
+}
+
+.player-menu__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 50%;
+  background: #0f172a;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+  cursor: pointer;
+  transition: box-shadow 0.18s ease;
+}
+
+.player-menu__trigger:hover {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.8);
+}
+
+.player-menu--open .player-menu__trigger {
+  box-shadow: 0 0 0 3px #7dd3fc;
+}
+
+.player-menu--compact .player-menu__trigger {
+  width: 48px;
+  height: 48px;
+}
+
+html.nspace-mobile-landscape .player-menu__trigger {
+  width: 38px;
+  height: 38px;
+}
+
+.player-menu__identicon {
+  width: 94%;
+  height: 94%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.player-menu__name {
+  max-width: 130px;
+  height: 38px;
+  padding: 0 4px 0 9px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: #e8eaef;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.player-menu__name[hidden],
+.player-menu:not(.player-menu--full) .player-menu__name {
+  display: none;
+}
+
+/* Something new in the Forum while its button is tucked into the drawer. */
+.player-menu--compact.player-menu--unread .player-menu__trigger-row::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 2px #0f1117;
+  pointer-events: none;
+}
+
+/* --- Opened menu -------------------------------------------------------------------------- */
+.player-menu__panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 9px);
+  box-sizing: border-box;
+  min-width: 190px;
+  max-width: 260px;
+  max-height: calc(var(--hud-frame-height, 100vh) - var(--hud-bar-height) - 24px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid rgba(61, 70, 90, 0.9);
+  border-radius: 12px;
+  background: rgba(15, 17, 23, 0.97);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  animation: player-menu-in 0.16s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes player-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.player-menu__panel[hidden] {
+  display: none;
+}
+
+.player-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.player-menu__list[hidden] {
+  display: none;
+}
+
+.player-menu__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 11px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #e8eaef;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.player-menu__item > .hud-bar-icon {
+  color: #a9b8cf;
+}
+
+.player-menu__item > .player-menu__item-flag {
+  margin: 0 2px;
+}
+
+.player-menu__scrim {
+  display: none;
+}
+
+/* Compact: a drawer across the frame, rising out of the bar. */
+.player-menu--compact.player-menu--open .player-menu__scrim {
+  position: absolute;
+  right: calc(-1 * max(10px, env(safe-area-inset-right, 0px)));
+  bottom: 100%;
+  display: block;
+  width: var(--hud-frame-width, 100vw);
+  height: calc(var(--hud-frame-height, 100vh) - var(--hud-bar-height));
+  background: rgba(5, 8, 16, 0.5);
+  pointer-events: auto;
+}
+
+.player-menu--compact .player-menu__panel {
+  right: calc(-1 * max(10px, env(safe-area-inset-right, 0px)));
+  bottom: 100%;
+  width: var(--hud-frame-width, 100vw);
+  max-width: none;
+  padding: 12px;
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+}
+
+.player-menu--compact .player-menu__list:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.player-menu--compact .player-menu__item {
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  min-height: 76px;
+  padding: 8px 0;
+  border-radius: 11px;
+  background: #1c2436;
+  font-size: 11.5px;
+  line-height: 1.2;
+  text-align: center;
+  touch-action: manipulation;
+}
+
+.player-menu--compact .player-menu__item > .hud-bar-icon {
+  width: 24px;
+  height: 24px;
+  color: #bfe6fb;
+}
+
+.player-menu--compact .player-menu__item > .player-menu__item-flag {
+  width: 24px;
+  height: 24px;
+}
+
+.player-menu--compact .player-menu__item-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.player-menu .player-menu__item:hover {
+  background: rgba(56, 72, 102, 0.75);
+}
+
+.player-menu .player-menu__item--destructive,
+.player-menu .player-menu__item--destructive > .hud-bar-icon {
+  color: #fecaca;
+}
+
+.player-menu .player-menu__item--destructive:hover {
+  background: rgba(127, 29, 29, 0.35);
+}
+
+.player-menu__item--unread::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: calc(50% - 20px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 2px #1c2436;
+}
+
+/* These are laid over the whole HUD, so they would cover the drawer. */
+html.nspace-player-drawer-open :is(.wilds-hud, .land-hud) {
+  opacity: 0;
+}
+
+html.nspace-player-drawer-open :is(.wilds-hud, .land-hud) * {
+  pointer-events: none !important;
+}
+
+/* --- Above the player's own profile ------------------------------------------------------- */
+/* The profile is a sheet down to the bottom edge here: only the identicon stays on top of it. */
+.player-menu--elevated.player-menu--compact :is(.player-menu__bar, .player-menu__tools) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-menu__panel {
+    animation: none;
+  }
+}
+
+/* The compact Forum slot is empty: anchor its nudge to the right edge, above the bar. */
+.player-menu--compact .fm-nudge {
+  left: auto;
+  right: 0;
+}
+
+.player-menu--compact .fm-hud {
+  position: static;
+}
+
+/* Beside the floating tools rather than over them. */
+.player-menu--compact:has(.player-menu__tools > :not([hidden])) .fm-nudge {
+  right: 56px;
+}
+
+.player-menu--compact.player-menu--open .fm-nudge {
+  display: none;
+}

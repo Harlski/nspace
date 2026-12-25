@@ -1722,21 +1722,7 @@ html.nspace-pseudo-fs #app {
   border-top: 1px solid rgba(61, 70, 90, 0.45);
 }
 
-/* Player Menu - bottom-right identicon launcher (navigation/account). */
-.player-menu {
-  position: absolute;
-  right: max(10px, env(safe-area-inset-right, 0px));
-  bottom: calc(
-    10px + env(safe-area-inset-bottom, 0px) + var(--hud-build-dock-height, 0px)
-  );
-  z-index: 9;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  pointer-events: none;
-}
-
+/* Player Menu: layout and look are in ui/hudBar.css. */
 .letterbox > .player-menu.player-menu--elevated {
   z-index: 10002;
 }
@@ -1746,131 +1732,12 @@ html.nspace-pseudo-fs #app {
   z-index: 10002;
 }
 
-.player-menu__trigger-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .player-menu__trigger,
 .player-menu__name,
 .player-menu__panel,
 .telescope-control,
 .build-quick-control {
   pointer-events: auto;
-}
-
-.player-menu__name {
-  max-width: min(40vw, 180px);
-  padding: 8px 14px;
-  border: none;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.88);
-  box-shadow:
-    0 0 0 2px rgba(56, 189, 248, 0.45),
-    0 4px 14px rgba(0, 0, 0, 0.35);
-  color: #e8eaef;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition:
-    box-shadow 0.18s ease,
-    transform 0.12s ease;
-}
-
-.player-menu__name[hidden] {
-  display: none;
-}
-
-.player-menu__name:hover {
-  box-shadow:
-    0 0 0 2px rgba(56, 189, 248, 0.75),
-    0 6px 18px rgba(0, 0, 0, 0.4);
-}
-
-.player-menu--open .player-menu__name {
-  box-shadow:
-    0 0 0 2px rgba(125, 211, 252, 0.95),
-    0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-.player-menu__trigger {
-  width: 64px;
-  height: 64px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: rgba(15, 23, 42, 0.88);
-  box-shadow:
-    0 0 0 2px rgba(56, 189, 248, 0.45),
-    0 4px 14px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  transition:
-    box-shadow 0.18s ease,
-    transform 0.12s ease;
-}
-
-.player-menu__trigger:hover {
-  box-shadow:
-    0 0 0 2px rgba(56, 189, 248, 0.75),
-    0 6px 18px rgba(0, 0, 0, 0.4);
-}
-
-.player-menu--open .player-menu__trigger {
-  box-shadow:
-    0 0 0 2px rgba(125, 211, 252, 0.95),
-    0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-.player-menu__identicon {
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  object-fit: cover;
-}
-
-.player-menu__panel {
-  min-width: 168px;
-  max-width: min(240px, calc(100vw - 24px));
-  padding: 6px;
-  border-radius: 10px;
-  background: rgba(15, 17, 23, 0.97);
-  border: 1px solid rgba(61, 70, 90, 0.9);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(8px);
-}
-
-.player-menu__panel[hidden] {
-  display: none !important;
-}
-
-.player-menu__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.player-menu__item {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: #e8eaef;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  font-family: inherit;
 }
 
 .player-menu__item--with-flag {
@@ -1911,22 +1778,6 @@ html.nspace-pseudo-fs #app {
 
 .player-menu__item--destructive:hover {
   background: rgba(127, 29, 29, 0.35);
-}
-
-.player-menu__item--unread {
-  position: relative;
-}
-
-.player-menu__item--unread::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(15, 17, 23, 0.97);
 }
 
 .player-menu__confirm-msg {
@@ -2030,6 +1881,44 @@ html.nspace-pseudo-fs #app {
 
 .language-modal__name {
   min-width: 0;
+}
+
+.sound-modal__row {
+  margin: 0 0 14px;
+}
+
+.sound-modal__label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #e8eaef;
+  cursor: pointer;
+}
+
+.sound-modal__switch,
+.sound-modal__volume {
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.sound-modal__switch {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+.sound-modal__volume {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+}
+
+.sound-modal__row--off .sound-modal__volume {
+  opacity: 0.45;
 }
 
 .player-menu__confirm-btn {
@@ -2154,22 +2043,6 @@ html:not(.nspace-mobile-play-host) .hud-build-mode-strip {
   display: none !important;
 }
 
-/* Desktop letterbox: slightly roomier Player Menu cluster (+4px trigger). */
-html:not(.nspace-mobile-play-host) .player-menu {
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-
-html:not(.nspace-mobile-play-host) .player-menu__trigger {
-  width: 68px;
-  height: 68px;
-}
-
-html:not(.nspace-mobile-play-host) .player-menu__identicon {
-  width: 64px;
-  height: 64px;
-}
-
 html.nspace-mobile-play-host .build-quick-control {
   touch-action: manipulation;
 }
@@ -2180,15 +2053,6 @@ html.nspace-mobile-play-host .build-quick-control {
 
 html.nspace-mobile-play-host .telescope-control {
   touch-action: none;
-}
-
-html.nspace-mobile-play-host .player-menu {
-  /* Pinned to the game frame's bottom-right corner (absolute, so landscape letterboxing
-     can't leave it floating mid-screen); just clears the home indicator. */
-  position: absolute;
-  z-index: 12;
-  right: max(8px, env(safe-area-inset-right, 0px));
-  bottom: var(--hud-nimiq-pay-bottom-inset);
 }
 
 html.nspace-mobile-play-host .player-menu__trigger,
@@ -2203,15 +2067,6 @@ html.nspace-mobile-play-host .brand-links-overlay__address-copy {
   -webkit-touch-callout: none;
 }
 
-html.nspace-mobile-landscape .player-menu {
-  right: max(8px, env(safe-area-inset-right, 0px));
-}
-
-/* Identicon only: the name pill duplicates the top bar. The identicon opens the same menu. */
-.player-menu__name {
-  display: none !important;
-}
-
 .hud {
   position: absolute;
   inset: 0;
@@ -2219,7 +2074,7 @@ html.nspace-mobile-landscape .player-menu {
   z-index: 1;
 }
 
-/* Top chrome: brand row + optional hint strip (see `hud--has-status-sub`). */
+/* Top chrome: brand row + marquee. */
 .hud-top-wrap {
   position: absolute;
   top: 0;
@@ -2808,10 +2663,6 @@ html.nspace-mobile-landscape .player-menu {
   --hud-build-dock-panel-max-height: min(40vh, 164px);
 }
 
-.hud.hud--has-status-sub {
-  --hud-below-top-wrap: calc(78px + env(safe-area-inset-top, 0px));
-}
-
 /* Stream / OBS capture: canvas only; optional chat via hud--stream-cinema-chat */
 .hud.hud--stream-cinema .hud-top-wrap,
 .hud.hud--stream-cinema .hud-build-mode-strip,
@@ -3077,11 +2928,6 @@ html.nspace-mobile-portrait .hud.hud--mobile-portrait {
   --hud-build-dock-panel-max-height: min(52vh, 240px);
 }
 
-html.nspace-mobile-play-host .hud.hud--has-status-sub,
-html.nspace-mobile-play-host .hud.hud--mobile-play-host.hud--has-status-sub {
-  --hud-below-top-wrap: 64px;
-}
-
 html.nspace-mobile-play-host .game-frame {
   overflow: hidden;
 }
@@ -3122,17 +2968,6 @@ html.nspace-mobile-play-host .hud-nim-balance {
 
 html.nspace-mobile-play-host .hud-header-marquee-host {
   display: none !important;
-}
-
-html.nspace-mobile-play-host .hud-status-sub {
-  padding: 3px 8px 4px;
-  font-size: 10.5px;
-  min-height: calc(1.3em + 2px);
-}
-
-html.nspace-mobile-play-host .hud-status-sub--empty {
-  min-height: 0;
-  padding: 0;
 }
 
 /* Landscape Pay: right action rail (Build, preview) */
@@ -3208,10 +3043,6 @@ html.nspace-mobile-landscape .hud-build-bottom-dock {
   padding-right: max(4px, env(safe-area-inset-right, 0px));
 }
 
-html.nspace-mobile-play-host .hud-bottom-left {
-  bottom: calc(var(--hud-nimiq-pay-bottom-inset) + 12px);
-}
-
 html.nspace-mobile-landscape .hud-bottom-left {
   right: var(--hud-nimiq-pay-rail-width);
 }
@@ -3240,7 +3071,6 @@ html.nspace-mobile-portrait .hud-top {
   z-index: 7;
 }
 
-html.nspace-mobile-portrait .hud-top > .hud-return-home,
 html.nspace-mobile-portrait .hud-top > .hud-rooms,
 html.nspace-mobile-portrait .hud-top > .hud-build-mode-strip,
 html.nspace-mobile-portrait .hud-top > .hud-top-actions {
@@ -3253,7 +3083,6 @@ html.nspace-mobile-portrait .hud-top > .hud-top-actions {
   margin: 0;
 }
 
-html.nspace-mobile-portrait .hud-top > .hud-return-home,
 html.nspace-mobile-portrait .hud-top > .hud-rooms {
   width: auto;
   min-width: 0;
@@ -3563,7 +3392,6 @@ html.nspace-mobile-portrait .hud-build-bottom-dock__tab {
 .hud-brand,
 button.hud-brand,
 .hud-player-bar,
-.hud-status-sub:not(.hud-status-sub--empty),
 .hud-player-count,
 .hud-nim-balance,
 .hud-rooms {
@@ -3578,28 +3406,45 @@ button.hud-brand,
   user-select: text;
 }
 
-.hud-status-sub {
+/* Short messages under the top UI ("Attempting to reconnect…"): over the room, gone by themselves. */
+.hud-status-toast {
+  position: absolute;
+  top: calc(var(--hud-below-top-wrap) + 10px);
+  left: 50%;
+  z-index: 11;
   box-sizing: border-box;
-  width: 100%;
-  padding: 5px 10px 6px;
-  font-size: 11.5px;
+  width: max-content;
+  max-width: min(520px, calc(100% - 24px));
+  padding: 8px 14px;
+  border: 1px solid rgba(61, 70, 90, 0.9);
+  border-radius: 12px;
+  background: rgba(15, 17, 23, 0.95);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  color: #e8eaef;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.35;
-  font-weight: 500;
-  color: rgba(226, 232, 240, 0.92);
-  background: rgba(12, 14, 20, 0.9);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  white-space: normal;
-  word-break: break-word;
-  min-height: calc(1.35em + 2px);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: hud-status-toast-in 0.18s ease-out;
 }
 
-.hud-status-sub--empty {
-  min-height: 0;
-  padding: 0;
-  border-bottom-width: 0;
-  overflow: hidden;
-  pointer-events: none;
+.hud-status-toast[hidden],
+.hud.hud--stream-cinema .hud-status-toast {
+  display: none;
+}
+
+/* Below an achievement that is showing in the same place. */
+.letterbox:has(.achievement-unlock-stack--visible) .hud-status-toast {
+  top: calc(var(--hud-below-top-wrap) + 96px);
+}
+
+@keyframes hud-status-toast-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .hud-brand {
@@ -4077,11 +3922,6 @@ button.hud-brand:focus-visible {
     max-width: min(46vw, 200px);
   }
 
-  .hud-status-sub:not(.hud-status-sub--empty) {
-    font-size: 10.5px;
-    line-height: 1.35;
-  }
-
   .hud-player-bar__addr {
     font-size: 11.5px;
   }
@@ -4133,7 +3973,7 @@ button.hud-brand:focus-visible {
 .hud-perf-hud {
   position: absolute;
   right: max(10px, env(safe-area-inset-right, 0px));
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--hud-bar-height, 0px) + 8px);
   z-index: 6;
   padding: 4px 8px;
   font-size: 11px;
@@ -5151,7 +4991,7 @@ button.hud-brand:focus-visible {
   align-items: flex-end;
 }
 
-/* Top-right stack (map, Return to Hub): the gaps around its items stay clickable world. */
+/* Top-right stack (map, room actions): the gaps around its items stay clickable world. */
 .hud .hud-top {
   padding-right: max(8px, env(safe-area-inset-right, 0px));
   pointer-events: none;
@@ -6132,13 +5972,6 @@ button.hud-brand:focus-visible {
     width: auto;
   }
 
-  .hud-return-home {
-    width: auto;
-    font-size: 11px;
-    padding: 7px 10px;
-    box-sizing: border-box;
-  }
-
   .hud-mode-sidebar__tab {
     padding: 8px 8px;
     font-size: 11px;
@@ -6230,8 +6063,7 @@ button.hud-brand:focus-visible {
 
 .hud-fs:hover,
 .hud-rooms:hover,
-.hud-lobby:hover,
-.hud-return-home:hover {
+.hud-lobby:hover {
   background: rgba(30, 36, 51, 0.95);
 }
 
@@ -6850,16 +6682,6 @@ button.hud-brand:focus-visible {
   outline: 2px solid rgba(56, 189, 248, 0.55);
   outline-offset: 2px;
   border-radius: 3px;
-}
-
-.hud-return-home {
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid #4a6b8c;
-  background: rgba(15, 17, 23, 0.85);
-  color: #e8eaef;
-  cursor: pointer;
-  font-size: 13px;
 }
 
 .hud-leave-shaper.nq-button-pill {
@@ -15108,7 +14930,7 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
 
 .admin-overlay-wrap {
   position: absolute;
-  bottom: 12px;
+  bottom: calc(var(--hud-bar-height, 0px) + 12px);
   right: 12px;
   z-index: 12;
   pointer-events: auto;
@@ -19381,10 +19203,6 @@ html.nspace-mobile-play-host .achievement-unlock-stack {
   --achievement-unlock-banner-gap: 18px;
 }
 
-html.nspace-mobile-play-host .letterbox:has(.hud--has-status-sub) .achievement-unlock-stack {
-  --achievement-unlock-banner-gap: 22px;
-}
-
 .achievement-unlock-banner[hidden] {
   display: none !important;
 }
@@ -22579,7 +22397,7 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
 }
 
 /* Room minimap (client/src/ui/roomMinimap.ts): whole room + view outline.
-   First item of the top-right `.hud-top` stack; "Return to Hub" follows it. */
+   First item of the top-right `.hud-top` stack. */
 .room-minimap {
   position: relative;
   flex: 0 0 auto;

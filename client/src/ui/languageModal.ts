@@ -8,6 +8,7 @@ import {
 } from "@nspace/i18n";
 import { setClientLocale } from "../i18n/bootstrap.js";
 import { createFlagImg } from "./flags.js";
+import { windowClosed, windowOpened } from "./oneWindow.js";
 
 export type LanguageModal = {
   open: () => void;
@@ -129,6 +130,7 @@ export function createLanguageModal(parent: HTMLElement): LanguageModal {
     if (!open) return;
     open = false;
     root.hidden = true;
+    windowClosed("language");
     root.setAttribute("aria-hidden", "true");
     if (escHandler) {
       window.removeEventListener("keydown", escHandler, true);
@@ -139,6 +141,7 @@ export function createLanguageModal(parent: HTMLElement): LanguageModal {
   function openModal(): void {
     applyCopy();
     renderChoices();
+    windowOpened("language", closeModal);
     open = true;
     root.hidden = false;
     root.setAttribute("aria-hidden", "false");

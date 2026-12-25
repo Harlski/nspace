@@ -18,6 +18,13 @@ describe("createOverlayBackStack", () => {
         if (historyIndex > 0) historyIndex -= 1;
         window.dispatchEvent(new PopStateEvent("popstate", { state: historyStates[historyIndex] }));
       },
+      replaceState: (state: unknown) => {
+        historyStates[historyIndex] = state;
+      },
+      go: (n: number) => {
+        historyIndex = Math.max(0, historyIndex + n);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: historyStates[historyIndex] }));
+      },
       get state() {
         return historyStates[historyIndex];
       },
@@ -53,7 +60,7 @@ describe("createOverlayBackStack", () => {
 
     expect(onPop).toHaveBeenCalledOnce();
     expect(stack.isOpen("profile")).toBe(true);
-    expect(historyStates.length).toBe(depthBefore + 1);
+    expect(historyStates.length).toBe(depthBefore);
     expect(isNspaceOverlayState(history.state, "profile")).toBe(true);
     uninstall();
   });
@@ -71,6 +78,39 @@ describe("createOverlayBackStack", () => {
     uninstall();
   });
 
+  it("steps back over a closed overlay, and the next back closes the one below", async () => {
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    const below = vi.fn();
+    stack.push("forum", below);
+    const at = historyIndex;
+    stack.push("profile", () => {});
+    stack.dismiss("profile");
+    await new Promise((r) => setTimeout(r));
+    expect(historyIndex).toBe(at);
+
+    history.back();
+    expect(below).toHaveBeenCalledOnce();
+    uninstall();
+  });
+
+  it("hands the entry over when one overlay replaces another", async () => {
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    stack.push("bag", () => {});
+    const at = historyIndex;
+    const onPop = vi.fn();
+    stack.dismiss("bag");
+    stack.push("rooms", onPop);
+    await new Promise((r) => setTimeout(r));
+    expect(historyIndex).toBe(at);
+    expect(isNspaceOverlayState(history.state, "rooms")).toBe(true);
+
+    history.back();
+    expect(onPop).toHaveBeenCalledOnce();
+    uninstall();
+  });
+
   it("re-traps history on empty back when onEmptyBack is not provided", async () => {
     const stack = createOverlayBackStack();
     const uninstall = stack.install();
@@ -79,7 +119,7 @@ describe("createOverlayBackStack", () => {
     history.back();
     await Promise.resolve();
 
-    expect(historyStates.length).toBe(depthBefore + 1);
+    expect(historyStates.length).toBe(depthBefore);
     expect(isNspaceOverlayState(history.state)).toBe(false);
     expect((history.state as { nspace?: { trap?: boolean } }).nspace?.trap).toBe(true);
     uninstall();

@@ -9,13 +9,13 @@ import {
   HUB_TELESCOPE_ZOOM_FRUSTUM,
   HUB_TELESCOPE_ZOOM_FRUSTUM_PORTRAIT,
   PLAYER_ROOM_MAX_ZOOM_FRUSTUM,
-  TELESCOPE_PORTRAIT_ZOOM_MULTIPLIER,
   normalizeRoomId,
   usesPlayerRoomZoomCap,
   type RoomBounds,
 } from "./roomLayouts.js";
 import {
   NON_ADMIN_MAX_ZOOM_FRUSTUM,
+  SPATIAL_TELESCOPE_ZOOM_FRUSTUM,
   roomUsesSpatialInterest,
 } from "./interestChunks.js";
 import { LAND_MAX_ZOOM_FRUSTUM, isLandRoomId } from "../land/types.js";
@@ -29,10 +29,11 @@ export function roomFrustumCap(roomId: string): number | null {
   return null;
 }
 
-function telescopeFrustumForRoom(
-  roomId: string,
-  mobilePortrait: boolean
-): number | null {
+function telescopeFrustumForRoom({
+  roomId,
+  roomBounds,
+  mobilePortrait,
+}: Pick<ZoomLimitContext, "roomId" | "roomBounds" | "mobilePortrait">): number | null {
   const id = normalizeRoomId(roomId);
   if (id === HUB_ROOM_ID || isLandRoomId(id)) {
     return mobilePortrait
@@ -44,6 +45,8 @@ function telescopeFrustumForRoom(
       ? CHAMBER_TELESCOPE_ZOOM_FRUSTUM_PORTRAIT
       : CHAMBER_TELESCOPE_ZOOM_FRUSTUM;
   }
+  // Not the room's own size: Pixel is 500 tiles wide, and fitting it leaves a speck.
+  if (roomUsesSpatialInterest(roomBounds)) return SPATIAL_TELESCOPE_ZOOM_FRUSTUM;
   return null;
 }
 
@@ -80,7 +83,7 @@ export function normalZoomMax(ctx: ZoomLimitContext): number {
 
 export function telescopeHoldZoomCeiling(ctx: ZoomLimitContext): number | null {
   if (!ctx.telescopeHoldActive) return null;
-  return telescopeFrustumForRoom(ctx.roomId, ctx.mobilePortrait);
+  return telescopeFrustumForRoom(ctx);
 }
 
 export function effectiveZoomMax(ctx: ZoomLimitContext): number {
@@ -94,31 +97,14 @@ export function effectiveZoomMax(ctx: ZoomLimitContext): number {
 export function telescopeHoldTargetFrustum(
   ctx: Omit<ZoomLimitContext, "telescopeHoldActive">
 ): number | null {
-  const builtin = telescopeFrustumForRoom(ctx.roomId, ctx.mobilePortrait);
-  if (builtin != null) return builtin;
-  if (roomUsesSpatialInterest(ctx.roomBounds)) {
-    const base = Math.max(ctx.zoomMax, ctx.roomZoomMax);
-    return ctx.mobilePortrait ? base * TELESCOPE_PORTRAIT_ZOOM_MULTIPLIER : base;
-  }
-  return null;
+  return telescopeFrustumForRoom(ctx);
 }
 
-/** True when this room supports widening beyond the normal cap while Telescope is held. */
-export function roomSupportsTelescopeBoost(
-  ctx: Omit<ZoomLimitContext, "telescopeHoldActive">
-): boolean {
-  const target = telescopeHoldTargetFrustum(ctx);
-  if (target == null) return false;
-  const normalMax = normalZoomMax({ ...ctx, telescopeHoldActive: false });
-  return target > normalMax + 0.05;
-}
-
-/** True when hold should widen the view beyond the normal room cap. */
+/** True when hold would widen the view from `frustumSize`. */
 export function telescopeHoldWouldWiden(
   ctx: Omit<ZoomLimitContext, "telescopeHoldActive">,
   frustumSize: number
 ): boolean {
-  if (!roomSupportsTelescopeBoost(ctx)) return false;
-  const target = telescopeHoldTargetFrustum(ctx)!;
-  return frustumSize < target - 0.05;
+  const target = telescopeHoldTargetFrustum(ctx);
+  return target != null && frustumSize < target - 0.05;
 }

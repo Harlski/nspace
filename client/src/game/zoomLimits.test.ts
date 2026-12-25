@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   effectiveZoomMax,
   normalZoomMax,
-  roomSupportsTelescopeBoost,
+  telescopeHoldTargetFrustum,
   telescopeHoldWouldWiden,
 } from "./zoomLimits.js";
 import {
@@ -11,11 +11,13 @@ import {
   HUB_MAX_ZOOM_FRUSTUM,
   PUBLIC_DIRECTORY_ROOM_ID,
   HUB_ROOM_ID,
+  PIXEL_ROOM_ID,
   HUB_TELESCOPE_ZOOM_FRUSTUM,
   HUB_TELESCOPE_ZOOM_FRUSTUM_PORTRAIT,
   PLAYER_ROOM_MAX_ZOOM_FRUSTUM,
   getRoomBaseBounds,
 } from "./roomLayouts.js";
+import { NON_ADMIN_MAX_ZOOM_FRUSTUM } from "./interestChunks.js";
 import { LAND_MAX_ZOOM_FRUSTUM, LAND_ROOM_ID } from "../land/types.js";
 
 const hubBounds = getRoomBaseBounds(HUB_ROOM_ID);
@@ -80,7 +82,6 @@ describe("hub zoom limits", () => {
   });
 
   it("detects when hold would widen from the normal cap", () => {
-    expect(roomSupportsTelescopeBoost(base)).toBe(true);
     expect(telescopeHoldWouldWiden(base, HUB_MAX_ZOOM_FRUSTUM)).toBe(true);
     expect(telescopeHoldWouldWiden(base, HUB_TELESCOPE_ZOOM_FRUSTUM)).toBe(
       false
@@ -117,17 +118,23 @@ describe("hub zoom limits", () => {
     ).toBe(PLAYER_ROOM_MAX_ZOOM_FRUSTUM);
   });
 
-  it("does not offer boost when normal max already equals telescope target", () => {
-    const uncapped = {
+  it.each([true, false])("keeps Telescope in Pixel at the Hub's step out (portrait: %s)", (mobilePortrait) => {
+    const pixel = {
       ...base,
-      roomId: "pixel",
-      roomBounds: { minX: -250, maxX: 249, minZ: -250, maxZ: 249 },
-      mapOverviewUnlocked: true,
-      zoomMax: 24,
-      roomZoomMax: 24,
-      mobilePortrait: false,
+      roomId: PIXEL_ROOM_ID,
+      roomBounds: getRoomBaseBounds(PIXEL_ROOM_ID),
+      roomZoomMax: 497,
+      mobilePortrait,
     };
-    expect(roomSupportsTelescopeBoost(uncapped)).toBe(false);
+    expect(telescopeHoldTargetFrustum(pixel)).toBeCloseTo(NON_ADMIN_MAX_ZOOM_FRUSTUM * 2, 5);
+    expect(effectiveZoomMax({ ...pixel, telescopeHoldActive: true })).toBeCloseTo(
+      NON_ADMIN_MAX_ZOOM_FRUSTUM * 2,
+      5
+    );
+    // Admins may already be further out by hand: hold never pulls them in.
+    const admin = { ...pixel, mapOverviewUnlocked: true };
+    expect(telescopeHoldWouldWiden(admin, 22)).toBe(true);
+    expect(telescopeHoldWouldWiden(admin, 200)).toBe(false);
   });
 });
 
@@ -146,6 +153,6 @@ describe("land zoom limits", () => {
     const max = normalZoomMax({ ...land, telescopeHoldActive: false });
     expect(max).toBe(LAND_MAX_ZOOM_FRUSTUM);
     expect(max).toBeGreaterThan(HUB_MAX_ZOOM_FRUSTUM);
-    expect(roomSupportsTelescopeBoost(land)).toBe(true);
+    expect(telescopeHoldWouldWiden(land, max)).toBe(true);
   });
 });

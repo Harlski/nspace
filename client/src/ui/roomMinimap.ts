@@ -170,7 +170,7 @@ export function createRoomMinimap(
   zoomBtn.type = "button";
   zoomBtn.className = "room-minimap__toggle room-minimap__zoom";
   root.append(canvas, zoomBtn, toggle);
-  // First in the top-right stack, so "Return to Hub" sits under the map.
+  // First in the top-right stack.
   parent.prepend(root);
 
   // `tilePx` px per tile; the display canvas scales it.

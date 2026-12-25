@@ -18,10 +18,13 @@ import {
   HUB_TELESCOPE_ZOOM_FRUSTUM,
   HUB_TELESCOPE_ZOOM_FRUSTUM_PORTRAIT,
   HUB_ROOM_ID,
+  PIXEL_ROOM_ID,
   CHAMBER_MAX_ZOOM_FRUSTUM,
   CHAMBER_ROOM_ID,
   getRoomBaseBounds,
 } from "./roomLayouts.js";
+import { INTEREST_CHUNK_TILES, SPATIAL_TELESCOPE_ZOOM_FRUSTUM } from "./interestChunks.js";
+import { isoGroundHalfExtent } from "./isoCameraReach.js";
 import { MOBILE_PORTRAIT_CLASS } from "../ui/pseudoFullscreen.js";
 import { createTelescopeControl } from "../ui/telescopeControl.js";
 import { TELESCOPE_HOLD_ZOOM_MS } from "../telescope/constants.js";
@@ -301,5 +304,50 @@ describe("telescope hold in commons", () => {
     game.setPayTagTelescopeZoom(false);
     advanceMs(TELESCOPE_HOLD_ZOOM_MS, game);
     expect(game.getZoomFrustumSize()).toBeCloseTo(HUB_MAX_ZOOM_FRUSTUM, 1);
+  });
+
+  it.each([
+    [390, 844, false],
+    [1280, 720, false],
+    [390, 844, true],
+    [932, 430, false],
+    [2560, 1080, false],
+  ])("shows a Hub-sized view of Pixel at %ix%i (admin: %s) and asks for its tiles", (w, h, admin) => {
+    if (h > w) document.documentElement.classList.add(MOBILE_PORTRAIT_CLASS);
+    const mounted = mountGame();
+    host = mounted.host;
+    const { game } = mounted;
+    Object.defineProperty(host, "clientWidth", { value: w });
+    Object.defineProperty(host, "clientHeight", { value: h });
+    game.applyRoomFromWelcome({
+      roomId: PIXEL_ROOM_ID,
+      roomBounds: getRoomBaseBounds(PIXEL_ROOM_ID),
+      doors: [],
+    });
+    game.setMapOverviewUnlocked(admin);
+    game.setZoomFrustumSize(20);
+    game.setTelescopeUnlocked(true);
+    startVirtualClock();
+    const idle = game.getViewInterestRect()!;
+
+    game.beginTelescopeHold();
+    expect(game.getViewInterestRect()!.halfH).toBeGreaterThan(idle.halfH + 10);
+    advanceMs(TELESCOPE_HOLD_ZOOM_MS, game);
+    expect(game.getZoomFrustumSize()).toBeCloseTo(SPATIAL_TELESCOPE_ZOOM_FRUSTUM, 1);
+    // What is on screen, not only the number: the projection must not fit the whole board.
+    const cam = (game as unknown as { camera: { top: number; bottom: number } }).camera;
+    expect(cam.top - cam.bottom).toBeCloseTo(SPATIAL_TELESCOPE_ZOOM_FRUSTUM, 1);
+
+    // Floor is meshed to the corners, and its paint is inside the server's spare chunk ring.
+    const ground = isoGroundHalfExtent(((cam.top - cam.bottom) * w) / h / 2, (cam.top - cam.bottom) / 2);
+    const meshed = game.getClientResidencyRect();
+    expect(Math.min(meshed.halfW, meshed.halfH)).toBeGreaterThanOrEqual(ground);
+    const asked = game.getViewInterestRect()!;
+    expect(Math.min(asked.halfW, asked.halfH) + INTEREST_CHUNK_TILES).toBeGreaterThan(ground);
+
+    game.endTelescopeHold();
+    advanceMs(TELESCOPE_HOLD_ZOOM_MS, game);
+    expect(game.getZoomFrustumSize()).toBeCloseTo(20, 1);
+    expect(game.getViewInterestRect()).toEqual(idle);
   });
 });

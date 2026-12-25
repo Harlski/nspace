@@ -89,12 +89,6 @@ import { announceInHeaderMarquee } from "./ui/headerMarquee.js";
 import { showCountryPickerModal } from "./worldcup/countryPickerModal.js";
 import { isOrthogonallyAdjacentToFloorTile, snapFloorTile, blockKey } from "./game/grid.js";
 import { remotePlayerIsNpc } from "./remotePlayerNpc.js";
-import {
-  applyDirectoryRankingClock,
-  directoryRankingSecondsRemaining,
-  formatDirectoryRankingHint,
-  type DirectoryRankingClock,
-} from "./ui/directoryRankingHint.js";
 import { mountRoomCreateForm } from "./ui/roomCreateForm.js";
 import {
   HUB_ROOM_ID,
@@ -220,6 +214,8 @@ import { mergeStateDeltaPlayer } from "./net/mergeStateDeltaPlayer.js";
 import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
 import { mountDayNight } from "./dayNight/index.js";
+import { mountGameSound } from "./sound/index.js";
+import { windowClosed, windowOpened } from "./ui/oneWindow.js";
 import { mountHolidayDressing } from "./holiday/index.js";
 import { mountMiningFx } from "./miningFx/index.js";
 import { isMineTier, MINE_LOOKS, type MineTier } from "./miningFx/tiers.js";
@@ -1129,6 +1125,7 @@ function startGame(
     hud.setLoadingVisible(true, curtain.isUp() ? firstLoadLook() : { quiet: true });
     loadingFeedback.start({ targetRoomId: roomId, blackout: true });
     if (!game.isRoomChangePending()) portalOpenedAt = performance.now();
+    sound.headingTo(roomId);
     game.setRoomChangePending(true);
     clearRoomChangeGiveUp();
     roomChangeGiveUpTimer = setTimeout(() => {
@@ -1151,6 +1148,8 @@ function startGame(
   const holiday = mountHolidayDressing(game);
   const dayNight = mountDayNight(game);
   const miningFx = mountMiningFx(game);
+  const sound = mountGameSound({ selfPosition: () => game.getSelfPosition(), muted: streamMode });
+  game.setRoomGrowsInHandler(() => sound.roomGrowsIn());
   /** Burst and payout text for a block this player mined. */
   const showOwnMine = (
     tier: MineTier,
@@ -1406,6 +1405,8 @@ function startGame(
       pos: () => game.getSelfPosition(),
       /** Play a mining burst on the tile next to you (nothing is paid): mine("jackpot"). */
       mine: previewMine,
+      /** Hear an effect: sound.try("goal"). What plays now: sound.status(). */
+      sound,
       /** The three.js scene, for headless capture scripts (hide a label, inspect objects). */
       scene: () => game.scene,
       moveTo: (x: number, z: number) => ws && sendMoveTo(ws, x, z, 0),
@@ -1452,6 +1453,7 @@ function startGame(
     game,
     getSocket: () => ws,
     selfAddress: () => selfAddress || address,
+    sound,
   });
   const land = new LandController({
     game,
@@ -1516,6 +1518,17 @@ function startGame(
       const named = p?.displayName?.trim() ?? "";
       return named || walletDisplayName(id);
     });
+    if (snap && listHasTagAddress(snap.participants, self)) {
+      if (snap.phase === "countdown") sound.countdown("tag", snap.countdownRemainingMs);
+      else sound.countdownOff("tag");
+      const passed =
+        prevPlaying &&
+        snap.phase === "playing" &&
+        prevHolder &&
+        snap.holder &&
+        !sameTagAddress(prevHolder, snap.holder);
+      if (passed) sound.mosquitoPassed();
+    } else sound.countdownOff("tag");
     const flash = tagScreenFlash({
       prevHolder,
       nextHolder: snap?.holder ?? null,
@@ -1789,7 +1802,7 @@ function startGame(
         hud.setStatus("Pay failed - try Unlock again.");
         return;
       }
-      hud.setStatus("Confirming payment…");
+      hud.setStatus("Confirming payment…", { sticky: true });
       for (let i = 0; i < 24; i++) {
         try {
           const synced = await syncUnlockPadPayment(
@@ -2436,6 +2449,7 @@ function startGame(
     closeRoomsCreateModal();
     if (roomsModal.hidden) return;
     roomsModal.hidden = true;
+    windowClosed("rooms");
     if (!opts?.fromHistory && overlayBack.isOpen("rooms")) {
       overlayBack.dismiss("rooms");
     }
@@ -2522,6 +2536,7 @@ function startGame(
   }
 
   function openRoomsModal(): void {
+    windowOpened("rooms", closeRoomsModal);
     closeRoomsCreateModal();
     setRoomsJoinPanelOpen(false);
     clearRoomsJoinProgress();
@@ -2844,7 +2859,7 @@ function startGame(
     ul.appendChild(li);
   }
 
-  hud.onRoomsOpen(() => openRoomsModal());
+  hud.onRoomsOpen(() => (roomsModal.hidden ? openRoomsModal() : closeRoomsModal()));
   const syncGuestToolbarMode = (): void => {
     hud.setGuestToolbarMode(
       selfAddress.startsWith("guest:") || inviteLinkSlug !== null
@@ -2858,8 +2873,10 @@ function startGame(
       if (ws) sendListOnlinePlayers(ws);
     },
     goToPlayer: (playerAddress) => {
-      if (!ws || tagBlocksRoomChange()) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN || tagBlocksRoomChange()) return;
       pendingFollow = true;
+      // The portal opens on the press; the server's answer can take a while.
+      beginRoomTransition("");
       sendJoinPlayer(ws, playerAddress);
     },
   });
@@ -3486,7 +3503,7 @@ function startGame(
     autoReconnectActive = true;
     autoReconnectModalLabel = modalLabel;
     hud.setReconnectOffer(false);
-    hud.setStatus("Attempting to reconnect…");
+    hud.setStatus("Attempting to reconnect…", { sticky: true });
     autoReconnectGiveUpTimer = setTimeout(() => {
       autoReconnectGiveUpTimer = null;
       showReconnectModalAfterGiveUp();
@@ -3653,16 +3670,9 @@ function startGame(
     { signal }
   );
 
-  let directoryRankingClock: DirectoryRankingClock | null = null;
-  let directoryRankingTimer: ReturnType<typeof setInterval> | null = null;
-
   function cleanupResources(): void {
     stopAutoReconnect();
     clearWelcomeDeadlineTimer();
-    if (directoryRankingTimer !== null) {
-      clearInterval(directoryRankingTimer);
-      directoryRankingTimer = null;
-    }
     setPseudoFullscreen(false);
     notifyChatNotTyping();
     if (nimWalletPollTimer !== null) {
@@ -3702,6 +3712,7 @@ function startGame(
     adminOverlay.destroy();
     holiday.destroy();
     dayNight.destroy();
+    sound.destroy();
     miningFx.destroy();
     saleDisplayPanels.destroy();
     voxelTextEditor.dispose();
@@ -4107,43 +4118,15 @@ function startGame(
     syncRoomSidePanels();
   });
 
-  function acceptDirectoryRanking(
-    payload:
-      | {
-          nextAtMs?: number;
-          serverNowMs?: number;
-          intervalMs?: number;
-        }
-      | null
-      | undefined
-  ): void {
-    if (
-      !payload ||
-      typeof payload.nextAtMs !== "number" ||
-      typeof payload.serverNowMs !== "number" ||
-      typeof payload.intervalMs !== "number" ||
-      !Number.isFinite(payload.nextAtMs) ||
-      !Number.isFinite(payload.serverNowMs) ||
-      !Number.isFinite(payload.intervalMs) ||
-      payload.intervalMs <= 0
-    ) {
-      directoryRankingClock = null;
-      return;
-    }
-    directoryRankingClock = {
-      nextAtMs: payload.nextAtMs,
-      serverNowMs: payload.serverNowMs,
-      intervalMs: payload.intervalMs,
-      receivedAtMs: Date.now(),
-    };
-  }
-
-  function directoryRankingPhrase(): string | null {
-    if (!directoryRankingClock) return null;
-    if (normalizeRoomId(game.getRoomId()) !== PUBLIC_DIRECTORY_ROOM_ID) return null;
-    return formatDirectoryRankingHint(
-      directoryRankingSecondsRemaining(directoryRankingClock, Date.now())
-    );
+  let buildHint = "";
+  /** How to finish a build action that is armed, shown once; it goes when the action ends. */
+  function noteBuildHint(text: string): void {
+    const next = text.trim();
+    if (next === buildHint) return;
+    const previous = buildHint;
+    buildHint = next;
+    if (next) hud.setStatus(next);
+    else if (hud.getStatus() === previous) hud.setStatus("");
   }
 
   function syncBuildHud(): void {
@@ -4176,27 +4159,19 @@ function startGame(
       game.clearSelectedBlock();
     }
 
-    const rankingPhrase = directoryRankingPhrase();
     if (!canBuild && !canFloor) {
-      const readOnlyHint = isCanvas
-        ? "Find the exit the quickest to win NIM"
-        : isWildsRoomId(game.getRoomId())
-          ? "Tap trees, rocks, fishing spots or monsters"
-          : rankingPhrase ?? "this room is view-only for building";
       hud.setBuildBlockBarState({
         visible: false,
         ...barStyle,
         placementAdmin: isAdmin(selfAddress),
       });
       hud.setPlayModeState("walk");
-      hud.setStatus(readOnlyHint);
+      noteBuildHint(isCanvas ? "Find the exit the quickest to win NIM" : "");
       return;
     }
     
     if (game.isRepositioning()) {
-      hud.setStatus(
-        "Choose an empty tile for the new position (Esc to cancel)"
-      );
+      noteBuildHint("Choose an empty tile for the new position (Esc to cancel)");
       hud.setBuildBlockBarState({
         visible: false,
         ...barStyle,
@@ -4206,19 +4181,12 @@ function startGame(
       return;
     }
     if (game.getFloorExpandMode() && canFloor) {
-      const entryPickHint = hud.isRoomEntrySpawnPickArmed()
-        ? touchUi
-          ? " Guest entry: tap a walkable tile (or turn off Set spawner in Room settings)."
-          : " Guest entry: click a walkable floor tile, or turn off Set spawner in Room settings."
-        : "";
-      hud.setStatus(
-        touchUi
-          ? isPixel
-            ? `Paint - tap tiles to recolor (F or Build off when done)${entryPickHint}`
-            : `Floor - tap tiles next to walkable space (F or Build off when done)${entryPickHint}`
-          : isPixel
-            ? `Paint - left-click tiles to recolor (F to exit).${entryPickHint}`
-            : `Expand floor - left-click to add a tile; right-click to remove (F to exit).${entryPickHint}`
+      noteBuildHint(
+        hud.isRoomEntrySpawnPickArmed()
+          ? touchUi
+            ? "Guest entry: tap a walkable tile (or turn off Set spawner in Room settings)."
+            : "Guest entry: click a walkable floor tile, or turn off Set spawner in Room settings."
+          : ""
       );
       hud.setBuildBlockBarState({
         visible: false,
@@ -4232,47 +4200,33 @@ function startGame(
       game.setBillboardPlacementPreviewActive(hud.isBillboardModeActive());
       game.setTeleporterPlacementPreviewActive(hud.isTeleporterModeActive());
       const tpHint = hud.isTeleporterModeActive()
-        ? " Teleporter: click an empty floor tile to place, then tap Set to choose a destination."
+        ? "Teleporter: click an empty floor tile to place, then tap Set to choose a destination."
         : "";
       const gateHint = hud.isGateModeActive()
-        ? " Gate: green/red on neighbors show clearance; click an empty floor tile."
+        ? "Gate: green/red on neighbors show clearance; click an empty floor tile."
         : "";
       const prefabHint = hud.isObjectPrefabPlaceModeActive()
         ? touchUi
           ? game.isPrefabPlacePreviewArmed()
             ? mobilePortrait
-              ? " Prefab: tap again or Place; Cancel clears (↺ ↻)."
-              : " Prefab: tap the same spot again or Place to stamp; Cancel to clear preview (↺ ↻ rotate)."
+              ? "Prefab: tap again or Place; Cancel clears (↺ ↻)."
+              : "Prefab: tap the same spot again or Place to stamp; Cancel to clear preview (↺ ↻ rotate)."
             : mobilePortrait
-              ? " Prefab: tap floor to preview (↺ ↻)."
-              : " Prefab: tap the floor to preview placement (↺ ↻ rotate)."
-          : " Prefab: pick one, hover anchor, click to place (↺ ↻ rotate)."
+              ? "Prefab: tap floor to preview (↺ ↻)."
+              : "Prefab: tap the floor to preview placement (↺ ↻ rotate)."
+          : "Prefab: pick one, hover anchor, click to place (↺ ↻ rotate)."
         : hud.isObjectPrefabSaveModeActive()
           ? touchUi
             ? mobilePortrait
-              ? " Prefab: drag on floor to capture."
-              : " Prefab: press and drag on the floor to capture your prefab area."
-            : " Prefab: click and drag on the floor to capture your prefab area."
+              ? "Prefab: drag on floor to capture."
+              : "Prefab: press and drag on the floor to capture your prefab area."
+            : "Prefab: click and drag on the floor to capture your prefab area."
           : "";
-      const sel = game.getSelectedBlockTile();
-      const selectedHint = sel
-        ? touchUi
-          ? mobilePortrait
-            ? " Selected: D delete, R rotate ramp."
-            : " Selected block: D delete, R rotate ramp, Ctrl+tap selected block to stack higher."
-          : " Selected block: D delete, R rotate ramp."
-        : "";
-      if (hud.isVoxelTextModeActive()) {
-        hud.setStatus(t(touchUi ? "voxelText.statusTouch" : "voxelText.status"));
-      } else {
-        hud.setStatus(
-          touchUi
-            ? mobilePortrait
-              ? `Build - tap block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-              : `Build - tap a block to edit, empty tile to place (Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-            : `Build mode - click empty floor or a block top to place, a block side (or Shift+click) to edit (B or Build off to exit)${tpHint}${gateHint}${prefabHint}${selectedHint}`
-        );
-      }
+      noteBuildHint(
+        hud.isVoxelTextModeActive()
+          ? t(touchUi ? "voxelText.statusTouch" : "voxelText.status")
+          : tpHint || gateHint || prefabHint
+      );
       hud.setBuildBlockBarState({
         visible: true,
         ...barStyle,
@@ -4286,31 +4240,7 @@ function startGame(
       ...barStyle,
       placementAdmin: isAdmin(selfAddress),
     });
-    const modeHints: string[] = [];
-    if (canBuild) modeHints.push("B: blocks");
-    if (canFloor) {
-      modeHints.push(isPixelRoomId(game.getRoomId()) ? "F: paint floor" : "F: expand walkable floor");
-    }
-    const desktopHint =
-      modeHints.length > 0
-        ? modeHints.join(" · ")
-        : isCanvas
-          ? "Find the exit the quickest to win NIM"
-          : "This room is view-only for building";
-    const touchIdleHint =
-      canBuild && canFloor
-        ? mobilePortrait
-          ? "Build: toggle at top-right · palette along bottom"
-          : "Build: edge toggle + palette along the bottom (F: floor if allowed)"
-        : canBuild
-          ? mobilePortrait
-            ? "Build: toggle at top-right · palette along bottom"
-            : "Build: edge toggle + palette along the bottom"
-          : desktopHint;
-    const idleHint = touchUi ? touchIdleHint : desktopHint;
-    hud.setStatus(
-      rankingPhrase ? `${rankingPhrase} · ${idleHint}` : idleHint
-    );
+    noteBuildHint(isCanvas ? "Find the exit the quickest to win NIM" : "");
     hud.setPlayModeState(playModeFromGame());
     } finally {
       const isCanvasRoom = normalizeRoomId(game.getRoomId()) === CANVAS_ROOM_ID;
@@ -5110,6 +5040,7 @@ function startGame(
         hud.promptBillboardPlace(x, z, game.getBillboardPlacementDraft());
         return;
       }
+      sound.blockAsked(x, z);
       sendPlaceBlock(socket, x, z, game.getPlacementBlockStyle());
     });
     
@@ -6235,6 +6166,7 @@ function startGame(
         rewardDisplayName: msg.rewardDisplayName,
         totalPoints: msg.totalPoints,
       });
+      sound.achievement();
       if (msg.achievementId === TELESCOPE_ACHIEVEMENT_ID) {
         game.setTelescopeUnlocked(true);
         hud.setTelescopeUnlocked(true);
@@ -6273,6 +6205,7 @@ function startGame(
     }
     if (msg.type === "dayNightState") {
       dayNight.show(msg.dayNight);
+      sound.skyChanged(msg.dayNight);
       return;
     }
     if (msg.type === "mineBurst") {
@@ -6308,6 +6241,8 @@ function startGame(
         roomsJoinSubmitBtn.disabled = false;
         return;
       }
+      // They came into this room meanwhile: the server has put us next to them already.
+      if (msg.reason === "same_room") return;
       if (followFailed) {
         hud.showBriefToast(t("online.cantJoin"));
         return;
@@ -6449,7 +6384,7 @@ function startGame(
         syncTutorialStepCoach(msg.roomId);
         syncTutorialResetMenu(msg.roomId);
       }
-      if (autoReconnectActive) {
+      if (autoReconnectActive || manualReconnectAttempt) {
         stopAutoReconnect();
         hud.setStatus("");
       }
@@ -6814,6 +6749,7 @@ function startGame(
           if (shown || arrival !== arrivalSeq) return;
           shown = true;
           if (game.isRoomWarping()) dayNight.show(msg.dayNight);
+          sound.roomShown(msg.roomId, msg.dayNight);
           game.releaseRoomBlockPhaseIn();
           roomMinimap.show();
           wilds.onRoomShown();
@@ -6832,11 +6768,6 @@ function startGame(
       // After the load veil has fully faded so the Exit cinematic is not spent under black.
       if (normalizeRoomId(msg.roomId) === CHAMBER_ROOM_ID) {
         flushTutorialHubWelcomeCinematic();
-      }
-      if (normalizeRoomId(msg.roomId) === PUBLIC_DIRECTORY_ROOM_ID) {
-        acceptDirectoryRanking(msg.directoryRanking);
-      } else {
-        directoryRankingClock = null;
       }
       syncBuildHud();
       applyStreamPresentation();
@@ -7112,6 +7043,7 @@ function startGame(
     // worldcup: dynamic soccer ball positions
     if (msg.type === "ballState") {
       game.applyWorldcupBalls(msg.balls);
+      sound.balls(msg.balls);
       return;
     }
     // worldcup: server-controlled Goalie positions
@@ -7142,6 +7074,7 @@ function startGame(
     if (msg.type === "matchCountdown") {
       directInviteLobby.hide();
       directInviteActive = false;
+      sound.countdown("match", msg.durationMs);
       worldcupMatchCountdown?.show({
         durationMs: msg.durationMs,
         selfAddress: address,
@@ -7253,8 +7186,10 @@ function startGame(
     // continues) run the kickoff countdown while both players are frozen at their spawns.
     if (msg.type === "matchGoal") {
       game.worldcupCrowdCheer(1);
+      sound.goal();
       if (msg.kickoffMs > 0) {
         game.setWorldcupMoveLocked(true);
+        if (!worldcupSpectating) sound.countdown("kickoff", msg.kickoffMs);
       }
       worldcupMatchHud?.flashGoal(
         msg.side,
@@ -7285,6 +7220,7 @@ function startGame(
     }
     if (msg.type === "goalScored") {
       game.worldcupCrowdCheer(1);
+      sound.goal();
       if (worldcupScoreboard) {
         worldcupScoreboard.setLeaderboard(msg.topCountries);
         worldcupScoreboard.flashGoal(msg.scorerName, msg.country);
@@ -7305,6 +7241,8 @@ function startGame(
     }
     if (msg.type === "goalRewardOutcome") {
       // Only the scorer receives this; show a small personal note under the GOAL banner.
+      // The payout rings after the first notes of the goal, not on top of them.
+      if (msg.reason === "ok" && msg.amountNim) sound.nimReceived(1200);
       if (worldcupScoreboard) {
         if (msg.reason === "ok" && msg.amountNim) {
           worldcupScoreboard.flashReward(
@@ -7376,6 +7314,7 @@ function startGame(
     }
     if (msg.type === "whisper") {
       // Private, inline only: no 3D bubble, never broadcast.
+      if (msg.direction === "in") sound.whisper(msg.partnerAddress);
       hud.appendWhisper({
         direction: msg.direction,
         partnerAddress: msg.partnerAddress,
@@ -7497,6 +7436,7 @@ function startGame(
         const reward = msg.amountNim && /^\d+\.\d{4}$/.test(msg.amountNim)
           ? msg.amountNim
           : "1.0000";
+        sound.nimReceived();
         cancelActiveNimClaim?.();
         if (isMineTier(msg.mineTier) && msg.x !== undefined && msg.z !== undefined) {
           showOwnMine(msg.mineTier, { x: msg.x, z: msg.z, y: msg.y }, reward);
@@ -7616,6 +7556,7 @@ function startGame(
         return;
       }
       game.applyObstaclesDelta(msg.add, msg.remove);
+      sound.blocksAdded(msg.add);
       if (msg.roomBounds) game.applyLiveRoomBounds(msg.roomBounds);
       syncTutorialAttentionCue();
       if (pendingTeleporterAutoSelect && msg.add?.length) {
@@ -7707,16 +7648,6 @@ function startGame(
     }
     if (msg.type === "canvasCountdown") {
       hud.setCanvasCountdown(msg.text, msg.msRemaining);
-      return;
-    }
-    if (msg.type === "directoryRanking") {
-      if (normalizeRoomId(game.getRoomId()) !== PUBLIC_DIRECTORY_ROOM_ID) return;
-      acceptDirectoryRanking(msg);
-      const phrase = directoryRankingPhrase();
-      if (phrase) {
-        const next = applyDirectoryRankingClock(hud.getStatus(), phrase);
-        if (next) hud.setStatus(next);
-      }
       return;
     }
     if (msg.type === "designPublished") {
@@ -8424,21 +8355,13 @@ function startGame(
     stopAutoReconnect();
     manualReconnectAttempt = true;
     hud.setReconnectOffer(false);
-    hud.setStatus("Connecting…");
+    hud.setStatus("Connecting…", { sticky: true });
     connectToRoom(CHAMBER_ROOM_ID, undefined, { resume: true, silent: true });
   });
 
   hud.onDisconnectExit(() => {
     disposeToMenu();
   });
-
-  directoryRankingTimer = setInterval(() => {
-    if (disposed) return;
-    const phrase = directoryRankingPhrase();
-    if (!phrase) return;
-    const next = applyDirectoryRankingClock(hud.getStatus(), phrase);
-    if (next) hud.setStatus(next);
-  }, 250);
 
   if (streamMode) {
     connectToRoom(PIXEL_ROOM_ID, {

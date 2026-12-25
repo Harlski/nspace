@@ -4578,7 +4578,17 @@ registerForumRoutes(app, {
 
 const server = createServer(app);
 
-const wss = new WebSocketServer({ server, path: "/ws" });
+const wss = new WebSocketServer({
+  server,
+  path: "/ws",
+  // Only whole-room messages are big enough to compress: the Commons is about 4 MB as JSON, which
+  // took seconds to download on a normal connection. zlib runs off the game thread.
+  perMessageDeflate: {
+    threshold: 64 * 1024,
+    serverNoContextTakeover: true,
+    zlibDeflateOptions: { level: 3 },
+  },
+});
 
 initCampaignStore();
 initCosmeticStore();

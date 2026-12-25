@@ -5,7 +5,9 @@ import {
   type SupportedLocale,
 } from "@nspace/i18n";
 import { createFlagImg } from "./flags.js";
+import { hudBarIcon } from "./hudBarIcons.js";
 import { createLanguageModal } from "./languageModal.js";
+import { createSoundModal } from "../sound/soundModal.js";
 
 export type PlayerMenuItemId =
   | "profile"
@@ -22,9 +24,24 @@ export type PlayerMenuItemId =
   | "logout"
   | "get-wallet"
   | "leave"
+  | "sound"
   | "language";
 
 export type PlayerMenuConfirmKind = "logout" | "leave";
+
+/**
+ * How much of the menu fits in the Bottom Bar. `full`: destinations with labels. `icons`: the same
+ * without labels. `compact` (phones): only the Bag and the identicon; the rest is in the drawer.
+ */
+export type PlayerMenuDensity = "full" | "icons" | "compact";
+
+/** Destinations that sit in the bar itself, in order. Forum brings its own button (unread count). */
+const BAR_ITEMS = ["rooms", "forum", "bag", "wardrobe", "shop", "achievements"] as const;
+type BarItemId = (typeof BAR_ITEMS)[number];
+
+function isBarItem(id: PlayerMenuItemId): id is BarItemId {
+  return (BAR_ITEMS as readonly string[]).includes(id);
+}
 
 const PLAYER_MENU_LONG_PRESS_MS = 480;
 const PLAYER_MENU_LONG_PRESS_MOVE_PX = 14;
@@ -57,6 +74,7 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "achievements", labelKey: "playerMenu.achievements" },
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
   { id: "forum", labelKey: "forum.title" },
+  { id: "sound", labelKey: "sound.title" },
   { id: "language", labelKey: "playerMenu.language" },
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "logout", labelKey: "playerMenu.logout", destructive: true },
@@ -65,6 +83,7 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
 const GUEST_ITEMS: ItemDef[] = [
   { id: "profile", labelKey: "playerMenu.profile" },
   { id: "get-wallet", labelKey: "playerMenu.getWallet", guestOnly: true },
+  { id: "sound", labelKey: "sound.title" },
   { id: "language", labelKey: "playerMenu.language" },
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "leave", labelKey: "playerMenu.leave", destructive: true, guestOnly: true },
@@ -72,6 +91,11 @@ const GUEST_ITEMS: ItemDef[] = [
 export type PlayerMenu = {
   root: HTMLElement;
   trigger: HTMLButtonElement;
+  /** Holds the telescope and Build buttons: in the bar, or floating above it when compact. */
+  tools: HTMLElement;
+  /** Where the Forum puts its button and nudge. */
+  forumSlot: HTMLElement;
+  setDensity: (density: PlayerMenuDensity) => void;
   open: () => void;
   close: () => void;
   isOpen: () => boolean;
@@ -90,8 +114,10 @@ export type PlayerMenu = {
   setName: (name: string) => void;
   /** Copy identicon src/hidden state from the top player bar image. */
   syncIdenticonFromBar: (barIdenticon: HTMLImageElement) => void;
-  /** Dot on the Forum menu row. */
+  /** Dot on the Forum menu entry, and on the identicon while Forum is inside the drawer. */
   setForumUnread: (hasUnread: boolean) => void;
+  /** The window that is open; its button in the bar is marked. */
+  setOpenWindow: (id: string | null) => void;
   onAction: (fn: (id: PlayerMenuItemId) => void) => void;
   onConfirm: (fn: (kind: PlayerMenuConfirmKind) => void) => void;
   /** Long-press on the identicon/name pill; used to open the avatar-centred Action Wheel. */
@@ -140,6 +166,39 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   confirm.append(confirmMsg, confirmActions);
   panel.append(list, confirm);
 
+  /** Dims the room behind the phone drawer and catches the tap that closes it. */
+  const scrim = document.createElement("div");
+  scrim.className = "player-menu__scrim";
+
+  const tools = document.createElement("div");
+  tools.className = "player-menu__tools";
+
+  const bar = document.createElement("div");
+  bar.className = "player-menu__bar";
+  const forumSlot = document.createElement("div");
+  forumSlot.className = "player-menu__forum-slot";
+  const barButtons = new Map<BarItemId, { btn: HTMLButtonElement; label: HTMLElement }>();
+  for (const id of BAR_ITEMS) {
+    if (id === "forum") {
+      bar.append(forumSlot);
+      continue;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hud-bar-btn";
+    btn.dataset.playerMenuBarItem = id;
+    const label = document.createElement("span");
+    label.className = "hud-bar-btn__label";
+    btn.append(hudBarIcon(id), label);
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMenu();
+      actionHandler(id);
+    });
+    barButtons.set(id, { btn, label });
+    bar.append(btn);
+  }
+
   const triggerRow = document.createElement("div");
   triggerRow.className = "player-menu__trigger-row";
 
@@ -168,12 +227,14 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   triggerIdent.hidden = true;
 
   trigger.appendChild(triggerIdent);
-  triggerRow.append(namePill, trigger);
-  root.append(panel, triggerRow);
+  triggerRow.append(trigger, namePill);
+  root.append(scrim, panel, tools, bar, triggerRow);
   parent.appendChild(root);
 
   const languageModal = createLanguageModal(parent);
+  const soundModal = createSoundModal(parent);
 
+  let density: PlayerMenuDensity = "compact";
   let guestMode = false;
   let returnToHubVisible = true;
   let returnToLastRoom = false;
@@ -212,6 +273,40 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     });
   }
 
+  /** What the opened menu lists: everything the bar does not already show. */
+  function menuItems(): ItemDef[] {
+    return visibleItems().filter((item) =>
+      density === "compact" ? item.id !== "bag" : !isBarItem(item.id)
+    );
+  }
+
+  function syncBar(): void {
+    const shown = new Set(visibleItems().map((item) => item.id));
+    for (const [id, { btn, label }] of barButtons) {
+      btn.hidden = !shown.has(id) || (density === "compact" && id !== "bag");
+      const text = t(`playerMenu.${id}`);
+      label.textContent = text;
+      btn.title = id === "bag" ? `${text} (I)` : text;
+      btn.setAttribute("aria-label", text);
+    }
+  }
+
+  /** Room overlays outside the HUD (Wilds, land) step aside while the phone drawer is open. */
+  function syncDrawerClass(): void {
+    document.documentElement.classList.toggle(
+      "nspace-player-drawer-open",
+      open && density === "compact"
+    );
+  }
+
+  function applyDensity(next: PlayerMenuDensity): void {
+    density = next;
+    for (const d of ["full", "icons", "compact"] as const) {
+      root.classList.toggle(`player-menu--${d}`, d === next);
+    }
+    syncDrawerClass();
+  }
+
   function applyChromeCopy(): void {
     trigger.setAttribute("aria-label", t("playerMenu.ariaLabel"));
     confirmCancel.textContent = t("common.cancel");
@@ -236,8 +331,9 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   }
 
   function renderList(): void {
+    syncBar();
     list.replaceChildren();
-    for (const item of visibleItems()) {
+    for (const item of menuItems()) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "player-menu__item";
@@ -247,11 +343,14 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
         btn.classList.add("player-menu__item--with-flag");
         appendLanguageFlag(btn);
       } else {
-        btn.textContent = t(
+        const label = document.createElement("span");
+        label.className = "player-menu__item-label";
+        label.textContent = t(
           item.returnToHub && returnToLastRoom
             ? "playerMenu.returnToLastRoom"
             : item.labelKey
         );
+        btn.append(hudBarIcon(item.id), label);
       }
       if (item.destructive) {
         btn.classList.add("player-menu__item--destructive");
@@ -273,6 +372,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
           return;
         }
         closeMenu();
+        if (item.id === "sound") {
+          soundModal.open();
+          return;
+        }
         actionHandler(item.id);
       });
       list.appendChild(btn);
@@ -305,6 +408,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     namePill.setAttribute("aria-expanded", next ? "true" : "false");
     panel.hidden = !next;
     root.classList.toggle("player-menu--open", next);
+    syncDrawerClass();
     if (!next) {
       hideConfirm();
     }
@@ -488,6 +592,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     { capture: true }
   );
 
+  scrim.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeMenu();
+  });
   trigger.addEventListener("click", toggleFromTrigger);
   namePill.addEventListener("click", toggleFromTrigger);
   bindLongPress(trigger);
@@ -507,11 +615,13 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     if (kind) confirmHandler(kind);
   });
 
+  applyDensity(density);
   applyChromeCopy();
   renderList();
 
   getSharedTranslator().subscribe(() => {
     applyChromeCopy();
+    syncBar();
     if (open && !confirmKind) renderList();
     if (confirmKind) showConfirm(confirmKind);
   });
@@ -519,6 +629,13 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   return {
     root,
     trigger,
+    tools,
+    forumSlot,
+    setDensity(next: PlayerMenuDensity) {
+      if (next === density) return;
+      applyDensity(next);
+      renderList();
+    },
     open: () => {
       hideConfirm();
       applyChromeCopy();
@@ -574,7 +691,11 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     },
     setForumUnread(hasUnread: boolean) {
       forumUnread = hasUnread;
+      root.classList.toggle("player-menu--unread", hasUnread);
       renderList();
+    },
+    setOpenWindow(open: string | null) {
+      for (const [id, { btn }] of barButtons) btn.setAttribute("aria-expanded", String(id === open));
     },
     onAction(fn: (id: PlayerMenuItemId) => void) {
       actionHandler = fn;

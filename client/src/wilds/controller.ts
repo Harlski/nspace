@@ -10,6 +10,7 @@
  */
 import * as THREE from "three";
 import type { Game } from "../game/Game.js";
+import type { GameSound } from "../sound/index.js";
 import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
 import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
@@ -50,6 +51,7 @@ export type WildsControllerOpts = {
   game: Game;
   getSocket(): WebSocket | null;
   selfAddress(): string;
+  sound: Pick<GameSound, "wildsWarning" | "wildsHit" | "wildsLevelUp">;
 };
 
 /** Height of one stacked block level (matches the game's block size). */
@@ -785,6 +787,7 @@ export class WildsController {
         return;
       case "wildsTelegraph":
         this.scene.addTelegraph(msg.id, msg.tiles, msg.windupMs, now);
+        this.o.sound.wildsWarning(msg.tiles);
         this.windups.set(msg.enemyId, { telegraphId: msg.id, at: now, windupMs: msg.windupMs });
         return;
       case "wildsTelegraphEnd":
@@ -798,6 +801,7 @@ export class WildsController {
           const pos = (msg.address && game.getAvatarWorldPosition(msg.address)) || { x: msg.x, y: 0, z: msg.z };
           const level = msg.level ?? (msg.address === this.o.selfAddress() ? (this.self?.run.level ?? 0) + 1 : 0);
           this.showLevelUp(pos, level, now);
+          if (msg.address === this.o.selfAddress()) this.o.sound.wildsLevelUp();
         }
         game.requestRenderFor(1700);
         return;
@@ -815,6 +819,7 @@ export class WildsController {
           const tone: NumberTone = mine ? (msg.proc ? PROC_TONE[msg.proc] : "deal") : "other";
           const land = () => {
             if (!this.active) return;
+            if (mine && (!msg.proc || msg.proc === "crit")) this.o.sound.wildsHit();
             const t = performance.now();
             this.scene.setEnemyHp(msg.enemyId, msg.hp, msg.maxHp, t);
             const p = this.scene.enemyWorldPos(msg.enemyId);

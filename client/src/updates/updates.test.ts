@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectUpdates, updateSummary, type GameUpdate } from "./collect.js";
 import { GAME_UPDATES, PATCHNOTES_UPDATES } from "./data.js";
+import { createForumPanel } from "../forum/panel.js";
 import { markUpdateSeen, shouldShowSplash, turnSplashOff } from "./seen.js";
 import { openUpdate } from "./viewer.js";
 
@@ -86,5 +87,54 @@ describe("splash", () => {
     document.querySelector<HTMLButtonElement>(".gu__done")!.click();
     expect(document.querySelector(".gu")).toBeNull();
     expect(shouldShowSplash("0.13.1")).toBe(false);
+  });
+});
+
+describe("forum dot for a new update", () => {
+  let panel: ReturnType<typeof createForumPanel>;
+  let menuUnread = false;
+  const badge = (): HTMLElement => document.querySelector<HTMLElement>(".fm-badge")!;
+  const updatesTab = (): HTMLElement => document.querySelector<HTMLElement>(".fm-tab--updates")!;
+
+  beforeEach(() => {
+    localStorage.clear();
+    turnSplashOff();
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    const buttonSlot = document.body.appendChild(document.createElement("div"));
+    panel = createForumPanel({
+      parent: document.body,
+      buttonSlot,
+      openPrivate: () => {},
+      openUpdate: () => {},
+      openProfile: () => {},
+    });
+    panel.onUnreadChange((unread) => (menuUnread = unread));
+  });
+  afterEach(() => {
+    panel.destroy();
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows with the splash turned off, and goes once the Updates tab was opened", () => {
+    expect(badge().hidden).toBe(true); // not signed in
+    panel.setToken("t");
+    expect(badge().hidden).toBe(false);
+    expect(menuUnread).toBe(true);
+    panel.open();
+    expect(updatesTab().getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelectorAll(".fm-update[data-unread]").length).toBeGreaterThan(0);
+    expect(updatesTab().hasAttribute("data-unread")).toBe(false);
+    expect(badge().hidden).toBe(true);
+    expect(menuUnread).toBe(false);
+  });
+
+  it("goes when the newest cards were seen elsewhere, not when old ones were", () => {
+    panel.setToken("t");
+    markUpdateSeen("0.0.1");
+    expect(badge().hidden).toBe(false);
+    markUpdateSeen(GAME_UPDATES[0]!.version);
+    expect(badge().hidden).toBe(true);
+    expect(menuUnread).toBe(false);
   });
 });

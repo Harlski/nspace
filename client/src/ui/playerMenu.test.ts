@@ -15,6 +15,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Achievements",
       "Rooms",
       "Forum",
+      "Sound",
       "Language",
       "Return to Hub",
       "Logout",
@@ -25,6 +26,7 @@ describe("playerMenuItemLabelsForMode", () => {
     expect(playerMenuItemLabelsForMode(true)).toEqual([
       "Profile",
       "Get a Wallet",
+      "Sound",
       "Language",
       "Return to Hub",
       "Leave",
@@ -45,6 +47,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Achievements",
       "Rooms",
       "Forum",
+      "Sound",
       "Language",
       "Logout",
     ]);
@@ -59,6 +62,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Achievements",
       "Rooms",
       "Forum",
+      "Sound",
       "Language",
       "Return to Hub",
       "Logout",
@@ -69,6 +73,7 @@ describe("playerMenuItemLabelsForMode", () => {
     expect(playerMenuItemLabelsForMode(true, true, true)).toEqual([
       "Profile",
       "Get a Wallet",
+      "Sound",
       "Language",
       "Return to Hub",
       "Leave",
@@ -82,9 +87,79 @@ describe("playerMenuItemLabelsForMode", () => {
       "Bag",
       "Achievements",
       "Forum",
+      "Sound",
       "Language",
       "Logout",
     ]);
+  });
+});
+
+describe("createPlayerMenu in the Bottom Bar", () => {
+  function mount() {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const menu = createPlayerMenu(host);
+    const listed = () =>
+      [...menu.root.querySelectorAll<HTMLElement>("[data-player-menu-item]")].map(
+        (el) => el.dataset.playerMenuItem
+      );
+    const inBar = () =>
+      [...menu.root.querySelectorAll<HTMLElement>("[data-player-menu-bar-item]")]
+        .filter((el) => !el.hidden)
+        .map((el) => el.dataset.playerMenuBarItem);
+    return { menu, listed, inBar, cleanup: () => host.remove() };
+  }
+
+  it("shows destinations in the bar and only the rest in the menu when there is room", () => {
+    const { menu, listed, inBar, cleanup } = mount();
+    menu.setDensity("full");
+    menu.open();
+    expect(inBar()).toEqual(["rooms", "bag", "wardrobe", "shop", "achievements"]);
+    expect(listed()).toEqual(["sound", "language", "return-to-hub", "logout"]);
+    // Every row has a drawn icon (Language has its flag).
+    expect(menu.root.innerHTML).not.toContain("undefined");
+    cleanup();
+  });
+
+  it("keeps only the Bag in the bar when compact and lists everything else", () => {
+    const { menu, listed, inBar, cleanup } = mount();
+    menu.setDensity("compact");
+    menu.open();
+    expect(inBar()).toEqual(["bag"]);
+    expect(listed()).toEqual([
+      "wardrobe",
+      "shop",
+      "achievements",
+      "rooms",
+      "forum",
+      "sound",
+      "language",
+      "return-to-hub",
+      "logout",
+    ]);
+    expect(document.documentElement.classList.contains("nspace-player-drawer-open")).toBe(true);
+    menu.close();
+    expect(document.documentElement.classList.contains("nspace-player-drawer-open")).toBe(false);
+    cleanup();
+  });
+
+  it("puts nothing in the bar for guests and drops Rooms while room travel is locked", () => {
+    const { menu, inBar, cleanup } = mount();
+    menu.setDensity("icons");
+    menu.setRoomNavLocked(true);
+    expect(inBar()).toEqual(["bag", "wardrobe", "shop", "achievements"]);
+    menu.setGuestMode(true);
+    expect(inBar()).toEqual([]);
+    cleanup();
+  });
+
+  it("runs the action of a bar button", () => {
+    const { menu, cleanup } = mount();
+    const seen: string[] = [];
+    menu.onAction((id) => seen.push(id));
+    menu.root.querySelector<HTMLElement>("[data-player-menu-bar-item=shop]")!.click();
+    expect(seen).toEqual(["shop"]);
+    cleanup();
   });
 });
 

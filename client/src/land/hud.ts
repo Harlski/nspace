@@ -157,8 +157,8 @@ const CSS = `
 .land-undo[hidden]{display:none}
 .land-undo .land-btn{min-height:40px;border-radius:20px;background:#fff;color:#1F2348;font-weight:800}
 .land-toast.warn{background:#D94432}
-@media (max-width:600px) and (min-height:501px){.land-panel{bottom:8px}}
-@media (max-height:500px){.land-panel{gap:6px;padding:8px;bottom:8px}.land-top{left:calc(215px + env(safe-area-inset-left,0px));max-width:calc(100% - 465px)}.land-name{top:42%}}
+@media (max-width:600px) and (min-height:501px){.land-panel{bottom:var(--land-bottom,8px)}}
+@media (max-height:500px){.land-panel{gap:6px;padding:8px;bottom:var(--land-bottom,8px)}.land-top{left:calc(215px + env(safe-area-inset-left,0px));max-width:calc(100% - 465px)}.land-name{top:42%}}
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {

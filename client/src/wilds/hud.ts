@@ -53,7 +53,7 @@ const CSS = `
 .wilds-blk.poor{opacity:.4}
 .wilds-bb{flex:none;width:46px;height:40px;border-radius:12px;border:0;background:rgba(255,255,255,.1);color:inherit;font-size:20px;cursor:pointer;touch-action:manipulation}
 .wilds-bb.on{background:#b91c1c}
-@media (max-height:500px){.wilds-buildbar{top:auto;max-height:none;bottom:var(--hud-nimiq-pay-bottom-inset, 10px);right:calc(84px + env(safe-area-inset-right,0px));max-width:calc(100% - 320px);flex-direction:row}.wilds-blocks{flex-direction:row;overflow-x:auto;overflow-y:hidden}.wilds-bb{height:52px}}
+@media (max-height:500px){.wilds-buildbar{top:auto;max-height:none;bottom:var(--wilds-bottom,10px);right:calc(84px + env(safe-area-inset-right,0px));max-width:calc(100% - 320px);flex-direction:row}.wilds-blocks{flex-direction:row;overflow-x:auto;overflow-y:hidden}.wilds-bb{height:52px}}
 @keyframes wilds-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 .wilds-abilities{pointer-events:auto;display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
 @keyframes wilds-glow{0%,100%{box-shadow:0 0 0 0 rgba(250,204,21,.7)}50%{box-shadow:0 0 0 6px rgba(250,204,21,0)}}

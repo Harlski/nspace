@@ -34,6 +34,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 |----------|----------|
 | [day-night.md](day-night.md) | Day and night sky in the Hub and the Commons: modes, how it is drawn, removing it |
 | [holiday-dressing.md](holiday-dressing.md) | Temporary seasonal decorations: dates, admin switch, adding a season, removing it |
+| [sound.md](sound.md) | Music and sound effects: which room plays what, when an effect sounds, adding a track |
 | [live-service-implementation.md](live-service-implementation.md) | Split SPA + API, Docker services, env vars, persistence — **as run today** |
 | [deploy-github-docker.md](deploy-github-docker.md) | GitHub Actions → VPS; SSH keys and secrets |
 | [docker-deployment.md](docker-deployment.md) | Compose, volumes, **payout** sidecar (default), **analytics** sidecar (default), optional **payment-intent** sidecar (profile `payment`), common operations |

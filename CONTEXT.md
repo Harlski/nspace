@@ -13,9 +13,18 @@ offers Sectors; drilling into one opens a sub-wheel.
 _Avoid_: radial menu, donut, self-menu, emote menu, pie menu, context menu,
 shortcut menu.
 
+**Bottom Bar**:
+The strip along the bottom edge that holds the chat field with **Return to Hub** beside it (left)
+and the Player Menu (right). One window is open at a time: opening another closes it, and the
+button of the open window closes it again.
+Hidden in build mode, where the build hotbar takes its place.
+_Avoid_: dock, toolbar, status bar.
+
 **Player Menu**:
-The persistent bottom-right circular identicon button that opens player-level navigation
-and account options, such as Wardrobe, Shop, Rooms, Return to Hub, and Logout. Distinct
+Player-level navigation and account options, on the right of the **Bottom Bar**. Destinations
+(Rooms, Forum, Bag, Wardrobe, Shop, Achievements) are buttons in the bar; the identicon opens
+the rest, such as Sound, Language, and Logout. On phones the bar keeps only the Bag and
+the identicon, which opens a drawer with everything else. Distinct
 from the Action Wheel: it is for navigating the app/session, not performing in-world
 self-actions.
 _Avoid_: character window, account menu, navigation menu.

@@ -46,6 +46,8 @@ export function createOverlayBackStack(
 ): OverlayBackStack {
   const stack: Array<{ id: string; onPop: OverlayPopHandler }> = [];
   let historySync = false;
+  /** Entries of closed overlays, not yet stepped back over. */
+  let spare = 0;
   let installed = false;
   let onPopState: ((e: PopStateEvent) => void) | null = null;
 
@@ -55,20 +57,39 @@ export function createOverlayBackStack(
 
   const push = (id: string, onPop: OverlayPopHandler): void => {
     if (stack.some((entry) => entry.id === id)) return;
-    pushHistoryState({ nspace: { overlay: id } });
+    if (spare > 0) {
+      // One overlay replaces another: take over its entry. Stepping back and adding one at the same
+      // time can lose either, and the back button would then do nothing or leave the game.
+      spare--;
+      try {
+        history.replaceState({ nspace: { overlay: id } }, "", location.href);
+      } catch {
+        /* ignore */
+      }
+    } else {
+      pushHistoryState({ nspace: { overlay: id } });
+    }
     stack.push({ id, onPop });
+  };
+
+  const stepBackOverSpare = (): void => {
+    if (!spare) return;
+    const steps = spare;
+    spare = 0;
+    historySync = true;
+    try {
+      history.go(-steps);
+    } catch {
+      /* ignore */
+    }
   };
 
   const dismiss = (id: string): void => {
     const idx = stack.findIndex((entry) => entry.id === id);
     if (idx < 0) return;
     stack.splice(idx, 1);
-    historySync = true;
-    try {
-      history.back();
-    } catch {
-      /* ignore */
-    }
+    spare++;
+    setTimeout(stepBackOverSpare);
   };
 
   const isOpen = (id: string): boolean => stack.some((entry) => entry.id === id);
@@ -104,6 +125,7 @@ export function createOverlayBackStack(
     };
     window.addEventListener("popstate", onPopState);
     return () => {
+      stepBackOverSpare();
       if (onPopState) {
         window.removeEventListener("popstate", onPopState);
         onPopState = null;

@@ -1,5 +1,6 @@
 import { currentDayNightState, isNight, type DayNightState } from "./dayNight.js";
 import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
+import { pickFollowLanding } from "./followLanding.js";
 import {
   isEarnedEntryRoom,
   listOnlinePlayersFor,
@@ -56,7 +57,7 @@ import {
 import {
   DEFAULT_INTEREST_HALF_TILES,
   interestChunksFromRect,
-  NON_ADMIN_MAX_INTEREST_HALF_TILES,
+  TELESCOPE_MAX_INTEREST_HALF_TILES,
   parseTileKeyXZ,
   roomUsesSpatialInterest,
   tileInInterestChunks,
@@ -2100,7 +2101,7 @@ type OutMsg =
   | {
       type: "joinRoomFailed";
       roomId: string;
-      reason: "not_found" | "forbidden" | "tag_round";
+      reason: "not_found" | "forbidden" | "tag_round" | "same_room";
     }
   | {
       type: "shaperReturnFailed";
@@ -5998,10 +5999,38 @@ function onlineRoomAccess(
   const def = listRoomDefinitions().find((d) => d.id === roomId);
   if (!def) return { roomName: null, canJoin: false };
   const { displayName: roomName } = def;
-  if (!isWildsRoomId(roomId) && !canPreviewRoomLayout(roomId, viewer)) {
+  // The Hub and the Commons are where everyone starts, also when they are kept out of the room list.
+  const open = roomId === CHAMBER_ROOM_ID || roomId === HUB_ROOM_ID || isWildsRoomId(roomId);
+  if (!open && !canPreviewRoomLayout(roomId, viewer)) {
     return { roomName: null, canJoin: false };
   }
   return { roomName, canJoin: wallet && !isEarnedEntryRoom(roomId) };
+}
+
+/** Next to `target`, or where visitors normally arrive if there is no way to walk there. */
+function followSpawn(
+  roomId: string,
+  visitor: string,
+  target: { x: number; z: number }
+): { x: number; z: number } {
+  const usual = resolveStandardJoinSpawn(roomId);
+  // wilds: always from the start of the zone, so a visit can't skip the barriers
+  if (isWildsRoomId(roomId)) return usual;
+  const placed = placedMap(roomId);
+  const extra = extraFloorMap(roomId);
+  const removed = baseRemovedReadonly(roomId);
+  const noWalk = noWalkReadonly(roomId);
+  const wallet = compactAddress(visitor);
+  const now = Date.now();
+  return (
+    pickFollowLanding({
+      target: snapToTile(target.x, target.z),
+      entrance: snapToTile(usual.x, usual.z),
+      canWalk: (x, z) =>
+        floorWalkableTerrainForMover(x, z, placed, extra, roomId, removed, wallet, now, noWalk),
+      isClear: (x, z) => !tileHasPlacedBlocks(placed, x, z),
+    }) ?? usual
+  );
 }
 
 export function countOnlineRealPlayers(): number {
@@ -11611,7 +11640,7 @@ export function addClient(
         ? 400
         : isAdmin(address)
           ? 400
-          : NON_ADMIN_MAX_INTEREST_HALF_TILES;
+          : TELESCOPE_MAX_INTEREST_HALF_TILES;
       updateClientViewInterest(conn, currentRoomId, {
         centerX,
         centerZ,
@@ -12728,6 +12757,7 @@ export function addClient(
       if (conn.streamObserver) return;
       // Online menu: go to where a player is now, under the menu's own rules.
       let followRoomId: string | null = null;
+      let followAddress = "";
       if (msg.type === "joinPlayer") {
         const wanted = compactAddress(String(msg.address ?? ""));
         const target = wanted
@@ -12742,6 +12772,7 @@ export function addClient(
           return;
         }
         followRoomId = normalizeRoomId(target.roomId);
+        followAddress = target.address;
       }
       // Guests are confined to their Play Space; they cannot navigate to other rooms.
       if (address.startsWith("guest:")) {
@@ -12889,9 +12920,23 @@ export function addClient(
       if (inviteLobby) {
         ensurePlaySpaceLayout(targetRoomId);
       }
-      const spawn = resolveStandardJoinSpawn(targetRoomId);
+      const followed = followRoomId ? rooms.get(followRoomId)?.get(followAddress) : undefined;
+      const spawn = followed
+        ? followSpawn(
+            targetRoomId,
+            address,
+            playerPoseNow(followed, Date.now(), targetRoomId, placedMap(targetRoomId))
+          )
+        : resolveStandardJoinSpawn(targetRoomId);
       if (normalizeRoomId(targetRoomId) !== normalizeRoomId(currentRoomId)) {
         conn.lastTeleporterOrigin = undefined;
+      } else if (followRoomId) {
+        // They walked into this room meanwhile: no welcome follows, so end the client's room change.
+        wsSafeSend(ws, {
+          type: "joinRoomFailed",
+          roomId: "",
+          reason: "same_room",
+        } satisfies OutMsg);
       }
       teleportPlayer(conn, targetRoomId, spawn.x, spawn.z);
       return;

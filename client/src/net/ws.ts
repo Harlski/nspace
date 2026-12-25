@@ -653,7 +653,7 @@ export type ServerMessage =
       code?: string;
       obstacleCount?: number;
     }
-  | { type: "joinRoomFailed"; roomId: string; reason: "not_found" | "forbidden" | "tag_round" }
+  | { type: "joinRoomFailed"; roomId: string; reason: "not_found" | "forbidden" | "tag_round" | "same_room" }
   | { type: "shaperReturnFailed"; reason: "not_in_shaper" }
   | {
       type: "roomActionResult";
