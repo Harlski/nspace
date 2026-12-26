@@ -4803,6 +4803,15 @@ if (fs.existsSync(clientDist)) {
   app.get(["/forum", "/forum/*"], (_req, res) => {
     sendStaticHtmlPage(res, "forum.html");
   });
+  // Which client build is online: never cached, and never the page itself (see "*" below).
+  app.get("/version.json", (_req, res) => {
+    const file = path.join(clientDist, "version.json");
+    if (!fs.existsSync(file)) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.sendFile(file, { cacheControl: false, headers: { "Cache-Control": "no-store" } });
+  });
   app.use(express.static(clientDist));
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api")) {

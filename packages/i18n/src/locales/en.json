@@ -1149,5 +1149,8 @@
   "online.private": "Private",
   "online.prev": "Previous page",
   "online.next": "Next page",
-  "online.cantJoin": "You can't go there right now."
+  "online.cantJoin": "You can't go there right now.",
+  "clientRefresh.ready": "A new version is ready.",
+  "clientRefresh.soon": "New version: reloading in a moment.",
+  "clientRefresh.reload": "Reload"
 }

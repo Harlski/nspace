@@ -5,6 +5,7 @@ import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger, defineConfig, type Plugin } from "vite";
+import { buildIdPlugin } from "./vite.buildId.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -189,7 +190,7 @@ function nspaceAppVersionPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [nspaceAppVersionPlugin(), patchnotesSpaFallbackPlugin()],
+  plugins: [nspaceAppVersionPlugin(), patchnotesSpaFallbackPlugin(), buildIdPlugin()],
   resolve: {
     /**
      * This checkout's catalogs (built by `prebuild` / `build:i18n`), not whichever copy a

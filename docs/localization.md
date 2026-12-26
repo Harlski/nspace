@@ -18,6 +18,8 @@
 
 **Tracer surface today:** Player Menu labels / Language chooser ([`client/src/ui/playerMenu.ts`](../client/src/ui/playerMenu.ts)). **The Wilds** is fully localized under `wilds.*` (HUD, menus, cards, item / ability / enemy / zone / gate names and server notices): see [`client/src/wilds/i18n.ts`](../client/src/wilds/i18n.ts) and [`server/src/wilds/notices.ts`](../server/src/wilds/notices.ts). Server messages send a notice key plus id params, with English text as the fallback. Catalogs already hold keys for other product chrome (achievements, feedback, legal ack chrome, nav titles, …) ahead of full call-site migration.
 
+The bar that offers a new version uses `clientRefresh.*` ([`client/src/clientRefresh/notice.ts`](../client/src/clientRefresh/notice.ts)).
+
 ## Scope rules (v1)
 
 - **`/admin/*`** and admin-only overlays: English only; no catalog requirement.

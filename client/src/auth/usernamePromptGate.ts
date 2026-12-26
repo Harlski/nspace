@@ -1,3 +1,4 @@
+import { holdReloadWhile } from "../clientRefresh/safety.js";
 import { apiUrl } from "../net/apiBase.js";
 import {
   showUsernamePromptModal,
@@ -81,7 +82,15 @@ export type UsernameGateResult = "ready" | "saved" | "blocked";
  * Always loads fresh status from the server (cached sessions do not skip the gate).
  * A required prompt stays open until the name is saved.
  */
-export async function runUsernamePromptGate(
+export function runUsernamePromptGate(
+  token: string,
+  walletAddress?: string,
+  initialStatus?: UsernamePromptStatus | null
+): Promise<UsernameGateResult> {
+  return holdReloadWhile("login", () => promptForUsername(token, walletAddress, initialStatus));
+}
+
+async function promptForUsername(
   token: string,
   walletAddress?: string,
   initialStatus?: UsernamePromptStatus | null

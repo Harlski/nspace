@@ -6,3 +6,5 @@
 ---
 
 _(Draft — not published.)_
+
+- [NEW] When a new version is out, the game now updates itself at a quiet moment and brings you back to the same place. You can also press **Reload** in the small bar at the top.

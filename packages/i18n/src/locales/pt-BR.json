@@ -918,5 +918,8 @@
   "online.private": "Privado",
   "online.prev": "Página anterior",
   "online.next": "Próxima página",
-  "online.cantJoin": "Você não pode ir lá agora."
+  "online.cantJoin": "Você não pode ir lá agora.",
+  "clientRefresh.ready": "Há uma nova versão.",
+  "clientRefresh.soon": "Nova versão: recarregando em instantes.",
+  "clientRefresh.reload": "Recarregar"
 }

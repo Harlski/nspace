@@ -142,6 +142,11 @@ export class LandController {
     });
   }
 
+  /** In the middle of buying land or setting a room down on it. */
+  isTrading(): boolean {
+    return this.buying !== null || this.paying !== null || this.placing !== null;
+  }
+
   onRoomWelcome(roomId: string): void {
     const here = isLandRoomId(roomId);
     this.chatZone = 0;

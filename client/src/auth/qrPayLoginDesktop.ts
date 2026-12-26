@@ -1,4 +1,5 @@
 import { t } from "@nspace/i18n";
+import { holdReloadWhile } from "../clientRefresh/safety.js";
 import { nimiqIconUseMarkup } from "../ui/nimiqIcons.js";
 import { bindCopyToClipboardControl } from "../util/copyText.js";
 import type { UsernamePromptStatus } from "./nimiq.js";
@@ -32,7 +33,11 @@ const COPY_ICON = nimiqIconUseMarkup("nq-copy", {
  * Pay QR uses an unencoded `nimiqpay://miniapp?url=…` deeplink. Wallet QR is the
  * plain spa URL so the phone browser can sign via Nimiq Hub / Wallet.
  */
-export async function runQrPayLoginDesktop(): Promise<QrPayLoginDesktopResult> {
+export function runQrPayLoginDesktop(): Promise<QrPayLoginDesktopResult> {
+  return holdReloadWhile("login", showQrPayLogin);
+}
+
+async function showQrPayLogin(): Promise<QrPayLoginDesktopResult> {
   const created = await createQrPayLoginTicket();
   return new Promise((resolve, reject) => {
     let settled = false;

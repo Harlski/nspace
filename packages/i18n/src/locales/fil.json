@@ -918,5 +918,8 @@
   "online.private": "Pribado",
   "online.prev": "Nakaraang pahina",
   "online.next": "Susunod na pahina",
-  "online.cantJoin": "Hindi ka makakapunta roon ngayon."
+  "online.cantJoin": "Hindi ka makakapunta roon ngayon.",
+  "clientRefresh.ready": "May bagong bersyon.",
+  "clientRefresh.soon": "Bagong bersyon: magre-reload na maya-maya.",
+  "clientRefresh.reload": "I-reload"
 }

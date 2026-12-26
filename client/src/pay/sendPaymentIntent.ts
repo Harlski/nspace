@@ -1,4 +1,5 @@
 import HubApi from "@nimiq/hub-api";
+import { holdReloadWhile } from "../clientRefresh/safety.js";
 import {
   sendBasicTransactionWithDataViaPay,
   shouldUseNimiqPaySend,
@@ -50,9 +51,11 @@ export function isPaymentIntentUserCancel(err: unknown): boolean {
  * Send a Payment Intent: Nimiq Pay mini-app SDK when in Pay, else Hub checkout.
  * Never opens Hub while inside Nimiq Pay.
  */
-export async function sendPaymentIntentCheckout(
-  intent: PaymentIntentCheckoutFields
-): Promise<void> {
+export function sendPaymentIntentCheckout(intent: PaymentIntentCheckoutFields): Promise<void> {
+  return holdReloadWhile("payment", () => payIntent(intent));
+}
+
+async function payIntent(intent: PaymentIntentCheckoutFields): Promise<void> {
   if (shouldUseNimiqPaySend()) {
     await sendBasicTransactionWithDataViaPay({
       recipient: intent.recipient,

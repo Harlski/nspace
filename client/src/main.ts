@@ -124,6 +124,8 @@ import {
   type TutorialWelcome,
 } from "./tutorial/flow.js";
 import { apiUrl } from "./net/apiBase.js";
+import { refreshMoment, setRefreshPlace } from "./clientRefresh/index.js";
+import { addReloadGuard } from "./clientRefresh/safety.js";
 import {
   connectGameWs,
   WS_OPENED_ELSEWHERE,
@@ -685,6 +687,7 @@ function openMainMenu(notice?: string): void {
       openMainMenu();
     },
   });
+  setRefreshPlace("menu", { engaged: notice !== undefined });
   loginScene ??= mountLoginScene();
   app.querySelector(".main-menu__scene-host")?.append(loginScene.el);
   app.querySelector(".main-menu")?.classList.toggle("main-menu--scene", loginScene.shows(CHAMBER_ROOM_ID));
@@ -698,6 +701,7 @@ type EnterGameOptions = {
 };
 
 function enterGame(token: string, address: string, nimiqPay?: boolean, opts?: EnterGameOptions): void {
+  setRefreshPlace("entering");
   const unmount = unmountMainMenu;
   unmountMainMenu = null;
   const scene = loginScene ?? mountLoginScene();
@@ -3490,6 +3494,9 @@ function startGame(
     hideLoadingOverlay();
     hud.setReconnectOffer(true, { label });
     hud.setStatus("");
+    // An old page may be why the server does not let us back in: offer the new one.
+    refreshInRoom();
+    refreshMoment("reconnect");
   };
   const attemptSilentReconnect = (): void => {
     if (!autoReconnectActive || disposed) return;
@@ -3578,6 +3585,49 @@ function startGame(
   }
 
   let disposed = false;
+  /** A reload into a new build ends in this room again, as after "Reconnect" (`resume=1`). */
+  const refreshInRoom = (): void => {
+    setRefreshPlace("room", {
+      silent: streamMode,
+      comeBack: {
+        possible: () =>
+          listCachedSessions().some((s) => s.address === address && !isTokenExpired(s.token)),
+        prepare: () => markGameReturnResume(address),
+      },
+    });
+  };
+  const removeReloadGuard = addReloadGuard(() => {
+    if (walletSendNimFlowOpen || unlockPadPayInFlight || tutorialDoorPayInFlight) return "payment";
+    if (land.isTrading()) return "payment";
+    if (chatInput?.value.trim() || saleDisplayPathPick || saleDisplayMoveId) return "draft";
+    if (nimClaimUiRef) return "mining";
+    if (ws?.readyState !== WebSocket.OPEN) return "disconnected";
+    if (game.isRoomChangePending()) return "roomChange";
+    const self = selfAddress || address;
+    const tag = lastMosquitoTag;
+    if (
+      tagRoomLocked() ||
+      (tag?.phase === "calling" && listHasTagAddress([tag.caller ?? "", ...tag.joiners], self)) ||
+      worldcupSelfChallengeOpen ||
+      worldcupMatchEnterTimer !== null ||
+      (worldcupIsMatchPitchRoomId(worldcupCurrentRoomId) && !worldcupSpectating)
+    ) {
+      return "game";
+    }
+    if (directInviteActive || isInviteLobbyRoomId(worldcupCurrentRoomId) || self.startsWith("guest:")) {
+      return "playSpace";
+    }
+    const room = normalizeRoomId(game.getRoomId());
+    const busy =
+      game.getBuildMode() ||
+      game.getFloorExpandMode() ||
+      game.isAwaitingBuildPick() ||
+      wilds.isActive() ||
+      worldcupIsFieldLikeRoomId(room) ||
+      room === CANVAS_ROOM_ID ||
+      room === TUTORIAL_ROOM_ID;
+    return busy ? "engaged" : null;
+  });
   let rafId = 0;
   let idleCleanup: (() => void) | null = null;
   const ac = new AbortController();
@@ -3676,6 +3726,7 @@ function startGame(
   );
 
   function cleanupResources(): void {
+    removeReloadGuard();
     stopAutoReconnect();
     clearWelcomeDeadlineTimer();
     setPseudoFullscreen(false);
@@ -3760,6 +3811,7 @@ function startGame(
     if (disposed) return;
     disposed = true;
     cleanupResources();
+    setRefreshPlace("entering");
     clearCachedSession();
     clearGuestInviteCookie();
     const appEl = document.getElementById("app");
@@ -6390,7 +6442,10 @@ function startGame(
         syncTutorialStepCoach(msg.roomId);
         syncTutorialResetMenu(msg.roomId);
       }
-      if (autoReconnectActive || manualReconnectAttempt) {
+      const cameBack = autoReconnectActive || manualReconnectAttempt;
+      const changedRoom =
+        inRoom && normalizeRoomId(game.getRoomId()) !== normalizeRoomId(msg.roomId);
+      if (cameBack) {
         stopAutoReconnect();
         hud.setStatus("");
       }
@@ -6781,6 +6836,11 @@ function startGame(
       if (ws && ws.readyState === WebSocket.OPEN) {
         sendListRooms(ws);
         syncAwayPresenceToServer();
+      }
+      if (!disposed && arrival === arrivalSeq) {
+        refreshInRoom();
+        if (cameBack) refreshMoment("reconnect");
+        else if (changedRoom) refreshMoment("roomChange");
       }
       } finally {
         if (joinedViaModalJoin) {
@@ -7892,7 +7952,9 @@ function startGame(
     } else {
       beginRoomTransition(room);
     }
-    requestAnimationFrame(() => {
+    // No frames come while the tab is hidden, and a page may reload there into a new build.
+    const soon = document.hidden ? setTimeout : requestAnimationFrame;
+    soon(() => {
       if (myGen !== connectGen) return;
       if (
         ws &&
@@ -8022,6 +8084,8 @@ function startGame(
         hideLoadingOverlay();
         hud.setReconnectOffer(true, { label: "No response" });
         hud.setStatus("");
+        refreshInRoom();
+        refreshMoment("reconnect");
       }, welcomeDeadlineMs);
     });
   };
@@ -8975,10 +9039,14 @@ function main(): void {
 }
 
 async function bootstrapMainMenuOrResume(): Promise<void> {
-  if (consumeGameReturnResume()) {
+  const comingBack = consumeGameReturnResume();
+  if (comingBack) {
     unlockScreenOrientation();
-    await waitForNimiqPayWebViewHost();
-    const cached = loadCachedSession();
+    const cached =
+      comingBack.address === undefined
+        ? loadCachedSession()
+        : listCachedSessions().find((s) => s.address === comingBack.address);
+    if (comingBack.address === undefined || cached?.nimiqPay) await waitForNimiqPayWebViewHost();
     if (cached && !isTokenExpired(cached.token)) {
       const gate = await runUsernamePromptGate(cached.token, cached.address);
       if (gate !== "blocked") {

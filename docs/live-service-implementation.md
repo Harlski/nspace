@@ -18,6 +18,17 @@ This document describes how **Nimiq Space** is structured for production-style h
 - **`VITE_WS_BASE_URL`** — WebSocket origin override; otherwise derived from the page / API base. See [`client/src/net/ws.ts`](../client/src/net/ws.ts).
 - **Build-time chart URL:** Docker build args / Vercel env may set `VITE_NIM_CHART_API_URL` (see compose `args` and deploy docs).
 
+## Keeping open pages up to date
+
+Each client build has an id, made from its content in [`client/vite.buildId.ts`](../client/vite.buildId.ts): the same code gives the same id, and a release that does not change the game page gives no new one. It is written into `index.html` (what is running) and `/version.json` (what is online). [`client/src/clientRefresh/`](../client/src/clientRefresh/) compares the two and reloads when it is safe.
+
+- `/version.json` belongs to the **host of the SPA**, not to the API. It must be served as it is, with `Cache-Control: no-store`: both `vercel.json` files set the header, and Express has a route before the SPA fallback. `npm run check-vercel-rewrites` checks the Vercel side. Another static host needs the same, and should not cache `index.html` without revalidation.
+- The ids of two hosts may differ (other `VITE_*` values, or patch notes missing from the Docker image). That is fine: a page only asks its own host.
+- Before it reloads, the client fetches the page and looks for the new id in it. Offline, or with an old copy in a cache, it stays. Each tab reloads by itself at most once for each build (`sessionStorage`; if that is blocked, it only offers it).
+- **New flow that a reload would spoil** (payment, signing, a form without text fields)? Wrap it in `holdReloadWhile(...)`, or add it to the guard in `main.ts`. Text fields and windows with `role="dialog"` are noticed by themselves.
+- **Code loaded on demand:** a failed `import()` is reported by Vite (`vite:preloadError`) and handled the same way. Call `reportMissingChunk()` to learn whether a new release is the reason.
+- The dev server has no build id, so all of this is off there.
+
 ## Auth and security (as implemented)
 
 - **JWT:** In production, [`server/src/index.ts`](../server/src/index.ts) requires `JWT_SECRET` and rejects the dev placeholder. Development may use `JWT_SECRET=dev-insecure-change-me` with `npm run dev -w server` (see [server/.env.example](../server/.env.example)).

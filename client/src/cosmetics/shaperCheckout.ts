@@ -11,6 +11,7 @@
  * the same intent until the server confirms it.
  */
 import { isNimiqPayMiniApp } from "../auth/nimiq.js";
+import { holdReload } from "../clientRefresh/safety.js";
 import type { UnlockIntentWire, UnlockPhonePayWire } from "./api.js";
 import {
   createCosmeticUnlockIntent,
@@ -439,6 +440,7 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     // payment and main.ts shows the unlock when it lands.
     abort?.abort();
     window.clearInterval(tick);
+    allowReload();
     document.removeEventListener("keydown", onKey, true);
     overlay.remove();
     if (current?.close === close) current = null;
@@ -446,6 +448,7 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   }
 
   document.addEventListener("keydown", onKey, true);
+  const allowReload = holdReload("payment");
   document.body.append(overlay);
   current = { sku: item.cosmeticSku, close };
   render();

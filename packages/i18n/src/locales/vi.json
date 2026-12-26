@@ -918,5 +918,8 @@
   "online.private": "Riêng tư",
   "online.prev": "Trang trước",
   "online.next": "Trang sau",
-  "online.cantJoin": "Bạn không thể đến đó lúc này."
+  "online.cantJoin": "Bạn không thể đến đó lúc này.",
+  "clientRefresh.ready": "Đã có phiên bản mới.",
+  "clientRefresh.soon": "Phiên bản mới: sắp tải lại.",
+  "clientRefresh.reload": "Tải lại"
 }

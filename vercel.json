@@ -3,6 +3,12 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build --prefix packages/i18n && npm run build --prefix client",
   "outputDirectory": "client/dist",
+  "headers": [
+    {
+      "source": "/version.json",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
