@@ -1,5 +1,6 @@
 import "./mainSiteClient.css";
 import { isTokenExpired } from "./auth/session.js";
+import "@nspace/i18n/all";
 import { bootstrapClientI18n } from "./i18n/bootstrap.js";
 import { apiUrl } from "./net/apiBase.js";
 import { renderMainSiteTopbar } from "./ui/analyticsTopbar.js";

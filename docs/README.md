@@ -68,6 +68,11 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 | Document | Contents |
 |----------|----------|
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Fork/PR workflow, conventions, important file paths |
+| [addons/overview.md](addons/overview.md) | **Games on Nimiq Space** - how they work, what is possible and what is not. Everything in `addons/` listed here is also public at **`/docs`** |
+| [addons/for-agents.md](addons/for-agents.md) | The same for AI agents: a prompt to copy, the contract, how to test |
+| [addons/making-a-game.md](addons/making-a-game.md) | **Make a game for Nimiq Space** - template, lab, `addon.json`, `space.js`, sending it in |
+| [addons/proposing-a-change.md](addons/proposing-a-change.md) | Ask for a new setting, kind of game, limit or rule; [template](addons/proposals/template.md) |
+| [addons/guidelines.md](addons/guidelines.md) | **Addon submissions** - rules (valid, faithful, not malicious), how a review is done, dependency check |
 | [patchnote/README.md](../patchnote/README.md) | **Patch notes** per version: `versions/<version>/reasons.md` + `public/` (brief, players, operators, developers; optional **hotfix**); start from `versions/UNRELEASED/` |
 
 ---

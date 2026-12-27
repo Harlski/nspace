@@ -38,8 +38,10 @@ export function discountPercent(p: LandPricing, now: number): number {
 }
 
 /** Price of one tile right now, in luna. */
-export function currentPriceLuna(p: LandPricing, now: number): number {
-  return Math.max(1, Math.floor((p.priceLuna * (100 - discountPercent(p, now))) / 100));
+export function currentPriceLuna(p: LandPricing, now: number, memberPercent = 0): number {
+  // A member's discount and the waiting discount do not add up: the better one counts.
+  const off = Math.max(discountPercent(p, now), memberPercent);
+  return Math.max(1, Math.floor((p.priceLuna * (100 - off)) / 100));
 }
 
 /** Check what an admin sent. Returns the new pricing, or what is wrong with it. */

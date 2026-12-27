@@ -49,12 +49,14 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
   const shown: string[] = [];
   const defaults = { now: DEFAULT_LAND_PRICING };
   const progress: string[] = [];
+  const members = new Map<string, number>();
   let applies = 0;
   const host: LandHost = {
     roomId: "land",
     plaza,
     mayBuildOnPlaza: (a) => builders.includes(a),
     defaultPricing: () => defaults.now,
+    memberPercent: (a) => members.get(a) ?? 0,
     blocks: () => blocks,
     floor: () => floor,
     noWalk: () => noWalk,
@@ -128,7 +130,7 @@ function setup(store = new LandStore(":memory:"), rooms = new Map<string, FakeRo
   };
   const notice = (): string | undefined =>
     sent.map((s) => (s.msg.type === "landNotice" ? s.msg.key : s.msg.type === "landRoomPlaced" ? "roomPlaced" : "")).filter(Boolean).at(-1);
-  return { world, defaults, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, progress, applies: () => applies };
+  return { world, members, defaults, host, store, pay, say, order, tick, own, noWalk, blocks, floor, signs, rooms, sent, moves, addRoom, notice, at, shown, progress, applies: () => applies };
 }
 
 const PRICE = DEFAULT_LAND_PRICING.priceLuna;
@@ -576,6 +578,22 @@ test("the discount is off by default, grows only while nobody buys, and a sale r
   assert.equal(later.world.pricingView().nowLuna, PRICE);
   assert.deepEqual(later.sent.filter((s) => s.msg.type === "landPrice").at(-1)!.msg, { type: "landPrice", price: { luna: PRICE, fullLuna: PRICE } });
   assert.equal(setup(t.store).world.pricingView().nowLuna, PRICE);
+});
+
+test("a member pays less, sees it, and never gets both discounts", async () => {
+  const t = setup();
+  t.members.set("ALICE", 20);
+  t.world.tellPrice("ALICE");
+  t.world.tellPrice("BOB");
+  const told = t.sent.slice(-2).map((s) => (s.msg as { price: unknown }).price);
+  assert.deepEqual(told, [{ luna: 1_600_000, fullLuna: PRICE }, { luna: PRICE, fullLuna: PRICE }]);
+  t.say("ALICE", { type: "landBuy", priceLuna: PRICE, ...PLOT, tiles: 196 });
+  assert.equal(t.notice(), "changed");
+  await t.own("ALICE", PLOT, { priceLuna: 1_600_000 });
+  assert.equal(t.pay.opened[0]!.amountLuna, (1_600_000 * 196).toString());
+
+  const waiting = { ...DEFAULT_LAND_PRICING, discountOn: true, everyDays: 1, stepPercent: 30, maxPercent: 30, since: 0 };
+  assert.equal(currentPriceLuna(waiting, 86_400_000, 20), 1_400_000);
 });
 
 test("a room follows the default price until it gets its own, and can go back", async () => {

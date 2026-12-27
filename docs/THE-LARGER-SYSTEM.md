@@ -24,6 +24,10 @@ _Add sections here as the system matures. Keep each bullet concrete enough that 
 
 - **In-room mini-games vs isolated Matches** — A mini-game whose sport *is* the shared social space stays in the current room: no teleport, no Match Pitch, no pitch free-move. Isolation onto an ephemeral Match Pitch is for sports that need a private pitch, ball, or stands (soccer 1v1). Do not fold new mini-games into the seasonal World Cup module just because they share a Games Wheel; do not extend pitch free-move into rooms with placed obstacles (see **Per-room movement variant (pitch)** under *Recorded decisions*).
 
+- **Community games are a face on platform rules** — A community addon is only a front end in a closed frame. Its game is a platform-owned kind (turn-based board, sealed choice) with **named settings** in `addon.json`, never conditions, formulas or code; the server decides every outcome. When a game needs a new rule, the platform adds a named setting. Invitations, watching, leaving and results are drawn by the game, so community code cannot enter a player into anything and does not run for Bystanders. No payments, sign-in, moderation or chat. No first-version link to NIM. **What the platform cannot do yet, and any rule that is too strict, is open to proposals** ([addons/proposing-a-change.md](addons/proposing-a-change.md)); a change holds for every game, never for one, and the games we make ourselves use nothing that others cannot.
+
+- **Quick 1v1 games stay in the world** — Anyone may invite somebody in the same room to a small 1v1 (four in a row, rock paper scissors). Nobody is teleported or locked, and walking and chat keep working. These games use no floor, zone or marker, so many run in one room, beside Mosquito Tag; a player is in one game at a time. Games that do use the shared room, or are hosted for it, stay at one per room. **Challenge** and **Match** remain soccer names.
+
 - **Player-adjacent durable state** — For account-scoped data that will **grow**, be **queried**, or need **consistent updates**, default to a **bounded persistence layer** (shared DB or equivalent) with explicit migrations — not a new whole-file JSON store for every feature. JSON-on-disk remains acceptable for small, cold, or transitional data; see **Player-adjacent persistence** under *Recorded decisions*.
 
 - **Client-only visuals on authoritative world objects** — Sparkles, auras, and similar **non-gameplay** overlays on server-owned geometry (e.g. placed obstacles) stay **client render only**: they do not change server state. They must **not** participate in block ray picks or build-mode selection **bounds** unless they are intentionally part of the solid body. Mark decorative children explicitly (e.g. `userData.skipBlockPickAndBounds` in [client/src/game/Game.ts](../client/src/game/Game.ts)) and derive selection outlines from solid `THREE.Mesh` descendants only (`blockGroupWorldBoundsForSelectionOutline`).
@@ -166,11 +170,20 @@ After that, the author **reviews diffs**, then **`git add`**, **`git commit`**, 
 
 Update this subsection if the hosting split, the catch-all policy, or the API host changes.
 
-### Production VPS deploy: stop, backup `data/`, then upgrade
+### Production VPS deploy: prepare while running, then stop, sync, switch
 
-**Today:** The [GitHub Actions deploy workflow](../.github/workflows/deploy-docker.yml) (documented in [deploy-github-docker.md](deploy-github-docker.md)) **stops** the Compose project first (`docker compose stop`) so the `nspace` container receives **SIGTERM** and the server’s shutdown path sync-flushes world state, event logs, and related on-disk stores. It then writes a **gzip tarball** of the host **`data/`** tree (the bind mount for live persistence, including optional `data/payment-intent/` when that sidecar is used) under **`backups/nspace-data-<UTC-timestamp>.tar.gz`** beside the clone, then fast-forwards git and runs **`docker compose build`** / **`up -d`**.
+**Today:** The [GitHub Actions deploy workflow](../.github/workflows/deploy-docker.yml) runs [`scripts/deploy-on-host.sh`](../scripts/deploy-on-host.sh) on the host (order and failure cases: [deploy-github-docker.md](deploy-github-docker.md)). Images are built and **`data/`** is copied while the old stack serves players. Only then does the countdown start. The stack is **stopped** (`docker compose stop`, so `nspace` gets **SIGTERM** and flushes world state, event logs, and related stores), the copy is brought up to date, the version is switched and the stack starts. The copy is compressed afterwards to **`backups/nspace-data-<UTC-timestamp>.tar.gz`** beside the clone.
 
-**Operator expectation:** Archives are **not** pruned automatically—plan disk retention (delete old tarballs or copy them off-box). Restoring from a tarball is unpack-and-replace `data/` with containers stopped, then start again.
+**Rules:**
+
+- Nothing slow runs while the game is offline. New deploy steps go before the stop or after the start.
+- The backup is always the state of `data/` with **every** container stopped, never a live copy.
+- Until the switch, the checkout, the `:latest` images and `data/` stay as they were, so any earlier failure leaves the old version running.
+- A failed start goes back to the previous commit and images, but **never restores `data/`** by itself: an older payout queue could pay a claim twice.
+- The game stops before the payout sidecar, and payout keeps its full grace period.
+- A deploy does not depend on the SSH session that started it, and is never cut off by a newer one.
+
+**Operator expectation:** A deploy needs free disk for an uncompressed copy of `data/` and refuses to start without it. Archives are **not** pruned automatically—plan disk retention (delete old tarballs or copy them off-box). Restoring from a tarball is unpack-and-replace `data/` with containers stopped, then start again.
 
 Update this subsection if the workflow name, paths, or backup format change.
 
@@ -271,9 +284,9 @@ into another transport.
 ### Event Log scans stay off the game event loop
 
 **Today:** The game **writes** the append-only Event Log. Overview snapshots, the daily-stats
-aggregate, the **hourly activity digest**, and the admin dossier **login history**
-(`GET /api/admin/player/activity`) are **read scans** of those files (including a
-long first-time lookback). Those scans run in the **Analytics Service** sidecar, not on the
+aggregate, the **hourly activity digest**, the admin dossier **login history**
+(`GET /api/admin/player/activity`), and **session replay** with its room heatmaps are
+**read scans** of those files (including a long first-time lookback). Those scans run in the **Analytics Service** sidecar, not on the
 game Node event loop. The game remains the public HTTP face of `/analytics` and the dossier,
 thin-proxies those reads, and sends Telegram. There is **no in-process fallback**. Play continues if the
 sidecar is down (that hour's digest is skipped and retried once; the dossier chart says the
@@ -289,7 +302,24 @@ game process to “make `/analytics` work without the sidecar.” Do not put the
 scan back on the game.
 
 Update this subsection if the Analytics Service gains a derived store or if further Event Log
-scans (replay, the admin dossier last-visit read) move off the game.
+scans (the admin dossier last-visit read) move off the game.
+
+### How people play is learned from what the server decided
+
+**Today:** Session replay rebuilds a visit from the Event Log: accepted walks with their route,
+arrivals, clicks that led nowhere, and what was done. There is no screen or input recording, and no
+per-tick position log. Only system admins can open it, and private messages are never part of it.
+A **Snag** marks where the game may have been in the way (a click with no way to it, repeated
+clicks, mining left unfinished, a block with no NIM left). See
+[adr/0031-session-replay.md](adr/0031-session-replay.md).
+
+**Direction:** When a new feature can refuse or ignore what a player tried to do, log that attempt
+as well as the successes; a refusal nobody can see looks like a player who lost interest. Log the
+decision once, not a stream of frames. Treat a Snag as a place to look, not a verdict about the
+player or the feature. Anything that shows one person's play stays admin-only.
+
+Update this subsection if layouts are kept per day, if replay gains a store of its own, or if any of
+it is shown to players.
 
 ### Operator Telegram presence is an hourly digest
 
@@ -434,3 +464,7 @@ _Use brief dated entries if you want a paper trail without bloating the sections
 - **2026-11-22** - Admin dossier login history is an Analytics Service scan of one wallet: connected time, capped-gap active play, and gameplay NIM for the last 24 hours (or 7 days). See [reasons/reason_739284.md](reasons/reason_739284.md).
 - **2026-11-22** - Event Log scans match a wallet by the compact NQ key (spaces removed, uppercase), the same key as profiles. See [reasons/reason_582731.md](reasons/reason_582731.md).
 - **2026-12-19** — Build hotbar replaces the full-width dock; options on demand, anchored selection toolbar; unavailable categories and floor tools are hidden. See [reasons/reason_512903.md](reasons/reason_512903.md).
+- **2026-12-27** - Session replay is rebuilt from the Event Log by the Analytics Service, for system admins only, and the log now keeps clicks that led nowhere. See [reasons/reason_640271.md](reasons/reason_640271.md).
+- **2026-12-26** — Production deploys build and copy `data/` before the stop; only the final sync, the switch and the start are offline. A failed start goes back to the previous version without restoring `data/`. See [reasons/reason_604817.md](reasons/reason_604817.md).
+- **2026-12-27** — Principles: community games are a front end on platform-owned rules with named settings, and quick 1v1 games stay in the world, many per room. Built the same day: `addons/`, `server/src/communityGames/`, `client/src/communityGames/`. See [reasons/reason_641870.md](reasons/reason_641870.md).
+- **2026-12-27** — Principle: the platform for community games grows by proposals, and our own games use nothing special. See [reasons/reason_305816.md](reasons/reason_305816.md).

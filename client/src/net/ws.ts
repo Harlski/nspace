@@ -1,7 +1,9 @@
+import type { AddonCall, GamesMsg, GamesWelcome } from "../communityGames/types.js";
 import type { DayNightState } from "../dayNight/sky.js";
 import type { MineTier } from "../miningFx/tiers.js";
 import type { HolidayState } from "../holiday/theme.js";
 import type { LandServerMsg } from "../land/types.js";
+import type { GoldServerMsg } from "../goldRoom/types.js";
 import type { WildsServerMsg } from "../wilds/types.js";
 import type { PlayerState } from "../types.js";
 import type { CosmeticGalleryWire } from "../cosmetics/galleryTypes.js";
@@ -270,6 +272,8 @@ export type ServerMessage =
   | WildsServerMsg
   // land: shared map of player-owned zones (see client/src/land)
   | LandServerMsg
+  // goldRoom: a gifted Space turned gold (see client/src/goldRoom)
+  | GoldServerMsg
   | {
       type: "welcome";
       /** land: players can own land in this room. */
@@ -379,6 +383,7 @@ export type ServerMessage =
       /** Sale Displays in this room (viewer-filtered). */
       saleDisplays?: SaleDisplayWire[];
       mosquitoTag?: MosquitoTagWire;
+      addons?: GamesWelcome;
       /** When set, this wallet cannot earn NIM from block claims (guest, restriction, or challenge). */
       blockClaimDeniedReason?: string;
       /** Public Turnstile site key for a Mining Challenge captcha. */
@@ -515,7 +520,9 @@ export type ServerMessage =
   | { type: "movementWatchClear"; address: string }
   | { type: "movementWatchActive"; active: boolean }
   | { type: "onlineCount"; count: number }
-  | { type: "onlinePlayers"; players: OnlinePlayerWire[] }
+  /** `visitsLeft`: trips left today without a membership; omitted when there is no limit. */
+  | { type: "onlinePlayers"; players: OnlinePlayerWire[]; visitsLeft?: number }
+  | { type: "membershipChanged"; level: "supporter" | "member" | "patron" | null; paid: boolean }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
   | {
       type: "obstaclesDelta";
@@ -653,7 +660,11 @@ export type ServerMessage =
       code?: string;
       obstacleCount?: number;
     }
-  | { type: "joinRoomFailed"; roomId: string; reason: "not_found" | "forbidden" | "tag_round" | "same_room" }
+  | {
+      type: "joinRoomFailed";
+      roomId: string;
+      reason: "not_found" | "forbidden" | "tag_round" | "same_room" | "visit_limit";
+    }
   | { type: "shaperReturnFailed"; reason: "not_in_shaper" }
   | {
       type: "roomActionResult";
@@ -792,6 +803,7 @@ export type ServerMessage =
       resultLingerMs: number;
     }
   | ({ type: "mosquitoTag"; roomId: string } & MosquitoTagWire)
+  | GamesMsg
   // worldcup: a goal in a 1v1 Match - flash "GOAL!" + (optionally) run the kickoff countdown
   | {
       type: "matchGoal";
@@ -909,6 +921,8 @@ export type ConnectGameWsOptions = {
   adminInvisible?: boolean;
   /** This game window: the server keeps one per account, the last one opened. */
   windowId: string;
+  /** Grows with every connect of this window, so a late one cannot replace a newer one. */
+  attempt: number;
   /** Nobody asked for this connect, so it must not take over from another window. */
   autoReconnect?: boolean;
 };
@@ -948,6 +962,7 @@ export function connectGameWs(
   }
   if (opts) {
     q.set("win", opts.windowId);
+    q.set("try", String(opts.attempt));
     if (opts.autoReconnect) q.set("auto", "1");
   }
   let originBase: string;
@@ -1632,6 +1647,11 @@ export function sendPlaceBlock(
   );
 }
 
+export function sendPlacePatronsBoard(ws: WebSocket, x: number, z: number): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "placeBillboard", kind: "patrons", x, z, orientation: "horizontal" }));
+}
+
 export function sendPlaceBillboard(
   ws: WebSocket,
   payload: {
@@ -2055,6 +2075,13 @@ export function sendMosquitoTag(
 ): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "mosquitoTag", action }));
+}
+
+/** A call to the community games on the server. False when it could not be sent. */
+export function sendAddonCall(ws: WebSocket, call: AddonCall): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify({ type: "addonCall", ...call }));
+  return true;
 }
 
 /** worldcup: leave the current 1v1 Match (forfeits to the opponent). */

@@ -5,22 +5,83 @@
  *
  * Any wallet may pay (the intent memo binds the payment); the item always unlocks for the
  * wallet the checkout was opened by, which the page names (masked).
+ *
+ * `/pay/membership/:intentId` is the same page for a membership.
  */
 import { isNimiqPayMiniApp } from "../auth/nimiq.js";
 import { sendBasicTransactionWithDataViaPay } from "../pay/sendBasicWithData.js";
-import { fetchUnlockPayInfo, type UnlockPayInfoWire } from "./api.js";
+import { fetchMembershipPayInfo } from "../membership/api.js";
+import { fetchUnlockPayInfo } from "./api.js";
 import { cosmeticThumbnailDataUrl } from "./cosmeticThumbnail.js";
 
-const PATH_RE = /^\/pay\/shaper\/([A-Za-z0-9_-]{4,128})\/?$/;
+export type PhonePayKind = "shaper" | "membership";
+export type PhonePayTarget = { kind: PhonePayKind; intentId: string };
 
-export function parseShaperPhonePayPath(pathname: string): string | null {
+const PATH_RE = /^\/pay\/(shaper|membership)\/([A-Za-z0-9_-]{4,128})\/?$/;
+
+export function parsePhonePayPath(pathname: string): PhonePayTarget | null {
   const m = PATH_RE.exec(pathname);
-  return m ? decodeURIComponent(m[1]!) : null;
+  return m ? { kind: m[1] as PhonePayKind, intentId: m[2]! } : null;
 }
 
+type PayInfo = {
+  title: string;
+  /** For the picture; a membership has none. */
+  presetId?: string;
+  amountLuna: string;
+  amountNimLabel: string;
+  recipient: string;
+  memo: string;
+  payerHint: string;
+  status: "pending" | "granted" | "failed";
+  expiresAt: string;
+};
+
+const KINDS: Record<
+  PhonePayKind,
+  {
+    eyebrow: string;
+    load: (intentId: string) => Promise<PayInfo>;
+    ready: string;
+    payer: string;
+    sent: string;
+    doneEyebrow: string;
+    done: string;
+    again: string;
+  }
+> = {
+  shaper: {
+    eyebrow: "The Shaper",
+    load: async (id) => {
+      const i = await fetchUnlockPayInfo(id);
+      return { ...i, title: i.displayName };
+    },
+    ready: "Confirm in Nimiq Pay. Your computer unlocks it as soon as the network confirms.",
+    payer: "Any wallet can pay. It unlocks for:",
+    sent: "You can put your phone away. It unlocks on your computer.",
+    doneEyebrow: "Unlocked ✓",
+    done: "It's yours. Head back to your computer to wear it.",
+    again: "Start a new checkout on your computer.",
+  },
+  membership: {
+    eyebrow: "Membership",
+    load: async (id) => {
+      const i = await fetchMembershipPayInfo(id);
+      const level = i.level[0]!.toUpperCase() + i.level.slice(1);
+      return { ...i, title: `${level}, ${i.months === 1 ? "1 month" : `${i.months} months`}` };
+    },
+    ready: "Confirm in Nimiq Pay. The membership starts as soon as the network confirms.",
+    payer: "Any wallet can pay. The membership is for:",
+    sent: "You can go back to the game. The membership starts by itself.",
+    doneEyebrow: "Active ✓",
+    done: "Thank you! Go back to the game to see your badge.",
+    again: "Start again from the game.",
+  },
+};
+
 /** Same deep link the server puts in the QR, for a phone that opened this in a browser. */
-export function shaperPhonePayDeepLink(origin: string, intentId: string): string {
-  return `nimiqpay://miniapp?url=${origin}/pay/shaper/${encodeURIComponent(intentId)}`;
+export function phonePayDeepLink(origin: string, { kind, intentId }: PhonePayTarget): string {
+  return `nimiqpay://miniapp?url=${origin}/pay/${kind}/${encodeURIComponent(intentId)}`;
 }
 
 function isUserCancel(msg: string): boolean {
@@ -30,8 +91,10 @@ function isUserCancel(msg: string): boolean {
 
 const POLL_MS = 4000;
 
-export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () => void {
-  document.title = "Pay - The Shaper";
+export function mountPhonePayPage(app: HTMLElement, target: PhonePayTarget): () => void {
+  const { intentId } = target;
+  const words = KINDS[target.kind];
+  document.title = `Pay - ${words.eyebrow}`;
   app.innerHTML = "";
   const root = document.createElement("div");
   root.className = "qr-pay-login-phone shaper-phonepay";
@@ -45,7 +108,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
         </p>
       </header>
       <div class="qr-pay-login-phone__card">
-        <p class="qr-pay-login-phone__eyebrow" data-k="eyebrow">The Shaper</p>
+        <p class="qr-pay-login-phone__eyebrow" data-k="eyebrow">${words.eyebrow}</p>
         <div class="shaper-phonepay__art" data-k="art" hidden><img alt="" data-k="img" /></div>
         <h1 class="qr-pay-login-phone__title" data-k="title">Loading…</h1>
         <p class="shaper-phonepay__price" data-k="price" hidden></p>
@@ -74,7 +137,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
   const openBtn = el<HTMLButtonElement>("open");
 
   const inPay = isNimiqPayMiniApp();
-  let info: UnlockPayInfoWire | null = null;
+  let info: PayInfo | null = null;
   let phase: "loading" | "ready" | "sending" | "sent" | "granted" | "failed" | "expired" = "loading";
   let disposed = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -92,10 +155,10 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
     openBtn.hidden = true;
     payerEl.hidden = true;
     if (info) {
-      const thumb = cosmeticThumbnailDataUrl(info.presetId);
+      const thumb = info.presetId ? cosmeticThumbnailDataUrl(info.presetId) : null;
       el("art").hidden = !thumb;
       if (thumb) el<HTMLImageElement>("img").src = thumb;
-      titleEl.textContent = info.displayName;
+      titleEl.textContent = info.title;
       priceEl.hidden = false;
       priceEl.textContent = `${info.amountNimLabel} NIM`;
     }
@@ -105,7 +168,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
         break;
       case "ready":
         if (inPay) {
-          hintEl.textContent = "Confirm in Nimiq Pay. Your computer unlocks it as soon as the network confirms.";
+          hintEl.textContent = words.ready;
           payBtn.hidden = false;
           payBtn.disabled = false;
           payBtn.textContent = `Pay ${info?.amountNimLabel ?? ""} NIM`;
@@ -114,7 +177,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
           openBtn.hidden = false;
         }
         payerEl.hidden = false;
-        payerEl.innerHTML = `Any wallet can pay. It unlocks for:<br><strong></strong>`;
+        payerEl.innerHTML = `${words.payer}<br><strong></strong>`;
         payerEl.querySelector("strong")!.textContent = info?.payerHint ?? "";
         break;
       case "sending":
@@ -126,17 +189,17 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
       case "sent":
         hintEl.textContent = "Payment sent. Waiting for the network to confirm it…";
         statusEl.hidden = false;
-        statusEl.textContent = "You can put your phone away. It unlocks on your computer.";
+        statusEl.textContent = words.sent;
         break;
       case "granted":
-        el("eyebrow").textContent = "Unlocked ✓";
-        hintEl.textContent = "It's yours. Head back to your computer to wear it.";
+        el("eyebrow").textContent = words.doneEyebrow;
+        hintEl.textContent = words.done;
         break;
       case "failed":
-        hintEl.textContent = "This payment didn't go through. Start a new checkout on your computer.";
+        hintEl.textContent = `This payment didn't go through. ${words.again}`;
         break;
       case "expired":
-        hintEl.textContent = "This checkout expired. Start a new one on your computer.";
+        hintEl.textContent = `This checkout expired. ${words.again}`;
         break;
     }
     actionsEl.hidden = payBtn.hidden && openBtn.hidden;
@@ -148,7 +211,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
       pollTimer = null;
       if (disposed) return;
       try {
-        const next = await fetchUnlockPayInfo(intentId);
+        const next = await words.load(intentId);
         info = next;
         if (next.status === "granted") {
           phase = "granted";
@@ -190,12 +253,12 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
 
   payBtn.addEventListener("click", () => void pay());
   openBtn.addEventListener("click", () => {
-    location.assign(shaperPhonePayDeepLink(location.origin, intentId));
+    location.assign(phonePayDeepLink(location.origin, target));
   });
 
   void (async () => {
     try {
-      info = await fetchUnlockPayInfo(intentId);
+      info = await words.load(intentId);
       if (disposed) return;
       if (info.status === "granted") phase = "granted";
       else if (info.status === "failed") phase = "failed";
@@ -211,7 +274,7 @@ export function mountShaperPhonePayPage(app: HTMLElement, intentId: string): () 
       render();
       hintEl.textContent =
         code === "unknown_intent"
-          ? "This QR code isn't valid any more. Start a new checkout on your computer."
+          ? `This checkout isn't valid any more. ${words.again}`
           : "Couldn't load this checkout. Check your connection and try again.";
     }
   })();

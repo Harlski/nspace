@@ -17,7 +17,7 @@ import {
 
 const CFG: TagConfig = { ...TAG_DEFAULTS };
 
-const WALKABLE: TagVec[] = [
+const WALKABLE = (): TagVec[] => [
   { x: 0, z: 0 },
   { x: 1, z: 0 },
   { x: 2, z: 0 },

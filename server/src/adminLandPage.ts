@@ -56,6 +56,7 @@ export function adminLandPageHtml(): string {
   ${analyticsTopbarHtml("land")}
   <h1 class="ms-doc-title">Land</h1>
   <section id="general" class="adm-card land">Loading…</section>
+  <section id="gold" class="adm-card land" hidden></section>
   <section id="rooms" class="adm-card land" hidden></section>
   <section id="late" class="adm-card land" hidden></section>
   <script>
@@ -304,6 +305,80 @@ export function adminLandPageHtml(): string {
       renderRoom();
     }
 
+    // ---- gold rooms
+
+    var gold = null;
+    var goldEl = document.getElementById("gold");
+    var GOLD_MODES = [["off", "Off: no new gifts"], ["admin", "Admin only: for testing, players don't see it"], ["public", "On: every player can gift"]];
+
+    function minutes(ms) { return Math.max(1, Math.round(ms / 60000)) + " min"; }
+    function goldBlocked(g) { return gold.blocked.some(function (b) { return b.roomId === g.roomId && b.zoneId === g.zoneId; }); }
+    function goldRow(g, action) {
+      return "<tr><td>" + esc(g.where) + (g.test ? " (test)" : "") + (g.waitsForFunds ? " (waits for NIM in the payout wallet)" : "") + "</td><td>" + (g.donor ? player(g.donor, g.by) : esc(g.by) + " (Twitch sub)") + "</td><td class='n'>" + g.minutes + " min</td>" +
+        "<td class='n'>" + nim(g.amountLuna) + "</td><td class='n'>" + nim(g.minedLuna) + "</td><td class='n'>" + num(g.players) + "</td><td>" + action + "</td></tr>";
+    }
+    function goldTable(rows) {
+      return "<div class='scroll'><table class='adm-table'><thead><tr><th>Space</th><th>From</th><th class='n'>Time</th><th class='n'>Gold</th><th class='n'>Mined</th><th class='n'>Players</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div>";
+    }
+    function goldBlockButton(g) {
+      return g.zoneId ? "<button type='button' class='adm-btn adm-btn--quiet' data-gold-block='" + esc(g.roomId) + "|" + g.zoneId + "'>Never here again</button>" : "";
+    }
+    async function loadGold() {
+      gold = await api("/api/admin/gold-rooms");
+      if (!gold) return;
+      goldEl.hidden = false;
+      var c = gold.current;
+      goldEl.innerHTML = "<h2>Gold rooms</h2><div class='row'><select class='adm-input' id='gold-mode' aria-label='Who can gift a gold room'>" +
+        GOLD_MODES.map(function (m) { return "<option value='" + m[0] + "'" + (m[0] === gold.mode ? " selected" : "") + ">" + m[1] + "</option>"; }).join("") + "</select></div>" +
+        "<p class='hint'>Gifts already paid for still happen when this is off." +
+        (gold.testPayments ? " Test payments: nothing is paid in or out." : "") +
+        (gold.priceKnown ? "" : " The NIM price is unknown right now, so nobody can gift.") + "</p>" +
+        (c
+          ? "<h3>" + (c.state === "gold" ? "Gold now, " + minutes(c.msLeft) + " left" : "Turns gold in " + minutes(c.msLeft)) + "</h3>" + goldTable(goldRow(c, goldBlockButton(c))) +
+            (c.where === "Public middle" ? "" : "<div class='row'><button type='button' class='adm-btn' id='gold-move'>Move it to the public middle now</button></div>")
+          : "<p>No gold room right now.</p>") +
+        (gold.queue.length ? "<h3>Waiting</h3>" + goldTable(gold.queue.map(function (g) { return goldRow(g, goldBlockButton(g)); }).join("")) : "") +
+        (gold.latest.length ? "<h3>Latest</h3>" + goldTable(gold.latest.map(function (g) { return goldRow(g, g.zoneId && goldBlocked(g) ? "Blocked" : goldBlockButton(g)); }).join("")) : "") +
+        "<p class='hint'>Paid for but not mined so far: " + nim(gold.leftoverLuna) + ".</p>" +
+        "<h3>Twitch subs</h3><form id='gold-subs' novalidate><div class='row'><label><input type='checkbox' class='adm-switch' name='on'" + (gold.subs.on ? " checked" : "") + "/> A new or renewed sub turns the Resident's own space gold, or the public middle if it has none, for 5 minutes</label></div>" +
+        "<div class='row'><span>$</span><input class='adm-input short' type='number' name='usd' step='any' min='0.01' max='20' value='" + gold.subs.usd + "' aria-label='Dollars per sub'/><span>in NIM for each sub, at most $</span>" +
+        "<input class='adm-input short' type='number' name='dailyUsd' step='any' min='0.01' max='500' value='" + gold.subs.dailyUsd + "' aria-label='Dollars per day'/><span>a day. Today: $" + gold.subs.todayUsd.toFixed(2) + "</span>" +
+        "<button type='submit' class='adm-btn'>Save</button></div>" +
+        "<p class='hint'>This NIM comes from the payout wallet. What nobody mines stays there. Needs gold rooms on, or admin only.</p></form>" +
+        (gold.blocked.length
+          ? "<h3>Blocked spaces</h3>" + gold.blocked.map(function (b) {
+              var room = data.rooms.find(function (r) { return r.id === b.roomId; });
+              var z = room && room.zones.find(function (o) { return Number(o.id) === b.zoneId; });
+              return "<div class='row'><span>" + esc(z ? z.name || z.ownerName : b.roomId + " " + b.zoneId) + "</span><button type='button' class='adm-btn adm-btn--quiet' data-gold-free='" + esc(b.roomId) + "|" + b.zoneId + "'>Allow again</button></div>";
+            }).join("")
+          : "");
+      async function change(body, done) {
+        try {
+          await api("/api/admin/gold-rooms", body);
+          say(done);
+        } catch (err) { say(err.message, true); }
+        await loadGold();
+      }
+      document.getElementById("gold-mode").addEventListener("change", function (e) { change({ mode: e.target.value }, "Saved."); });
+      var subs = document.getElementById("gold-subs");
+      subs.addEventListener("submit", function (e) {
+        e.preventDefault();
+        change({ subs: { on: subs.elements.on.checked, usd: Number(subs.elements.usd.value), dailyUsd: Number(subs.elements.dailyUsd.value) } }, "Saved.");
+      });
+      var move = document.getElementById("gold-move");
+      if (move) move.addEventListener("click", function () {
+        if (confirm("Move the gold out of this space at once? The rest of it goes on in the public middle.")) change({ toPlaza: true }, "Moved.");
+      });
+      goldEl.querySelectorAll("[data-gold-block], [data-gold-free]").forEach(function (b) {
+        var on = b.dataset.goldBlock !== undefined;
+        var at = (on ? b.dataset.goldBlock : b.dataset.goldFree).split("|");
+        b.addEventListener("click", function () {
+          if (on && !confirm("No gold rooms in this space any more? One that is on or waiting there goes to the public middle.")) return;
+          change({ block: { roomId: at[0], zoneId: Number(at[1]), on: on } }, "Saved.");
+        });
+      });
+    }
+
     // ---- late payments
 
     function orderHtml(o) {
@@ -346,6 +421,7 @@ export function adminLandPageHtml(): string {
       }
       try {
         await refresh(true);
+        await loadGold();
         await loadLate();
       } catch (e) {
         if (data) say(e.message, true);

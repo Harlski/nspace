@@ -9,7 +9,9 @@ on:
 
 concurrency:
   group: deploy-docker-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cut off a running deploy. GitHub keeps one run waiting; a newer push replaces the waiting
+  # one, which is fine because every run deploys the newest `main`.
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -37,12 +39,14 @@ jobs:
             exit 1
           fi
 
-      - name: SSH — stop, backup data, pull, build, up
+      - name: SSH — build, copy data, stop, switch, up
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ env.DEPLOY_HOST_RESOLVED }}
           username: ${{ env.DEPLOY_USER_RESOLVED }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Default is 10 min. Includes up to 30 min waiting for another deploy on the host.
+          command_timeout: 60m
           script: |
             set -euo pipefail
             # Non-interactive SSH often has a minimal PATH; Docker is usually under /usr/bin.
@@ -63,86 +67,17 @@ jobs:
               exit 1
             fi
             cd "$DEPLOY_ROOT"
-            # Optional: 60s in-game countdown (see docs/deploy-github-docker.md — set DEPLOY_RESTART_HOOK_SECRET in .env).
-            if [ -f "$DEPLOY_ROOT/.env" ]; then
-              set +u
-              set -a
-              # shellcheck source=/dev/null
-              . "$DEPLOY_ROOT/.env"
-              set +a
-              set -u
-            fi
-            if [ -n "${DEPLOY_RESTART_HOOK_SECRET:-}" ]; then
-              echo "Notifying connected players (60s) via pre-deploy hook…"
-              # Do not use curl -f: 404 means "no hook on this binary yet" (deploy before this route shipped)
-              # or "not_configured" (secret not in the running container env). Deploy must still succeed.
-              HOOK_CODE="000"
-              CURL_EXIT=127
-              if command -v curl >/dev/null 2>&1; then
-                set +e
-                HOOK_CODE="$(curl -sS --max-time 25 -o /dev/null -w '%{http_code}' -X POST \
-                  "http://127.0.0.1:3001/api/hooks/pre-deploy-restart" \
-                  -H "Content-Type: application/json" \
-                  -H "Authorization: Bearer $(printf '%s' "${DEPLOY_RESTART_HOOK_SECRET}")" \
-                  --data-binary '{"etaSeconds":60,"message":"Deploying a new version - brief disconnect ahead."}' \
-                  2>/dev/null)"
-                CURL_EXIT=$?
-                set -e
-              else
-                echo "WARN: curl not found; skipping pre-deploy hook call."
-              fi
-              if [ -z "$HOOK_CODE" ] || [ "$CURL_EXIT" -ne 0 ]; then
-                HOOK_CODE="000"
-              fi
-              HOOK_CODE="$(printf '%s' "$HOOK_CODE" | tr -cd '0-9')"
-              HOOK_CODE="${HOOK_CODE:-000}"
-              echo "Pre-deploy hook result: HTTP ${HOOK_CODE} (curl exit ${CURL_EXIT})."
-              if [ "$HOOK_CODE" = "200" ]; then
-                echo "Hook OK (HTTP 200). Waiting 60s for countdown…"
-                sleep 60
-              elif [ "$HOOK_CODE" = "404" ]; then
-                echo "WARN: pre-deploy hook HTTP 404 (old server build without route, or hook disabled / secret not in process). Skipping 60s wait."
-                sleep 3
-              else
-                echo "WARN: pre-deploy hook HTTP ${HOOK_CODE} (connection refused, auth, or server error). Continuing in 5s…"
-                sleep 5
-              fi
-            else
-              echo "DEPLOY_RESTART_HOOK_SECRET not set in .env — skipping pre-stop player notice."
-            fi
-            # payment-intent sits behind the `payment` Compose profile. Without the profile, `build`/`up`
-            # skip it and production keeps an old image (e.g. "Unknown featureKind: nspace.cosmetic.unlock").
-            # Enable the profile whenever the sidecar is configured or already running.
-            if [ -n "${PAYMENT_INTENT_API_SECRET:-}" ] || [ -n "$(docker compose --profile payment ps -a -q payment-intent 2>/dev/null)" ]; then
-              case ",${COMPOSE_PROFILES:-}," in
-                *,payment,*) ;;
-                *) export COMPOSE_PROFILES="${COMPOSE_PROFILES:+${COMPOSE_PROFILES},}payment" ;;
-              esac
-              echo "Compose profiles: ${COMPOSE_PROFILES} (payment-intent is rebuilt with the stack)."
-            fi
-            # Graceful stop so nspace receives SIGTERM and flushes world/event/canvas state (see server/src/index.ts).
-            echo "Stopping Compose stack before backup and git update…"
-            docker compose stop
-            mkdir -p "$DEPLOY_ROOT/backups"
-            BACKUP_TS="$(date -u +%Y%m%dT%H%M%SZ)"
-            if [ -d "$DEPLOY_ROOT/data" ]; then
-              echo "Archiving host data/ → backups/nspace-data-${BACKUP_TS}.tar.gz"
-              tar -C "$DEPLOY_ROOT" -czf "$DEPLOY_ROOT/backups/nspace-data-${BACKUP_TS}.tar.gz" data
-              ls -lh "$DEPLOY_ROOT/backups/nspace-data-${BACKUP_TS}.tar.gz"
-            else
-              echo "WARNING: $DEPLOY_ROOT/data not found — skipping pre-deploy backup (first deploy?)."
-            fi
+            # The deploy itself is scripts/deploy-on-host.sh, taken from the commit being deployed
+            # (this checkout is still on the old one). It runs detached and logs to a file: a
+            # cancelled run or a dropped connection must not leave the stack stopped.
             git fetch origin main
-            git reset --hard origin/main
-            if [[ -x "$DEPLOY_ROOT/scripts/migrate-payout-data-on-host.sh" ]]; then
-              echo "Migrating legacy payout data into data/payout-service/ (idempotent)…"
-              bash "$DEPLOY_ROOT/scripts/migrate-payout-data-on-host.sh" "$DEPLOY_ROOT"
-            elif [[ -x "$DEPLOY_ROOT/scripts/migrate-payout-data-to-sidecar.sh" ]]; then
-              echo "WARN: migrate-payout-data-on-host.sh missing — falling back to direct migration script."
-              bash "$DEPLOY_ROOT/scripts/migrate-payout-data-to-sidecar.sh" "$DEPLOY_ROOT"
-            else
-              echo "WARN: payout data migration scripts not found — skip."
-            fi
-            docker compose build --pull
-            docker compose up -d --remove-orphans
-            docker image prune -f
+            mkdir -p .deploy/logs
+            git show FETCH_HEAD:scripts/deploy-on-host.sh > .deploy/start.sh.tmp
+            mv .deploy/start.sh.tmp .deploy/start.sh
+            LOG=".deploy/logs/$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+            : > "$LOG"
+            echo "Log on the host: $DEPLOY_ROOT/$LOG"
+            DEPLOY_ROOT="$DEPLOY_ROOT" setsid nohup bash .deploy/start.sh > "$LOG" 2>&1 < /dev/null &
+            DEPLOY_PID=$!
+            tail -n +1 -f --pid="$DEPLOY_PID" "$LOG" || true
+            wait "$DEPLOY_PID"

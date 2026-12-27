@@ -1,0 +1,61 @@
+{
+  "id": "four-in-a-row",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "🔴",
+  "frontend": "frontend/index.html",
+  "kind": "board",
+  "capabilities": [
+    "session",
+    "board"
+  ],
+  "calls": [
+    "board.place"
+  ],
+  "rules": {
+    "lobby": {
+      "mode": "1v1"
+    },
+    "board": {
+      "width": 7,
+      "height": 6,
+      "place": "drop",
+      "win": {
+        "line": 4
+      },
+      "full": "draw"
+    },
+    "turns": {
+      "first": "random",
+      "seconds": 30,
+      "timeout": "forfeit"
+    }
+  },
+  "storage": "none",
+  "budgets": {
+    "callsPerSecond": 2,
+    "bundleKB": 20,
+    "memoryMB": 20
+  },
+  "strings": {
+    "en": {
+      "title": "Four in a row"
+    },
+    "es": {
+      "title": "Cuatro en raya"
+    },
+    "fil": {
+      "title": "Apat na magkakasunod"
+    },
+    "pt-BR": {
+      "title": "Quatro em linha"
+    },
+    "tr": {
+      "title": "Dörtlü"
+    },
+    "vi": {
+      "title": "Bốn quân thẳng hàng"
+    }
+  },
+  "dependencies": {}
+}

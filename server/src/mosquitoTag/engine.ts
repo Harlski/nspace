@@ -84,7 +84,8 @@ export type TagEvent =
       type: "tick";
       nowMs: number;
       poses: Record<string, TagVec>;
-      walkable: TagVec[];
+      /** Tiles a Boost Pad can go on. Only asked for on the tick that starts the round. */
+      walkable: () => TagVec[];
       rng: () => number;
     };
 
@@ -355,7 +356,7 @@ function applyTick(
       passCooldownUntilMs: nowMs,
       previousHolderImmuneUntilMs: 0,
       holderBoostUntilMs: 0,
-      boostPads: pickPads(walkable, cfg.boostPadCount, rng),
+      boostPads: pickPads(walkable(), cfg.boostPadCount, rng),
       roundEndsAtMs: nowMs + cfg.roundMs,
     };
   }

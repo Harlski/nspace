@@ -12,6 +12,8 @@ export type WindowId =
   | "forum"
   | "rooms"
   | "online"
+  | "membership"
+  | "patrons"
   | "sound"
   | "language"
   | "private-messages";

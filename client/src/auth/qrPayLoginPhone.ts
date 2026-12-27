@@ -163,7 +163,7 @@ export function mountQrPayLoginPhonePage(
       : t("qrPayLogin.phoneAccountWallet");
     identEl.hidden = true;
     identEl.removeAttribute("src");
-    void import("../game/identiconTexture.js")
+    void import("../game/identiconDataUrl.js")
       .then(({ identiconDataUrl }) => identiconDataUrl(receipt.address))
       .then((url) => {
         if (disposed || (phase !== "authorized" && phase !== "confirm") || !url || !identEl.isConnected) {

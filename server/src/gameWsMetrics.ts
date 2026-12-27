@@ -5,6 +5,7 @@
  * If unset or `0`, logging is off. Applies to the game socket handled in `rooms.ts`.
  */
 
+import { observeMessageIn, observeMessageOut } from "./addons/host.js";
 import { appendAdminSystemLog } from "./adminSystemMonitor.js";
 
 const intervalMs = Math.max(
@@ -37,6 +38,7 @@ export function recordGameWsOutbound(
   payloadUtf8Bytes: number,
   recipientCount: number
 ): void {
+  observeMessageOut(type, payloadUtf8Bytes, recipientCount);
   if (intervalMs <= 0 || recipientCount <= 0 || payloadUtf8Bytes <= 0) return;
   const wire = payloadUtf8Bytes * recipientCount;
   outBytesByType.set(type, (outBytesByType.get(type) ?? 0) + wire);
@@ -44,6 +46,7 @@ export function recordGameWsOutbound(
 }
 
 export function recordGameWsInbound(type: string, rawUtf8Bytes: number): void {
+  observeMessageIn(type, rawUtf8Bytes);
   if (intervalMs <= 0 || rawUtf8Bytes <= 0) return;
   inBytesByType.set(type, (inBytesByType.get(type) ?? 0) + rawUtf8Bytes);
   inMsgsByType.set(type, (inMsgsByType.get(type) ?? 0) + 1);

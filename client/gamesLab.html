@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Games lab</title>
+    <style>
+      body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #e6edf7; background: #46606f; }
+      #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; background: #0c0f16; }
+      #bar button, #bar select { font: inherit; padding: 5px 10px; border: 1px solid #3d465a; border-radius: 8px; background: #161b26; color: inherit; }
+      #bar label { display: flex; gap: 4px; align-items: center; }
+      #views { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; padding: 14px; }
+      .view { position: relative; height: 560px; border-radius: 12px; background: #7ea88c; overflow: hidden; }
+      .view > h3 { margin: 10px 14px; font-size: 13px; color: #16261c; }
+      .view .game-panel { right: 50%; bottom: 40px; translate: 50% 0; }
+      #log { margin: 0 14px 14px; padding: 10px; height: 200px; overflow: auto; border-radius: 8px; background: #0c0f16; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+      #problems { margin: 0; padding: 0 14px; color: #ffd9a0; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <div id="bar"></div>
+    <pre id="problems"></pre>
+    <div id="views"></div>
+    <pre id="log" aria-label="Messages"></pre>
+    <script type="module" src="/src/dev/gamesLab.ts"></script>
+  </body>
+</html>

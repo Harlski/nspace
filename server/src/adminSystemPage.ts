@@ -23,6 +23,17 @@ export function adminSystemPageHtml(): string {
     ${analyticsTopbarCss()}
     ${adminUiCss()}
     .sys-svc { display: flex; align-items: center; gap: 0.6rem; }
+    .sys-svc small, .sys-todo { display: block; font-size: 0.76rem; font-weight: 400; color: #8b9cb3; }
+    .sys-svc small:empty { display: none; }
+    .sys-strip { display: inline-grid; grid-template-columns: repeat(24, 1fr); gap: 2px; width: 9rem; height: 1.3rem; vertical-align: middle; }
+    .sys-strip i { border-radius: 2px; background: #263348; }
+    .sys-strip .is-ok { background: #34d399; }
+    .sys-strip .is-warn { background: #fbbf24; }
+    .sys-strip .is-error { background: #f87171; }
+    .sys-badge { flex: none; text-transform: none; }
+    .adm-label .sys-todo { color: #b8c5d9; }
+    .adm-label .sys-todo--bad { color: #fcd34d; }
+    @media (max-width: 640px) { .sys-strip { width: 4.5rem; gap: 1px; } }
     .sys-dot { flex: none; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #4b5563; }
     .sys-dot--ok { background: #34d399; }
     .sys-dot--warn { background: #fbbf24; }
@@ -141,19 +152,59 @@ export function adminSystemPageHtml(): string {
       var d = Math.floor(sec / 86400), h = Math.floor(sec / 3600) % 24, m = Math.floor(sec / 60) % 60;
       return d ? d + "d " + h + "h" : h ? h + "h " + m + "m" : m + "m " + (sec % 60) + "s";
     }
-    var SERVICES = [
+    var STATES = { up: ["ok", "Up"], down: ["error", "Down"], off: ["off", "Not set up"] };
+    function percent(v) {
+      // Never rounds a real outage up to 100.
+      return v == null ? "-" : v === 100 ? "100%" : num(Math.floor(v * 100) / 100, v < 99 ? 1 : 2) + "%";
+    }
+    function minutes(ms) {
+      return uptime(Math.max(60, Math.round(ms / 60000) * 60)).replace(" 0s", "");
+    }
+    /** One bar per hour of the last day. */
+    function dayStrip(hours) {
+      return "<span class='sys-strip' role='img' aria-label='Last 24 hours'>" + hours.map(function (h) {
+        var all = h.up + h.down;
+        return "<i class='" + (!all ? "" : !h.down ? "is-ok" : h.up ? "is-warn" : "is-error") + "' title='" + esc(new Date(h.t).toISOString().slice(11, 16) + " UTC · " +
+          (!all ? "not checked" : h.down ? h.down + " min down" : "up")) + "'></i>";
+      }).join("") + "</span>";
+    }
+    function serviceDetail(s) {
+      if (s.state === "off") return "";
+      if (s.state === "down") return s.error + (s.downSince ? " since " + new Date(s.downSince).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
+      if (s.otherVersion) return "Runs another release than the game server";
+      return s.lastDown ? "Last down " + new Date(s.lastDown.from).toISOString().slice(0, 16).replace("T", " ") + " UTC, " + minutes(s.lastDown.to - s.lastDown.from) : "";
+    }
+    function servicesCard(rows) {
+      return "<section class='adm-card'><h2>Services</h2><div class='adm-scroll'><table class='adm-table sys-table'><thead><tr><th>Service</th><th>Running for</th><th class='adm-hide-sm'>Release</th><th class='adm-hide-sm'>Response</th><th>Last 24 h</th><th></th><th class='adm-hide-sm'>7 days</th></tr></thead><tbody>" +
+        (rows || []).map(function (s) {
+          var st = STATES[s.state] || STATES.off, detail = serviceDetail(s);
+          var tone = s.state === "up" && s.otherVersion ? "warn" : st[0];
+          return "<tr><td><span class='sys-svc'><i class='sys-dot sys-dot--" + tone + "' title='" + st[1] + "'></i><span><b>" + esc(s.name) + "</b>" +
+            "<small>" + esc(s.state === "up" ? detail : st[1] + (detail ? ": " + detail : "")) + "</small></span></span></td>" +
+            "<td class='adm-nowrap'>" + (s.uptimeSec == null ? "-" : uptime(s.uptimeSec)) + "</td>" +
+            "<td class='adm-dim adm-hide-sm'>" + esc(s.version || "-") + "</td>" +
+            "<td class='adm-dim adm-nowrap adm-hide-sm'>" + (s.latencyMs == null ? "-" : esc(s.latencyMs) + " ms") + "</td>" +
+            "<td>" + dayStrip(s.hours) + "</td><td class='adm-nowrap'>" + percent(s.day) + "</td><td class='adm-dim adm-nowrap adm-hide-sm'>" + percent(s.week) + "</td></tr>";
+        }).join("") + "</tbody></table></div></section>";
+    }
+    var SETUP_TONES = { on: "adm-badge--green", test: "adm-badge--blue", off: "" };
+    /** Each feature with its switch, and what has to be set before it works. */
+    function setupCard(rows) {
+      return "<section class='adm-card'><h2>Setup</h2>" + (rows || []).map(function (r) {
+        var name = r.href ? "<a href='" + esc(r.href) + "'>" + esc(r.name) + "</a>" : esc(r.name);
+        // A feature that is on but not ready is a problem now; one that is off only a to-do.
+        var bad = r.todo.length && r.state !== "off";
+        return "<div class='adm-row'><div class='adm-label'>" + name +
+          r.todo.map(function (t) { return "<small class='sys-todo" + (bad ? " sys-todo--bad" : "") + "'>" + esc(t) + "</small>"; }).join("") +
+          (r.todo.length ? "" : "<small>" + (r.state === "off" ? "Ready to switch on" : "Everything is set") + "</small>") +
+          "</div><span class='adm-badge sys-badge " + (SETUP_TONES[r.state] || "") + "'>" + esc(r.label) + "</span></div>";
+      }).join("") + "</section>";
+    }
+    var PROBES = [
       ["paymentIntent", "Payments", "PAYMENT_INTENT_API_SECRET"],
       ["payoutService", "Payouts", "PAYOUT_SERVICE_API_SECRET"],
       ["analyticsService", "Analytics", "ANALYTICS_SERVICE_API_SECRET"]
     ];
-    var TONES = { ok: "Healthy", warn: "Degraded", error: "Down" };
-    function serviceTile(s, snap) {
-      var on = snap && snap.configured;
-      var tone = on ? snap.statusTone || "warn" : "off";
-      var ms = on && snap.health && snap.health.latencyMs;
-      return "<div class='adm-stat sys-svc' title='" + esc(on ? snap.baseUrl : (snap && snap.hint) || "") + "'><i class='sys-dot sys-dot--" + esc(tone) + "'></i><div><b>" + s[1] + "</b><span>" +
-        (on ? TONES[tone] || "Degraded" : "Not set up") + (ms != null && ms !== false ? " · " + esc(ms) + " ms" : "") + "</span></div></div>";
-    }
     /** Details only for a service that needs attention. */
     function serviceNote(s, snap) {
       if (!snap || !snap.configured) return "";
@@ -163,6 +214,11 @@ export function adminSystemPageHtml(): string {
       else if (api.attempted && !api.ok) notes.push("API: " + esc(api.error || "failed"));
       if (snap.statusTone !== "ok" && snap.logsHint) notes.push("Logs on the VPS: <code>" + esc(snap.logsHint) + "</code>");
       return notes.length ? "<p class='sys-note'><b>" + s[1] + "</b> · " + notes.join(" · ") + "</p>" : "";
+    }
+    function damagedFilesNote(files) {
+      if (!files || !files.length) return "";
+      return "<p class='sys-note'><b>Damaged data files</b> · The server could not read these files and may have started without their data. Restore them, then delete the copies:<br/><code>" +
+        files.map(esc).join("</code><br/><code>") + "</code></p>";
     }
     function downloadReport(j) {
       // Export only performance telemetry. The rest of the snapshot includes private service data.
@@ -212,9 +268,10 @@ export function adminSystemPageHtml(): string {
       }
       var j = out.body, p = j.process || {};
       document.getElementById("panel").innerHTML =
-        "<div class='adm-stats'>" + SERVICES.map(function (s) { return serviceTile(s, j[s[0]]); }).join("") + "</div>" +
-        SERVICES.map(function (s) { return serviceNote(s, j[s[0]]); }).join("") +
-        "<div class='adm-stats'>" + stat(uptime(j.uptimeSec), "Uptime") + stat(num(p.rssMiB, 0) + " MiB", "Memory") +
+        damagedFilesNote(j.damagedFiles) +
+        PROBES.map(function (s) { return serviceNote(s, j[s[0]]); }).join("") +
+        servicesCard(j.services) + setupCard(j.setup) +
+        "<div class='adm-stats'>" + stat(num(p.rssMiB, 0) + " MiB", "Memory") +
         stat(num(p.heapUsedMiB, 0) + " MiB", "Heap") + stat(p.node || "-", "Node") + stat(p.pid != null ? p.pid : "-", "Process") + "</div>" +
         "<div class='adm-cols'><section class='adm-card'><h2>Longest pause, ms</h2><div class='adm-body'>" + chart(j.lagSeries, "maxMs", " ms") +
         worldSaveSummary(j.worldSaves) + recordingSummary(j.cpuRecording, j.stallProfiles) + "</div></section>" +

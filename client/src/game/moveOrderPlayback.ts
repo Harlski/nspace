@@ -1,6 +1,6 @@
 import {
+  DEFAULT_PATH_TICK_MS,
   PATH_ARRIVE_EPS,
-  poseAlongPathAtTime,
   type PathMoveBounds,
   type PathMovePose,
   type PathWaypoint,
@@ -40,32 +40,164 @@ export type PlaybackHold = {
   walkId?: number;
 };
 
+/** Blocks as playback reads them. Without `revision` every sample replays the walk. */
+export type PlaybackBlocks = ReadonlyMap<string, TerrainProps> & {
+  readonly revision?: number;
+};
+
+/** A walk simulated up to a whole number of ticks, so the next frame can go on from there. */
+type WalkCursor = {
+  path: PathWaypoint[];
+  startX: number;
+  startY: number;
+  startZ: number;
+  startAtMs: number;
+  speed: number;
+  placed: PlaybackBlocks;
+  revision: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  ticks: number;
+  nextWaypoint: number;
+  pose: PathMovePose;
+};
+
+const walkCursors = new WeakMap<MoveOrderWire, WalkCursor>();
+
+/**
+ * One slice of `stepHumanAlongPath` (pathPosition.ts) that moves an index along the path
+ * instead of shifting a copy of it. Keep the arithmetic the same as there: both sides of the
+ * connection must land on the same position. Returns the index of the next waypoint.
+ */
+function stepAlongPathByIndex(
+  pose: PathMovePose,
+  path: readonly PathWaypoint[],
+  nextWaypoint: number,
+  dt: number,
+  speed: number,
+  bounds: PathMoveBounds,
+  placed: PlaybackBlocks
+): number {
+  let i = nextWaypoint;
+  while (true) {
+    const goal = path[i];
+    if (!goal) {
+      pose.vx = 0;
+      pose.vz = 0;
+      return i;
+    }
+    const gy = waypointWorldY(goal.layer, goal.x, goal.z, placed);
+    const dx = goal.x - pose.x;
+    const dy = gy - pose.y;
+    const dz = goal.z - pose.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < PATH_ARRIVE_EPS) {
+      pose.x = goal.x;
+      pose.z = goal.z;
+      pose.y = gy;
+      pose.vx = 0;
+      pose.vz = 0;
+      i++;
+      continue;
+    }
+    const t = Math.min(1, (speed * dt) / dist);
+    pose.x = Math.max(bounds.minX, Math.min(bounds.maxX, pose.x + dx * t));
+    pose.y = pose.y + dy * t;
+    pose.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, pose.z + dz * t));
+    pose.vx = (dx / dist) * speed;
+    pose.vz = (dz / dist) * speed;
+    return i;
+  }
+}
+
+/**
+ * Where a walk is at `nowMs`: the same position as replaying the whole order from its start
+ * in {@link DEFAULT_PATH_TICK_MS} slices (`poseAlongPathAtTime`), which is what the server does.
+ *
+ * The slices already walked are kept per order, so a frame only adds the newest ones. Anything
+ * a replay would see differently starts the walk over: the clock stepping back, a block edit
+ * (waypoint heights change the timing), new room bounds, or a changed order.
+ */
 export function remotePoseFromMoveOrder(args: {
   order: MoveOrderWire;
   startY: number;
   nowMs: number;
   bounds: PathMoveBounds;
-  placed: ReadonlyMap<string, TerrainProps>;
+  placed: PlaybackBlocks;
 }): { pose: PathMovePose; pathRemaining: number } {
-  const result = poseAlongPathAtTime({
-    startPose: {
-      x: args.order.startX,
-      y: args.startY,
-      z: args.order.startZ,
-      vx: 0,
-      vz: 0,
-    },
-    pathQueue: args.order.path.map((w) => ({ ...w })),
-    startAtMs: args.order.startAtMs,
-    nowMs: args.nowMs,
-    bounds: args.bounds,
-    waypointY: (layer, gx, gz) => waypointWorldY(layer, gx, gz, args.placed),
-    speed: args.order.speed,
-  });
-  return {
-    pose: result.pose,
-    pathRemaining: result.pathQueue.length,
-  };
+  const { order, startY, bounds, placed } = args;
+  const { path, speed } = order;
+  const elapsed = Math.max(0, args.nowMs - order.startAtMs);
+  const revision = placed.revision;
+
+  let c = walkCursors.get(order);
+  if (
+    !c ||
+    revision === undefined ||
+    c.revision !== revision ||
+    c.placed !== placed ||
+    c.ticks * DEFAULT_PATH_TICK_MS > elapsed ||
+    c.path !== path ||
+    c.startX !== order.startX ||
+    c.startY !== startY ||
+    c.startZ !== order.startZ ||
+    c.startAtMs !== order.startAtMs ||
+    c.speed !== speed ||
+    c.minX !== bounds.minX ||
+    c.maxX !== bounds.maxX ||
+    c.minZ !== bounds.minZ ||
+    c.maxZ !== bounds.maxZ
+  ) {
+    c = {
+      path,
+      startX: order.startX,
+      startY,
+      startZ: order.startZ,
+      startAtMs: order.startAtMs,
+      speed,
+      placed,
+      revision: revision ?? -1,
+      minX: bounds.minX,
+      maxX: bounds.maxX,
+      minZ: bounds.minZ,
+      maxZ: bounds.maxZ,
+      ticks: 0,
+      nextWaypoint: 0,
+      pose: { x: order.startX, y: startY, z: order.startZ, vx: 0, vz: 0 },
+    };
+    walkCursors.set(order, c);
+  }
+  while (elapsed - c.ticks * DEFAULT_PATH_TICK_MS >= DEFAULT_PATH_TICK_MS) {
+    c.nextWaypoint = stepAlongPathByIndex(
+      c.pose,
+      path,
+      c.nextWaypoint,
+      DEFAULT_PATH_TICK_MS / 1000,
+      speed,
+      bounds,
+      placed
+    );
+    c.ticks++;
+  }
+
+  // The part-tick up to now is only for this sample: the next one starts from the whole tick.
+  const pose = { ...c.pose };
+  let nextWaypoint = c.nextWaypoint;
+  const restMs = elapsed - c.ticks * DEFAULT_PATH_TICK_MS;
+  if (restMs > 0) {
+    nextWaypoint = stepAlongPathByIndex(
+      pose,
+      path,
+      nextWaypoint,
+      restMs / 1000,
+      speed,
+      bounds,
+      placed
+    );
+  }
+  return { pose, pathRemaining: path.length - nextWaypoint };
 }
 
 export function moveOrderPlaybackActive(args: {
@@ -119,6 +251,65 @@ export function playbackNowMs(args: {
   return args.localNowMs + (args.serverNowMs - args.recvLocalMs);
 }
 
+/** Lengths along one path, plus the last answer (each frame asks again about the last one). */
+type PathLengths = {
+  /** `null` when the path was measured without a start point. */
+  startX: number | null;
+  startZ: number | null;
+  count: number;
+  xs: Float64Array;
+  zs: Float64Array;
+  /** `tail[i]` = path length from point i to the end. */
+  tail: Float64Array;
+  lastX: number;
+  lastZ: number;
+  lastRemaining: number;
+};
+
+/** Paths are copied when a move order arrives and never edited afterwards. */
+const pathLengths = new WeakMap<PathWaypoint[], PathLengths>();
+
+function measurePath(path: PathWaypoint[], start: PlaybackPose | null): PathLengths {
+  const known = pathLengths.get(path);
+  if (
+    known &&
+    known.startX === (start ? start.x : null) &&
+    known.startZ === (start ? start.z : null) &&
+    known.count === path.length
+  ) {
+    return known;
+  }
+  const offset = start ? 1 : 0;
+  const n = path.length + offset;
+  const xs = new Float64Array(n);
+  const zs = new Float64Array(n);
+  if (start) {
+    xs[0] = start.x;
+    zs[0] = start.z;
+  }
+  path.forEach((w, i) => {
+    xs[i + offset] = w.x;
+    zs[i + offset] = w.z;
+  });
+  const tail = new Float64Array(n);
+  for (let i = n - 2; i >= 0; i--) {
+    tail[i] = tail[i + 1]! + Math.hypot(xs[i + 1]! - xs[i]!, zs[i + 1]! - zs[i]!);
+  }
+  const lengths: PathLengths = {
+    startX: start ? start.x : null,
+    startZ: start ? start.z : null,
+    count: path.length,
+    xs,
+    zs,
+    tail,
+    lastX: NaN,
+    lastZ: NaN,
+    lastRemaining: 0,
+  };
+  pathLengths.set(path, lengths);
+  return lengths;
+}
+
 /**
  * Distance left to walk from `from` to the end of the path, measured along the path.
  *
@@ -133,38 +324,45 @@ export function remainingAlongPath(
   path: PathWaypoint[],
   start?: PlaybackPose | null
 ): number {
-  const pts: PlaybackPose[] = start ? [start, ...path] : [...path];
-  if (pts.length === 0) return 0;
-  if (pts.length === 1) return Math.hypot(pts[0]!.x - from.x, pts[0]!.z - from.z);
-  // tail[i] = path length from pts[i] to the end.
-  const tail = new Array<number>(pts.length).fill(0);
-  for (let i = pts.length - 2; i >= 0; i--) {
-    tail[i] =
-      tail[i + 1]! +
-      Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.z - pts[i]!.z);
-  }
+  const m = measurePath(path, start ?? null);
+  const { xs, zs, tail } = m;
+  const n = xs.length;
+  if (n === 0) return 0;
+  if (n === 1) return Math.hypot(xs[0]! - from.x, zs[0]! - from.z);
+  if (m.lastX === from.x && m.lastZ === from.z) return m.lastRemaining;
   let bestOff = Infinity;
+  // Squared, with room for rounding: skips the exact distance for segments that cannot win.
+  let skipAbove = Infinity;
   let bestRemaining = tail[0]!;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
+  for (let i = 0; i < n - 1; i++) {
+    const ax = xs[i]!;
+    const az = zs[i]!;
+    const bx = xs[i + 1]!;
+    const bz = zs[i + 1]!;
+    const dx = bx - ax;
+    const dz = bz - az;
     const len2 = dx * dx + dz * dz;
     let t = 0;
     if (len2 > 1e-12) {
-      t = ((from.x - a.x) * dx + (from.z - a.z) * dz) / len2;
+      t = ((from.x - ax) * dx + (from.z - az) * dz) / len2;
       t = Math.max(0, Math.min(1, t));
     }
-    const qx = a.x + dx * t;
-    const qz = a.z + dz * t;
-    const off = Math.hypot(from.x - qx, from.z - qz);
+    const qx = ax + dx * t;
+    const qz = az + dz * t;
+    const ox = from.x - qx;
+    const oz = from.z - qz;
+    if (ox * ox + oz * oz > skipAbove) continue;
+    const off = Math.hypot(ox, oz);
     // Strict `<`: on ties (shared vertices) keep the earlier segment.
     if (off < bestOff - 1e-9) {
       bestOff = off;
-      bestRemaining = Math.hypot(b.x - qx, b.z - qz) + tail[i + 1]!;
+      skipAbove = off * off * (1 + 1e-9);
+      bestRemaining = Math.hypot(bx - qx, bz - qz) + tail[i + 1]!;
     }
   }
+  m.lastX = from.x;
+  m.lastZ = from.z;
+  m.lastRemaining = bestRemaining;
   return bestRemaining;
 }
 
@@ -175,10 +373,9 @@ export function poseIsBehindAlongPath(
   eps = PATH_ARRIVE_EPS,
   start?: PlaybackPose | null
 ): boolean {
-  return (
-    remainingAlongPath(candidate, path, start) >
-    remainingAlongPath(last, path, start) + eps
-  );
+  // `last` first: it was the previous frame's candidate, so its answer is still at hand.
+  const lastRemaining = remainingAlongPath(last, path, start);
+  return remainingAlongPath(candidate, path, start) > lastRemaining + eps;
 }
 
 export function shouldAdoptSnapshotPose(args: {

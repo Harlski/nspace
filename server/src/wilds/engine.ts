@@ -15,6 +15,7 @@
  * Safe camp: the zone's entrance rectangle. Enemies never step into it or keep a target
  * standing in it, telegraph tiles inside it are dropped, and players do not swing from it.
  */
+import { WILDS_DEV_COMMANDS } from "./config.js";
 import {
   ABILITIES,
   BAG_PICKUP_RANGE,
@@ -179,8 +180,8 @@ export interface WildsHost {
   walkTo(address: string, x: number, z: number): boolean;
   /** Reposition inside the Wilds room (gate travel). */
   teleportInRoom(address: string, x: number, z: number): void;
-  /** Death / cleared run: send the player to the Hub's default spawn. */
-  sendToHub(address: string): void;
+  /** Knocked out: take the player up to the Overspace (see ./overspace.ts). */
+  sendToOverspace(address: string): void;
   /** Waystone: move the player to another Wilds zone room at (x,z). */
   travelToZone(address: string, roomId: string, x: number, z: number): void;
   /** Place a coloured block on the next open stack level; returns its key or null. */
@@ -287,6 +288,15 @@ type Telegraph = {
   followUp: boolean;
   /** Per-player lag-compensated resolve time. */
   pending: Map<string, number>;
+};
+
+/** The attack that knocked a player out: who, from where, and the tiles of each of its stages. */
+export type FinalBlow = {
+  enemyId: string;
+  kind: EnemyKind;
+  x: number;
+  z: number;
+  strikes: Array<{ tiles: Array<[number, number]>; windupMs: number }>;
 };
 
 export type NodeWire = { id: string; kind: NodeKind; x: number; z: number; available: boolean };
@@ -477,7 +487,10 @@ export type WildsOutMsg =
   | { type: "wildsGateShort"; gateId: string }
   | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string; noteKey?: GainNoteKey }
   | { type: "wildsNotice"; text: string; tone: "info" | "warn"; key?: NoticeKey; params?: NoticeParams }
-  | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
+  /** `blow`: what did it, for the replay in the Overspace. */
+  | { type: "wildsDeath"; lost: Inventory; x: number; z: number; blow: FinalBlow | null }
+  /** Overspace: this player asked to leave and is gone after `ms` (stuck in the portal until then). */
+  | { type: "wildsAscend"; address: string; ms: number }
   | { type: "wildsPing"; t: number; rttMs: number };
 
 const PING_INTERVAL_MS = 2000;
@@ -496,6 +509,44 @@ const cheb = (ax: number, az: number, bx: number, bz: number): number =>
 const dist = (ax: number, az: number, bx: number, bz: number): number =>
   Math.hypot(ax - bx, az - bz);
 const tileOf = (v: number): number => Math.round(v);
+const tilesOf = (keys: Iterable<string>): Array<[number, number]> =>
+  [...keys].map((k) => k.split(",").map(Number) as [number, number]);
+
+/** Tiles `pattern` covers for an enemy at (ex, ez) attacking (tx, tz), wherever that is. */
+function patternShape(pattern: AttackPattern, ex: number, ez: number, tx: number, tz: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  switch (pattern.kind) {
+    case "target":
+      for (let dx = -pattern.radius; dx <= pattern.radius; dx++)
+        for (let dz = -pattern.radius; dz <= pattern.radius; dz++) out.push([tx + dx, tz + dz]);
+      break;
+    case "line": {
+      let dx = Math.sign(tx - ex);
+      const dz = Math.sign(tz - ez);
+      if (dx === 0 && dz === 0) dx = 1;
+      const px = -dz;
+      const pz = dx;
+      for (let i = 1; i <= pattern.length; i++) {
+        const cx = ex + dx * i;
+        const cz = ez + dz * i;
+        out.push([cx, cz]);
+        if (pattern.width === 3) out.push([cx + px, cz + pz], [cx - px, cz - pz]);
+      }
+      break;
+    }
+    case "ring":
+      for (let dx = -pattern.outer; dx <= pattern.outer; dx++)
+        for (let dz = -pattern.outer; dz <= pattern.outer; dz++) {
+          const c = Math.max(Math.abs(dx), Math.abs(dz));
+          if (c >= pattern.inner && c <= pattern.outer) out.push([ex + dx, ez + dz]);
+        }
+      break;
+    case "cross":
+      for (let i = 1; i <= pattern.arm; i++) out.push([ex + i, ez], [ex - i, ez], [ex, ez + i], [ex, ez - i]);
+      break;
+  }
+  return out;
+}
 
 function formatCost(cost: Inventory): string {
   return Object.entries(cost)
@@ -727,6 +778,12 @@ export class WildsEngine {
       }
       case "wildsRankedStart": {
         this.startRanked(address, p, now);
+        return;
+      }
+      case "wildsDevKnockout": {
+        // The FX lab's way to the Overspace, without finding something to lose a fight to.
+        const view = WILDS_DEV_COMMANDS ? this.host.players(now).find((v) => v.address === address) : undefined;
+        if (view) this.killPlayer(address, p, view, now, this.staged(msg.enemy, tileOf(view.x), tileOf(view.z)));
         return;
       }
       case "wildsBoard": {
@@ -1784,13 +1841,13 @@ export class WildsEngine {
     this.host.persist();
   }
 
-  private damagePlayer(address: string, by: EnemyState, rawDmg: number, now: number): void {
+  private damagePlayer(address: string, by: EnemyState, attack: Telegraph, now: number): void {
     const p = this.players.get(address);
     const view = this.views.get(address);
     if (!p || !p.present || !view) return;
     if (this.inSafe(tileOf(view.x), tileOf(view.z))) return;
     const stats = abilityStats(p.prof.run.abilities);
-    const dmg = Math.max(1, Math.round(rawDmg * stats.damageTakenMult));
+    const dmg = Math.max(1, Math.round(attack.damage * stats.damageTakenMult));
     p.prof.hp = Math.max(0, p.prof.hp - dmg);
     p.lastDamagedAt = now;
     p.regenCarry = 0;
@@ -1820,7 +1877,7 @@ export class WildsEngine {
       this.damageEnemy(by, address, Math.max(1, Math.round(dmg * stats.thorns)), now, "thorns");
     }
     if (p.prof.hp <= 0) {
-      this.killPlayer(address, p, view, now);
+      this.killPlayer(address, p, view, now, this.finalBlow(by, attack, tileOf(view.x), tileOf(view.z)));
       return;
     }
     // Auto-retaliate: a hit pulls you into the fight when idle or gathering - never while
@@ -1835,7 +1892,31 @@ export class WildsEngine {
     this.sendSelf(address, p);
   }
 
-  private killPlayer(address: string, p: PlayerRec, view: WildsPlayerView, now: number): void {
+  private finalBlow(e: EnemyState, attack: Telegraph, x: number, z: number): FinalBlow {
+    const def = ENEMIES[e.kind];
+    const last = { tiles: tilesOf(attack.tiles), windupMs: attack.windupMs };
+    // The second stage of a combo makes no sense without the first; that one is over, so it is
+    // drawn up again, aimed at where the player ended.
+    const first = { tiles: tilesOf(this.patternTiles(def.pattern, e, x, z)), windupMs: def.windupMs };
+    return { enemyId: e.seed.id, kind: e.kind, x: e.x, z: e.z, strikes: attack.followUp ? [first, last] : [last] };
+  }
+
+  /** What `kind`, or the nearest enemy, would have done to somebody at (x, z). Development only. */
+  private staged(kind: unknown, x: number, z: number): FinalBlow | null {
+    const near = [...this.enemies.values()]
+      .filter((e) => (typeof kind === "string" ? e.kind === kind : e.alive))
+      .sort((a, b) => dist(a.x, a.z, x, z) - dist(b.x, b.z, x, z))[0];
+    if (!near) return null;
+    const def = ENEMIES[near.kind];
+    const ex = x + (near.x >= x ? 1 : -1) * def.attackRange;
+    const strikes = [def, ...(def.followUp ? [def.followUp] : [])].map((s) => ({
+      tiles: patternShape(s.pattern, ex, z, x, z),
+      windupMs: s.windupMs,
+    }));
+    return { enemyId: near.seed.id, kind: near.kind, x: ex, z, strikes };
+  }
+
+  private killPlayer(address: string, p: PlayerRec, view: WildsPlayerView, now: number, blow: FinalBlow | null): void {
     const lost = { ...p.prof.inv };
     const x = tileOf(view.x);
     const z = tileOf(view.z);
@@ -1861,10 +1942,10 @@ export class WildsEngine {
     p.walkGoal = null;
     for (const e of this.enemies.values()) if (e.target === address) this.dropTarget(e);
     for (const t of this.telegraphs.values()) t.pending.delete(address);
-    this.host.send(address, { type: "wildsDeath", lost, x, z });
+    this.host.send(address, { type: "wildsDeath", lost, x, z, blow });
     this.host.persist();
     p.present = false;
-    this.host.sendToHub(address);
+    this.host.sendToOverspace(address);
   }
 
   // ---------------------------------------------------------------- nodes
@@ -2162,46 +2243,8 @@ export class WildsEngine {
    */
   private patternTiles(pattern: AttackPattern, e: EnemyState, tx: number, tz: number): Set<string> {
     const tiles = new Set<string>();
-    const add = (x: number, z: number): void => {
+    for (const [x, z] of patternShape(pattern, e.x, e.z, tx, tz)) {
       if (this.inBounds(x, z) && !this.inSafe(x, z)) tiles.add(k2(x, z));
-    };
-    switch (pattern.kind) {
-      case "target":
-        for (let dx = -pattern.radius; dx <= pattern.radius; dx++)
-          for (let dz = -pattern.radius; dz <= pattern.radius; dz++) add(tx + dx, tz + dz);
-        break;
-      case "line": {
-        let dx = Math.sign(tx - e.x);
-        let dz = Math.sign(tz - e.z);
-        if (dx === 0 && dz === 0) dx = 1;
-        const px = -dz;
-        const pz = dx;
-        for (let i = 1; i <= pattern.length; i++) {
-          const cx = e.x + dx * i;
-          const cz = e.z + dz * i;
-          add(cx, cz);
-          if (pattern.width === 3) {
-            add(cx + px, cz + pz);
-            add(cx - px, cz - pz);
-          }
-        }
-        break;
-      }
-      case "ring":
-        for (let dx = -pattern.outer; dx <= pattern.outer; dx++)
-          for (let dz = -pattern.outer; dz <= pattern.outer; dz++) {
-            const c = Math.max(Math.abs(dx), Math.abs(dz));
-            if (c >= pattern.inner && c <= pattern.outer) add(e.x + dx, e.z + dz);
-          }
-        break;
-      case "cross":
-        for (let i = 1; i <= pattern.arm; i++) {
-          add(e.x + i, e.z);
-          add(e.x - i, e.z);
-          add(e.x, e.z + i);
-          add(e.x, e.z - i);
-        }
-        break;
     }
     return tiles;
   }
@@ -2249,7 +2292,7 @@ export class WildsEngine {
       type: "wildsTelegraph",
       id: t.id,
       enemyId: e.seed.id,
-      tiles: [...tiles].map((k) => k.split(",").map(Number) as [number, number]),
+      tiles: tilesOf(tiles),
       windupMs,
     });
   }
@@ -2277,7 +2320,7 @@ export class WildsEngine {
         t.pending.delete(addr);
         const v = this.views.get(addr);
         if (!v || !this.players.get(addr)?.present || !e) continue;
-        if (t.tiles.has(k2(tileOf(v.x), tileOf(v.z)))) this.damagePlayer(addr, e, t.damage, now);
+        if (t.tiles.has(k2(tileOf(v.x), tileOf(v.z)))) this.damagePlayer(addr, e, t, now);
       }
       if (t.pending.size === 0 && now >= t.startedAt + t.windupMs) {
         this.telegraphs.delete(t.id);

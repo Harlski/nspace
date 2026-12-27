@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkStoreFile } from "./storeGuard.js";
 import {
   invalidateStreamObserverAllowlistCache,
 } from "./streamObserverAllowlist.js";
@@ -46,6 +47,8 @@ export type AdminRuntimeSettings = {
   shaperMode: ShaperModeSetting | null;
   /** The Land map: like `shaperMode`, falling back to deploy env `LAND_ENABLED`. */
   landMode: LandModeSetting | null;
+  /** Paid membership: `off`, `admin` (admins only, for testing) or `on`. Off until an admin opens it. */
+  membershipMode: ShaperModeSetting;
   /** Land: what rooms without a price of their own charge. Set in `/admin/land`. */
   landDefaults: LandPricing;
   /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
@@ -97,6 +100,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   miningChallengeAdminSelfCheck: true,
   shaperMode: null,
   landMode: null,
+  membershipMode: "off",
   landDefaults: DEFAULT_LAND_PRICING,
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
@@ -145,6 +149,8 @@ function readStore(): StoreFile {
     );
     merged.shaperMode = parseShaperModeSetting((s as AdminRuntimeSettings).shaperMode);
     merged.landMode = parseLandModeSetting((s as AdminRuntimeSettings).landMode);
+    merged.membershipMode =
+      parseShaperModeSetting((s as AdminRuntimeSettings).membershipMode) ?? DEFAULTS.membershipMode;
     merged.landDefaults = { ...DEFAULT_LAND_PRICING, ...(s as Partial<AdminRuntimeSettings>).landDefaults };
     merged.publicRoomsHallEnabled =
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
@@ -154,6 +160,7 @@ function readStore(): StoreFile {
       parseDayNightModeSetting((s as AdminRuntimeSettings).dayNightMode) ?? DEFAULTS.dayNightMode;
     return { settings: merged };
   } catch {
+    checkStoreFile(storeFilePath());
     return { settings: { ...DEFAULTS } };
   }
 }
@@ -190,6 +197,10 @@ export function getShaperModeSetting(): ShaperModeSetting | null {
 
 export function getLandModeSetting(): LandModeSetting | null {
   return hotSettings().landMode;
+}
+
+export function getMembershipModeSetting(): ShaperModeSetting {
+  return hotSettings().membershipMode;
 }
 
 export function getLandDefaults(): LandPricing {
@@ -243,6 +254,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.landMode !== undefined) {
     next.landMode = parseLandModeSetting(patch.landMode);
+  }
+  if (patch.membershipMode !== undefined) {
+    next.membershipMode = parseShaperModeSetting(patch.membershipMode) ?? cur.membershipMode;
   }
   if (patch.publicRoomsHallEnabled !== undefined) {
     next.publicRoomsHallEnabled = Boolean(patch.publicRoomsHallEnabled);

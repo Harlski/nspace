@@ -167,3 +167,7 @@ Tooltips or small CTAs that point to main-site pages should:
 - [ ] Unsigned: **standalone** `ms-auth-gate` + hide doc title + no duplicate “Sign in” button in the body
 - [ ] Tables/buttons use shell classes or live under `.ms-site` for table defaults
 - [ ] No duplicate `:root { background }` that fights `--ms-bg`
+
+## Public docs (`/docs`)
+
+`/docs` and `/docs/<page>` show `docs/addons/*.md` in the shared shell ([server/src/docsPages.ts](../server/src/docsPages.ts), [docsMarkdown.ts](../server/src/docsMarkdown.ts)). Edit the Markdown, not the page; it is read when the server starts. A new page is one line in `DOC_PAGES`. Links to other files of the repository go to GitHub, pictures come from `client/public/assets/docs/`. A `flow` code block becomes a row of steps, and table cells with only Yes, No or Not yet become badges. The Docker image copies `docs/addons`, which `.dockerignore` lets through.

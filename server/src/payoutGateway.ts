@@ -146,11 +146,31 @@ export async function getPendingQueueTotals(): Promise<PendingPayoutQueueTotals>
   return serviceOrThrow(await fetchPendingQueueTotalsFromService());
 }
 
+const PUBLIC_SUMMARY_CACHE_MS = 5_000;
+let publicSummaryCache: { data: PublicPendingPayoutSummary; at: number } | null = null;
+let publicSummaryInFlight: Promise<PublicPendingPayoutSummary> | null = null;
+
+/**
+ * Totals for signed-out visitors: the same for everyone, so one answer is shared for a few
+ * seconds. A failure goes to the callers already waiting and is not kept.
+ */
 export async function getPublicPendingSummary(): Promise<PublicPendingPayoutSummary> {
   if (!isPayoutServiceClientConfigured()) {
     return EMPTY_PUBLIC_PENDING_SUMMARY;
   }
-  return serviceOrThrow(await fetchPublicPendingSummaryFromService());
+  if (publicSummaryCache && Date.now() - publicSummaryCache.at < PUBLIC_SUMMARY_CACHE_MS) {
+    return publicSummaryCache.data;
+  }
+  publicSummaryInFlight ??= fetchPublicPendingSummaryFromService()
+    .then((result) => serviceOrThrow(result))
+    .then((data) => {
+      publicSummaryCache = { data, at: Date.now() };
+      return data;
+    })
+    .finally(() => {
+      publicSummaryInFlight = null;
+    });
+  return publicSummaryInFlight;
 }
 
 export async function getPublicPendingAdminPanelSnapshot(): Promise<PublicPendingPayoutSnapshot> {

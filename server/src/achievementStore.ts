@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { initCampaignStore, getCampaignDatabase } from "./campaignStore.js";
+import { WalletReadCache } from "./walletReadCache.js";
 import {
   ACHIEVEMENT_COLLECTION,
   ACHIEVEMENT_DEFINITIONS,
@@ -747,15 +748,19 @@ export function ensureAchievementRewardEntitlements(wallet: string): void {
   }
 }
 
+const totalPointsCache = new WalletReadCache<number>("total_points");
+
 export function totalPointsForWallet(wallet: string): number {
   const w = normalizeWallet(wallet);
-  const row = requireDb()
-    .prepare(
-      `SELECT COALESCE(SUM(points_awarded), 0) AS total
-       FROM achievement_completions WHERE wallet = ?`
-    )
-    .get(w) as { total: number };
-  return row?.total ?? 0;
+  return totalPointsCache.get(w, () => {
+    const row = requireDb()
+      .prepare(
+        `SELECT COALESCE(SUM(points_awarded), 0) AS total
+         FROM achievement_completions WHERE wallet = ?`
+      )
+      .get(w) as { total: number };
+    return row?.total ?? 0;
+  });
 }
 
 function listCompletedAchievementIds(wallet: string): Set<string> {
@@ -1085,8 +1090,8 @@ export function initAchievementStore(): void {
       first_seen_ms INTEGER NOT NULL,
       PRIMARY KEY (wallet, seen_key)
     );
-    CREATE INDEX IF NOT EXISTS idx_achievement_seen_wallet_prefix
-      ON achievement_seen (wallet, seen_key);
+    -- Same columns as the primary key, so it only doubled what every new row writes.
+    DROP INDEX IF EXISTS idx_achievement_seen_wallet_prefix;
     CREATE TABLE IF NOT EXISTS achievement_daily_state (
       wallet TEXT NOT NULL,
       utc_day TEXT NOT NULL,
@@ -1095,6 +1100,7 @@ export function initAchievementStore(): void {
       PRIMARY KEY (wallet, utc_day, state_key)
     );
   `);
+  totalPointsCache.watch(database, ["achievement_completions"]);
   achievementTablesReady = true;
   seedAchievementRewardCatalog();
 }
@@ -1102,6 +1108,7 @@ export function initAchievementStore(): void {
 /** Test-only: reset module singletons so each temp SQLite file is isolated. */
 export function _resetAchievementStoreForTests(): void {
   achievementTablesReady = false;
+  totalPointsCache.reset();
   lastExplorationUtcDay = null;
   if (pendingProgressTimer) clearTimeout(pendingProgressTimer);
   pendingProgressTimer = null;

@@ -49,7 +49,9 @@ function saveCanvasClaims(): void {
   if (!dirty) return;
   ensureDataDir();
   try {
-    fs.writeFileSync(CANVAS_FILE, JSON.stringify(claims, null, 2), "utf8");
+    const tmp = `${CANVAS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(claims, null, 2), "utf8");
+    fs.renameSync(tmp, CANVAS_FILE);
     dirty = false;
   } catch (err) {
     console.error("[canvas] Failed to save claims:", err);

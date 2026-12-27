@@ -17,6 +17,7 @@ export type PlayerMenuItemId =
   | "bag"
   | "achievements"
   | "rooms"
+  | "membership"
   | "forum"
   | "finish-tutorial"
   | "reset-tutorial"
@@ -63,6 +64,8 @@ type ItemDef = {
   resetTutorial?: boolean;
   /** Hidden while Tag Room Lock is on (cannot change Room). */
   roomNav?: boolean;
+  /** Hidden while membership is not on sale and this player has none. */
+  membership?: boolean;
 };
 
 const FULL_PLAYER_ITEMS: ItemDef[] = [
@@ -74,6 +77,7 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "bag", labelKey: "playerMenu.bag" },
   { id: "achievements", labelKey: "playerMenu.achievements" },
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
+  { id: "membership", labelKey: "playerMenu.membership", membership: true },
   { id: "forum", labelKey: "forum.title" },
   { id: "sound", labelKey: "sound.title" },
   { id: "language", labelKey: "playerMenu.language" },
@@ -111,6 +115,7 @@ export type PlayerMenu = {
   setFinishTutorialVisible: (visible: boolean) => void;
   /** Toggle Reset tutorial while in the Tutorial Room. */
   setResetTutorialVisible: (visible: boolean) => void;
+  setMembershipVisible: (visible: boolean) => void;
   /** Display name shown in the pill left of the identicon (hidden when empty). */
   setName: (name: string) => void;
   /** Copy identicon src/hidden state from the top player bar image. */
@@ -243,6 +248,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   let inShaper = false;
   let finishTutorialVisible = false;
   let resetTutorialVisible = false;
+  let membershipVisible = false;
   let forumUnread = false;
   let open = false;
   let confirmKind: PlayerMenuConfirmKind | null = null;
@@ -270,6 +276,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       if (item.shaperOnly && !inShaper) return false;
       if (item.finishTutorial && !finishTutorialVisible) return false;
       if (item.resetTutorial && !resetTutorialVisible) return false;
+      if (item.membership && !membershipVisible) return false;
       return true;
     });
   }
@@ -659,6 +666,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       guestMode = guest;
       renderList();
     },
+    setMembershipVisible(visible: boolean) {
+      membershipVisible = visible;
+      if (open && !confirmKind) renderList();
+    },
     setReturnToHubVisible(visible: boolean) {
       returnToHubVisible = visible;
       renderList();
@@ -736,6 +747,7 @@ export function playerMenuItemLabelsForMode(
       if (item.shaperOnly && !inShaper) return false;
       if (item.finishTutorial && !finishTutorialVisible) return false;
       if (item.resetTutorial && !resetTutorialVisible) return false;
+      if (item.membership) return false;
       return true;
     })
     .map((item) =>

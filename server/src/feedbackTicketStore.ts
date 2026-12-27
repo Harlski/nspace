@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { cachedFileRead } from "./jsonFileCache.js";
+import { checkStoreFile } from "./storeGuard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -86,9 +88,13 @@ function readStore(): StoreFile {
     if (!Array.isArray(tickets)) return { tickets: [] };
     return { tickets: tickets.filter((t) => t && typeof t === "object") as FeedbackTicketRow[] };
   } catch {
+    checkStoreFile(STORE_FILE);
     return { tickets: [] };
   }
 }
+
+/** Shared copy, only for reads. Anything that edits and writes the store starts from `readStore()`. */
+const readSharedStore = cachedFileRead(STORE_FILE, readStore);
 
 function writeStore(data: StoreFile): void {
   ensureDir();
@@ -223,7 +229,7 @@ export function createFeedbackTicket(opts: {
 export function listFeedbackTicketsForWallet(wallet: string): FeedbackTicketRow[] {
   const k = normalizeWalletKey(wallet);
   if (!k) return [];
-  return readStore()
+  return readSharedStore()
     .tickets.filter((t) => normalizeWalletKey(t.wallet) === k)
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 }

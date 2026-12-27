@@ -22,10 +22,12 @@ export type ShopEntry = {
   description: string;
   collection: string;
   priceLuna: string;
-  /** Today's Shaper Daily Deal only: the normal price before the discount. */
+  /** Daily Deal and members: the normal price before the discount. */
   listPriceLuna?: string;
   /** Today's Shaper Daily Deal only: percent off. */
   dealPct?: number;
+  /** Percent off through this player's membership (instead of `dealPct`). */
+  memberPct?: number;
   /** Merchandising tier from the Preset (Shaper collection); null for older presets. */
   rarity?: "common" | "rare" | "epic" | "legendary" | null;
   owned?: boolean;
@@ -37,6 +39,8 @@ export type WardrobeResponse = {
   shop: ShopEntry[];
   /** Global daily featured shelf (up to 5), identical for everyone on a given UTC day. */
   featured: ShopEntry[];
+  /** Free items left that came with a membership. */
+  freeItems?: number;
 };
 
 function sessionToken(): string | null {

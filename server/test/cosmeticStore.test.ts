@@ -704,3 +704,26 @@ test("daily featured returns all entries when pool is smaller than count", async
   );
   assert.deepEqual(selectDailyFeatured([], "2026-06-29", 5), []);
 });
+
+test("the public loadout shows a change at once", async () => {
+  await withCosmeticStore(async (mod) => {
+    const add = (cosmeticSku: string, presetId: string) => {
+      const created = mod.createCatalogEntry(
+        { cosmeticSku, presetId, displayName: cosmeticSku, priceLuna: 0n },
+        ACTOR
+      );
+      assert.equal(created.ok, true);
+      mod.publishCatalogEntry(cosmeticSku, ACTOR);
+      mod.grantEntitlement(WALLET, cosmeticSku, ACTOR, "grant");
+    };
+    assert.deepEqual(mod.getPublicLoadoutForWallet(WALLET).presetIds, {});
+    add("aura-one", "test-aura");
+    assert.deepEqual(mod.getPublicLoadoutForWallet(WALLET).presetIds, {});
+    assert.equal(mod.setLoadoutSlot(WALLET, "aura", "aura-one").ok, true);
+    assert.deepEqual(mod.getPublicLoadoutForWallet(WALLET).presetIds, { aura: "test-aura" });
+    // The same wallet written without spaces is the same entry.
+    assert.equal(mod.setLoadoutSlot(WALLET.replace(/\s+/g, ""), "aura", null).ok, true);
+    assert.equal(mod.getPublicLoadoutForWallet(WALLET).auraSku, null);
+    assert.deepEqual(mod.getPublicLoadoutForWallet(WALLET).presetIds, {});
+  });
+});

@@ -60,7 +60,9 @@ function persistPendingNotices(): void {
     byOwner[owner] = notices;
   }
   const payload: PersistedNotices = { version: 1, byOwner };
-  fs.writeFileSync(NOTICES_FILE, JSON.stringify(payload, null, 2), "utf-8");
+  const tmp = `${NOTICES_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), "utf-8");
+  fs.renameSync(tmp, NOTICES_FILE);
   noticesDirty = false;
 }
 

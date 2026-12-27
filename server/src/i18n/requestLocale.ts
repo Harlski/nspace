@@ -6,7 +6,7 @@ import {
   resolveLocale,
   type SupportedLocale,
   type Translator,
-} from "@nspace/i18n";
+} from "@nspace/i18n/all";
 
 function readCookieValue(
   cookieHeader: string | undefined,

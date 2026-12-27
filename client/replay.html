@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Session replay - Nimiq Space</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="stylesheet" href="/src/replay/replay.css" />
+  </head>
+  <body>
+    <div id="app" class="rp">
+      <header class="rp-top">
+        <a class="rp-back" id="back" href="/admin/replay">← All visits</a>
+        <div class="rp-who" id="who"></div>
+        <div class="rp-spacer"></div>
+        <label class="rp-field">Heatmap
+          <select id="metric"></select>
+        </label>
+        <span id="range" class="rp-range" hidden>
+          <input type="date" id="from" aria-label="From (UTC day)" /> - <input type="date" id="to" aria-label="To (UTC day)" />
+        </span>
+      </header>
+      <main class="rp-stage" id="stage">
+        <div class="rp-canvas" id="canvas"></div>
+        <div class="rp-input" id="input"></div>
+        <div class="rp-bubble" id="bubble" hidden></div>
+        <div class="rp-tip" id="tip" hidden></div>
+        <div class="rp-now" id="now" hidden></div>
+        <div class="rp-legend" id="legend" hidden></div>
+        <div class="rp-view">
+          <button type="button" id="follow" aria-pressed="true" title="Keep the player in the middle (F)">Follow</button>
+          <button type="button" id="turnLeft" title="Turn left (Q)" aria-label="Turn left">↺</button>
+          <button type="button" id="turnRight" title="Turn right (E)" aria-label="Turn right">↻</button>
+        </div>
+        <div class="rp-status" id="status" role="status">Loading…</div>
+      </main>
+      <aside class="rp-side" id="side" hidden>
+        <div class="rp-tabs" id="groups"></div>
+        <ol class="rp-events" id="events"></ol>
+      </aside>
+      <footer class="rp-bottom" id="bottom" hidden>
+        <div class="rp-controls">
+          <button type="button" class="rp-play" id="play" title="Play or pause (Space)" aria-label="Play">▶</button>
+          <span class="rp-clock" id="clock"></span>
+          <div class="rp-speeds" id="speeds" role="group" aria-label="Speed"></div>
+          <label class="rp-check"><input type="checkbox" id="skip" checked /> Skip idle time</label>
+          <div class="rp-spacer"></div>
+          <button type="button" id="prevSnag" title="Previous snag (P)">‹ Snag</button>
+          <button type="button" id="nextSnag" title="Next snag (N)">Snag ›</button>
+          <button type="button" id="copy" title="Copy a link to this moment">Copy link</button>
+        </div>
+        <div class="rp-timeline" id="timeline"></div>
+      </footer>
+    </div>
+    <script type="module" src="/src/replay/main.ts"></script>
+  </body>
+</html>

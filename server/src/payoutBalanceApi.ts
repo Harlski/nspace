@@ -94,7 +94,10 @@ export async function resolvePayoutBalanceApi(): Promise<PayoutBalanceApiResult>
       balanceApiTimeoutMs(),
       "getPayoutWalletBalanceLuna"
     );
-    return okBody(read.luna, read.fromDevFake ? { devFake: true } : undefined);
+    return okBody(read.luna, {
+      ...(read.fromDevFake ? { devFake: true } : {}),
+      ...(read.stale ? { stale: true } : {}),
+    });
   } catch (err) {
     console.error("[nim/payout-balance]", err);
 

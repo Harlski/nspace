@@ -25,6 +25,8 @@ export const ADMIN_CHAT_CONTEXT_LINES = 12;
 const SENDER_FACET_MAX = 60;
 /** Index entries for files untouched this long and outside the max window are dropped. */
 const CACHE_IDLE_EVICT_MS = 10 * 60_000;
+/** Bytes read and scanned before the event loop gets a turn. */
+const SCAN_SLICE_BYTES = 128 * 1024;
 
 export type AdminChatKind = "chat" | "whisper";
 export type AdminChatKindFilter = AdminChatKind | "all";
@@ -266,17 +268,28 @@ function ingestLines(idx: FileIndex, chunk: string): void {
   }
 }
 
-async function readRange(filePath: string, start: number, end: number): Promise<Buffer> {
+/** Index `[idx.offset, end)` one slice at a time: awaiting each read lets rooms tick in between. */
+async function ingestRange(idx: FileIndex, filePath: string, end: number): Promise<void> {
   const fh = await fs.promises.open(filePath, "r");
   try {
-    const buf = Buffer.allocUnsafe(end - start);
-    let read = 0;
-    while (read < buf.length) {
-      const { bytesRead } = await fh.read(buf, read, buf.length - read, start + read);
+    let buf = Buffer.allocUnsafe(Math.min(SCAN_SLICE_BYTES, end - idx.offset));
+    while (idx.offset < end) {
+      const want = Math.min(buf.length, end - idx.offset);
+      const { bytesRead } = await fh.read(buf, 0, want, idx.offset);
       if (bytesRead === 0) break;
-      read += bytesRead;
+      // Only consume complete lines; the rest is read again with the next slice,
+      // and a half-written tail is picked up by the next query.
+      const consumed = buf.lastIndexOf(10, bytesRead - 1) + 1;
+      if (consumed > 0) {
+        ingestLines(idx, buf.toString("utf8", 0, consumed));
+        idx.offset += consumed;
+      } else if (bytesRead < buf.length || idx.offset + bytesRead >= end) {
+        break;
+      } else {
+        // One line longer than the slice: retry with room for more of it.
+        buf = Buffer.allocUnsafe(Math.min(buf.length * 2, end - idx.offset));
+      }
     }
-    return read === buf.length ? buf : buf.subarray(0, read);
   } finally {
     await fh.close();
   }
@@ -298,13 +311,7 @@ async function refreshFileIndex(filePath: string): Promise<FileIndex> {
   }
   idx.lastUsed = Date.now();
   if (stat.size > idx.offset) {
-    const buf = await readRange(filePath, idx.offset, stat.size);
-    // Only consume complete lines; a half-written tail is picked up next time.
-    const end = buf.lastIndexOf(10) + 1;
-    if (end > 0) {
-      ingestLines(idx, buf.toString("utf8", 0, end));
-      idx.offset += end;
-    }
+    await ingestRange(idx, filePath, stat.size);
     idx.size = stat.size;
   }
   return idx;

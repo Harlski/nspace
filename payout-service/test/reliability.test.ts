@@ -86,7 +86,7 @@ test("failed sends back off and dead-letter after threshold with audit record", 
   stopPayoutProcessorForTests();
 });
 
-test("service restart mid-queue resumes without double-send", { concurrency: false }, async (t) => {
+test("interrupted send from an earlier version goes to review and is not sent again", { concurrency: false }, async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "payout-reliability-restart-"));
   t.after(() => {
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -128,8 +128,13 @@ test("service restart mid-queue resumes without double-send", { concurrency: fal
   await drainQueueForTests();
   stopPayoutProcessorForTests();
 
-  assert.equal(fake.sends.length, 1);
-  assert.equal(fake.sends[0]?.claimId, claimId);
+  // The earlier version stored no hash, so whether this was paid is unknown.
+  assert.equal(fake.sends.length, 0);
+  const review = fs.readFileSync(
+    path.join(dataDir, "nim-payout-needs-review.jsonl"),
+    "utf8"
+  );
+  assert.equal(JSON.parse(review).claimId, claimId);
 });
 
 test("duplicate enqueue by claimId never double-sends under retry", { concurrency: false }, async (t) => {

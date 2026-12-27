@@ -1,4 +1,4 @@
-import { CANVAS_ROOM_ID, isWildsRoomId, normalizeRoomId } from "./roomLayouts.js";
+import { CANVAS_ROOM_ID, isOverspaceRoomId, isWildsRoomId, normalizeRoomId } from "./roomLayouts.js";
 import { isTutorialRuntimeRoomId, isTutorialStagingRoomId } from "./tutorial/config.js";
 import { compactWalletKey } from "./walletAddresses.js";
 import { WILDS_ROOM_ID } from "./wilds/config.js";
@@ -25,13 +25,14 @@ export type OnlinePlayerWire = {
 
 export type OnlineRoomAccess = { roomName: string | null; canJoin: boolean };
 
-/** Rooms you must get into yourself: the maze, the tutorial, and every Wilds zone after the first. */
+/** Rooms you must get into yourself: the maze, the tutorial, the Overspace, and every Wilds zone after the first. */
 export function isEarnedEntryRoom(roomIdRaw: string): boolean {
   const roomId = normalizeRoomId(roomIdRaw);
   return (
     roomId === CANVAS_ROOM_ID ||
     isTutorialRuntimeRoomId(roomId) ||
     isTutorialStagingRoomId(roomId) ||
+    isOverspaceRoomId(roomId) ||
     (isWildsRoomId(roomId) && roomId !== WILDS_ROOM_ID)
   );
 }

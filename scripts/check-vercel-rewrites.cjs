@@ -39,6 +39,19 @@ if (missingInClient.length || missingInRoot.length) {
   process.exit(1);
 }
 
+/** The page compares its build with this file (client/src/clientRefresh): it must be fresh. */
+for (const [name, config] of [
+  ["vercel.json", rootVercel],
+  ["client/vercel.json", clientVercel],
+]) {
+  const rule = (config.headers ?? []).find((h) => h.source === "/version.json");
+  const cache = rule?.headers.find((h) => h.key === "Cache-Control")?.value;
+  if (cache !== "no-store" || rewriteSources(config).includes("/version.json")) {
+    console.error(`${name}: /version.json must be served as it is, with Cache-Control: no-store.`);
+    process.exit(1);
+  }
+}
+
 /** Server GET routes that are not JSON APIs and need explicit Vercel rewrites. */
 const serverGetPaths = [
   ...serverIndex.matchAll(/app\.get\("(\/[^"?]+)"/g),
@@ -49,7 +62,9 @@ const serverGetPaths = [
       !p.startsWith("/api/") &&
       !p.startsWith("/nim-chart-api/") &&
       !p.includes(":") &&
-      p !== "/analytics/admin"
+      p !== "/analytics/admin" &&
+      // Part of the client build on both hosts.
+      p !== "/version.json"
   );
 
 const rewritePatterns = rootSources.map((s) => {

@@ -4,7 +4,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { addonFilesPlugin } from "../addons/sdk/files.mjs";
 import { createLogger, defineConfig, type Plugin } from "vite";
+import { buildIdPlugin } from "./vite.buildId.js";
+import { nimiqIconsPlugin } from "./vite.nimiqIcons.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -189,13 +192,16 @@ function nspaceAppVersionPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [nspaceAppVersionPlugin(), patchnotesSpaFallbackPlugin()],
+  plugins: [addonFilesPlugin(), nimiqIconsPlugin(), nspaceAppVersionPlugin(), patchnotesSpaFallbackPlugin(), buildIdPlugin()],
   resolve: {
     /**
      * This checkout's catalogs (built by `prebuild` / `build:i18n`), not whichever copy a
      * shared `node_modules` links to: git worktrees share the main checkout's node_modules.
      */
-    alias: { "@nspace/i18n": resolve(__dirname, "../packages/i18n/dist/index.js") },
+    alias: {
+      "@nspace/i18n/all": resolve(__dirname, "../packages/i18n/dist/all.js"),
+      "@nspace/i18n": resolve(__dirname, "../packages/i18n/dist/index.js"),
+    },
   },
   /** Shown on the wallet login / main menu - matches monorepo root `package.json` `version`. */
   define: {
@@ -209,6 +215,7 @@ export default defineConfig({
         analytics: resolve(__dirname, "analytics.html"),
         admin: resolve(__dirname, "admin.html"),
         roomPreview: resolve(__dirname, "roomPreview.html"),
+        replay: resolve(__dirname, "replay.html"),
         adminCosmeticPreview: resolve(__dirname, "adminCosmeticPreview.html"),
         tacs: resolve(__dirname, "tacs.html"),
         privacy: resolve(__dirname, "privacy.html"),
@@ -268,6 +275,16 @@ export default defineConfig({
         configure: attachDevProxyHandlers,
       },
       "/advertise": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+        configure: attachDevProxyHandlers,
+      },
+      "/docs": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+        configure: attachDevProxyHandlers,
+      },
+      "/llms.txt": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
         configure: attachDevProxyHandlers,

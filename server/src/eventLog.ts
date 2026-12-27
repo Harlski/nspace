@@ -1,4 +1,5 @@
 import { reportSlowWork } from "./adminSystemMonitor.js";
+import { appendLine } from "./appendLine.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,14 +21,6 @@ export type EventRecord = {
   roomId: string;
   durationMs?: number;
   payload?: Record<string, unknown>;
-};
-
-export type SessionSummary = {
-  sessionId: string;
-  address: string;
-  roomId: string;
-  startedAt: number;
-  endedAt: number | null;
 };
 
 /**
@@ -81,27 +74,39 @@ function todayFile(): string {
 
 function appendRecord(rec: EventRecord): void {
   ensureLogDir();
-  const line = `${JSON.stringify(rec)}\n`;
-  fs.appendFileSync(todayFile(), line, "utf8");
+  appendLine(todayFile(), JSON.stringify(rec));
 }
 
 export function beginSession(
   address: string,
   roomId: string,
-  opts?: { nimiqPay?: boolean }
+  opts?: {
+    nimiqPay?: boolean;
+    /** Where the player appears, so a replay can start there. */
+    spawn?: { x: number; z: number };
+    device?: string;
+    /** `?stream=1` viewer, not someone playing. */
+    streamObserver?: boolean;
+  }
 ): {
   sessionId: string;
   startedAt: number;
 } {
   const sessionId = crypto.randomBytes(12).toString("hex");
   const startedAt = Date.now();
+  const payload: Record<string, unknown> = {
+    ...(opts?.nimiqPay ? { nimiqPay: true } : {}),
+    ...(opts?.spawn ? { x: opts.spawn.x, z: opts.spawn.z } : {}),
+    ...(opts?.device ? { device: opts.device } : {}),
+    ...(opts?.streamObserver ? { streamObserver: true } : {}),
+  };
   appendRecord({
     ts: startedAt,
     kind: "session_start",
     sessionId,
     address,
     roomId,
-    ...(opts?.nimiqPay ? { payload: { nimiqPay: true } } : {}),
+    ...(Object.keys(payload).length > 0 ? { payload } : {}),
   });
   return { sessionId, startedAt };
 }
@@ -160,7 +165,25 @@ function parseLines(filePath: string): EventRecord[] {
 
 function readEventRecords(filePath: string): EventRecord[] {
   if (!fs.existsSync(filePath)) return [];
-  const raw = fs.readFileSync(filePath, "utf8");
+  return parseEventRecords(fs.readFileSync(filePath, "utf8"));
+}
+
+/** The last records of the newest event file, oldest first; reads at most `maxBytes`. */
+export function readNewestEventRecords(maxBytes: number): EventRecord[] {
+  const file = listEventFiles(1)[0];
+  if (!file) return [];
+  const fd = fs.openSync(file, "r");
+  try {
+    const { size } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, maxBytes));
+    const read = fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    return parseEventRecords(buf.toString("utf8", 0, read));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function parseEventRecords(raw: string): EventRecord[] {
   const out: EventRecord[] = [];
   for (const line of raw.split("\n")) {
     const t = line.trim();
@@ -173,6 +196,35 @@ function readEventRecords(filePath: string): EventRecord[] {
   }
   return out;
 }
+
+/**
+ * Lines of a log file, one batch per chunk read, so the game keeps running during a long scan.
+ * Split on "\n" only: chat text may hold other line separators (U+2028).
+ */
+async function* readEventLines(filePath: string): AsyncGenerator<string[]> {
+  let rest = "";
+  try {
+    const chunks = fs.createReadStream(filePath, {
+      encoding: "utf8",
+      highWaterMark: 256 * 1024,
+    });
+    for await (const chunk of chunks) {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop()!;
+      yield lines;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  yield [rest];
+}
+
+/**
+ * Leading fields of a line as `appendRecord` writes them, up to the session id (1) and address (2).
+ * Lines in any other shape do not match and must be parsed.
+ */
+const EVENT_LINE_OWNER =
+  /^\{"ts":[^,"]*,"kind":"[^"\\]*","sessionId":"([^"\\]*)","address":"([^"\\]*)"/;
 
 /** Event log path for a UTC calendar day (`YYYY-MM-DD`). */
 export function eventLogFileForUtcDay(day: string): string {
@@ -190,80 +242,6 @@ function formatLunaToNim(amountLuna: string): string | null {
   const whole = luna / 100000n;
   const frac = (luna % 100000n).toString().padStart(5, "0");
   return `${whole.toString()}.${frac}`;
-}
-
-/** Unique addresses seen in session_start within recent files. */
-export function listRecentPlayerAddresses(
-  maxDays: number,
-  limit: number
-): string[] {
-  const files = listEventFiles(maxDays);
-  const seen = new Set<string>();
-  for (const fp of files) {
-    for (const rec of parseLines(fp)) {
-      if (rec.kind === "session_start" && rec.address) seen.add(rec.address);
-    }
-  }
-  return [...seen].sort().slice(0, limit);
-}
-
-export function listSessionsForPlayer(
-  address: string,
-  maxDays: number
-): SessionSummary[] {
-  const files = listEventFiles(maxDays);
-  const byId = new Map<
-    string,
-    { roomId: string; startedAt: number; endedAt: number | null }
-  >();
-
-  for (const fp of files) {
-    for (const rec of parseLines(fp)) {
-      if (rec.address !== address) continue;
-      if (rec.kind === "session_start") {
-        byId.set(rec.sessionId, {
-          roomId: rec.roomId,
-          startedAt: rec.ts,
-          endedAt: null,
-        });
-      } else if (rec.kind === "session_end") {
-        const cur = byId.get(rec.sessionId);
-        if (cur) cur.endedAt = rec.ts;
-        else {
-          byId.set(rec.sessionId, {
-            roomId: rec.roomId,
-            startedAt: rec.ts - (rec.durationMs ?? 0),
-            endedAt: rec.ts,
-          });
-        }
-      }
-    }
-  }
-
-  const out: SessionSummary[] = [];
-  for (const [sessionId, v] of byId) {
-    out.push({
-      sessionId,
-      address,
-      roomId: v.roomId,
-      startedAt: v.startedAt,
-      endedAt: v.endedAt,
-    });
-  }
-  out.sort((a, b) => b.startedAt - a.startedAt);
-  return out;
-}
-
-export function getEventsForSession(sessionId: string, maxDays: number): EventRecord[] {
-  const files = listEventFiles(maxDays);
-  const out: EventRecord[] = [];
-  for (const fp of files) {
-    for (const rec of parseLines(fp)) {
-      if (rec.sessionId === sessionId) out.push(rec);
-    }
-  }
-  out.sort((a, b) => a.ts - b.ts);
-  return out;
 }
 
 /** One successful on-chain payout as recorded in gameplay event logs. */
@@ -430,10 +408,10 @@ function compactEventAddress(address: string): string {
 }
 
 /** Previous ended session + today (UTC) NIM/active totals for Connect Notice copy. */
-export function getConnectNoticeStatsForAddress(
+export async function getConnectNoticeStatsForAddress(
   address: string,
   nowMs: number = Date.now()
-): ConnectNoticePlayerStats {
+): Promise<ConnectNoticePlayerStats> {
   const addr = compactEventAddress(address);
   const emptyToday: ConnectNoticeVisitStats = {
     nimEarnedLabel: "0 NIM",
@@ -458,57 +436,75 @@ export function getConnectNoticeStatsForAddress(
   let todayActiveMs = 0;
 
   for (const fp of listEventFiles(3)) {
-    for (const rec of parseLines(fp)) {
-      if (rec.sessionId && sessions.has(rec.sessionId)) {
-        const live = sessions.get(rec.sessionId)!;
-        if (live.endedAt == null && kindContributesToActivePlay(rec.kind)) {
-          const gap = rec.ts - live.lastActivityTs;
-          if (gap >= 0) {
-            live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+    for await (const lines of readEventLines(fp)) {
+      for (const line of lines) {
+        // Most lines belong to others, so read the owner first and parse only what can count.
+        const owner = EVENT_LINE_OWNER.exec(line);
+        if (
+          owner &&
+          !sessions.has(owner[1]!) &&
+          compactEventAddress(owner[2]!) !== addr
+        ) {
+          continue;
+        }
+        let rec: EventRecord;
+        try {
+          rec = JSON.parse(line.trim()) as EventRecord;
+        } catch {
+          continue; // blank or corrupt
+        }
+
+        if (rec.sessionId && sessions.has(rec.sessionId)) {
+          const live = sessions.get(rec.sessionId)!;
+          if (live.endedAt == null && kindContributesToActivePlay(rec.kind)) {
+            const gap = rec.ts - live.lastActivityTs;
+            if (gap >= 0) {
+              live.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+            }
+            live.lastActivityTs = rec.ts;
           }
-          live.lastActivityTs = rec.ts;
         }
-      }
 
-      if (compactEventAddress(rec.address) !== addr) continue;
+        if (compactEventAddress(rec.address) !== addr) continue;
 
-      if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
-        sessions.set(rec.sessionId, {
-          startedAt: rec.ts,
-          endedAt: null,
-          lastActivityTs: rec.ts,
-          activeMs: 0,
-          nimLuna: 0n,
-        });
-        continue;
-      }
+        if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
+          sessions.set(rec.sessionId, {
+            startedAt: rec.ts,
+            endedAt: null,
+            lastActivityTs: rec.ts,
+            activeMs: 0,
+            nimLuna: 0n,
+          });
+          continue;
+        }
 
-      if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
-        const cur = sessions.get(rec.sessionId);
-        if (cur) {
-          const gap = rec.ts - cur.lastActivityTs;
-          if (gap >= 0) {
-            cur.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+        if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
+          const cur = sessions.get(rec.sessionId);
+          if (cur) {
+            const gap = rec.ts - cur.lastActivityTs;
+            if (gap >= 0) {
+              cur.activeMs += Math.min(gap, ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS);
+            }
+            cur.endedAt = rec.ts;
+            cur.lastActivityTs = rec.ts;
           }
-          cur.endedAt = rec.ts;
-          cur.lastActivityTs = rec.ts;
+          continue;
         }
-        continue;
-      }
 
-      if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
-        const p = rec.payload ?? {};
-        const amountLuna =
-          typeof p.amountLuna === "string" && /^\d+$/.test(p.amountLuna)
-            ? BigInt(p.amountLuna)
-            : 0n;
-        const sentAt =
-          typeof p.sentAt === "number" && Number.isFinite(p.sentAt) ? p.sentAt : rec.ts;
-        if (sentAt >= dayStart && sentAt < dayEnd) {
-          todayNimLuna += amountLuna;
+        if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
+          const p = rec.payload ?? {};
+          const amountLuna =
+            typeof p.amountLuna === "string" && /^\d+$/.test(p.amountLuna)
+              ? BigInt(p.amountLuna)
+              : 0n;
+          const sentAt =
+            typeof p.sentAt === "number" && Number.isFinite(p.sentAt) ? p.sentAt : rec.ts;
+          if (sentAt >= dayStart && sentAt < dayEnd) {
+            todayNimLuna += amountLuna;
+          }
+          const cur = sessions.get(rec.sessionId);
+          if (cur) cur.nimLuna += amountLuna;
         }
-        const cur = sessions.get(rec.sessionId);
-        if (cur) cur.nimLuna += amountLuna;
       }
     }
   }

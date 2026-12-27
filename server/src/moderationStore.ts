@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "./jsonFileCache.js";
+import { checkStoreFile } from "./storeGuard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,6 +50,7 @@ function parseStore(): StoreFile {
           : {},
     };
   } catch {
+    checkStoreFile(STORE_FILE);
     return { usernameSetBanned: {}, channelMuted: {}, miningBanned: {} };
   }
 }

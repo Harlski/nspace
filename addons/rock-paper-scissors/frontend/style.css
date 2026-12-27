@@ -1,0 +1,44 @@
+#options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 2px;
+}
+#options button {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  padding: 10px 4px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 12px;
+}
+#options span {
+  font-size: 34px;
+  line-height: 1.2;
+}
+#options button:not(:disabled):hover {
+  background: var(--edge);
+}
+#options button:disabled:not([aria-pressed="true"], .p1, .p2) {
+  opacity: 0.45;
+}
+#options [aria-pressed="true"] {
+  border-color: var(--text);
+}
+#options .p1 {
+  border-color: var(--p1);
+}
+#options .p2 {
+  border-color: var(--p2);
+}
+#options .p1.p2 {
+  border-color: var(--p1) var(--p2) var(--p2) var(--p1);
+}
+#round {
+  min-height: 1.35em;
+  margin: 10px 0 2px;
+  text-align: center;
+  color: var(--muted);
+}

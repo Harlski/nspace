@@ -1,0 +1,43 @@
+.grid {
+  gap: 6px;
+  max-width: 260px;
+}
+.grid button:not(:disabled):hover {
+  background: var(--edge);
+}
+/* First player: a cross. */
+.p1::before,
+.p1::after {
+  content: "";
+  position: absolute;
+  inset: 44% 16%;
+  border-radius: 99px;
+  background: var(--p1);
+  transform: rotate(45deg);
+}
+.p1::after {
+  transform: rotate(-45deg);
+}
+/* Second player: a ring. */
+.p2::before {
+  content: "";
+  position: absolute;
+  inset: 20%;
+  border: solid var(--p2);
+  border-width: clamp(5px, 2.4vw, 9px);
+  border-radius: 50%;
+}
+.last::before,
+.last::after {
+  animation: in 0.18s ease-out;
+}
+@keyframes in {
+  from {
+    opacity: 0;
+    scale: 0.5;
+  }
+}
+.line {
+  background: var(--edge) !important;
+  outline: 2px solid var(--text);
+}

@@ -395,6 +395,17 @@ Words built from small voxels that a player places in a Room with the build menu
 It stands at any spot rather than on a tile, never blocks walking, and belongs to its author.
 _Avoid_: voxel label, 3D sign, signpost (a separate object you open to read).
 
+**Gold Room**:
+A player's space on land whose blocks are gold for a while, paid for by a **Gold Room Gift** and
+mined by everyone else. There is one at a time in the whole game. What the owner built is not
+changed, only shown in gold.
+_Avoid_: sponsored room (that is bought by an advertiser and does not exist yet), event room.
+
+**Gold Room Gift**:
+A payment by one player that makes a chosen space a **Gold Room** for 10, 20 or 30 minutes, with
+the giver's name on the banner.
+_Avoid_: donation, sponsorship, tip.
+
 ## Sessions
 
 **Hourly Activity Digest**:
@@ -560,8 +571,8 @@ An admin-only overlay that shows players' click destinations, **Click Intervals*
 authoritative movement paths so operators can debug pathfinding and visually spot bot-like
 click patterns. Toggled from the Admin overlay Watch tab; not a player-facing feature.
 Click Interval is on whenever this overlay is on — not a second toggle. While active in a
-room, peers also report client-only clicks that never become walk intents (unwalkable goals
-and mine-block clicks).
+room, peers also report mine-block clicks that never become walk intents. Clicks with no way
+to them and clicks on empty blocks are always reported, because **Session Replay** uses them.
 _Avoid_: move debug, path debug, admin path overlay, botting overlay.
 
 **Click Marker**:
@@ -1151,10 +1162,34 @@ _Avoid_: analytics log, replay log, event file.
 
 **Analytics Service**:
 The dedicated sidecar that scans the Event Log and returns overview snapshots, daily-stats
-aggregates, the hourly activity digest, and one wallet's login history. It does not serve
+aggregates, the hourly activity digest, one wallet's login history, Session Replay and Tile
+Heat. It does not serve
 player HTTP, send Telegram, or flush payouts. The game stays the public face of `/analytics`
 and the admin dossier, and fails those reads if this service is down; play continues.
 _Avoid_: analytics worker, stats service, log service, event log service.
+
+**Session Replay**:
+Playing back one **Visit** in the real room, rebuilt from the Event Log. For system admins, to
+learn where the game gets in the way. Not a recording of the screen, and never shows private
+messages.
+_Avoid_: session recording, spectate, timelapse (that is Pixel).
+
+**Visit**:
+One player's stay, from entering the world to leaving, across all the rooms they went to. Made of
+one or more Event Log sessions: every connection is a session, and a door to another room or a
+reload makes a new one. Sessions less than 30 seconds apart are the same Visit.
+_Avoid_: login, playthrough, session (that is one connection).
+
+**Snag**:
+A moment in a Visit where the game may have been in the way: a click with no way to it, the same
+tile clicked three times quickly, mining started and not finished, or a block with no NIM left.
+A place to look, not proof of a problem.
+_Avoid_: signal, error, frustration event, rage click.
+
+**Tile Heat**:
+How much happened on each tile of a room over a date range or in one Visit, by one measure at a
+time: walked, stood, clicked, blocked, mined, mining that came to nothing, or built.
+_Avoid_: density map, activity map.
 
 ## Integrations
 

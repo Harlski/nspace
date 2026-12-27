@@ -253,6 +253,53 @@ export async function createLandIntent(opts: {
   return finishCreate("nspace.land.grant", r);
 }
 
+export async function createGoldRoomIntent(opts: {
+  payerWallet: string;
+  giftId: string;
+  minutes: number;
+  amountLuna: bigint;
+}): Promise<
+  | { ok: true; intent: PublicPaymentIntent }
+  | { ok: false; error: string; status?: number }
+> {
+  const r = await piFetch("/v1/intents", {
+    method: "POST",
+    body: JSON.stringify({
+      featureKind: "nspace.gold_room.gift",
+      payerWallet: opts.payerWallet,
+      featurePayload: {
+        giftId: opts.giftId,
+        minutes: opts.minutes,
+        amountLuna: opts.amountLuna.toString(),
+      },
+      idempotencyKey: `gold:${opts.giftId}`,
+    }),
+  });
+  return finishCreate("nspace.gold_room.gift", r);
+}
+
+export async function createMembershipIntent(opts: {
+  payerWallet: string;
+  level: string;
+  months: number;
+  amountLuna: bigint;
+  idempotencyKey: string;
+}): Promise<
+  | { ok: true; intent: PublicPaymentIntent }
+  | { ok: false; error: string; status?: number }
+> {
+  const r = await piFetch("/v1/intents", {
+    method: "POST",
+    body: JSON.stringify({
+      featureKind: "nspace.membership",
+      payerWallet: opts.payerWallet,
+      featurePayload: { level: opts.level, months: opts.months, amountLuna: opts.amountLuna.toString() },
+      idempotencyKey: opts.idempotencyKey,
+    }),
+  });
+  return finishCreate("nspace.membership", r);
+}
+
 export async function getPaymentIntent(
   intentId: string
 ): Promise<
@@ -348,4 +395,12 @@ export async function verifyPaymentIntentTx(
     };
   }
   return { ok: true, intent, chainOk: true };
+}
+
+/** What the service can take payments for, with the address each goes to. Null without a usable answer. */
+export async function getPaymentRecipients(): Promise<Record<string, string> | null> {
+  const r = await piFetch("/v1/meta/features", { method: "GET" });
+  const recipients = (r.json as { recipients?: unknown } | null)?.recipients;
+  if (!r.ok || !recipients || typeof recipients !== "object") return null;
+  return Object.fromEntries(Object.entries(recipients).filter((e): e is [string, string] => typeof e[1] === "string"));
 }

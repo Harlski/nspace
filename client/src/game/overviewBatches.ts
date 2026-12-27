@@ -39,6 +39,11 @@ export class OverviewBatches {
     this.build();
   }
 
+  /** True while `mesh` is hidden only because a merged batch draws it. */
+  replaces(mesh: THREE.Object3D): boolean {
+    return this.sources.includes(mesh as THREE.Mesh);
+  }
+
   /** Show the sources again and drop the merged batches. */
   clear(): void {
     for (const s of this.sources) s.visible = true;

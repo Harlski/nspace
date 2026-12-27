@@ -10,6 +10,7 @@ import "../mainSiteClient.css";
 import "./forum.css";
 import "./page.css";
 import { getSharedTranslator, t } from "@nspace/i18n";
+import "@nspace/i18n/all";
 import { bootstrapClientI18n } from "../i18n/bootstrap.js";
 import { isTokenExpired } from "../auth/session.js";
 import { mainSiteWalletLogin, renderMainSiteTopbar } from "../ui/analyticsTopbar.js";

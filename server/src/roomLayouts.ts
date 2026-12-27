@@ -53,6 +53,7 @@ import { landExists } from "./land/access.js";
 import { LAND_DISPLAY_NAME, LAND_HUB_DOOR, LAND_ROOM_ID } from "./land/config.js";
 import { LAND_PLAZA } from "./land/rules.js";
 import { WILDS_BOUNDS, WILDS_HUB_DOOR, ZONES as WILDS_ZONES } from "./wilds/layout.js";
+import { OVERSPACE_BOUNDS, OVERSPACE_ROOM_ID } from "./wilds/overspace.js";
 
 const WILDS_ZONE_ROOM_IDS: ReadonlySet<string> = new Set(WILDS_ZONES.map((z) => z.roomId));
 
@@ -269,6 +270,7 @@ const BUILTIN_ROOM_IDS = new Set([
   TUTORIAL_STAGING_ROOM_ID,
   // wilds: reserve the zone ids even when disabled so no player room can claim them
   ...WILDS_ZONE_ROOM_IDS,
+  OVERSPACE_ROOM_ID,
   // land: reserved even when disabled, for the same reason
   LAND_ROOM_ID,
 ]);
@@ -277,6 +279,11 @@ loadRoomRegistry(BUILTIN_ROOM_IDS);
 /** wilds: true for any Wilds zone room (zone 1 is `WILDS_ROOM_ID`) while the feature is on. */
 export function isWildsRoomId(roomId: string): boolean {
   return WILDS_ENABLED && WILDS_ZONE_ROOM_IDS.has(normalizeRoomId(roomId));
+}
+
+/** wilds: the island knocked-out players come to. Not a zone: no enemies, no Wilds HUD. */
+export function isOverspaceRoomId(roomId: string): boolean {
+  return WILDS_ENABLED && normalizeRoomId(roomId) === OVERSPACE_ROOM_ID;
 }
 
 /** land: true for the Land map while there is one, and for official rooms that sell (or sold) land. */
@@ -313,6 +320,7 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
         const zone = WILDS_ZONES.find((z) => z.roomId === normalizeRoomId(id));
         return { ...(zone?.bounds ?? WILDS_BOUNDS) };
       }
+      if (isOverspaceRoomId(id)) return { ...OVERSPACE_BOUNDS };
       // land: only the plaza is base floor; zones and paths are extra floor laid as they are unlocked
       if (id === LAND_ROOM_ID) return { ...LAND_PLAZA };
       if (isCosmeticGalleryRoom(id)) {
@@ -427,7 +435,7 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
 
 export function hasRoom(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
-  if (WILDS_ZONE_ROOM_IDS.has(id)) return WILDS_ENABLED;
+  if (WILDS_ZONE_ROOM_IDS.has(id) || id === OVERSPACE_ROOM_ID) return WILDS_ENABLED;
   if (id === LAND_ROOM_ID) return landExists();
   if (BUILTIN_ROOM_IDS.has(id)) return true;
   if (isCosmeticGalleryRoom(id)) return true;
@@ -443,7 +451,7 @@ export function isPlayerCreatedRoom(roomId: string): boolean {
 
 export function isBuiltinRoomId(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
-  if (WILDS_ZONE_ROOM_IDS.has(id)) return WILDS_ENABLED;
+  if (WILDS_ZONE_ROOM_IDS.has(id) || id === OVERSPACE_ROOM_ID) return WILDS_ENABLED;
   if (id === LAND_ROOM_ID) return landExists();
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) return true;
   return BUILTIN_ROOM_IDS.has(id);
@@ -542,7 +550,7 @@ export function listRoomDefinitions(): RoomDefinition[] {
           },
         ]
       : []),
-    // wilds: only zone 1 is listed; later zones are reached through waystones
+    // wilds: only zone 1 is listed; later zones are reached through waystones, the Overspace by a knockout
     ...(WILDS_ENABLED
       ? [
           {
@@ -643,7 +651,7 @@ export function createRoomWithSize(
   maxOwnedRoomsPerPlayer: number,
   displayName: string,
   isPublic: boolean
-): { ok: true; id: string; bounds: RoomBounds } | { ok: false; reason: string } {
+): { ok: true; id: string; bounds: RoomBounds } | { ok: false; reason: string; full?: boolean } {
   const width = Math.floor(widthTiles);
   const height = Math.floor(heightTiles);
   const sideError = roomSideError(width, height);

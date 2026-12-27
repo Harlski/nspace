@@ -34,15 +34,15 @@ class FakeSocket extends EventEmitter {
 function open(
   address: string,
   windowId: string | null,
-  o: { room?: string; auto?: boolean; stream?: boolean; at?: { x: number; z: number } } = {}
+  o: { room?: string; attempt?: number; auto?: boolean; stream?: boolean; at?: { x: number; z: number } } = {}
 ): FakeSocket | null {
   const roomId = o.room ?? CHAMBER_ROOM_ID;
   const ok = claimAccountForWindow(address, {
-    windowId, autoReconnect: o.auto === true, streamObserver: o.stream === true, roomId,
+    windowId, attempt: o.attempt, autoReconnect: o.auto === true, streamObserver: o.stream === true, roomId,
   });
   if (!ok) return null;
   const sock = new FakeSocket();
-  addClient(roomId, sock as unknown as WebSocket, address, o.at, { windowId, streamObserver: o.stream });
+  addClient(roomId, sock as unknown as WebSocket, address, o.at, { windowId, attempt: o.attempt, streamObserver: o.stream });
   return sock;
 }
 
@@ -92,6 +92,20 @@ test("reconnecting by itself never pushes another window out, but does replace i
   second.gone();
   assert.equal(getWalletCurrentRoomId(who), CHAMBER_ROOM_ID);
   again.gone();
+});
+
+test("an attempt that arrives after a newer one of the same window does not replace it", () => {
+  const who = "NQ07 ONEWINDOW000000000000000000008";
+  const newer = open(who, "a", { attempt: 5, auto: true })!;
+  assert.equal(open(who, "a", { attempt: 4, auto: true }), null);
+  assert.equal(newer.closedWith, null);
+  assert.equal(getWalletCurrentRoomId(who), CHAMBER_ROOM_ID);
+  // The next one does, and so does another window, whose own count starts low.
+  const next = open(who, "a", { attempt: 6 })!;
+  assert.equal(newer.closedWith, WS_OPENED_ELSEWHERE);
+  const other = open(who, "b", { attempt: 1 })!;
+  assert.equal(next.closedWith, WS_OPENED_ELSEWHERE);
+  other.gone();
 });
 
 test("a tab from before this existed is told to reload", () => {

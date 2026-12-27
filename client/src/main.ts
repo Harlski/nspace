@@ -1,16 +1,12 @@
-import { mountShaperPhonePayPage, parseShaperPhonePayPath } from "./cosmetics/shaperPhonePay.js";
-import "./nimiqStyleShell.js";
-import "./style.css";
-import { bootstrapClientI18n } from "./i18n/bootstrap.js";
+/**
+ * The game: everything after the login screen. Loaded behind it by `lobby.ts`; the page itself
+ * starts in `boot.ts`.
+ */
 import { t } from "@nspace/i18n";
 import {
   clearCachedSession,
-  getTokenExpiryMs,
   isTokenExpired,
   listCachedSessions,
-  loadCachedSession,
-  removeCachedSession,
-  saveCachedSession,
 } from "./auth/session.js";
 import { CHAMBER_DEFAULT_SPAWN, ROOM_ID, VIEW_FRUSTUM_SIZE } from "./game/constants.js";
 import {
@@ -33,10 +29,7 @@ import {
   isGateAclAdmin,
   normalizeClientGate,
 } from "./game/gateAuth.js";
-import {
-  consumeGameReturnResume,
-  markGameReturnResume,
-} from "./game/gameReturnResume.js";
+import { markGameReturnResume } from "./game/gameReturnResume.js";
 import {
   peekLastSessionRoomId,
   rememberLastSessionRoomId,
@@ -57,6 +50,7 @@ import {
   isFieldLikeRoomId as worldcupIsFieldLikeRoomId,
   isMatchPitchRoomId as worldcupIsMatchPitchRoomId,
 } from "./worldcup/config.js";
+import { mountCommunityGames } from "./communityGames/index.js";
 import { MOSQUITO_TAG_ENABLED as MOSQUITO_TAG_ENABLED_CLIENT } from "./mosquitoTag/config.js";
 import { mosquitoTagAllowedInRoom } from "./mosquitoTag/policy.js";
 import { listHasTagAddress, sameTagAddress } from "./mosquitoTag/ids.js";
@@ -70,6 +64,7 @@ import { MosquitoTagHud } from "./mosquitoTag/tagHud.js";
 import { LandController } from "./land/controller.js";
 import { isLandServerMsg, noteLandRoom } from "./land/types.js";
 import { WildsController } from "./wilds/controller.js";
+import { isOverspaceRoomId } from "./wilds/overspace/layout.js";
 import { isWildsRoomId, isWildsServerMsg } from "./wilds/types.js";
 import { WorldcupScoreboard } from "./worldcup/scoreboard.js";
 import { WorldcupMatchHud } from "./worldcup/matchHud.js";
@@ -124,6 +119,8 @@ import {
   type TutorialWelcome,
 } from "./tutorial/flow.js";
 import { apiUrl } from "./net/apiBase.js";
+import { refreshMoment, setRefreshPlace } from "./clientRefresh/index.js";
+import { addReloadGuard } from "./clientRefresh/safety.js";
 import {
   connectGameWs,
   WS_OPENED_ELSEWHERE,
@@ -171,6 +168,7 @@ import {
   sendPlaceBlock,
   type DesignWire,
   sendPlaceBillboard,
+  sendPlacePatronsBoard,
   sendUpdateBillboard,
   sendPlacePendingTeleporter,
   sendPlacePendingGate,
@@ -201,6 +199,7 @@ import {
   sendCampaignLinkClick,
   sendSetChallenge,
   sendAcceptChallenge,
+  sendAddonCall,
   sendMosquitoTag,
   sendLeaveMatch,
   sendRequestSpectate,
@@ -210,13 +209,20 @@ import {
   type ServerMessage,
   type MosquitoTagWire,
 } from "./net/ws.js";
+import {
+  AUTO_RECONNECT_OPEN_DEADLINE_MS,
+  AUTO_RECONNECT_WINDOW_MS,
+  autoReconnectWelcomeDeadlineMs,
+  nextAutoReconnectDelayMs,
+} from "./net/reconnectPolicy.js";
+import { withLatestPoses } from "./net/latestPlayerPoses.js";
 import { mergeStateDeltaPlayer } from "./net/mergeStateDeltaPlayer.js";
 import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
 import { mountDayNight } from "./dayNight/index.js";
 import { setSoundFeedbackHost } from "./sound/feedbackApi.js";
 import { mountGameSound } from "./sound/index.js";
-import { windowClosed, windowOpened } from "./ui/oneWindow.js";
+import { topWindow, windowClosed, windowOpened } from "./ui/oneWindow.js";
 import { mountHolidayDressing } from "./holiday/index.js";
 import { mountMiningFx } from "./miningFx/index.js";
 import { isMineTier, MINE_LOOKS, type MineTier } from "./miningFx/tiers.js";
@@ -225,6 +231,7 @@ import type { SaleDisplayEditHandlers } from "./ui/saleDisplayPanels.js";
 import type { SaleDisplayWire } from "./cosmetics/saleDisplayTypes.js";
 import { toggleWalkPathTile } from "./cosmetics/saleDisplayWalkPath.js";
 import { nimToLunaString } from "./ui/objectPrefabAuthoring.js";
+import { BuildHudWorldSync } from "./ui/buildHudWorldSync.js";
 import { createHud } from "./ui/hud.js";
 import { createLoadingFeedbackController } from "./ui/loadingFeedback.js";
 import { invalidateWardrobeCache } from "./cosmetics/api.js";
@@ -250,7 +257,6 @@ import {
 } from "./ui/mobileBrowserPlay.js";
 import {
   enableNimiqPayViewportLayout,
-  initNimiqPayDevEmulation,
   isMobilePortraitDocument,
   isNimiqPayWebViewHost,
   isPseudoFullscreenActive,
@@ -259,31 +265,28 @@ import {
   setPseudoFullscreen,
   tryRequestFullscreen,
   unlockScreenOrientation,
-  waitForNimiqPayWebViewHost,
 } from "./ui/pseudoFullscreen.js";
 import { installInputShell } from "./ui/inputShell.js";
-import {
-  defaultForceUnfreezeExtras,
-  installPayTouchDebug,
-  isPayTouchDebugEnabled,
-  type PayTouchDebugHooks,
-} from "./ui/payTouchDebug.js";
+import { defaultForceUnfreezeExtras, syncPayTouchDebug } from "./ui/payTouchDebug.js";
 import { showLeaveGameConfirm } from "./ui/leaveGameConfirm.js";
+import { GoldRoomController } from "./goldRoom/controller.js";
+import { goldView } from "./goldRoom/mapView.js";
+import type { GoldNow } from "./goldRoom/types.js";
+import { isGoldServerMsg } from "./goldRoom/types.js";
+import { MembershipController } from "./membership/controller.js";
+import { PATRONS_BOARD_KIND } from "./game/billboardVisual.js";
 import { createOverlayBackStack } from "./ui/overlayBackStack.js";
 import { formatWalletAddressConnectAs } from "./formatWalletAddress.js";
 import { walletDisplayName } from "./walletDisplayName.js";
-import { mountPatchnotesPage } from "./patchnotes/mountPatchnotesPage.js";
 import { runUsernamePromptGate } from "./auth/usernamePromptGate.js";
-import { mountMainMenu } from "./ui/mainMenu.js";
-import { raiseEnterCurtain, type EnterCurtain } from "./ui/enterCurtain.js";
-import { mountLoginScene, viewAcrossWindow, type LoginScene } from "./ui/loginScene.js";
-import { parseAuthQrTicketFromPath } from "./auth/qrPayLoginApi.js";
-import { mountQrPayLoginPhonePage } from "./auth/qrPayLoginPhone.js";
+import { openMainMenu, waitForPaintFrames, type EnterGameOptions } from "./lobby.js";
+import type { EnterCurtain } from "./ui/enterCurtain.js";
+import { viewAcrossWindow } from "./ui/loginScene.js";
+import type { NimiqIconId } from "./ui/nimiqIconIds.js";
 import { nimiqIconUseMarkup, nimiqIconifyMarkup } from "./ui/nimiqIcons.js";
 import {
   createDirectInvite,
   isInviteLobbyRoomId,
-  parseJoinSlugFromPath,
 } from "./invite/api.js";
 import { pickPlaySpaceTemplateId } from "./invite/playSpaceTemplatePicker.js";
 import {
@@ -295,7 +298,6 @@ import {
   resolveRoomsJoinTarget,
   sanitizeRoomsJoinCodeInput,
 } from "./invite/playSpaceLayout.js";
-import { mountJoinGate } from "./invite/joinGate.js";
 import { mountRoomCatalogPreview } from "./ui/roomCatalogPreview.js";
 import { createRoomMinimap } from "./ui/roomMinimap.js";
 import { showGetWalletPrompt } from "./invite/getWalletPrompt.js";
@@ -304,20 +306,9 @@ import {
   mountGuestPlaySpaceClosedOnboarding,
 } from "./invite/walletOnboarding.js";
 
-const DEV_CLIENT_BYPASS = import.meta.env.VITE_DEV_AUTH_BYPASS === "1";
-
-/** Let WebGL paint loaded room geometry before lifting the first load's cover. */
-function waitForPaintFrames(count = 2): Promise<void> {
-  return new Promise((resolve) => {
-    let painted = 0;
-    const step = (): void => {
-      painted += 1;
-      if (painted >= count) resolve();
-      else requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
-}
+// For `lobby.ts`, which goes from the login card into the game with them.
+export { raiseEnterCurtain } from "./ui/enterCurtain.js";
+export { mountLoginScene } from "./ui/loginScene.js";
 
 const GATE_CARDINAL: readonly [number, number][] = [
   [1, 0],
@@ -499,36 +490,6 @@ function canModifyBillboardAsViewer(
   return compactWallet(owner) === compactWallet(viewerAddress);
 }
 
-/** Lobby reconnect list: cap rows (`saveCachedSession` keeps newest first). */
-const MAIN_MENU_MAX_CACHED_ACCOUNTS = 4;
-
-let payTouchDebugCleanup: (() => void) | null = null;
-let payTouchDebugHooks: PayTouchDebugHooks = {
-  getSnapshot: () => ({
-    game: null,
-    actionWheelOpen: null,
-    route: typeof location !== "undefined" ? location.pathname : "",
-    pseudoFs: isPseudoFullscreenActive(),
-    payHost: isNimiqPayWebViewHost(),
-  }),
-  onForceUnfreeze: () => {
-    defaultForceUnfreezeExtras();
-  },
-};
-
-function syncPayTouchDebugInstall(): void {
-  if (!isPayTouchDebugEnabled()) {
-    payTouchDebugCleanup?.();
-    payTouchDebugCleanup = null;
-    return;
-  }
-  if (payTouchDebugCleanup) return;
-  payTouchDebugCleanup = installPayTouchDebug(payTouchDebugHooks);
-}
-
-let unmountMainMenu: (() => void) | null = null;
-/** The Hub behind the login card; kept while the card is redrawn (forgetting an account). */
-let loginScene: LoginScene | null = null;
 /** How long the first room may take to build before it is shown anyway. */
 const FIRST_ROOM_BUILD_MS = 3_000;
 let selfAddress = "";
@@ -604,6 +565,7 @@ const ROOM_CHANGE_GIVE_UP_MS = 15_000;
 /**
  * From pressing Enter to the new room spreading out, at least. Long enough for the room to be
  * fetched and built in most cases, so a slow load looks no different from a fast one.
+ * Teleporters skip it: their room spreads out as soon as it is built.
  */
 const PORTAL_MIN_MS = 1_000;
 /** The new room is taken in this long before it may show: time to build it out of sight. */
@@ -624,102 +586,7 @@ function isPixelRoomId(roomId: string): boolean {
   return normalizeRoomId(roomId) === PIXEL_ROOM_ID;
 }
 
-function openMainMenu(notice?: string): void {
-  unlockScreenOrientation();
-  enableMobileBrowserPlayLayout();
-  payTouchDebugHooks = {
-    getSnapshot: () => ({
-      game: null,
-      actionWheelOpen: null,
-      route: location.pathname,
-      pseudoFs: isPseudoFullscreenActive(),
-      payHost: isNimiqPayWebViewHost(),
-    }),
-    onForceUnfreeze: () => {
-      defaultForceUnfreezeExtras();
-    },
-  };
-  syncPayTouchDebugInstall();
-  const app = document.getElementById("app");
-  if (!app) return;
-  const cachedEntries = listCachedSessions();
-  const menuCachedEntries = cachedEntries.slice(0, MAIN_MENU_MAX_CACHED_ACCOUNTS);
-  const cached = loadCachedSession();
-  const hasValid = !!(cached && !isTokenExpired(cached.token));
-  unmountMainMenu?.();
-  unmountMainMenu = mountMainMenu({
-    app,
-    cachedSessions: menuCachedEntries.map((entry) => ({
-      address: entry.address,
-      token: entry.token,
-      updatedAt: entry.updatedAt,
-      expiresAtMs: getTokenExpiryMs(entry.token),
-      isExpired: isTokenExpired(entry.token),
-      nimiqPay: entry.nimiqPay === true || undefined,
-    })),
-    authToken:
-      hasValid && cached && !isTokenExpired(cached.token) ? cached.token : null,
-    devBypass: DEV_CLIENT_BYPASS,
-    notice,
-    onReconnect: async (address) => {
-      const c = listCachedSessions().find((e) => e.address === address);
-      if (!c || isTokenExpired(c.token)) return;
-      const np = c.nimiqPay === true;
-      saveCachedSession(c.token, c.address, np);
-      const gate = await runUsernamePromptGate(c.token, c.address);
-      if (gate === "blocked") return;
-      enterGame(c.token, c.address, np);
-    },
-    onLoggedIn: async (token, address, nimiqPay, usernamePrompt, needsTutorial) => {
-      saveCachedSession(token, address, nimiqPay);
-      const gate = await runUsernamePromptGate(token, address, usernamePrompt);
-      if (gate === "blocked") return;
-      enterGame(token, address, nimiqPay, {
-        freshSignIn: true,
-        needsTutorial: needsTutorial === true,
-      });
-    },
-    onLogout: (address) => {
-      if (address) removeCachedSession(address);
-      else clearCachedSession();
-      openMainMenu();
-    },
-  });
-  loginScene ??= mountLoginScene();
-  app.querySelector(".main-menu__scene-host")?.append(loginScene.el);
-  app.querySelector(".main-menu")?.classList.toggle("main-menu--scene", loginScene.shows(CHAMBER_ROOM_ID));
-}
-
-type EnterGameOptions = {
-  initialRoomId?: string;
-  inviteLinkSlug?: string;
-  freshSignIn?: boolean;
-  needsTutorial?: boolean;
-};
-
-function enterGame(token: string, address: string, nimiqPay?: boolean, opts?: EnterGameOptions): void {
-  const unmount = unmountMainMenu;
-  unmountMainMenu = null;
-  const scene = loginScene ?? mountLoginScene();
-  loginScene = null;
-  const curtain = raiseEnterCurtain({
-    menu: unmount ? document.querySelector<HTMLElement>("#app > .main-menu") : null,
-    scene,
-    onGone: () => unmount?.(),
-  });
-  // Starting the game blocks for a moment: let the card begin to leave first. No frames come
-  // while the tab is hidden, e.g. behind a wallet window.
-  let started = false;
-  const start = (): void => {
-    if (started) return;
-    started = true;
-    startGame(token, address, nimiqPay, opts, curtain);
-  };
-  void waitForPaintFrames(2).then(start);
-  setTimeout(start, 150);
-}
-
-function startGame(
+export function startGame(
   token: string,
   address: string,
   nimiqPay: boolean | undefined,
@@ -746,6 +613,7 @@ function startGame(
   const streamChat = query.has("streamChat");
   const streamDebug = query.has("streamDebug");
   const streamNoScroll = query.has("noScroll");
+  const streamGold = query.has("streamGold");
 
   let ws: WebSocket | null = null;
   /** Admin wants Movement Watch; resent on welcome / reconnect. */
@@ -1107,6 +975,8 @@ function startGame(
   }
   /** When the portal around the player opened (`performance.now()`). */
   let portalOpenedAt = 0;
+  /** This room change came from a teleporter, which has no `PORTAL_MIN_MS`. */
+  let portalSkipsMin = false;
   /** Counts welcomes: an older one that is still waiting must not show the newer room. */
   let arrivalSeq = 0;
   /** False until the first welcome. */
@@ -1116,7 +986,12 @@ function startGame(
    * replaces it block by block, and a portal turns around the player meanwhile (see
    * `PORTAL_MIN_MS`). A small label appears if that takes long.
    */
-  function beginRoomTransition(roomId: string, labelOverride?: string): void {
+  function beginRoomTransition(
+    roomId: string,
+    labelOverride?: string,
+    opts?: { skipPortalMin?: boolean }
+  ): void {
+    portalSkipsMin = opts?.skipPortalMin === true;
     // Capture where we are leaving from whenever we are about to enter The Shaper, so the
     // return target is recorded for *every* navigation path into it (Shop button, room code, …).
     if (targetsTheShaper(roomId)) {
@@ -1224,7 +1099,7 @@ function startGame(
     );
   }
 
-  payTouchDebugHooks = {
+  syncPayTouchDebug({
     getSnapshot: () => ({
       game: game.getTouchDebugState(),
       actionWheelOpen: hud.isActionWheelOpen(),
@@ -1237,8 +1112,7 @@ function startGame(
       hud.hideActionWheel();
       defaultForceUnfreezeExtras();
     },
-  };
-  syncPayTouchDebugInstall();
+  });
   game.setMapOverviewUnlocked(isAdmin(address));
   hud.onTelescopeHoldStart(() => {
     game.beginTelescopeHold();
@@ -1268,6 +1142,7 @@ function startGame(
     {
       revision: () => game.getMinimapRevision(),
       collect: () => game.collectMinimapTiles(),
+      collectEdited: () => game.collectEditedMinimapTiles(),
     },
     (x, z) => {
       if (streamMode || ws?.readyState !== WebSocket.OPEN) return;
@@ -1379,15 +1254,35 @@ function startGame(
   function noticeTagRoomLocked(): void {
     hud.setStatus(t("mosquitoTag.roomLocked"));
   }
+  const communityGames = mountCommunityGames({
+    game,
+    parent: worldcupHudParent,
+    self: () => selfAddress || address,
+    send: (call) => !streamMode && ws !== null && sendAddonCall(ws, call),
+    notice: (text) => hud.setStatus(text),
+    confirmLeave: () =>
+      hud.showConfirm({ title: t("games.leaveTitle"), message: t("games.leaveMessage"), confirmLabel: t("games.leave") }),
+    frameOrigins: [new URL(import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com").origin, "https://challenges.cloudflare.com"],
+    sound: {
+      countdown: (ms) => sound.countdown("game", ms),
+      countdownOff: () => sound.countdownOff("game"),
+      move: () => sound.gameMove(),
+      win: () => sound.gameWon(),
+      rps: (what) => sound.gameShow(what),
+    },
+  });
+  /** True when this player has to stay, and was told or asked. */
   function tagBlocksRoomChange(targetRoomId?: string): boolean {
-    if (!tagRoomLocked()) return false;
+    const locked = tagRoomLocked();
+    if (!locked && !communityGames.playing()) return false;
     if (
       targetRoomId &&
       normalizeRoomId(targetRoomId) === normalizeRoomId(game.getRoomId())
     ) {
       return false;
     }
-    noticeTagRoomLocked();
+    if (locked) noticeTagRoomLocked();
+    else communityGames.close();
     return true;
   }
   function sendJoinRoomGuarded(socket: WebSocket, roomId: string): void {
@@ -1420,6 +1315,7 @@ function startGame(
       voxelTexts: () => game.voxelTexts.list(),
       openShaper: (tab?: Parameters<typeof shaperVendor.open>[0], presetId?: string) =>
         shaperVendor.open(tab, presetId),
+      membershipBanner: () => membership.debug.banner("nudge"),
       /** Screenshot helper: open the checkout on a fake item at a given design + phase. */
       checkoutDemo: (phase: CheckoutPhase, failure?: "cancelled" | "timeout" | "error") => {
         const swatch = (): HTMLElement => {
@@ -1493,6 +1389,19 @@ function startGame(
       }
     },
   });
+  const goldRoom = new GoldRoomController({
+    game,
+    getSocket: () => ws,
+    selfAddress: () => selfAddress || address,
+    toast: (text) => hud.showBriefToast(text),
+    watchOnly: streamMode,
+    opened: (close) => overlayBack.push("goldRoom", close),
+    closed: () => overlayBack.dismiss("goldRoom"),
+    changed: () => land.setGoldGifts(goldRoom.enabled ? (want) => goldRoom.openWindow(want) : null),
+    watch: (now) => {
+      if (streamMode && streamGold) streamToGoldRoom(now);
+    },
+  });
   /** land: the space the chat box talks to, if any. */
   const chatSpaceId = (): number => (hud.isSpaceChatChosen() ? land.chatZoneId : 0);
   let canReturnToLastRoom = false;
@@ -1500,7 +1409,9 @@ function startGame(
     const inHub = normalizeRoomId(game.getRoomId()) === CHAMBER_ROOM_ID;
     const locked = tagRoomLocked();
     const lastRoom = canReturnToLastRoom && !locked;
-    hud.setReturnHomeVisible((lastRoom || !inHub) && !locked, lastRoom);
+    // The portal is the way out of the Overspace; a button beside it would be a way to miss it.
+    const inOverspace = isOverspaceRoomId(game.getRoomId());
+    hud.setReturnHomeVisible((lastRoom || !inHub) && !locked && !inOverspace, lastRoom);
     hud.setRoomNavLocked(locked);
     if (locked) closeRoomsModal();
   };
@@ -1647,10 +1558,17 @@ function startGame(
 
   function syncTutorialAttentionCue(roomId?: string | null): void {
     const rid = roomId ?? game.getRoomId();
+    // Getters: each one searches every block, and only the current tutorial step needs one.
     const targets = resolveTutorialAttentionTargets(tutorialWelcome, rid, {
-      mineTiles: game.listClaimableGoldTiles(),
-      unlockPadTiles: game.listUnlockPadTiles(),
-      exitTile: game.findTutorialHubExitTile(),
+      get mineTiles() {
+        return game.listClaimableGoldTiles();
+      },
+      get unlockPadTiles() {
+        return game.listUnlockPadTiles();
+      },
+      get exitTile() {
+        return game.findTutorialHubExitTile();
+      },
     });
     game.setTutorialAttentionCues(targets);
   }
@@ -1837,8 +1755,43 @@ function startGame(
     }
   }
 
+  /** `?streamGold=1`: the stream goes to the gold room and back to its own room afterwards. */
+  let streamRoomAskedAt = -Infinity;
+  let streamGoldFramed = "";
+  function streamToGoldRoom(now: GoldNow | null): void {
+    const room = now ? normalizeRoomId(now.roomId) : PIXEL_ROOM_ID;
+    if (normalizeRoomId(game.getRoomId()) !== room) {
+      // Asked again only if the other room does not load.
+      if (performance.now() - streamRoomAskedAt < 30_000) return;
+      streamRoomAskedAt = performance.now();
+      connectToRoom(room, undefined, { resume: false });
+      return;
+    }
+    streamRoomAskedAt = -Infinity;
+    if (now) frameGoldRoom(now);
+  }
+
+  /** Hold the camera on the gold instead of panning over the whole room. */
+  function frameGoldRoom(now: GoldNow): void {
+    const key = `${now.roomId}|${JSON.stringify(now.parts)}`;
+    if (streamGoldFramed === key) return;
+    streamGoldFramed = key;
+    streamDirector?.stop();
+    streamDirector = null;
+    const view = goldView(now.parts);
+    game.setStreamPanEnabled(false);
+    game.setStreamCameraMode("detached");
+    game.setCameraLookAtTarget(view.x, 0, view.z, { durationMs: 1500 });
+    game.animateStreamCameraPoseTo(1, 1500);
+    game.animateZoomFrustumTo(view.size, 1500);
+  }
+
   function applyStreamPresentation(): void {
     if (!streamMode) return;
+    if (streamGoldFramed) {
+      streamGoldFramed = "";
+      game.animateStreamCameraPoseTo(0, 0);
+    }
     hud.setStreamCinemaMode(true, {
       showChat: streamChat,
       onLayout: () => game.resize(),
@@ -2396,7 +2349,7 @@ function startGame(
     const n = Math.max(0, Math.floor(room.playerCount));
     const statInner = (
       count: number,
-      iconId: string,
+      iconId: NimiqIconId,
       iconSize: { width: number; height: number }
     ): string =>
       `${count}${nimiqIconifyMarkup(iconId, {
@@ -2744,7 +2697,9 @@ function startGame(
     if (currentId) {
       const displayName = currentRoomMeta?.displayName?.trim().length
         ? currentRoomMeta.displayName.trim()
-        : formatRoomJoinCode(currentId);
+        : isOverspaceRoomId(currentId)
+          ? "the Overspace"
+          : formatRoomJoinCode(currentId);
       roomsModalCurrentLine.textContent = `Currently in ${displayName}`;
     } else {
       roomsModalCurrentLine.textContent = "";
@@ -2872,6 +2827,28 @@ function startGame(
     hud.setForumToken(selfAddress.startsWith("guest:") ? "" : token);
   };
   syncGuestToolbarMode();
+  const membership = new MembershipController({
+    parent: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot,
+    setMenuItem: (visible) => hud.setMembershipVisible(visible),
+    quietMoment: () =>
+      !streamMode &&
+      !game.isRoomChangePending() &&
+      !isWildsRoomId(game.getRoomId()) &&
+      !isOverspaceRoomId(game.getRoomId()) &&
+      !worldcupIsMatchPitchRoomId(game.getRoomId()) &&
+      !tagRoomLocked() && !communityGames.playing() &&
+      topWindow() === null &&
+      !document.querySelector(".external-visit-confirm:not([hidden]), .shaper-co, .shaper-vendor"),
+    onOpenChange: (open, id) => {
+      const close = (): void => (id === "patrons" ? membership.closePatrons() : membership.close());
+      if (open) windowOpened(id, close);
+      else windowClosed(id);
+      if (open) overlayBack.push(id, close);
+      else if (overlayBack.isOpen(id)) overlayBack.dismiss(id);
+    },
+    toast: (text) => hud.showBriefToast(text),
+    paidSound: () => sound.achievement(),
+  });
   let pendingFollow = false;
   hud.onOnlineMenu({
     requestPlayers: () => {
@@ -2884,7 +2861,13 @@ function startGame(
       beginRoomTransition("");
       sendJoinPlayer(ws, playerAddress);
     },
+    openMembership: (usedUp) => {
+      if (usedUp) membership.visitLimit();
+      else void membership.open();
+    },
   });
+  hud.onMembershipOpen(() => void membership.open());
+  if (!streamMode) game.setPatronsBoardClickHandler(() => membership.openPatrons());
   hud.onGetWalletOpen(() => {
     showGetWalletPrompt({ onWebWallet: () => openMainMenu() });
   });
@@ -2928,6 +2911,7 @@ function startGame(
     },
     getAuthToken: () => token,
     onPreviewMine: previewMine,
+    membership: membership.debug,
     onMiningChallengeSelf: (action) => {
       if (ws && ws.readyState === WebSocket.OPEN) {
         sendMiningChallengeSelf(ws, action);
@@ -3428,7 +3412,9 @@ function startGame(
       }
     | { kind: "canvas-exit" }
     | { kind: "teleporter" }
+    | { kind: "overspace" }
     | { kind: "sale-display"; id: string }
+    | { kind: "patrons-board" }
     | { kind: "spectate"; matchId: string; full: boolean }
     | {
         kind: "billboard";
@@ -3451,13 +3437,12 @@ function startGame(
   /** Tells this window apart from others with the same account. */
   const windowId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   /** Silent auto-reconnect after unexpected WebSocket loss (before the disconnect modal). */
-  const AUTO_RECONNECT_GIVE_UP_MS = 10_000;
-  const AUTO_RECONNECT_RETRY_MS = 1500;
-  const AUTO_RECONNECT_SILENT_WELCOME_MS = 2500;
   let autoReconnectActive = false;
   let autoReconnectModalLabel = "Disconnected";
+  /** Null while reconnecting means the window is over: the current attempt is the last one. */
   let autoReconnectGiveUpTimer: ReturnType<typeof setTimeout> | null = null;
   let autoReconnectRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let autoReconnectStartedAt = 0;
   /** Set when the user clicks Reconnect? so a failed attempt shows the modal, not another auto loop. */
   let manualReconnectAttempt = false;
   const stopAutoReconnect = (): void => {
@@ -3490,29 +3475,48 @@ function startGame(
     hideLoadingOverlay();
     hud.setReconnectOffer(true, { label });
     hud.setStatus("");
+    // An old page may be why the server does not let us back in: offer the new one.
+    refreshInRoom();
+    refreshMoment("reconnect");
   };
   const attemptSilentReconnect = (): void => {
     if (!autoReconnectActive || disposed) return;
     connectToRoom(CHAMBER_ROOM_ID, undefined, { resume: true, silent: true });
   };
-  const onAutoReconnectAttemptFailed = (): void => {
+  const onAutoReconnectAttemptFailed = (failure: "closed" | "timedOut"): void => {
     if (!autoReconnectActive || disposed) return;
     if (autoReconnectRetryTimer !== null) return;
+    const delayMs = nextAutoReconnectDelayMs(failure, autoReconnectGiveUpTimer === null);
+    if (delayMs === null) {
+      showReconnectModalAfterGiveUp();
+      return;
+    }
+    if (delayMs === 0) {
+      // Not through a timer: the end of the window could come first and cancel the attempt.
+      attemptSilentReconnect();
+      return;
+    }
     autoReconnectRetryTimer = setTimeout(() => {
       autoReconnectRetryTimer = null;
       attemptSilentReconnect();
-    }, AUTO_RECONNECT_RETRY_MS);
+    }, delayMs);
   };
   const startAutoReconnect = (modalLabel: string): void => {
     stopAutoReconnect();
     autoReconnectActive = true;
+    autoReconnectStartedAt = performance.now();
     autoReconnectModalLabel = modalLabel;
     hud.setReconnectOffer(false);
     hud.setStatus("Attempting to reconnect…", { sticky: true });
     autoReconnectGiveUpTimer = setTimeout(() => {
       autoReconnectGiveUpTimer = null;
-      showReconnectModalAfterGiveUp();
-    }, AUTO_RECONNECT_GIVE_UP_MS);
+      if (autoReconnectRetryTimer !== null) {
+        showReconnectModalAfterGiveUp();
+        return;
+      }
+      // An attempt is under way. Stopping it now would throw away a slow download.
+      hud.setStatus("Slow connection, still reconnecting…", { sticky: true });
+    }, AUTO_RECONNECT_WINDOW_MS);
     attemptSilentReconnect();
   };
   let cancelActiveNimClaim: (() => void) | null = null;
@@ -3578,6 +3582,51 @@ function startGame(
   }
 
   let disposed = false;
+  /** A reload into a new build ends in this room again, as after "Reconnect" (`resume=1`). */
+  const refreshInRoom = (): void => {
+    setRefreshPlace("room", {
+      silent: streamMode,
+      comeBack: {
+        possible: () =>
+          listCachedSessions().some((s) => s.address === address && !isTokenExpired(s.token)),
+        prepare: () => markGameReturnResume(address),
+      },
+    });
+  };
+  const removeReloadGuard = addReloadGuard(() => {
+    if (walletSendNimFlowOpen || unlockPadPayInFlight || tutorialDoorPayInFlight) return "payment";
+    if (land.isTrading()) return "payment";
+    if (chatInput?.value.trim() || saleDisplayPathPick || saleDisplayMoveId) return "draft";
+    if (nimClaimUiRef) return "mining";
+    if (ws?.readyState !== WebSocket.OPEN) return "disconnected";
+    if (game.isRoomChangePending()) return "roomChange";
+    const self = selfAddress || address;
+    const tag = lastMosquitoTag;
+    if (
+      tagRoomLocked() ||
+      communityGames.playing() ||
+      (tag?.phase === "calling" && listHasTagAddress([tag.caller ?? "", ...tag.joiners], self)) ||
+      worldcupSelfChallengeOpen ||
+      worldcupMatchEnterTimer !== null ||
+      (worldcupIsMatchPitchRoomId(worldcupCurrentRoomId) && !worldcupSpectating)
+    ) {
+      return "game";
+    }
+    if (directInviteActive || isInviteLobbyRoomId(worldcupCurrentRoomId) || self.startsWith("guest:")) {
+      return "playSpace";
+    }
+    const room = normalizeRoomId(game.getRoomId());
+    const busy =
+      game.getBuildMode() ||
+      game.getFloorExpandMode() ||
+      game.isAwaitingBuildPick() ||
+      wilds.isActive() ||
+      wilds.overspace.isActive() ||
+      worldcupIsFieldLikeRoomId(room) ||
+      room === CANVAS_ROOM_ID ||
+      room === TUTORIAL_ROOM_ID;
+    return busy ? "engaged" : null;
+  });
   let rafId = 0;
   let idleCleanup: (() => void) | null = null;
   const ac = new AbortController();
@@ -3676,6 +3725,8 @@ function startGame(
   );
 
   function cleanupResources(): void {
+    removeReloadGuard();
+    communityGames.dispose();
     stopAutoReconnect();
     clearWelcomeDeadlineTimer();
     setPseudoFullscreen(false);
@@ -3705,6 +3756,7 @@ function startGame(
       );
     }
     cancelAnimationFrame(rafId);
+    buildHudWorldSync.cancel();
     ac.abort();
     if (
       ws &&
@@ -3716,6 +3768,7 @@ function startGame(
     ws = null;
     adminOverlay.destroy();
     holiday.destroy();
+    membership.dispose();
     dayNight.destroy();
     setSoundFeedbackHost(null);
     sound.destroy();
@@ -3724,6 +3777,7 @@ function startGame(
     voxelTextEditor.dispose();
     persistLastSessionRoomHint();
     roomMinimap.dispose();
+    wilds.dispose();
     game.dispose();
     uninstallShell();
     roomCreateForm.dispose();
@@ -3760,6 +3814,7 @@ function startGame(
     if (disposed) return;
     disposed = true;
     cleanupResources();
+    setRefreshPlace("entering");
     clearCachedSession();
     clearGuestInviteCookie();
     const appEl = document.getElementById("app");
@@ -4135,6 +4190,11 @@ function startGame(
     else if (hud.getStatus() === previous) hud.setStatus("");
   }
 
+  const buildHudWorldSync = new BuildHudWorldSync(
+    () => game.getBuildMode() || game.getFloorExpandMode() || game.isRepositioning(),
+    syncBuildHud
+  );
+
   function syncBuildHud(): void {
     try {
     const barStyle = game.getPlacementBlockStyle();
@@ -4203,7 +4263,10 @@ function startGame(
       return;
     }
     if (game.getBuildMode() && canBuild) {
-      game.setBillboardPlacementPreviewActive(hud.isBillboardModeActive());
+      game.setBillboardPlacementPreviewActive(
+        hud.isBillboardModeActive() || hud.isPatronsBoardModeActive(),
+        hud.isPatronsBoardModeActive() ? PATRONS_BOARD_KIND : ""
+      );
       game.setTeleporterPlacementPreviewActive(hud.isTeleporterModeActive());
       const tpHint = hud.isTeleporterModeActive()
         ? "Teleporter: click an empty floor tile to place, then tap Set to choose a destination."
@@ -4260,6 +4323,7 @@ function startGame(
         )
       );
       syncRoomSidePanels();
+      buildHudWorldSync.redrawn();
     }
   }
 
@@ -4282,6 +4346,7 @@ function startGame(
       | "unlock-pad"
       | "attention-marker"
       | "sale-display"
+      | "patrons-board"
       | "prefab"
   ): void {
     prefabUi.setAllowPublish(welcomeAllowPublishDesign);
@@ -4331,7 +4396,10 @@ function startGame(
   }
 
   hud.onBuildToolSelect((tool) => {
-    game.setBillboardPlacementPreviewActive(tool === "billboard");
+    game.setBillboardPlacementPreviewActive(
+      tool === "billboard" || tool === "patrons-board",
+      tool === "patrons-board" ? PATRONS_BOARD_KIND : ""
+    );
     game.setTeleporterPlacementPreviewActive(tool === "teleporter");
     syncObjectPrefabModes(tool);
     if (tool === "billboard") {
@@ -4724,7 +4792,8 @@ function startGame(
       gamesAvailable:
         WORLDCUP_ENABLED_CLIENT ||
         (MOSQUITO_TAG_ENABLED_CLIENT &&
-          mosquitoTagAllowedInRoom(worldcupCurrentRoomId || game.getRoomId())),
+          mosquitoTagAllowedInRoom(worldcupCurrentRoomId || game.getRoomId())) ||
+        communityGames.startable().length > 0,
       mosquitoTag:
         MOSQUITO_TAG_ENABLED_CLIENT &&
         mosquitoTagAllowedInRoom(worldcupCurrentRoomId || game.getRoomId())
@@ -4744,6 +4813,8 @@ function startGame(
               ) => sendMosquitoTagAction(socket, action),
             }
           : undefined,
+      communityGames: communityGames.startable(),
+      onStartGame: communityGames.start,
       // Usables play centred on you (like the Wilds level-up): no tile to pick.
       onArmDeployable: (sku: string) => {
         hud.clearDeployableArm();
@@ -4791,6 +4862,8 @@ function startGame(
             sendAcceptChallenge(socket, addr);
         },
         onJoinMosquitoTag: () => sendMosquitoTagAction(socket, "join"),
+        games: communityGames.startable(),
+        onPlayGame: communityGames.askPlayer,
         onFreeze: (addr: string, freeze: boolean) => {
           if (socket.readyState === WebSocket.OPEN)
             sendAdminFreeze(socket, addr, freeze);
@@ -4811,12 +4884,14 @@ function startGame(
     });
     hud.onGameCallAction((action, call) => {
       if (socket.readyState !== WebSocket.OPEN) return;
-      if (action === "accept") {
+      if (call.community) {
+        communityGames.onCard(action, call.community.gameId);
+      } else if (action === "accept") {
         sendAcceptChallenge(socket, call.address);
       } else if (action === "cancel" && call.kind === "soccer") {
         worldcupSelfChallengeOpen = false;
         sendSetChallenge(socket, false);
-      } else {
+      } else if (action !== "decline" && action !== "watch") {
         sendMosquitoTagAction(socket, action);
       }
     });
@@ -4945,7 +5020,8 @@ function startGame(
       sendMoveTo(socket, x, z, layer);
     });
     game.setMovementWatchIntentHandler((intent) => {
-      if (!movementWatchActiveInRoom) return;
+      // Clicks that lead nowhere are always reported (session replay). The rest is for Movement Watch.
+      if (intent.reason === "mine" && !movementWatchActiveInRoom) return;
       if (socket.readyState !== WebSocket.OPEN) return;
       sendMovementWatchClickIntent(socket, intent);
     });
@@ -5012,6 +5088,10 @@ function startGame(
       }
       if (hud.isSaleDisplayModeActive()) {
         sendPlaceSaleDisplay(socket, x, z);
+        return;
+      }
+      if (hud.isPatronsBoardModeActive()) {
+        sendPlacePatronsBoard(socket, x, z);
         return;
       }
       // Don't place blocks if in signpost mode
@@ -5346,7 +5426,13 @@ function startGame(
           billboardSelection: {
             id: selectedBb,
             canModify,
-            onEdit: () => {
+            title: spec.billboardKind === PATRONS_BOARD_KIND ? "Patrons board" : undefined,
+            onRotate: spec.billboardKind === PATRONS_BOARD_KIND ? (delta) => {
+              const yaw = game.nextFreeBillboardYaw(selectedBb, delta);
+              if (yaw === null) return hud.showBriefToast("No room to turn it here. Move it first.");
+              sendMoveObstacle(socket, spec.anchorX, spec.anchorZ, 0, spec.anchorX, spec.anchorZ, 0, yaw);
+            } : undefined,
+            onEdit: spec.billboardKind === PATRONS_BOARD_KIND ? undefined : () => {
               const s = game.getBillboardState(selectedBb);
               if (!s) return;
               hud.hideObjectEditPanel();
@@ -5989,6 +6075,15 @@ function startGame(
     if (anchor) {
       hud.setPortalEnterScreenPosition(anchor.x, anchor.y);
     }
+    if (wilds.overspace.canLeave() && !lockPortals) {
+      portalAction = { kind: "overspace" };
+      hud.setPortalEnterLabel(t("wilds.over.leave"));
+      if (!portalEnterVisible) {
+        portalEnterVisible = true;
+        hud.setPortalEnterVisible(true);
+      }
+      return;
+    }
     const standingTp = game.getStandingTeleporter();
     if (standingTp && !lockPortals) {
       portalAction = { kind: "teleporter" };
@@ -6035,6 +6130,15 @@ function startGame(
         }
         return;
       }
+    }
+    if (!streamMode && game.isStandingAtPatronsBoard()) {
+      portalAction = { kind: "patrons-board" };
+      hud.setPortalEnterLabel(t("patrons.see"));
+      if (!portalEnterVisible) {
+        portalEnterVisible = true;
+        hud.setPortalEnterVisible(true);
+      }
+      return;
     }
     const inCanvas = normalizeRoomId(game.getRoomId()) === CANVAS_ROOM_ID;
     if (!inCanvas) {
@@ -6089,7 +6193,10 @@ function startGame(
 
   /** How long the portal has to have been open before this room shows (0 without a portal). */
   const portalMinMsFor = (roomId: string): number =>
-    isMatchPitchChange(roomId) || !game.isRoomChangePending() || prefersReducedMotion()
+    portalSkipsMin ||
+    isMatchPitchChange(roomId) ||
+    !game.isRoomChangePending() ||
+    prefersReducedMotion()
       ? 0
       : PORTAL_MIN_MS;
 
@@ -6105,19 +6212,23 @@ function startGame(
       return;
     }
     if (msg.type === "welcome") {
-      // Moved by the server (a waystone, a knockout): open the portal now.
+      // Moved by the server (a waystone): open the portal now.
       if (
         inRoom &&
         !streamMode &&
+        !wilds.veil.isUp() &&
         !isMatchPitchChange(msg.roomId) &&
         !game.isRoomChangePending() &&
         normalizeRoomId(game.getRoomId()) !== normalizeRoomId(msg.roomId)
       ) {
         portalOpenedAt = performance.now();
+        portalSkipsMin = false;
         game.setRoomChangePending(true);
       }
-      const waitMs =
-        portalMinMsFor(msg.roomId) - PORTAL_BUILD_MS - (performance.now() - portalOpenedAt);
+      // Behind a veil (into and out of the Overspace) the room changes once nothing can be seen.
+      const waitMs = wilds.veil.isUp()
+        ? wilds.veil.msUntilClosed()
+        : portalMinMsFor(msg.roomId) - PORTAL_BUILD_MS - (performance.now() - portalOpenedAt);
       if (waitMs > 0) {
         clearWelcomeDeadlineTimer();
         heldMessages = [{ gen, msg }];
@@ -6141,6 +6252,17 @@ function startGame(
     }
     if (isLandServerMsg(msg)) {
       land.handleMessage(msg);
+      return;
+    }
+    if (isGoldServerMsg(msg)) {
+      goldRoom.handleMessage(msg);
+      return;
+    }
+    if (msg.type === "membershipChanged") {
+      // Shop prices are other ones now.
+      invalidateWardrobeCache();
+      if (msg.paid) void membership.changed();
+      else void membership.refresh();
       return;
     }
     if (msg.type === "cosmeticUnlockGranted") {
@@ -6249,6 +6371,10 @@ function startGame(
       }
       // They came into this room meanwhile: the server has put us next to them already.
       if (msg.reason === "same_room") return;
+      if (msg.reason === "visit_limit") {
+        membership.visitLimit();
+        return;
+      }
       if (followFailed) {
         hud.showBriefToast(t("online.cantJoin"));
         return;
@@ -6338,9 +6464,13 @@ function startGame(
       clearWelcomeDeadlineTimer();
       pendingFollow = false;
       const arrival = ++arrivalSeq;
+      if (!streamMode && !msg.self.address.startsWith("guest:")) membership.start();
       wilds.onRoomWelcome(msg.roomId);
+      /** The window is covered: change the room at once and open the view on the finished one. */
+      const veiled = wilds.veil.isUp();
       noteLandRoom(msg.roomId, msg.land === true);
       land.onRoomWelcome(msg.roomId);
+      goldRoom.onRoomWelcome();
       canReturnToLastRoom = msg.canReturnToLastRoom === true;
       rememberLastSessionRoomId(msg.roomId);
       tutorialFeatureEnabled = msg.tutorialEnabled === true;
@@ -6390,7 +6520,10 @@ function startGame(
         syncTutorialStepCoach(msg.roomId);
         syncTutorialResetMenu(msg.roomId);
       }
-      if (autoReconnectActive || manualReconnectAttempt) {
+      const cameBack = autoReconnectActive || manualReconnectAttempt;
+      const changedRoom =
+        inRoom && normalizeRoomId(game.getRoomId()) !== normalizeRoomId(msg.roomId);
+      if (cameBack) {
         stopAutoReconnect();
         hud.setStatus("");
       }
@@ -6460,7 +6593,7 @@ function startGame(
           ? msg.placeRadiusBlocks
           : 5,
         // A Match Pitch swings the camera round to its own view: nothing to line up with.
-        warp: matchPitchChange ? "sky" : "room",
+        warp: veiled ? undefined : matchPitchChange ? "sky" : "room",
       });
       roomMinimap.setRoom(msg.roomId, { hold: game.isRoomWarping() });
       requestAnimationFrame(() => {
@@ -6691,6 +6824,7 @@ function startGame(
         ? [...msg.others]
         : [msg.self, ...msg.others];
       applyMosquitoTag(msg.mosquitoTag ?? null);
+      communityGames.welcome(msg.addons);
       
       // Load canvas claims if present and wait for them to finish
       if (msg.canvasClaims) {
@@ -6723,13 +6857,24 @@ function startGame(
       if (portalMinMs > 0 && portalLeftMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, portalLeftMs));
       }
-      let glideTo: (() => SceneView | null) | undefined;
-      if (curtain.isUp()) {
-        await curtain.cardGone;
+      const untilBuilt = async (): Promise<void> => {
         const until = performance.now() + FIRST_ROOM_BUILD_MS;
         while (!game.isRoomBuilt() && performance.now() < until && arrival === arrivalSeq) {
           await waitForPaintFrames(1);
         }
+      };
+      if (veiled && !curtain.isUp()) {
+        await untilBuilt();
+        if (arrival === arrivalSeq) {
+          game.skipRoomBlockPhaseIn();
+          dayNight.startWhole();
+          await waitForPaintFrames(2);
+        }
+      }
+      let glideTo: (() => SceneView | null) | undefined;
+      if (curtain.isUp()) {
+        await curtain.cardGone;
+        await untilBuilt();
         if (arrival === arrivalSeq && !streamMode) {
           // The login screen fades straight into the room, so have all of it there: blocks and sky.
           game.skipRoomBlockPhaseIn();
@@ -6781,6 +6926,11 @@ function startGame(
       if (ws && ws.readyState === WebSocket.OPEN) {
         sendListRooms(ws);
         syncAwayPresenceToServer();
+      }
+      if (!disposed && arrival === arrivalSeq) {
+        refreshInRoom();
+        if (cameBack) refreshMoment("reconnect");
+        else if (changedRoom) refreshMoment("roomChange");
       }
       } finally {
         if (joinedViaModalJoin) {
@@ -6990,10 +7140,12 @@ function startGame(
       return;
     }
     if (msg.type === "moveAbort") {
+      lastPlayers = withLatestPoses(lastPlayers, [msg]);
       game.applyMoveAbort(msg);
       return;
     }
     if (msg.type === "poseHeartbeat") {
+      lastPlayers = withLatestPoses(lastPlayers, msg.players);
       game.applyPoseHeartbeat(msg.players);
       return;
     }
@@ -7014,12 +7166,23 @@ function startGame(
       return;
     }
     if (msg.type === "onlinePlayers") {
-      hud.setOnlinePlayers(msg.players);
+      hud.setOnlinePlayers(msg.players, msg.visitsLeft);
       return;
     }
     if (msg.type === "onlineCount") {
       totalOnlinePlayers = Math.max(0, Math.floor(msg.count));
       syncPlayerCountHud();
+      return;
+    }
+    if (
+      msg.type === "addonState" ||
+      msg.type === "addonGone" ||
+      msg.type === "addonResult" ||
+      msg.type === "addonRoom" ||
+      msg.type === "addonShow" ||
+      msg.type === "addonList"
+    ) {
+      communityGames.handle(msg);
       return;
     }
     if (msg.type === "mosquitoTag") {
@@ -7552,7 +7715,7 @@ function startGame(
           );
         }
       }
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "obstaclesDelta") {
       if (
@@ -7604,7 +7767,7 @@ function startGame(
           );
         }
       }
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "extraFloor") {
       if (
@@ -7614,30 +7777,30 @@ function startGame(
         return;
       }
       game.setExtraFloorTiles(msg.tiles);
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "extraFloorDelta") {
       game.applyExtraFloorDelta(msg.add, msg.remove);
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "baseFloorColorDelta") {
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         game.applyBaseFloorColorDelta(msg.add, msg.remove, msg.loadChunks);
         roomMinimap.applyPaint(msg.add);
       }
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "removedBaseFloorDelta") {
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         game.applyRemovedBaseFloorDelta(msg.add, msg.remove);
       }
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "noWalkFloorDelta") {
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         game.applyNoWalkFloorDelta(msg.add, msg.remove);
       }
-      syncBuildHud();
+      buildHudWorldSync.worldChanged();
     }
     if (msg.type === "canvasClaim") {
       // Special case: x=-1, z=-1, address="" means clear all claims
@@ -7710,6 +7873,7 @@ function startGame(
           snapshot_missing: "Prefab data is missing.",
           empty_design: "Prefab is empty.",
           no_bounds: "Room has no build bounds.",
+          designs_unavailable: "Prefabs are not available right now. Please try again later.",
         };
         const code = msg.code ?? "error";
         hud.appendChat(
@@ -7752,6 +7916,13 @@ function startGame(
         hud.appendChat(
           "System",
           "You cannot publish prefabs in this room."
+        );
+        hud.getObjectPrefabAuthoringUi().setPublishBusy(false);
+      }
+      if (msg.code === "designs_unavailable") {
+        hud.appendChat(
+          "System",
+          "Prefabs are not available right now. Please try again later."
         );
         hud.getObjectPrefabAuthoringUi().setPublishBusy(false);
       }
@@ -7892,7 +8063,9 @@ function startGame(
     } else {
       beginRoomTransition(room);
     }
-    requestAnimationFrame(() => {
+    // No frames come while the tab is hidden, and a page may reload there into a new build.
+    const soon = document.hidden ? setTimeout : requestAnimationFrame;
+    soon(() => {
       if (myGen !== connectGen) return;
       if (
         ws &&
@@ -7900,6 +8073,7 @@ function startGame(
       ) {
         ws.close();
       }
+      const autoAttempt = connectOpts?.silent === true && autoReconnectActive;
       ws = connectGameWs(
         token,
         room,
@@ -7982,7 +8156,7 @@ function startGame(
             return;
           }
           if (autoReconnectActive) {
-            onAutoReconnectAttemptFailed();
+            onAutoReconnectAttemptFailed("closed");
             return;
           }
           startAutoReconnect(modalLabel);
@@ -7996,33 +8170,43 @@ function startGame(
           stream: streamMode,
           signIn,
           windowId,
-          autoReconnect: connectOpts?.silent === true && autoReconnectActive,
+          attempt: myGen,
+          autoReconnect: autoAttempt,
           adminInvisible: Boolean(adminInvisibleWanted && isAdmin(address)),
         }
       );
       wireWsHandlers(ws);
-      const welcomeDeadlineMs =
-        connectOpts?.silent === true && autoReconnectActive
-          ? AUTO_RECONNECT_SILENT_WELCOME_MS
-          : 35_000;
+      if (autoAttempt) {
+        const onAttemptTimedOut = (): void => {
+          if (disposed || myGen !== connectGen) return;
+          // Not left to the close event: on a dead connection the browser holds that back.
+          abortInFlightConnect();
+          onAutoReconnectAttemptFailed("timedOut");
+        };
+        welcomeDeadlineTimer = setTimeout(
+          onAttemptTimedOut,
+          AUTO_RECONNECT_OPEN_DEADLINE_MS
+        );
+        ws.addEventListener("open", () => {
+          if (myGen !== connectGen) return;
+          clearWelcomeDeadlineTimer();
+          welcomeDeadlineTimer = setTimeout(
+            onAttemptTimedOut,
+            autoReconnectWelcomeDeadlineMs(performance.now() - autoReconnectStartedAt)
+          );
+        });
+        return;
+      }
       welcomeDeadlineTimer = setTimeout(() => {
         welcomeDeadlineTimer = null;
         if (disposed || myGen !== connectGen) return;
-        if (connectOpts?.silent === true && autoReconnectActive) {
-          if (
-            ws &&
-            (ws.readyState === WebSocket.OPEN ||
-              ws.readyState === WebSocket.CONNECTING)
-          ) {
-            ws.close();
-          }
-          return;
-        }
         manualReconnectAttempt = false;
         hideLoadingOverlay();
         hud.setReconnectOffer(true, { label: "No response" });
         hud.setStatus("");
-      }, welcomeDeadlineMs);
+        refreshInRoom();
+        refreshMoment("reconnect");
+      }, 35_000);
     });
   };
 
@@ -8315,6 +8499,15 @@ function startGame(
       });
       return;
     }
+    if (portalAction?.kind === "patrons-board") {
+      membership.openPatrons();
+      return;
+    }
+    if (portalAction?.kind === "overspace") {
+      // No transition yet: the server answers with the launch, and only that ends in a new room.
+      if (ws) sendEnterPortal(ws);
+      return;
+    }
     if (portalAction?.kind === "sale-display") {
       const wire =
         game.getSaleDisplayWire(portalAction.id) ??
@@ -8343,7 +8536,8 @@ function startGame(
           if (destRoom !== hereRoom) {
             beginRoomTransition(
               tp.targetRoomId,
-              hubWelcome ? "Welcome to the Hub…" : undefined
+              hubWelcome ? "Welcome to the Hub…" : undefined,
+              { skipPortalMin: true }
             );
           }
         }
@@ -8767,17 +8961,16 @@ function startGame(
     // Not during a room change: the players under the cards are leaving, or not shown yet.
     const hideGameCalls =
       hud.isActionWheelOpen() || game.isRoomChangePending() || game.isRoomWarping();
-    hud.setGameCalls(hideGameCalls ? [] : game.getGameCalls());
+    hud.setGameCalls(hideGameCalls ? [] : [...communityGames.cards(), ...game.getGameCalls()]);
     if (worldcupBallEdgeMarker) {
       if (
         worldcupIsFieldLikeRoomId(worldcupCurrentRoomId) &&
         !worldcupSpectating
       ) {
-        const vw = canvasHost.clientWidth;
-        const vh = canvasHost.clientHeight;
+        const { w, h } = game.getCanvasHostSize();
         worldcupBallEdgeMarker.update(
           game.getPrimaryWorldcupBallScreenPosition(),
-          { width: vw, height: vh }
+          { width: w, height: h }
         );
       } else {
         worldcupBallEdgeMarker.hide();
@@ -8795,10 +8988,8 @@ function startGame(
           if (!pos) continue;
           screens.push({ ...pos, isHolder: target.isHolder });
         }
-        mosquitoTagEdgeMarkers.update(screens, {
-          width: canvasHost.clientWidth,
-          height: canvasHost.clientHeight,
-        });
+        const { w, h } = game.getCanvasHostSize();
+        mosquitoTagEdgeMarkers.update(screens, { width: w, height: h });
       }
     }
     sampleCampaignImpressions(now);
@@ -8876,118 +9067,3 @@ function startGame(
     }
   });
 }
-
-function isPatchnotesPath(): boolean {
-  const p = (typeof location !== "undefined" ? location.pathname : "/").replace(/\/$/, "") || "/";
-  return p === "/patchnotes";
-}
-
-function isJoinInvitePath(): boolean {
-  return parseJoinSlugFromPath(location.pathname) !== null;
-}
-
-function isAuthQrLoginPath(): boolean {
-  return parseAuthQrTicketFromPath(location.pathname) !== null;
-}
-
-function bootstrapAuthQrLogin(): void {
-  const ticketId = parseAuthQrTicketFromPath(location.pathname);
-  const app = document.getElementById("app");
-  if (!ticketId || !app) {
-    openMainMenu();
-    return;
-  }
-  mountQrPayLoginPhonePage(app, ticketId);
-}
-
-async function bootstrapJoinInvite(): Promise<boolean> {
-  const slug = parseJoinSlugFromPath(location.pathname);
-  if (!slug || !WORLDCUP_ENABLED_CLIENT) return false;
-  const app = document.getElementById("app");
-  if (!app) return false;
-  try {
-    const waitForGate = mountJoinGate(app, slug);
-    const result = await waitForGate();
-    if (!result.ok) {
-      mountGuestPlaySpaceClosedOnboarding(app, {
-        title: "Cannot join",
-        message: result.error,
-        onWebWallet: () => openMainMenu(),
-      });
-      return true;
-    }
-    history.replaceState(null, "", "/");
-    enterGame(result.token, result.address, result.nimiqPay, {
-      initialRoomId: result.lobbyRoomId,
-      inviteLinkSlug: slug,
-      freshSignIn: true,
-    });
-    return true;
-  } catch (e) {
-    const code = e instanceof Error ? e.message : "join_failed";
-    const message =
-      code === "expired"
-        ? "This invite has expired - ask the host for a new link."
-        : code === "full"
-          ? "This play space is full."
-          : code === "closed"
-            ? "This play space has closed."
-            : "This invite link has expired or is no longer valid.";
-    mountGuestPlaySpaceClosedOnboarding(app, {
-      title: "Cannot join",
-      message,
-      onWebWallet: () => openMainMenu(),
-    });
-    return true;
-  }
-}
-
-function main(): void {
-  bootstrapClientI18n();
-  initNimiqPayDevEmulation();
-  enableNimiqPayViewportLayout();
-  enableMobileBrowserPlayLayout();
-  syncPayTouchDebugInstall();
-  if (isPatchnotesPath()) {
-    document.title = "Patch notes - Nimiq Space";
-    const app = document.getElementById("app");
-    if (app) mountPatchnotesPage(app);
-    return;
-  }
-  document.title = "Nimiq Space";
-  if (isAuthQrLoginPath()) {
-    bootstrapAuthQrLogin();
-    return;
-  }
-  {
-    const shaperPayIntent = parseShaperPhonePayPath(location.pathname);
-    const app = document.getElementById("app");
-    if (shaperPayIntent && app) {
-      mountShaperPhonePayPage(app, shaperPayIntent);
-      return;
-    }
-  }
-  if (isJoinInvitePath()) {
-    void bootstrapJoinInvite();
-    return;
-  }
-  void bootstrapMainMenuOrResume();
-}
-
-async function bootstrapMainMenuOrResume(): Promise<void> {
-  if (consumeGameReturnResume()) {
-    unlockScreenOrientation();
-    await waitForNimiqPayWebViewHost();
-    const cached = loadCachedSession();
-    if (cached && !isTokenExpired(cached.token)) {
-      const gate = await runUsernamePromptGate(cached.token, cached.address);
-      if (gate !== "blocked") {
-        enterGame(cached.token, cached.address, cached.nimiqPay);
-        return;
-      }
-    }
-  }
-  openMainMenu();
-}
-
-main();

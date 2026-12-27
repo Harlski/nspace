@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bufferedRows } from "./jsonFileCache.js";
+import { checkStoreFile } from "./storeGuard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -38,6 +40,7 @@ function readStore(): StoreFile {
   } catch {
     /* fall through */
   }
+  checkStoreFile(STORE_FILE);
   return { sessions: {} };
 }
 
@@ -48,8 +51,14 @@ function writeStore(data: StoreFile): void {
   fs.renameSync(tmp, STORE_FILE);
 }
 
+const store = bufferedRows<PlayerLastSession>(
+  () => STORE_FILE,
+  () => readStore().sessions,
+  (sessions) => writeStore({ sessions })
+);
+
 export function flushPlayerLastSessionSync(): void {
-  /* writes are synchronous on set */
+  store.flush();
 }
 
 export function getPlayerLastSession(
@@ -57,7 +66,7 @@ export function getPlayerLastSession(
 ): PlayerLastSession | null {
   const key = normalizedAddress.trim().toUpperCase();
   if (!key) return null;
-  const row = readStore().sessions[key];
+  const row = store.all()[key];
   if (!row || typeof row !== "object") return null;
   const roomId = String(row.roomId ?? "").trim();
   const x = Number(row.x);
@@ -78,7 +87,7 @@ export function getPlayerLastSession(
 
 /** Players whose last session ended within `maxAgeMs`. One small file, unlike a scan of the event logs. */
 export function listRecentSessionAddresses(maxAgeMs: number, now = Date.now()): string[] {
-  return Object.entries(readStore().sessions)
+  return Object.entries(store.all())
     .filter(([, s]) => now - Number(s?.disconnectedAt) <= maxAgeMs)
     .map(([address]) => address);
 }
@@ -103,13 +112,11 @@ export function setPlayerLastSession(
     typeof session.y === "number" && Number.isFinite(session.y)
       ? session.y
       : undefined;
-  const data = readStore();
-  data.sessions[key] = {
+  store.set(key, {
     roomId,
     x,
     z,
     ...(y !== undefined ? { y } : {}),
     disconnectedAt: session.disconnectedAt ?? Date.now(),
-  };
-  writeStore(data);
+  });
 }

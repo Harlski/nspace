@@ -1,7 +1,7 @@
 /**
  * Wilds DOM HUD: HP bar, activity chip, right-hand action rail (Eat / Bag / Build),
- * bag sheet, build column, toasts and the knocked-out card. Laid out inside the game
- * canvas so landscape letterboxing never pushes it off screen. Touch first, minimal text.
+ * bag sheet, build column, toasts and cards. Laid out inside the game canvas so landscape
+ * letterboxing never pushes it off screen. Touch first, minimal text.
  */
 import type {
   BoardRowWire,
@@ -195,7 +195,7 @@ const CSS = `
 .wilds-toast.warn{color:#ffb38a}
 .wilds-toast.long{white-space:normal;max-width:min(300px,calc(100vw - 20px));border-radius:14px}
 
-/* ---- Cards: Nimiq glass (leaderboard, summit, ranked result); voxel (knocked out) ---- */
+/* ---- Cards: Nimiq glass (leaderboard, summit, ranked result) ---- */
 .wilds-modal{pointer-events:auto;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,20,.5);z-index:60;padding:16px}
 .wilds-card{width:min(360px,100%);background:rgba(31,35,72,.8);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:18px;box-shadow:0 14px 40px rgba(0,0,0,.45);color:#fff;font:600 14px/1.4 Muli,Mulish,system-ui,sans-serif}
 .wilds-card h3{margin:0 0 6px;font:900 19px/1.2 Muli,Mulish,system-ui,sans-serif}
@@ -224,13 +224,6 @@ const CSS = `
 .wilds-rowx{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:8px;padding:7px 10px;border-radius:12px;background:rgba(255,255,255,.05);font-size:13px}
 .wilds-rowx.me{background:rgba(233,178,19,.16);box-shadow:inset 0 0 0 1px rgba(233,178,19,.5)}
 .wilds-rowx.top b{color:#E9B213}
-.wilds-card.voxel{background:#2b3570;backdrop-filter:none;-webkit-backdrop-filter:none;border:3px solid #10153a;border-radius:6px;box-shadow:inset 0 4px 0 rgba(255,255,255,.14),inset 0 -6px 0 rgba(0,0,0,.3),0 8px 0 rgba(0,0,0,.35);text-align:center}
-.wilds-card.voxel h3{text-transform:uppercase;letter-spacing:.5px;text-shadow:0 2px 0 #10153a}
-.wilds-card.voxel .primary{background:#4ade80;color:#0b3d1a;border:3px solid #10153a;border-radius:5px;box-shadow:inset 0 3px 0 rgba(255,255,255,.25),inset 0 -5px 0 rgba(0,0,0,.25);text-transform:uppercase;font-weight:900}
-.wilds-card.voxel .wilds-result{background:#1d2552;border:2px solid #10153a;border-radius:4px}
-.wilds-lost{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:0 0 14px}
-.wilds-lost span{position:relative;width:52px;height:52px;border-radius:4px;background:#1d2552;border:2px solid #10153a;box-shadow:inset 0 3px 0 rgba(0,0,0,.35);font-size:24px;line-height:48px;text-align:center}
-.wilds-lost span em{position:absolute;right:4px;bottom:2px;font:900 12px/1 Muli,Mulish,system-ui,sans-serif;font-style:normal;color:#fff;text-shadow:0 1px 0 #000,0 -1px 0 #000,1px 0 0 #000,-1px 0 0 #000}
 
 /* ---- Camp stone: Nimiq glass ---- */
 .wilds-cs{width:min(360px,100%);border-radius:20px;overflow:hidden;background:rgba(31,35,72,.8);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.45);font-family:Muli,Mulish,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
@@ -300,7 +293,7 @@ const LEAVE_FADE_MS = 500;
 const HP_SEGMENTS = 10;
 
 /** Zone title colour (and glow) by zone index: Meadow, Mire, Crystal Hollow, Ember Ridge, Frostfell, Stormcrown. */
-const ZONE_TINT: Record<number, [string, string]> = {
+export const ZONE_TINT: Record<number, [string, string]> = {
   1: ["#9BE36D", "rgba(95,191,58,.55)"],
   2: ["#B5C96A", "rgba(107,122,42,.55)"],
   3: ["#C9A8FF", "rgba(138,92,255,.55)"],
@@ -1030,27 +1023,6 @@ export class WildsHud {
     this.showCard(card, undefined, wt("summit.keepExploring"));
   }
 
-  showKnockedOut(lost: Inventory, defs: WildsDefs | null, ranked: RankedOutcomeWire | null = null): void {
-    const card = el("div", "wilds-card voxel");
-    card.append(el("h3", undefined, wt("ko.title")));
-    if (ranked) card.append(rankedResultBlock(ranked));
-    const items = Object.entries(lost).filter(([, n]) => (n ?? 0) > 0);
-    if (items.length > 0) {
-      card.append(el("p", "sub", wt("ko.bagStays", { minutes: 20 })));
-      const row = el("div", "wilds-lost");
-      for (const [id, n] of items) {
-        const slot = el("span");
-        slot.append(defs?.items[id] ? itemIconNode(id, defs) : "?");
-        slot.title = defs?.items[id]?.name ?? id;
-        slot.append(el("em", undefined, String(n)));
-        row.append(slot);
-      }
-      card.append(row);
-    }
-    // Only OK closes it: a stray tap beside the card must not hide what you lost.
-    this.showCard(card, undefined, wt("hud.ok"), false);
-  }
-
   /** A ranked run ended some other way (left the Wilds, or recorded while you were away). */
   showRankedResult(r: RankedOutcomeWire): void {
     const card = el("div", "wilds-card");
@@ -1062,8 +1034,7 @@ export class WildsHud {
     this.showCard(card);
   }
 
-  /** `tapOutside`: a tap on the dimmed backdrop closes the card too. */
-  private showCard(card: HTMLElement, onClose?: () => void, okLabel = wt("hud.ok"), tapOutside = true): HTMLElement {
+  private showCard(card: HTMLElement, onClose?: () => void, okLabel = wt("hud.ok")): HTMLElement {
     const wrap = shield(el("div", "wilds-modal"));
     const row = el("div", "wilds-row");
     const ok = el("button", "wilds-pill primary", okLabel);
@@ -1075,7 +1046,7 @@ export class WildsHud {
     card.append(row);
     wrap.append(card);
     wrap.addEventListener("click", (e) => {
-      if (tapOutside && e.target === wrap) {
+      if (e.target === wrap) {
         wrap.remove();
         onClose?.();
       }
@@ -1221,7 +1192,7 @@ export function formatClock(ms: number): string {
   return `${h > 0 ? `${h}:` : ""}${mm}:${String(sec).padStart(2, "0")}`;
 }
 
-function depthLabel(r: { cleared: boolean; depth: number; zoneName: string }): string {
+export function depthLabel(r: { cleared: boolean; depth: number; zoneName: string }): string {
   return r.cleared
     ? `🏔️ ${wt("depth.cleared")}`
     : `${wt("depth.zone", { depth: r.depth })} · ${zoneName(r.depth, r.zoneName)}`;

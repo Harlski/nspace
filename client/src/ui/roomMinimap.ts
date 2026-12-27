@@ -7,6 +7,7 @@ import {
   type RoomBounds,
 } from "../game/roomLayouts.js";
 import { pixelImplicitFloorColorRgb } from "../game/pixelFloorColors.js";
+import { isOverspaceRoomId } from "../wilds/overspace/layout.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import { FIELD_ROOM_ID, isMatchPitchRoomId } from "../worldcup/config.js";
 
@@ -24,6 +25,8 @@ export type MinimapTiles = {
 export type MinimapSource = {
   revision(): number;
   collect(): MinimapTiles;
+  /** Only the tiles edited since the last collect, or null when a full collect is needed. */
+  collectEdited?(): MinimapTile[] | null;
 };
 
 /** What the minimap needs from the game each frame (world tile coordinates). */
@@ -92,14 +95,15 @@ const ZOOM_OUT_ICON = toggleIcon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="
 
 const PIXEL_BOUNDS = getRoomBaseBounds(PIXEL_ROOM_ID);
 
-/** Rooms without a map: the Maze (it would show the route and exit), the Wilds, and soccer. */
+/** Rooms without a map: the Maze (it would show the route and exit), the Wilds with the Overspace, and soccer. */
 export function roomHasMinimap(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
   return !(
     id === CANVAS_ROOM_ID ||
     id === FIELD_ROOM_ID ||
     isMatchPitchRoomId(id) ||
-    isWildsRoomId(id)
+    isWildsRoomId(id) ||
+    isOverspaceRoomId(id)
   );
 }
 
@@ -222,23 +226,8 @@ export function createRoomMinimap(
     boardDirty = true;
   }
 
-  /** Redraw the room (not Pixel) when its floor or blocks changed. */
-  function refreshRoomBoard(): void {
-    if (!bctx || isPixel) return;
-    const revision = source.revision();
-    if (revision === roomRevision) return;
-    const now = performance.now();
-    if (roomRevision !== -1 && now - roomBuiltAt < ROOM_REBUILD_MS) return;
-    const first = roomRevision === -1;
-    roomRevision = revision;
-    roomBuiltAt = now;
-    const { tiles, partial, roomBounds } = source.collect();
-    const next = partial ? roomBounds : (minimapTileBounds(tiles) ?? roomBounds);
-    // A streamed room keeps the parts drawn earlier, so the map fills in as you explore.
-    if (first || !partial || !sameBounds(next, bounds)) {
-      const across = Math.max(next.maxX - next.minX, next.maxZ - next.minZ) + 1;
-      setBoard(next, across > ROOM_DETAIL_MAX_TILES ? 1 : ROOM_TILE_PX);
-    }
+  function paintRoomTiles(tiles: readonly MinimapTile[]): void {
+    if (!bctx) return;
     for (const t of tiles) {
       const px = (t.x - bounds.minX) * tilePx;
       const pz = (t.z - bounds.minZ) * tilePx;
@@ -254,6 +243,42 @@ export function createRoomMinimap(
         bctx.fillRect(px + tilePx - 1, pz, 1, tilePx - 1);
       }
     }
+  }
+
+  /** False when an edit may grow or shrink the map: floor outside it, or its edge taken away. */
+  function keepsBounds(t: MinimapTile): boolean {
+    const inside =
+      t.x >= bounds.minX && t.x <= bounds.maxX && t.z >= bounds.minZ && t.z <= bounds.maxZ;
+    if (t.rgb !== null) return inside;
+    const onEdge =
+      t.x === bounds.minX || t.x === bounds.maxX || t.z === bounds.minZ || t.z === bounds.maxZ;
+    return !(inside && onEdge);
+  }
+
+  /** Redraw the room (not Pixel) when its floor or blocks changed. */
+  function refreshRoomBoard(): void {
+    if (!bctx || isPixel) return;
+    const revision = source.revision();
+    if (revision === roomRevision) return;
+    const now = performance.now();
+    if (roomRevision !== -1 && now - roomBuiltAt < ROOM_REBUILD_MS) return;
+    const first = roomRevision === -1;
+    roomRevision = revision;
+    roomBuiltAt = now;
+    const edited = first ? null : (source.collectEdited?.() ?? null);
+    if (edited && edited.every(keepsBounds)) {
+      paintRoomTiles(edited);
+      boardDirty = true;
+      return;
+    }
+    const { tiles, partial, roomBounds } = source.collect();
+    const next = partial ? roomBounds : (minimapTileBounds(tiles) ?? roomBounds);
+    // A streamed room keeps the parts drawn earlier, so the map fills in as you explore.
+    if (first || !partial || !sameBounds(next, bounds)) {
+      const across = Math.max(next.maxX - next.minX, next.maxZ - next.minZ) + 1;
+      setBoard(next, across > ROOM_DETAIL_MAX_TILES ? 1 : ROOM_TILE_PX);
+    }
+    paintRoomTiles(tiles);
     boardDirty = true;
     syncZoomHint();
   }

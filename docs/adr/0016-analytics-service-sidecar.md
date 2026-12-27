@@ -15,5 +15,5 @@ A dedicated **Analytics Service** sidecar owns Event Log scans for overview snap
 ## Consequences
 
 - `npm run dev` starts the Analytics Service beside the game. Compose runs it by default; `nspace` does not `depends_on` it.
-- Telegram, payout flush, replay, and Event Log writes stay on the game.
+- Telegram, payout flush, and Event Log writes stay on the game. Session replay stayed there too at first; [ADR 0031](0031-session-replay.md) moved it to the Analytics Service.
 - Service-to-service auth is a shared Bearer secret, matching other sidecars.

@@ -1,10 +1,47 @@
 # Deploy with GitHub Actions + Docker on your VPS
 
-Pushing to `main` runs [.github/workflows/deploy-docker.yml](../.github/workflows/deploy-docker.yml): SSH into the server, optionally **POST `/api/hooks/pre-deploy-restart`** (60s countdown for connected players) and **`sleep 60`**, then **`docker compose stop`** (graceful shutdown so the game server flushes persistence), **archive `./data` into `./backups/nspace-data-<UTC-timestamp>.tar.gz`**, then `git fetch` + `git reset --hard origin/main` (not `git pull`), then `docker compose build`, `docker compose up -d`.
+Pushing to `main` runs [.github/workflows/deploy-docker.yml](../.github/workflows/deploy-docker.yml): it SSHes into the server, fetches git, takes [`scripts/deploy-on-host.sh`](../scripts/deploy-on-host.sh) from the new commit, starts it **detached** and follows its log.
 
-World state and logs already live on the **host** at `./data` (Compose bind mount); the backup step copies that tree from disk, not from inside a running container.
+### Order of operations
 
-The workflow assumes the repository is cloned at **`/opt/nspace`** on the host. Change the `cd` path in the workflow if you use a different directory.
+The game is offline only during steps 6 to 9.
+
+1. **Lock** (`.deploy/lock`). A second deploy on the host waits up to 30 minutes for the first. Then `git fetch`; the commit to deploy is fixed here.
+2. **Checks:** tools, readable `data/`, at least 1.5 GB free memory (with swap), and free disk for a full copy of `data/` plus 5 GB.
+3. **Build** from an export of the new commit in `.deploy/build`, one service at a time, tagged `:next`. The images that are running get the tag `:previous`. The checkout and `:latest` do not change.
+4. **Copy `data/`** to `.deploy/staging` while the game writes to it. It is paced to about 50 MB/s so the game does not wait for the disk.
+5. **Player countdown** (60 s, optional, see below). It starts only after build and copy succeeded.
+6. **`docker compose stop`**, so the game server flushes. While the sidecars use their grace period, the copy is brought up to date a second time.
+7. **Final sync** with everything stopped, including deletions. The result is checked against `data/` and becomes `backups/nspace-data-<UTC-timestamp>/`.
+8. **Switch:** `git reset --hard` to the new commit, `:next` becomes `:latest`, then the payout data migration.
+9. **`docker compose up -d --no-build`**, then wait until `/api/health` answers.
+10. **Compress** the copy to `backups/nspace-data-<UTC-timestamp>.tar.gz`, remove `:next`, `docker image prune -f`, and check that every container runs steadily.
+
+The final sync copies a file again when its size, mtime, **ctime** or inode differs from the listing taken before the previous copy. Any write changes the ctime, also one that keeps the size and restores the mtime. SQLite files (with `-wal` / `-shm`) are always copied again.
+
+### When a deploy fails
+
+| What fails | What happens |
+|---|---|
+| Checks, `git fetch`, build, first copy | Nothing was stopped. The game keeps running, checkout and `:latest` are unchanged. |
+| Stop or final sync | The old containers are started again. |
+| Migration, `up`, or the game does not answer within 3 minutes (or restarts 3 times) | Checkout and images go back to the previous version and the stack starts on the **current** `data/`. |
+| Compressing the backup | The new version stays up. The backup stays as an uncompressed folder in `backups/`. |
+| A sidecar does not run steadily, the game does | The new version stays up, the run fails with the container name. |
+| GitHub run cancelled, SSH connection lost | The deploy finishes on the host. See the newest file in `.deploy/logs/`. |
+| Host reboot or `kill -9` while stopped | The stack stays stopped. Deploy again, or run `docker compose up -d --no-build`. |
+
+After a rollback `data/` is **not** restored, because the new version may already have migrated files or sent payouts, and an older payout queue could pay a claim twice. If the previous version cannot read the current data, fix forward or restore by hand from the backup named in the log. Never restore `data/payout-service/` without checking what was sent since.
+
+Manual rollback to the version before the last deploy: `docker compose stop`, `git reset --hard <old commit>`, `docker tag <image>:previous <image>:latest` for each image, then `docker compose up -d --no-build`.
+
+**Stop a running deploy** on the host with `kill -TERM -- -$(cat /opt/nspace/.deploy/pid)`. It undoes what it started, as in the table. **Deploy by hand:** `bash scripts/deploy-on-host.sh` in the checkout; it deploys the newest `origin/main`.
+
+**Runs do not cancel each other** (`cancel-in-progress: false`). GitHub keeps one run waiting behind the running one, and a newer push replaces the waiting run. Every run deploys the newest `main`, so nothing is lost.
+
+World state and logs live on the **host** at `./data` (Compose bind mount); the backup copies that tree from disk, not from inside a container.
+
+The repository is expected at **`/opt/nspace`** on the host. Change `DEPLOY_ROOT` in the workflow if you use a different directory.
 
 ## What you need on the server
 
@@ -14,6 +51,8 @@ The workflow assumes the repository is cloned at **`/opt/nspace`** on the host. 
   - This repo (full clone).
   - A `.env` file next to `docker-compose.yml` (see [Environment](#environment) below).
   - A persistent data directory: create `data/` so the compose file can mount `./data` → world + event logs.
+
+- Free disk for an uncompressed copy of `data/` plus 5 GB, and about 1.5 GB of free memory (or swap) for building next to the running game.
 
 **Important:** The deploy script `cd`s to `/opt/nspace` and runs `git fetch`. That path must be a **full `git clone`**, not an empty folder. If you only `mkdir` without cloning, you get `fatal: not a git repository`.
 
@@ -167,11 +206,11 @@ When **`DEPLOY_RESTART_HOOK_SECRET`** is set in **`/opt/nspace/.env`** (same fil
 2. Add a line: `DEPLOY_RESTART_HOOK_SECRET=<that value>` (no quotes unless your shell requires them for special characters).
 3. Ensure the **`nspace`** container receives it: with the default `env_file: ./.env` in [docker-compose.yml](../docker-compose.yml), the key is passed into the Node process automatically after **`docker compose up -d`** (redeploy once after editing `.env`).
 
-On each push to **`main`**, the deploy script **sources** `.env`, then **`curl`**s `http://127.0.0.1:3001/api/hooks/pre-deploy-restart` with **`Authorization: Bearer <DEPLOY_RESTART_HOOK_SECRET>`** and JSON **`{"etaSeconds":60,"message":"…"}`** (without **`curl -f`**). If the response is **HTTP 200**, the workflow **waits 60 seconds** so clients can show the orange HUD banner before **`docker compose stop`**.
+On each push to **`main`**, the deploy script **sources** `.env`, then **`curl`**s `http://127.0.0.1:3001/api/hooks/pre-deploy-restart` with **`Authorization: Bearer <DEPLOY_RESTART_HOOK_SECRET>`** and JSON **`{"etaSeconds":60,"message":"…"}`** (without **`curl -f`**). If the response is **HTTP 200**, the script **waits for the countdown** so clients can show the orange HUD banner, and stops the stack at about 58 seconds. (At 60 seconds the server exits by itself and Docker would start the old version again.)
 
 - If the secret is **unset**, the script skips the hook and proceeds immediately (same behavior as before this feature).
-- **HTTP 404** — the running container may be an **older image** (route not shipped yet) or the hook is **disabled** (`not_configured` when the process has no secret). The workflow **skips the 60s wait** and continues so the first green deploy after adding the hook still succeeds.
-- **Other errors** (connection refused, **401**, 5xx): the script logs a warning, waits **5 seconds**, then continues.
+- **HTTP 404** — the running container may be an **older image** (route not shipped yet) or the hook is **disabled** (`not_configured` when the process has no secret). 
+- For **404 and any other error** (connection refused, **401**, 5xx) the script logs a warning, waits **5 seconds** instead of 60, then continues.
 
 The hook is also documented in [docs/process.md](process.md). Manual test (inspect HTTP code; avoid **`-f`** if the server might return **404**): `curl -sS -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:3001/api/hooks/pre-deploy-restart -H "Authorization: Bearer $DEPLOY_RESTART_HOOK_SECRET" -H "Content-Type: application/json" -d '{"etaSeconds":60}'`.
 
@@ -237,22 +276,23 @@ After GitHub secrets are set, merging or pushing to `main` will run the workflow
 
 ## Pre-deploy backup (automated)
 
-Each deploy creates **`/opt/nspace/backups/nspace-data-*.tar.gz`** (same `DEPLOY_ROOT` as above) **after** the stack is stopped, so the archive is not taken while containers are writing. The tarball includes the full `data/` tree (world state, `events/`, `data/payout-service/`, optional `data/payment-intent/` if you use that sidecar).
+Each deploy creates **`/opt/nspace/backups/nspace-data-*.tar.gz`**. It holds the state of `data/` with the whole stack stopped (see [Order of operations](#order-of-operations)); only the compression runs later, when the game is back. Files in it belong to the deploy user; the containers run as root and read them either way. The tarball includes the full `data/` tree (world state, `events/`, `data/payout-service/`, optional `data/payment-intent/` if you use that sidecar).
 
-**After** the backup and `git reset`, the workflow runs [`scripts/migrate-payout-data-on-host.sh`](../scripts/migrate-payout-data-on-host.sh) to move any legacy `nim-payout-*` files from `data/` into `data/payout-service/` (idempotent; safe on every deploy). If host permissions block `mv` (Docker writes `data/` as root), the wrapper retries the same migration via a one-off `bash:5-alpine` container. See [payout-cutover-runbook.md](payout-cutover-runbook.md).
+**After** the final sync and `git reset`, the script runs [`scripts/migrate-payout-data-on-host.sh`](../scripts/migrate-payout-data-on-host.sh) to move any legacy `nim-payout-*` files from `data/` into `data/payout-service/` (idempotent; safe on every deploy). If host permissions block `mv` (Docker writes `data/` as root), the wrapper retries the same migration via a one-off `bash:5-alpine` container. See [payout-cutover-runbook.md](payout-cutover-runbook.md).
 
-**`/admin/system`** (system admin wallet) shows green / yellow / red status for **Payment intent**, **Payout**, and **Analytics** sidecars, probe error text, and a `docker compose logs …` hint when not fully healthy. Analytics health is `GET /health` only (never overview).
+**`/admin/system`** (system admin wallet) shows state, release, running time, response time and uptime (24 hours, 7 days) of the game, **payment-intent**, **payout**, **analytics** and **nim-chart**, with probe error text and a `docker compose logs …` hint when one is not healthy. Check there after a deploy that every service runs the new release. The **Setup** list names variables and steps that new features still need. Analytics health is `GET /health` only (never overview).
 
-**Disk:** Monitor free space on the VPS; old archives are not pruned automatically. Remove or rotate archives on a schedule that fits your retention policy.
+**Disk:** A deploy needs free space for an uncompressed copy of `data/` plus 5 GB, and refuses to start without it. Monitor free space on the VPS; old archives are not pruned automatically. Remove or rotate archives on a schedule that fits your retention policy.
 
 ## Troubleshooting
 
-- **Payout migration `Permission denied` during deploy** (`mv … nim-payout-pending.json …`): legacy payout files or `data/payout-service/` were created by Docker as **root** while the SSH deploy user is not. Update to the latest workflow (uses [`scripts/migrate-payout-data-on-host.sh`](../scripts/migrate-payout-data-on-host.sh) with a Docker root retry). **Unblock the VPS now** (stack is stopped after a failed deploy):
+- **`only … MB free, need … MB`** (disk or memory): nothing was stopped. Move old archives out of `backups/`, or free memory / add swap, and run the workflow again.
+- **Payout migration `Permission denied` during deploy** (`mv … nim-payout-pending.json …`): legacy payout files or `data/payout-service/` were created by Docker as **root** while the SSH deploy user is not. Update to the latest workflow (uses [`scripts/migrate-payout-data-on-host.sh`](../scripts/migrate-payout-data-on-host.sh) with a Docker root retry). The deploy goes back to the previous version when the migration fails. To run it by hand:
   ```bash
   cd /opt/nspace
+  docker compose stop
   bash scripts/migrate-payout-data-on-host.sh /opt/nspace
-  docker compose build --pull
-  docker compose up -d --remove-orphans
+  docker compose up -d --no-build
   ```
   Or one-shot: `sudo bash scripts/migrate-payout-data-to-sidecar.sh /opt/nspace`
 - **`docker: command not found`** (exit 127): Docker is not installed, or the **Compose v2** plugin is missing, or `deployer` was never added to the **`docker`** group (and did not start a new session after `usermod`). On the VPS as `deployer`, run `command -v docker && docker compose version`. Install example for Debian/Ubuntu: `sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2` then `sudo usermod -aG docker deployer` and **log out and back in** (or reboot) so group membership applies to SSH sessions.

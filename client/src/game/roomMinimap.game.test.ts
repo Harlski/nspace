@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("three", async (importOriginal) => {
   const THREE = await importOriginal<typeof import("three")>();
@@ -13,7 +13,12 @@ vi.mock("three", async (importOriginal) => {
 });
 
 import { Game } from "./Game.js";
-import { createRoomMinimap, minimapTileBounds, type MinimapTile } from "../ui/roomMinimap.js";
+import {
+  createRoomMinimap,
+  minimapTileBounds,
+  type MinimapSource,
+  type MinimapTile,
+} from "../ui/roomMinimap.js";
 
 function mountPrivateRoom(): Game {
   const host = document.createElement("div");
@@ -151,5 +156,131 @@ describe("room minimap data", () => {
     expect(picks).toHaveLength(2);
     map.dispose();
     getContext.mockRestore();
+  });
+
+  it("reports edited tiles so that the map equals a full collect", () => {
+    const game = mountPrivateRoom();
+    const key = (t: { x: number; z: number }): string => `${t.x},${t.z}`;
+    const drawn = new Map<string, MinimapTile>();
+    for (const t of game.collectMinimapTiles().tiles) drawn.set(key(t), t);
+
+    let seed = 7;
+    const rand = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    for (let round = 0; round < 60; round++) {
+      for (let i = 0; i < 1 + rand(4); i++) {
+        const x = rand(11) - 5;
+        const z = rand(9) - 4;
+        const colorRgb = rand(0xffffff);
+        const y = rand(3);
+        const what = rand(8);
+        if (what < 2) {
+          game.applyObstaclesDelta([{ x, z, y, passable: false, colorRgb }], []);
+        } else if (what === 2) {
+          game.applyObstaclesDelta([], [`${x},${z},${y}`]);
+        } else if (what === 3) {
+          game.applyExtraFloorDelta([{ x, z, colorRgb }], []);
+        } else if (what === 4) {
+          game.applyExtraFloorDelta([], [`${x},${z}`]);
+        } else if (what === 5) {
+          game.applyBaseFloorColorDelta([{ x, z, colorRgb }], []);
+        } else if (what === 6) {
+          game.applyRemovedBaseFloorDelta([`${x},${z}`], []);
+        } else {
+          game.applyRemovedBaseFloorDelta([], [`${x},${z}`]);
+        }
+      }
+      for (const t of game.collectEditedMinimapTiles()!) {
+        if (t.rgb === null) drawn.delete(key(t));
+        else drawn.set(key(t), t);
+      }
+      const full = new Map(game.collectMinimapTiles().tiles.map((t) => [key(t), t]));
+      expect(new Map([...drawn].sort()), `round ${round}`).toEqual(new Map([...full].sort()));
+    }
+  });
+
+  it("asks for a full collect after the room is replaced", () => {
+    const game = mountPrivateRoom();
+    expect(game.collectEditedMinimapTiles()).toBeNull();
+    game.collectMinimapTiles();
+    expect(game.collectEditedMinimapTiles()).toEqual([]);
+    game.setExtraFloorTiles([{ x: 5, z: 0 }]);
+    expect(game.collectEditedMinimapTiles()).toBeNull();
+  });
+});
+
+describe("room minimap redraw", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  function mountMap(tiles: MinimapTile[]): {
+    edit: (edited: MinimapTile[]) => { full: boolean; painted: number };
+  } {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(100);
+    vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    let painted = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () =>
+        new Proxy({} as Record<string, unknown>, {
+          get: (o, k: string) =>
+            k in o ? o[k] : (): void => void (k === "fillRect" && painted++),
+          set: (o, k: string, v) => ((o[k] = v), true),
+        }) as never
+    );
+    let revision = 1;
+    let edits: MinimapTile[] = [];
+    const collect = vi.fn(() => ({
+      tiles,
+      partial: false,
+      roomBounds: { minX: 0, maxX: 4, minZ: 0, maxZ: 4 },
+    }));
+    const source: MinimapSource = {
+      revision: () => revision,
+      collect,
+      collectEdited: () => edits,
+    };
+    const map = createRoomMinimap(
+      document.createElement("div"),
+      () => ({ footprint: null, self: null }),
+      source
+    );
+    map.setRoom("abc123");
+    vi.advanceTimersByTime(3000);
+    expect(collect).toHaveBeenCalledTimes(1);
+    return {
+      edit(edited) {
+        collect.mockClear();
+        painted = 0;
+        edits = edited;
+        revision++;
+        vi.advanceTimersByTime(3000);
+        return { full: collect.mock.calls.length > 0, painted };
+      },
+    };
+  }
+
+  const floor: MinimapTile[] = [];
+  for (let x = 0; x < 5; x++) {
+    for (let z = 0; z < 5; z++) floor.push({ x, z, rgb: 0x808080, raised: false });
+  }
+
+  it("paints only the edited tile", () => {
+    const { full, painted } = mountMap(floor).edit([{ x: 2, z: 2, rgb: 1, raised: false }]);
+    expect(full).toBe(false);
+    expect(painted).toBeGreaterThan(0);
+    expect(painted).toBeLessThan(floor.length);
+  });
+
+  it("collects the whole room when an edit can change its outline", () => {
+    const map = mountMap(floor);
+    expect(map.edit([{ x: 5, z: 2, rgb: 1, raised: false }]).full).toBe(true);
+    expect(map.edit([{ x: 4, z: 2, rgb: null, raised: false }]).full).toBe(true);
+    expect(map.edit([{ x: 2, z: 2, rgb: null, raised: false }]).full).toBe(false);
+    expect(map.edit([{ x: 9, z: 9, rgb: null, raised: false }]).full).toBe(false);
   });
 });

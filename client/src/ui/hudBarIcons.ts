@@ -9,6 +9,7 @@ const ICONS = {
   rooms: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
   forum:
     '<path d="M4 5.5h11a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H9l-4 3.2v-3.2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z"/><path d="M19.5 9.5h.5a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2h-.8v2.6L16 18h-3.5"/>',
+  membership: '<path d="M8.5 4h7a2 2 0 0 1 1.7 1l3.3 6a2 2 0 0 1 0 2l-3.3 6a2 2 0 0 1-1.7 1h-7a2 2 0 0 1-1.7-1l-3.3-6a2 2 0 0 1 0-2l3.3-6a2 2 0 0 1 1.7-1Z"/><path d="M12 8.5v7M8.5 12h7"/>',
   "finish-tutorial": '<path d="M6 21V4h11l-2 4 2 4H6"/>',
   "reset-tutorial": '<path d="M5 12a7 7 0 1 0 2.5-5.4"/><path d="M5 4v4.5h4.5"/>',
   "return-from-shaper": '<path d="M10 7 5 12l5 5M5 12h9a5 5 0 0 1 5 5v1"/>',

@@ -17,6 +17,8 @@ export type ClipId =
   | "wilds-warning"
   | "wilds-hit"
   | "level-up"
+  | "portal-pull"
+  | "portal-pop"
   | "mosquito-pass"
   | "ball-kick";
 

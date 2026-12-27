@@ -16,10 +16,17 @@ import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
 import { itemIconNode } from "./itemIcons.js";
 import { WildsHud } from "./hud.js";
-import { fxLab, fxLabPanelEnabled, makeFxLabPanel } from "./fxLab.js";
+import { fxLab, fxLabPanelEnabled, makeFxLabPanel, makeOverspacePanel } from "./fxLab.js";
 import { gateName, localizeDefs, noticeText, onWildsLocaleChange, waystoneName, wt } from "./i18n.js";
+import { sendEnterPortal, sendMoveTo } from "../net/ws.js";
+import { BUZZ, buzz } from "./overspace/haptics.js";
+import { Overspace } from "./overspace/index.js";
+import { isOverspaceRoomId } from "./overspace/layout.js";
+import { takeSpot } from "./overspace/spot.js";
+import { setSystemBar } from "./overspace/systemBar.js";
 import { PlayerFx } from "./playerFx.js";
 import { WildsScene } from "./scene.js";
+import { Veil } from "./veil.js";
 import {
   WILDS_ROOM_ID,
   isWildsRoomId,
@@ -40,6 +47,11 @@ import {
 const CONTENT_FALLBACK_MS = 5000;
 /** How long the full wind-up bar lingers after the blow (unless the telegraph ends first). */
 const WINDUP_BAR_HOLD_MS = 150;
+/** From the last blow to black. */
+const KNOCKOUT_BLACK_MS = 1300;
+/** And from black to seeing where you are. */
+const WAKE_UP_MS = 2600;
+const SKY_OPENS_MS = 700;
 
 /** `dev-wilds` is zone 1, `dev-wilds-N` zone N. */
 function zoneIndexOfRoom(roomId: string): number {
@@ -51,7 +63,7 @@ export type WildsControllerOpts = {
   game: Game;
   getSocket(): WebSocket | null;
   selfAddress(): string;
-  sound: Pick<GameSound, "wildsWarning" | "wildsHit" | "wildsLevelUp">;
+  sound: Pick<GameSound, "wildsWarning" | "wildsHit" | "wildsLevelUp" | "portalPull" | "portalPop" | "landed">;
 };
 
 /** Height of one stacked block level (matches the game's block size). */
@@ -102,6 +114,10 @@ export class WildsController {
   private readonly numbers = new DamageNumbers();
   private readonly pfx = new PlayerFx();
   private labPanel: HTMLElement | null = null;
+  /** Hides the way into the Overspace and out of it. The room change waits for it (see main.ts). */
+  readonly veil = new Veil();
+  readonly overspace: Overspace;
+  private overspacePanel: HTMLElement | null = null;
   /** FX lab: pretend HP fraction for testing the bar (null = real). */
   private fakeHp: number | null = null;
   private readonly avatarFx: AvatarFx;
@@ -138,8 +154,7 @@ export class WildsController {
   private bags: BagWire[] = [];
   private ownedBlocks = new Set<string>();
   private unhookFrame: (() => void) | null = null;
-  private pendingKnockout: Inventory | null = null;
-  /** Ranked result to show once the room changes (knockout / leaving) or with the summit card. */
+  /** Ranked result to show in the Overspace, with the summit card, or once the room changes. */
   private pendingRanked: RankedOutcomeWire | null = null;
   private zoneName = "";
   private zoneIndex = 0;
@@ -158,14 +173,29 @@ export class WildsController {
       camera: () => o.game.camera,
       canvasRect,
     });
+    const frame = () => (document.querySelector(".letterbox") ?? o.game.renderer.domElement).getBoundingClientRect();
+    this.overspace = new Overspace({
+      game: o.game,
+      selfAddress: o.selfAddress,
+      sound: o.sound,
+      frame,
+      close: (color, ms) => this.veil.close(color, ms),
+      walkTo: (x, z) => {
+        const ws = o.getSocket();
+        if (ws) sendMoveTo(ws, x, z, 0);
+      },
+      leave: () => {
+        const ws = o.getSocket();
+        if (ws) sendEnterPortal(ws);
+      },
+    });
     this.hud = new WildsHud({
       onArmRecipe: () => this.syncBuildTiles(),
       onToggleRemove: () => this.syncBuildTiles(),
       onBuildOpen: () => this.syncBuildTiles(),
       onEat: () => sendWilds(o.getSocket(), { type: "wildsEat" }),
       onPickAbility: (id) => sendWilds(o.getSocket(), { type: "wildsPickAbility", id }),
-      frameRect: () =>
-        (document.querySelector(".letterbox") ?? o.game.renderer.domElement).getBoundingClientRect(),
+      frameRect: frame,
     });
   }
 
@@ -180,8 +210,13 @@ export class WildsController {
   onRoomWelcome(roomId: string): void {
     const inWilds = isWildsRoomId(roomId);
     if (this.active) this.scene.release((obj, dispose) => this.o.game.leaveToRoomWarp(obj, dispose));
+    if (!isOverspaceRoomId(roomId)) {
+      this.leaveOverspace();
+      this.overspace.forget();
+    }
     if (inWilds && !this.active) this.enter();
     else if (!inWilds && this.active) this.exit();
+    if (isOverspaceRoomId(roomId)) this.enterOverspace();
     this.contentReady();
     if (inWilds) {
       this.released = false;
@@ -192,16 +227,38 @@ export class WildsController {
         setTimeout(resolve, CONTENT_FALLBACK_MS);
       });
     }
-    if (!inWilds && this.pendingKnockout) {
-      const lost = this.pendingKnockout;
-      this.pendingKnockout = null;
-      this.hud.showKnockedOut(lost, this.defs, this.pendingRanked);
-      this.pendingRanked = null;
-    }
     if (!inWilds && this.pendingRanked) {
       this.hud.showRankedResult(this.pendingRanked);
       this.pendingRanked = null;
     }
+  }
+
+  private enterOverspace(): void {
+    if (this.overspace.isActive()) return;
+    this.overspace.enter(fxLab.over);
+    // In the portal there is no walking away.
+    this.o.game.setWorldTapInterceptor(() => this.overspace.isLeaving());
+    this.unlisten.push(onWildsLocaleChange(() => this.overspace.relabel()));
+    if (fxLabPanelEnabled()) {
+      this.overspacePanel = makeOverspacePanel((id) => this.overspace.setLook(id));
+      document.body.append(this.overspacePanel);
+    }
+  }
+
+  private leaveOverspace(): void {
+    if (!this.overspace.isActive()) return;
+    this.overspace.exit(this.veil.isUp());
+    this.o.game.setWorldTapInterceptor(null);
+    for (const u of this.unlisten.splice(0)) u();
+    this.overspacePanel?.remove();
+    this.overspacePanel = null;
+  }
+
+  /** Back to the login screen. */
+  dispose(): void {
+    this.leaveOverspace();
+    this.overspace.dispose();
+    this.veil.remove();
   }
 
   /** Resolves when the zone's trees, enemies… are in the scene (at once outside the Wilds). */
@@ -211,6 +268,8 @@ export class WildsController {
 
   /** The room may grow in; the title follows once it does (see the frame hook). */
   onRoomShown(): void {
+    this.overspace.shown();
+    if (this.veil.isUp()) this.veil.open(this.overspace.isActive() ? WAKE_UP_MS : SKY_OPENS_MS);
     if (!this.active) return;
     this.released = true;
     this.o.game.requestRenderFor(3000);
@@ -230,7 +289,7 @@ export class WildsController {
       },
       objects: () => this.scene.listObjects(),
       telegraphs: () => this.scene.debugTelegraphCount(),
-      previewKnockout: (lost: Inventory) => this.hud.showKnockedOut(lost, this.defs),
+      knockOut: (enemy?: string) => this.devKnockOut(enemy),
       buildTiles: () => this.buildTiles(),
       enemyGallery: (x: number, z: number) =>
         this.scene.debugEnemyGallery(x, z, [
@@ -269,6 +328,7 @@ export class WildsController {
           this.fakeHp = steps[(steps.indexOf(this.fakeHp) + 1) % steps.length] ?? null;
           return this.fakeHp === null ? "real" : `${Math.round(this.fakeHp * 100)}%`;
         },
+        knockOut: () => this.devKnockOut(),
       });
       this.hud.addLayer(this.labPanel);
     }
@@ -548,6 +608,33 @@ export class WildsController {
     this.o.game.requestRenderFor(1700);
   }
 
+  /** Knocked out: you tip over, everything goes black, and you wake up in the Overspace. */
+  private knockedOut({ lost, x, z, blow }: Extract<WildsServerMsg, { type: "wildsDeath" }>): void {
+    this.avatarFx.play(this.o.selfAddress(), "fall", performance.now());
+    this.overspace.remember({
+      enemy: blow?.kind ?? null,
+      zoneIndex: this.zoneIndex,
+      zone: this.zoneName,
+      level: this.self?.run.level ?? 1,
+      lost,
+      defs: this.rawDefs,
+      ranked: this.pendingRanked,
+      spot: takeSpot({ at: { x, z }, blow, colorAt: (tx, tz) => this.o.game.getFloorColorAt(tx, tz), things: this.scene.groundThings() }),
+    });
+    buzz(BUZZ.knockout);
+    setTimeout(() => {
+      if (this.veil.isUp()) setSystemBar("#000000");
+    }, KNOCKOUT_BLACK_MS * 0.6);
+    this.pendingRanked = null;
+    this.veil.close("#000", KNOCKOUT_BLACK_MS);
+    this.o.game.requestRenderFor(KNOCKOUT_BLACK_MS + 200);
+  }
+
+  /** FX lab: a real knockout (development servers only), as if by `enemy` or whatever is nearest. */
+  private devKnockOut(enemy?: string): void {
+    sendWilds(this.o.getSocket(), { type: "wildsDevKnockout", enemy });
+  }
+
   /**
    * HP over heads in combat: yourself while fighting or recently hit, others while recently
    * hit (their HP is only known from hit / heal events).
@@ -561,8 +648,8 @@ export class WildsController {
       this.combatHp.set(me, { hp: s.hp, maxHp: s.maxHp, at: recent?.at ?? 0 });
       const bar = fxLab.hpBar;
       const hp = this.fakeHp === null ? s.hp : Math.round(s.maxHp * this.fakeHp);
-      // Always-on bar under your feet (not while arriving)...
-      const feet = bar !== 0 && !this.hud.isArriving() ? this.o.game.getAvatarWorldPosition(me) : null;
+      // Always-on bar under your feet (not while arriving, or still in the air)...
+      const feet = bar !== 0 && !this.hud.isArriving() && !this.overspace.isFalling() ? this.o.game.getAvatarWorldPosition(me) : null;
       this.pfx.setBar(feet ? new THREE.Vector3(feet.x, feet.y, feet.z) : null, hp, s.maxHp, bar);
       // ...or, with the bar off, the old "hp/max" tag where the (hidden) own name tag would be.
       const p = bar === 0 && fighting ? this.o.game.getAvatarWorldPosition(me) : null;
@@ -882,8 +969,11 @@ export class WildsController {
         this.hud.toast(noticeText(msg, this.defs), msg.tone);
         return;
       case "wildsDeath":
-        // Shown after the Hub welcome so it isn't wiped by the room transition.
-        this.pendingKnockout = msg.lost;
+        // The room change right behind this waits until the view is black.
+        this.knockedOut(msg);
+        return;
+      case "wildsAscend":
+        this.overspace.ascend(msg.address, msg.ms);
         return;
       case "wildsPing":
         sendWilds(this.o.getSocket(), { type: "wildsPong", t: msg.t });

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   ANALYTICS_EVENT_KINDS,
   logGameplayEvent,
+  readNewestEventRecords,
 } from "./eventLog.js";
 import {
   fetchSentHistoryFromService,
@@ -149,11 +150,34 @@ function appendSyncedId(file: string, id: string): void {
   }
 }
 
+/** Enough for thousands of events; normally the first ones read end the search. */
+const UNSAVED_ID_SEARCH_BYTES = 4 * 1024 * 1024;
+
+/**
+ * An event is written before its ID. If the server stopped in between, the ID is only in the event
+ * log: take the newest payout events from there until one whose ID was saved.
+ */
+function recoverUnsavedSentIds(): void {
+  try {
+    for (const rec of readNewestEventRecords(UNSAVED_ID_SEARCH_BYTES).reverse()) {
+      if (rec?.kind !== ANALYTICS_EVENT_KINDS.nimPayoutSent) continue;
+      const claimId = normalizeClaimId(rec.payload?.claimId);
+      if (!claimId) continue;
+      if (syncedSentClaimIds.has(claimId)) return;
+      syncedSentClaimIds.add(claimId);
+      appendSyncedId(SYNCED_CLAIM_IDS_FILE, claimId);
+    }
+  } catch (e) {
+    console.error("[payout-analytics] Failed to look for unsaved IDs:", e);
+  }
+}
+
 let initialized = false;
 
 export function initPayoutAnalyticsBridgeForRuntime(): void {
   loadSyncedIds(SYNCED_CLAIM_IDS_FILE, syncedSentClaimIds);
   loadSyncedIds(SYNCED_DEAD_LETTERS_FILE, syncedDeadLetterClaimIds);
+  recoverUnsavedSentIds();
   initialized = true;
 }
 
@@ -344,6 +368,10 @@ const BACKFILL_SINCE_MS = Math.max(
   Number(process.env.PAYOUT_ANALYTICS_BACKFILL_SINCE_MS ?? Date.parse("2026-06-21T00:00:00.000Z"))
 );
 
+const BACKFILL_PAGE_ROWS = 500;
+/** The most rows the payout service puts in one page. */
+const BACKFILL_MAX_PAGE_ROWS = 5000;
+
 export async function backfillPayoutAnalyticsFromServiceOnce(): Promise<{
   sentRecorded: number;
   sentSkipped: number;
@@ -356,18 +384,17 @@ export async function backfillPayoutAnalyticsFromServiceOnce(): Promise<{
   let sentRecorded = 0;
   let sentSkipped = 0;
   let cursor = sinceMs;
+  let limit = BACKFILL_PAGE_ROWS;
   for (;;) {
-    const batch = await fetchSentHistoryFromService({ sinceMs: cursor, limit: 500 });
+    const batch = await fetchSentHistoryFromService({ sinceMs: cursor, limit });
     if (!batch.ok) {
       console.warn(
         `[payout-analytics] Backfill skipped: ${batch.error}`
       );
       break;
     }
-    if (batch.data.length === 0) break;
-    let maxSentAt = cursor;
-    for (const row of batch.data) {
-      maxSentAt = Math.max(maxSentAt, row.sentAt);
+    const { rows, rowCount, lastSentAt } = batch.data;
+    for (const row of rows) {
       const out = recordPayoutSentAnalyticsEvent({
         claimId: row.claimId,
         recipientAddress: row.recipient,
@@ -386,8 +413,19 @@ export async function backfillPayoutAnalyticsFromServiceOnce(): Promise<{
       if (out.recorded) sentRecorded += 1;
       else sentSkipped += 1;
     }
-    if (batch.data.length < 500) break;
-    cursor = maxSentAt + 1;
+    if (rowCount < limit) break;
+    // More sends can share the last time of a full page, so the next page starts at that time
+    // again; sends that are already recorded are skipped.
+    if (lastSentAt > cursor) {
+      cursor = lastSentAt;
+      limit = BACKFILL_PAGE_ROWS;
+    } else if (limit < BACKFILL_MAX_PAGE_ROWS) {
+      limit = BACKFILL_MAX_PAGE_ROWS;
+    } else {
+      console.warn(`[payout-analytics] Backfill: over ${limit} sends at ${cursor}, rest skipped`);
+      cursor += 1;
+      limit = BACKFILL_PAGE_ROWS;
+    }
   }
   if (sentRecorded > 0) {
     console.log(

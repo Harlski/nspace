@@ -12,6 +12,9 @@ Subscribe and fan-out require `isAdmin` (wallet allowlist). Core rejects (`rate_
 localStorage and resubscribe across reconnect/room join; the regular `state` / `moveOrder`
 stream stays unchanged.
 
+> **Updated by [ADR 0031](0031-session-replay.md):** `no_path` and `mine_empty` are now sent whether or not
+> anyone is watching, because session replay logs them. Fan-out to admins, and `mine`, still need a subscriber.
+
 Client-only clicks that never become `moveTo` (local `no_path`, mine / empty-mine primary
 clicks) are reported as `movementWatchClickIntent` **only while** the room has at least one
 subscriber (`movementWatchActive` broadcast to the room). The server validates reason codes and

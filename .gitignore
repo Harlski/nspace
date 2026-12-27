@@ -49,6 +49,8 @@ server/data/
 data/
 # Pre-deploy archives (VPS or local ops scripts)
 backups/
+# Deploy script working files on the host (lock, logs, build export)
+.deploy/
 
 .agents/
 # Cursor local state; repo skills under .cursor/skills/ stay tracked

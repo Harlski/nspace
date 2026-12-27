@@ -2,6 +2,7 @@ import "./mainSiteClient.css";
 import { signLoginChallenge } from "./auth/nimiq.js";
 import { completeWalletPayloadAuthWithTermsPrivacyRetry } from "./auth/authTermsPrivacyVerify.js";
 import { isTokenExpired } from "./auth/session.js";
+import "@nspace/i18n/all";
 import { bootstrapClientI18n } from "./i18n/bootstrap.js";
 import { apiUrl } from "./net/apiBase.js";
 import { refreshMainSiteNavFromSession, renderMainSiteTopbar } from "./ui/analyticsTopbar.js";

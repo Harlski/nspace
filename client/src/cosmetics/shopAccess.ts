@@ -43,6 +43,3 @@ export function isShaperReachable(): boolean {
 }
 
 export const SHOP_COMING_SOON_HEADING = "COMING SOON";
-
-export const SHOP_COMING_SOON_BODY =
-  "The cosmetic shop isn't open yet. Wardrobe still holds what you've earned through Achievements.";

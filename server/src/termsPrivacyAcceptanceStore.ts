@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cachedFileRead } from "./jsonFileCache.js";
+import { checkStoreFile } from "./storeGuard.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "./termsPrivacyVersion.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +55,7 @@ function readPath(storePath: string): StoreFile | null {
   } catch {
     /* fall through */
   }
+  checkStoreFile(storePath);
   return null;
 }
 
@@ -81,6 +84,16 @@ function readStoreMerged(): StoreFile {
   return { consents: mergeConsents(primary, legacy) };
 }
 
+/** Shared copies for the check at every login. */
+const readPrimary = cachedFileRead(STORE_FILE, () => readPath(STORE_FILE));
+const readLegacy = cachedFileRead(LEGACY_STORE_PATH, () => readPath(LEGACY_STORE_PATH));
+
+function acceptanceOf(key: string): AcceptanceRow | undefined {
+  const only = (s: StoreFile | null): StoreFile | null =>
+    s?.consents[key] ? { consents: { [key]: s.consents[key] } } : null;
+  return mergeConsents(only(readPrimary()), legacyCompanionPath() ? only(readLegacy()) : null)[key];
+}
+
 function writeStore(data: StoreFile): void {
   ensureDir();
   const tmp = `${STORE_FILE}.tmp`;
@@ -92,8 +105,7 @@ function writeStore(data: StoreFile): void {
 export function hasAcceptedCurrentTermsPrivacyDocs(normalizedWallet: string): boolean {
   const key = normalizeWalletKey(normalizedWallet);
   if (!key) return false;
-  const row = readStoreMerged().consents[key];
-  return row?.acceptedVersion === TERMS_PRIVACY_DOCS_VERSION;
+  return acceptanceOf(key)?.acceptedVersion === TERMS_PRIVACY_DOCS_VERSION;
 }
 
 export function recordTermsPrivacyAcceptance(normalizedWallet: string, version: string): void {

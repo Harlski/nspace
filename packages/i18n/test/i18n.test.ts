@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
@@ -7,7 +8,7 @@ import {
   parseAcceptLanguage,
   resolveLocale,
   SUPPORTED_LOCALES,
-} from "../src/index.js";
+} from "../src/all.js";
 
 describe("resolveLocale", () => {
   it("prefers explicit Locale Preference", () => {
@@ -93,7 +94,7 @@ describe("wilds catalog", () => {
   it("formats every wilds string without falling back", () => {
     const values = { index: 2, total: 6, clock: "1:02", count: 3, minutes: 20, depth: 3, day: "2026-01-01",
       zone: "Z", gate: "G", gateLower: "g", waystone: "W", node: "N", item: "I", itemLower: "i", ability: "A",
-      icon: "*", recipe: "R", cost: "1", level: 7 };
+      icon: "*", recipe: "R", cost: "1", level: 7, enemy: "E" };
     for (const loc of locales) {
       const i18n = createTranslator(loc);
       const cat = read(loc);
@@ -137,12 +138,49 @@ describe("sound catalog", () => {
   const read = (loc: string) =>
     JSON.parse(readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), "utf8")) as Record<string, string>;
 
+  it("has every community games key in every locale", () => {
+    const keys = Object.keys(read("en")).filter((k) => k.startsWith("games."));
+    assert.ok(keys.length > 30);
+    for (const loc of SUPPORTED_LOCALES) {
+      const cat = read(loc);
+      assert.deepEqual(keys.filter((k) => !(k in cat)), [], `${loc} is missing community games keys`);
+    }
+  });
+
   it("has every sound key in every locale", () => {
     const keys = Object.keys(read("en")).filter((k) => k.startsWith("sound."));
     assert.ok(keys.length > 40);
     for (const loc of SUPPORTED_LOCALES) {
       const cat = read(loc);
       assert.deepEqual(keys.filter((k) => !(k in cat)), [], `${loc} is missing sound keys`);
+    }
+  });
+});
+
+describe("catalogs on demand", () => {
+  // A process of its own: this one has them all.
+  const run = (code: string): unknown => {
+    const index = new URL("../src/index.ts", import.meta.url).href;
+    const script = `import { createTranslator, loadCatalog } from ${JSON.stringify(index)}; ${code}`;
+    return JSON.parse(
+      execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { encoding: "utf8" }),
+    );
+  };
+
+  it("shows English until the language is there, never a bare key", () => {
+    assert.deepEqual(
+      run(`const say = () => createTranslator("es").t("playerMenu.language");
+        const before = say(); await loadCatalog("es"); console.log(JSON.stringify([before, say()]));`),
+      ["Language", "Idioma"],
+    );
+  });
+
+  it("loads every language as `all` has it", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      assert.equal(
+        run(`await loadCatalog("${locale}"); console.log(JSON.stringify(createTranslator("${locale}").t("common.close")));`),
+        createTranslator(locale).t("common.close"),
+      );
     }
   });
 });

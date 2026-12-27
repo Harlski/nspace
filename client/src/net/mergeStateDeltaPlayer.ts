@@ -20,6 +20,7 @@ export function mergeStateDeltaPlayer<
     adminInvisible?: boolean;
     frozen?: boolean;
     playerLevel?: number;
+    membership?: string;
   },
 >(prev: T | undefined, delta: Partial<T> & { address: string; displayName: string }): T {
   const poseOmitted =
@@ -66,5 +67,6 @@ export function mergeStateDeltaPlayer<
     adminInvisible: delta.adminInvisible,
     frozen: delta.frozen,
     playerLevel: delta.playerLevel,
+    membership: delta.membership,
   };
 }

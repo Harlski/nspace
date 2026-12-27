@@ -5,6 +5,7 @@ import type { RoomBounds } from "./roomLayouts.js";
 import {
   getSnapshot,
   getDesignById,
+  designsAvailable,
   hasEntitlement,
   type DesignRecord,
 } from "./designs.js";
@@ -76,6 +77,7 @@ export function planDesignStampInRoom(opts: {
   isWalkable: (x: number, z: number) => boolean;
   playerOnTile: (x: number, z: number) => boolean;
 }): PlanDesignStampResult {
+  if (!designsAvailable()) return { ok: false, code: "designs_unavailable" };
   const design = getDesignById(opts.designId);
   if (!design) return { ok: false, code: "design_not_found" };
   if (!hasEntitlement(opts.wallet, design.id)) {

@@ -47,7 +47,8 @@ export function adminSettingsPageHtml(): string {
       ]],
       ["Shop", [
         { key: "shopEnabled", label: "Shop", hint: "Off: shows Coming soon", env: "shopEnvEnabled", envName: "SHOP_ENABLED" },
-        { key: "shaperMode", label: "The Shaper", hint: "Everyone also needs the Shop on", options: MODES, read: readMode("shaperModeEffective"), envDefault: "SHAPER_ENABLED" }
+        { key: "shaperMode", label: "The Shaper", hint: "Everyone also needs the Shop on", options: MODES, read: readMode("shaperModeEffective"), envDefault: "SHAPER_ENABLED" },
+        { key: "membershipMode", label: "Membership", hint: "Sold for real NIM. On: 3 rooms and 3 visits a day without one", options: MODES, read: function (j) { return j.membershipMode || "off"; } }
       ]]
     ];
     /** Changes that move players or open real-money sales ask first. */
@@ -58,6 +59,8 @@ export function adminSettingsPageHtml(): string {
       "shaperMode:admin": "Limit The Shaper to admins? Players inside are moved out.",
       "shaperMode:off": "Close The Shaper? Everyone inside is moved out.",
       "publicRoomsHallEnabled:false": "Close the Public Rooms hall? Everyone inside is moved to the Commons.",
+      "membershipMode:on": "Open membership to everyone? Players can pay with real NIM, and those without one get 3 rooms and 3 visits a day. Rooms they already have stay.",
+      "membershipMode:off": "Close membership? Nobody can buy one. Members keep what they paid for.",
       "shopEnabled:false": "Close the Shop? Players in The Shaper are moved out."
     };
     /** The server reports "public" for what the setting calls "on". */

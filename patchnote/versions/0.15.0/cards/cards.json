@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-27",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.15.0",
+      "line": ""
+    },
+    {
+      "file": "10wh-integration.webp",
+      "title": "Faster and steadier",
+      "line": "Quicker to load and smoother to play"
+    },
+    {
+      "file": "instant-teleporters.webp",
+      "title": "Instant teleporters",
+      "line": "Step in and you are on your way"
+    },
+    {
+      "file": "feat-shop-shelf.webp",
+      "title": "A simpler shop",
+      "line": "Tap an item to see it on you"
+    },
+    {
+      "file": "feat-wilds-overspace.webp",
+      "title": "The Overspace",
+      "line": "Wake up in the sky and see what got you"
+    },
+    {
+      "file": "perf-crowd-frame-rate.webp",
+      "title": "Smoother in a crowd",
+      "line": "Steadier movement when a room is full"
+    },
+    {
+      "file": "fix-room-preview-first-view.webp",
+      "title": "Room previews",
+      "line": "The first tap on a phone shows all of it"
+    }
+  ]
+}

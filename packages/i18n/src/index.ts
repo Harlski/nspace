@@ -6,6 +6,7 @@ import {
   type MessageValues,
   type Translator,
 } from "./createTranslator.js";
+import { loadCatalog } from "./catalogs.js";
 import {
   parseAcceptLanguage,
   resolveLocale,
@@ -24,6 +25,7 @@ import {
 export {
   createTranslator,
   getSharedTranslator,
+  loadCatalog,
   setSharedTranslator,
   t,
   parseAcceptLanguage,

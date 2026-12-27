@@ -3,7 +3,13 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "./config.js";
 import { LUNA_PER_NIM } from "./config.js";
-import type { ChainClient, TxLifecycleState } from "./chain/types.js";
+import { appendLine, fsyncPath, syncAppendedLines } from "./appendLine.js";
+import type {
+  ChainClient,
+  PayoutSendResult,
+  SignedPayoutTx,
+  TxLifecycleState,
+} from "./chain/types.js";
 import { isDeadState, isValueMovingState } from "./chain/types.js";
 import { adjustBalanceCacheAfterPayout } from "./balance.js";
 import {
@@ -19,6 +25,7 @@ import {
   initHistoryPaths,
   MANUAL_BULK_PAYOUT_TX_MESSAGE,
   normalizeNimWalletId,
+  readSentJobIds,
   type PublicPendingPayoutSnapshot,
   type PublicPendingPayoutSummary,
   type WalletPendingPayoutDetail,
@@ -51,9 +58,9 @@ export type PayIntentBody = {
 export type PayoutJobStatus =
   | "pending"
   | "processing"
-  /** Broadcast on-chain but not yet confirmed. Never re-sent; the reconciliation
-   *  pass finalizes it once the transaction settles (or re-queues it only if the
-   *  transaction provably died). */
+  /** Broadcast on-chain (or possibly so) but not yet confirmed. Never paid with a new
+   *  transaction; the reconciliation pass finalizes it once the transaction settles
+   *  (or re-queues it only if the transaction provably died). */
   | "awaiting_confirmation"
   | "completed"
   | "dead_letter";
@@ -69,7 +76,11 @@ export type PayoutJob = {
   nextRetryAt: number;
   status: PayoutJobStatus;
   lastError?: string;
+  /** Stored on disk before the transaction is broadcast. */
   txHash?: string;
+  /** Kept only while it is uncertain whether `txHash` reached the network, so that the
+   *  same transaction can be broadcast again. */
+  signedTx?: string;
   roomId: string;
   tileKey: string;
   txMessage?: string;
@@ -117,39 +128,55 @@ function rewriteAcceptedClaimIdsJsonlFromSet(): void {
     acceptedClaimIds.size === 0
       ? ""
       : `${[...acceptedClaimIds].join("\n")}\n`;
-  fs.writeFileSync(tmp, body, "utf8");
-  fs.renameSync(tmp, dest);
+  writeFileDurable(dest, tmp, body);
+}
+
+/**
+ * Read a file the service must not run without. Returns undefined only if it does not
+ * exist. Anything else that keeps it from being read completely stops the start: with
+ * part of the data missing, payouts would be lost or paid twice.
+ */
+function readRequired<T>(file: string, parse: (raw: string) => T): T | undefined {
+  try {
+    return parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    const reason = e instanceof Error ? e.message : String(e);
+    throw new Error(
+      `[payout-service] Refusing to start: ${file} exists but cannot be read completely (${reason}). ` +
+        "The file was not changed. No payout is accepted or sent until it is repaired. " +
+        'See "Unreadable data files" in docs/nim-payout-tracing.md.'
+    );
+  }
+}
+
+function parseLegacyClaimIds(raw: string): string[] {
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed)) throw new Error("not an array");
+  return parsed.map((id, i) => {
+    if (typeof id !== "string") throw new Error(`entry ${i} is not a string`);
+    return id.trim();
+  });
 }
 
 function loadAcceptedClaimIds(): void {
   acceptedClaimIds.clear();
-  try {
-    if (acceptedClaimIdsJsonlFile && fs.existsSync(acceptedClaimIdsJsonlFile)) {
-      const raw = fs.readFileSync(acceptedClaimIdsJsonlFile, "utf8");
-      for (const line of raw.split("\n")) {
-        const id = line.trim();
-        if (id) acceptedClaimIds.add(id);
-      }
-    }
-    if (acceptedClaimIdsFile && fs.existsSync(acceptedClaimIdsFile)) {
-      const raw = fs.readFileSync(acceptedClaimIdsFile, "utf8");
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        for (const id of parsed) {
-          if (typeof id === "string" && id.trim()) {
-            acceptedClaimIds.add(id.trim());
-          }
-        }
-      }
-      rewriteAcceptedClaimIdsJsonlFromSet();
-      const bak = `${acceptedClaimIdsFile}.pre-jsonl.bak`;
-      fs.renameSync(acceptedClaimIdsFile, bak);
-      console.log(
-        `[payout-service] Migrated accepted-claim-ids.json → .jsonl (${acceptedClaimIds.size} ids); legacy at ${path.basename(bak)}`
-      );
-    }
-  } catch (e) {
-    console.error("[payout-service] Failed to load accepted claim ids:", e);
+  const raw = readRequired(acceptedClaimIdsJsonlFile, (text) => text);
+  for (const line of raw?.split("\n") ?? []) {
+    const id = line.trim();
+    if (id) acceptedClaimIds.add(id);
+  }
+  // A last line that was cut off by a crash is expected: its job was stored in the queue
+  // before. The next append ends it.
+  const legacy = readRequired(acceptedClaimIdsFile, parseLegacyClaimIds);
+  if (legacy) {
+    for (const id of legacy) if (id) acceptedClaimIds.add(id);
+    rewriteAcceptedClaimIdsJsonlFromSet();
+    const bak = `${acceptedClaimIdsFile}.pre-jsonl.bak`;
+    fs.renameSync(acceptedClaimIdsFile, bak);
+    console.log(
+      `[payout-service] Migrated accepted-claim-ids.json → .jsonl (${acceptedClaimIds.size} ids); legacy at ${path.basename(bak)}`
+    );
   }
 }
 
@@ -157,7 +184,7 @@ function loadAcceptedClaimIds(): void {
 function appendAcceptedClaimId(claimId: string): void {
   try {
     ensureDataDir();
-    fs.appendFileSync(acceptedClaimIdsJsonlFile, `${claimId}\n`, "utf8");
+    appendLine(acceptedClaimIdsJsonlFile, claimId);
   } catch (e) {
     console.error("[payout-service] Failed to append accepted claim id:", e);
   }
@@ -177,9 +204,9 @@ function backoffMs(attempts: number): number {
 function appendDeadLetterAudit(job: PayoutJob, error: string): void {
   try {
     ensureDataDir();
-    fs.appendFileSync(
+    appendLine(
       deadLetterFile,
-      `${JSON.stringify({
+      JSON.stringify({
         ts: Date.now(),
         enqueuedAt: job.createdAt,
         claimId: job.claimId,
@@ -189,20 +216,21 @@ function appendDeadLetterAudit(job: PayoutJob, error: string): void {
         jobId: job.id,
         roomId: job.roomId,
         tileKey: job.tileKey,
-      })}\n`,
-      "utf8"
+      }),
+      true
     );
   } catch (e) {
     console.error("[payout-service] Failed to append dead-letter file:", e);
   }
 }
 
-function appendNeedsReviewAudit(job: PayoutJob, reason: string): void {
+/** Returns false if the record could not be written; the job must then be kept. */
+function appendNeedsReviewAudit(job: PayoutJob, reason: string): boolean {
   try {
     ensureDataDir();
-    fs.appendFileSync(
+    appendLine(
       needsReviewFile,
-      `${JSON.stringify({
+      JSON.stringify({
         ts: Date.now(),
         reason,
         claimId: job.claimId,
@@ -213,16 +241,27 @@ function appendNeedsReviewAudit(job: PayoutJob, reason: string): void {
         jobId: job.id,
         roomId: job.roomId,
         tileKey: job.tileKey,
-      })}\n`,
-      "utf8"
+      }),
+      true
     );
+    return true;
   } catch (e) {
     console.error("[payout-service] Failed to append needs-review file:", e);
+    return false;
   }
 }
 
+/**
+ * `processing` is never written to disk, because an earlier version sends such a job
+ * again after a restart. Without a transaction the job is still unsent; with one it
+ * may have been broadcast at any moment after this write.
+ */
 function serializeJob(j: PayoutJob): SerializedJob {
-  return { ...j, amountLuna: j.amountLuna.toString() };
+  let status = j.status;
+  if (status === "processing") {
+    status = j.txHash ? "awaiting_confirmation" : "pending";
+  }
+  return { ...j, status, amountLuna: j.amountLuna.toString() };
 }
 
 function deserializeJob(s: SerializedJob): PayoutJob {
@@ -235,40 +274,105 @@ function deserializeJob(s: SerializedJob): PayoutJob {
   };
 }
 
+/** All rows or an error: one bad row must not drop a payout. */
+function parseQueueFile(raw: string): PayoutJob[] {
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed)) throw new Error("not an array");
+  return parsed.map((value: unknown, i) => {
+    const row = (value ?? {}) as Partial<SerializedJob>;
+    const isText = (v: unknown) => typeof v === "string" && v.trim() !== "";
+    const bad = !isText(row.id)
+      ? "id"
+      : !isText(row.claimId)
+        ? "claimId"
+        : !isText(row.recipientAddress)
+          ? "recipientAddress"
+          : typeof row.amountLuna !== "string" || !/^\d+$/.test(row.amountLuna)
+            ? "amountLuna"
+            : typeof row.createdAt !== "number"
+              ? "createdAt"
+              : !["pending", "processing", "awaiting_confirmation"].includes(
+                    String(row.status)
+                  )
+                ? "status"
+                : null;
+    if (bad) throw new Error(`entry ${i} has no valid ${bad}`);
+    return deserializeJob(row as SerializedJob);
+  });
+}
+
 export function loadQueueFromDisk(): void {
-  try {
-    if (!fs.existsSync(queueFile)) return;
-    const raw = fs.readFileSync(queueFile, "utf8");
-    const parsed = JSON.parse(raw) as SerializedJob[];
-    if (!Array.isArray(parsed)) return;
-    jobs.length = 0;
-    for (const row of parsed) {
-      // A job caught mid-send (processing) on shutdown was never confirmed broadcast,
-      // so it is safe to retry. Jobs in awaiting_confirmation WERE broadcast and must
-      // be preserved as-is so the reconciliation pass can settle them, not re-sent.
-      if (row.status === "processing") {
-        row.status = "pending";
+  jobs.length = 0;
+  const stored = readRequired(queueFile, parseQueueFile);
+  if (!stored?.length) return;
+  // A job with a history line was settled: the queue write after it is missing, or an
+  // older queue file was put back.
+  const settled = readSentJobIds();
+  for (const job of stored) {
+    rememberAcceptedClaimId(job.claimId);
+    if (settled.has(job.id)) continue;
+    if (job.status !== "pending") {
+      job.status = "awaiting_confirmation";
+      // `processing` without a transaction comes from an earlier version, which
+      // stored the hash only after confirmation. It may or may not have been paid.
+      if (
+        !job.txHash &&
+        appendNeedsReviewAudit(job, "interrupted send, transaction unknown")
+      ) {
+        console.error(
+          `[payout-service] Interrupted send without a stored transaction moved to manual review claim=${job.claimId}`
+        );
+        continue;
       }
-      jobs.push(deserializeJob(row));
     }
-  } catch (e) {
-    console.error("[payout-service] Failed to load queue:", e);
+    jobs.push(job);
   }
+  if (jobs.length !== stored.length) saveQueue();
+}
+
+/** A first start has none of these files. One missing next to the others was lost. */
+function warnAboutMissingFiles(dataDir: string): void {
+  const names = [queueFile, acceptedClaimIdsJsonlFile].map((f) => path.basename(f));
+  const present = [...names, "nim-payout-sent.jsonl"].filter((name) =>
+    fs.existsSync(path.join(dataDir, name))
+  );
+  if (present.length === 0) return;
+  for (const name of names) {
+    if (present.includes(name)) continue;
+    console.error(
+      `[payout-service] ${name} is MISSING although this service has run here before (found ${present.join(", ")}). ` +
+        'Starting without it. See "Unreadable data files" in docs/nim-payout-tracing.md.'
+    );
+  }
+}
+
+/** Replace `dest`. Without the syncs a power loss can leave an empty or cut-off file
+ *  on some file systems. */
+function writeFileDurable(dest: string, tmp: string, body: string): void {
+  fs.writeFileSync(tmp, body, "utf8");
+  fsyncPath(tmp);
+  fs.renameSync(tmp, dest);
+  fsyncPath(path.dirname(dest));
+}
+
+/** Throws if the queue could not be written. */
+function writeQueueFile(): void {
+  ensureDataDir();
+  // A job may only leave the queue once its history or review line is on disk.
+  syncAppendedLines();
+  const pending = jobs.filter(
+    (j) =>
+      j.status === "pending" ||
+      j.status === "processing" ||
+      j.status === "awaiting_confirmation"
+  );
+  const payload = JSON.stringify(pending.map(serializeJob));
+  writeFileDurable(queueFile, `${queueFile}.${process.pid}.tmp`, payload);
 }
 
 export function saveQueue(): void {
   try {
-    ensureDataDir();
-    const pending = jobs.filter(
-      (j) =>
-        j.status === "pending" ||
-        j.status === "processing" ||
-        j.status === "awaiting_confirmation"
-    );
-    const payload = JSON.stringify(pending.map(serializeJob));
-    const tmp = `${queueFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, payload, "utf8");
-    fs.renameSync(tmp, queueFile);
+    writeQueueFile();
   } catch (e) {
     console.error("[payout-service] Failed to save queue:", e);
   }
@@ -289,10 +393,8 @@ export function initPayoutQueue(cfg: AppConfig, client: ChainClient): void {
   chainClient = client;
   initHistoryPaths(cfg);
   loadAcceptedClaimIds();
+  warnAboutMissingFiles(cfg.dataDir);
   loadQueueFromDisk();
-  for (const job of jobs) {
-    acceptedClaimIds.add(job.claimId);
-  }
 }
 
 export function startPayoutProcessor(intervalMs: number): void {
@@ -371,6 +473,76 @@ function findNextReadyJob(now: number = Date.now()): PayoutJob | undefined {
   return pickOldestReadyJob(ready);
 }
 
+/** Forget a transaction that was never broadcast or is provably dead. */
+function clearTx(job: PayoutJob): void {
+  job.txHash = undefined;
+  job.signedTx = undefined;
+  job.sentAt = undefined;
+  job.manualBulk = undefined;
+  job.bulkTotalLuna = undefined;
+}
+
+/** Store the transaction for its jobs on disk. Throws if that fails; the transaction
+ *  must then not be broadcast. */
+function recordSignedTx(
+  batch: PayoutJob[],
+  signed: SignedPayoutTx,
+  bulkTotalLuna?: string
+): void {
+  // Same recipient, amount, message and start height give the same transaction, which
+  // the network includes once. A later retry builds a different one.
+  if (jobs.some((j) => j.txHash === signed.txHash && !batch.includes(j))) {
+    throw new Error("identical transaction already in flight");
+  }
+  const sentAt = Date.now();
+  for (const job of batch) {
+    job.txHash = signed.txHash;
+    job.signedTx = signed.signedTx;
+    job.sentAt = sentAt;
+    job.manualBulk = bulkTotalLuna ? true : undefined;
+    job.bulkTotalLuna = bulkTotalLuna;
+  }
+  try {
+    writeQueueFile();
+    if (fs.existsSync(acceptedClaimIdsJsonlFile)) fsyncPath(acceptedClaimIdsJsonlFile);
+  } catch (e) {
+    batch.forEach(clearTx);
+    throw e;
+  }
+}
+
+/**
+ * Send one transaction for `batch`. Rejects only if nothing was broadcast. If the send
+ * fails after the transaction was recorded it may be on the network, so this resolves
+ * as `"pending"` and the jobs are parked for the reconciliation pass.
+ */
+async function sendRecorded(
+  client: ChainClient,
+  batch: PayoutJob[],
+  opts: Omit<Parameters<ChainClient["sendPayout"]>[0], "onSigned">,
+  bulkTotalLuna?: string
+): Promise<PayoutSendResult> {
+  let txHash: string | undefined;
+  try {
+    const res = await client.sendPayout({
+      ...opts,
+      onSigned: (signed) => {
+        recordSignedTx(batch, signed, bulkTotalLuna);
+        txHash = signed.txHash;
+      },
+    });
+    for (const job of batch) job.signedTx = undefined;
+    return res;
+  } catch (err) {
+    if (!txHash) throw err;
+    console.error(
+      `[payout-service] Broadcast result unknown ${txHash.slice(0, 16)}… (${batch.length} job(s)):`,
+      err
+    );
+    return { txHash, state: "pending" };
+  }
+}
+
 async function processOne(job: PayoutJob, now: number = Date.now()): Promise<void> {
   const client = chainClient;
   if (!client) return;
@@ -394,10 +566,9 @@ async function processOne(job: PayoutJob, now: number = Date.now()): Promise<voi
   }
 
   job.status = "processing";
-  saveQueue();
 
   try {
-    const res = await client.sendPayout({
+    const res = await sendRecorded(client, [job], {
       recipientAddress: job.recipientAddress,
       amountLuna: job.amountLuna,
       txMessage: job.txMessage,
@@ -432,7 +603,7 @@ async function processOne(job: PayoutJob, now: number = Date.now()): Promise<voi
     }
     saveQueue();
   } catch (err) {
-    // sendPayout only rejects when nothing was broadcast, so retrying is safe.
+    // sendRecorded only rejects when nothing was broadcast, so retrying is safe.
     const msg = err instanceof Error ? err.message : String(err);
     revertJobForRetry(job, msg, now);
     console.warn(
@@ -476,7 +647,7 @@ function revertJobForRetry(job: PayoutJob, error: string, now: number): void {
   job.attempts += 1;
   job.lastError = error;
   job.nextRetryAt = now + backoffMs(job.attempts);
-  job.txHash = undefined;
+  clearTx(job);
   maybeDeadLetter(job, error);
 }
 
@@ -509,6 +680,8 @@ async function tick(now: number = Date.now()): Promise<void> {
  * timeout. For each distinct in-flight txHash we ask the chain once:
  *  - confirmed / included -> finalize every job on that tx (records history).
  *  - expired / invalidated -> the tx is provably dead, so re-queue its jobs.
+ *  - unknown, and the broadcast itself was uncertain -> broadcast the same
+ *    transaction again.
  *  - still pending / unknown past the review window -> escalate to manual review
  *    (never auto re-queued, to guarantee we cannot double-pay a tx the node has
  *    merely pruned from its lookup index).
@@ -575,10 +748,7 @@ export async function reconcileUnconfirmedSends(
           job.attempts += 1;
           job.lastError = `tx ${state} - re-queued`;
           job.nextRetryAt = now;
-          job.txHash = undefined;
-          job.sentAt = undefined;
-          job.manualBulk = undefined;
-          job.bulkTotalLuna = undefined;
+          clearTx(job);
           result.reQueued += 1;
         }
         console.warn(
@@ -593,7 +763,7 @@ export async function reconcileUnconfirmedSends(
       const broadcastAt = Math.min(...group.map((j) => j.sentAt ?? now));
       if (now - broadcastAt >= unconfirmedReviewMs) {
         for (const job of group) {
-          appendNeedsReviewAudit(job, `unconfirmed tx state=${state}`);
+          if (!appendNeedsReviewAudit(job, `unconfirmed tx state=${state}`)) continue;
           const idx = jobs.indexOf(job);
           if (idx >= 0) jobs.splice(idx, 1);
           result.escalated += 1;
@@ -601,6 +771,24 @@ export async function reconcileUnconfirmedSends(
         console.error(
           `[payout-service] Escalated ${group.length} job(s) to manual review - tx ${txHash.slice(0, 16)}… still ${state} after ${Math.round((now - broadcastAt) / 60000)}m`
         );
+        continue;
+      }
+
+      // Repeated on every pass until the chain knows the transaction: a completed
+      // broadcast does not tell whether any peer received it.
+      const signedTx = group[0]!.signedTx;
+      if (state === "unknown" && signedTx) {
+        try {
+          await client.rebroadcast(signedTx);
+          console.log(
+            `[payout-service] Broadcast again ${txHash.slice(0, 16)}… (${group.length} job(s)) - awaiting confirmation`
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(
+            `[payout-service] Broadcast again failed ${txHash.slice(0, 16)}…: ${msg}`
+          );
+        }
       }
     }
     if (result.finalized || result.reQueued || result.escalated) saveQueue();
@@ -656,9 +844,17 @@ export function enqueuePayIntent(body: PayIntentBody): {
     txMessage: body.txMessage?.trim() || undefined,
     ...(priority ? { priority: true } : {}),
   };
+  // Store the job before the claim id: the other way round, a crash in between leaves a
+  // claim that counts as accepted without a payout. If the job cannot be stored the
+  // claim is refused, and the game server delivers it again.
   jobs.push(job);
+  try {
+    writeQueueFile();
+  } catch (e) {
+    jobs.splice(jobs.indexOf(job), 1);
+    throw e;
+  }
   rememberAcceptedClaimId(claimId);
-  saveQueue();
   console.log(
     `[payout-service] Enqueued claim=${claimId.slice(0, 10)}… → ${recipientAddress.slice(0, 12)}…${priority ? " priority" : ""}`
   );
@@ -823,7 +1019,6 @@ export async function manualBulkPayoutPendingForRecipient(
     const live = jobs.find((x) => x.id === j.id);
     if (live) live.status = "processing";
   }
-  saveQueue();
 
   const recipientAddr = pendingFor[0]!.recipientAddress.trim();
   const bulkTotalLuna = totalLuna.toString();
@@ -834,6 +1029,7 @@ export async function manualBulkPayoutPendingForRecipient(
       if (live && live.status === "processing") {
         live.status = "pending";
         live.nextRetryAt = Date.now();
+        clearTx(live);
       }
     }
     saveQueue();
@@ -841,13 +1037,18 @@ export async function manualBulkPayoutPendingForRecipient(
 
   let res;
   try {
-    res = await client.sendPayout({
-      recipientAddress: recipientAddr,
-      amountLuna: totalLuna,
-      txMessage: MANUAL_BULK_PAYOUT_TX_MESSAGE,
-      claimId: pendingFor[0]!.claimId.slice(0, 12),
-      jobId: "manual-bulk",
-    });
+    res = await sendRecorded(
+      client,
+      pendingFor,
+      {
+        recipientAddress: recipientAddr,
+        amountLuna: totalLuna,
+        txMessage: MANUAL_BULK_PAYOUT_TX_MESSAGE,
+        claimId: pendingFor[0]!.claimId.slice(0, 12),
+        jobId: "manual-bulk",
+      },
+      bulkTotalLuna
+    );
   } catch (err) {
     // Nothing was broadcast - safe to retry.
     revertAll();

@@ -17,7 +17,10 @@ import {
   listModerationSnapshot,
 } from "./moderationStore.js";
 import { resetTutorialProgress } from "./tutorialSessionService.js";
-import { getConnectNoticeStatsForAddress } from "./eventLog.js";
+import {
+  getConnectNoticeStatsForAddress,
+  type ConnectNoticePlayerStats,
+} from "./eventLog.js";
 import { listRoomsOwnedBy } from "./roomRegistry.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import { getPlayerCountry as getWorldcupPlayerCountry } from "./worldcup/scoreStore.js";
@@ -195,6 +198,7 @@ export type AdminPlayerLiveContext = {
 
 export function buildAdminPlayerView(
   resolved: AdminPlayerResolveOk,
+  stats: ConnectNoticePlayerStats,
   live?: AdminPlayerLiveContext
 ): AdminPlayerView {
   const wallet = resolved.wallet;
@@ -216,7 +220,6 @@ export function buildAdminPlayerView(
       : null);
   const displayName = username || walletDisplayName(wallet) || wallet;
   const roomId = live?.currentRoomId ?? null;
-  const stats = getConnectNoticeStatsForAddress(wallet);
   const country = getWorldcupPlayerCountry(wallet);
 
   const rooms = listRoomsOwnedBy(wallet)
@@ -293,17 +296,19 @@ function liveContextFromRooms(): AdminPlayerLiveContext {
   };
 }
 
-export function lookupAdminPlayer(
+export async function lookupAdminPlayer(
   raw: string,
   live?: AdminPlayerLiveContext
-):
+): Promise<
   | { ok: true; player: AdminPlayerView }
-  | { ok: false; error: "invalid_target" | "not_found" } {
+  | { ok: false; error: "invalid_target" | "not_found" }
+> {
   const resolved = resolveAdminPlayerTarget(raw);
   if (!resolved.ok) return resolved;
+  const stats = await getConnectNoticeStatsForAddress(resolved.wallet);
   return {
     ok: true,
-    player: buildAdminPlayerView(resolved, live ?? liveContextFromRooms()),
+    player: buildAdminPlayerView(resolved, stats, live ?? liveContextFromRooms()),
   };
 }
 
@@ -311,19 +316,22 @@ export function lookupAdminPlayer(
  * Full lesson wipe (Mine → Pay → Exit markers + completion) so the next
  * Nimiq Pay session needs the tutorial again. Caller clears spent mine claim ids.
  */
-export function adminResetPlayerTutorial(
+export async function adminResetPlayerTutorial(
   raw: string,
   live?: AdminPlayerLiveContext
-):
+): Promise<
   | { ok: true; wallet: string; player: AdminPlayerView }
-  | { ok: false; error: string } {
+  | { ok: false; error: string }
+> {
   const resolved = resolveAdminPlayerTarget(raw);
   if (!resolved.ok) return resolved;
+  // Read first: nothing may run between the reset and the caller's cleanup.
+  const stats = await getConnectNoticeStatsForAddress(resolved.wallet);
   const result = resetTutorialProgress(resolved.wallet);
   if (!result.ok) return result;
   return {
     ok: true,
     wallet: resolved.wallet,
-    player: buildAdminPlayerView(resolved, live ?? liveContextFromRooms()),
+    player: buildAdminPlayerView(resolved, stats, live ?? liveContextFromRooms()),
   };
 }

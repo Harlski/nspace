@@ -1,3 +1,5 @@
+import "./storeGuardStart.js"; // first: before any store loads
+import { checkStoreFiles, refuseIfDamaged } from "./storeGuard.js";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs";
@@ -10,10 +12,13 @@ import dotenv from "dotenv";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { gzip } from "node:zlib";
 import { createNonce, consumeNonce, verifySession, isGuestSession } from "./auth.js";
+import { answerAsyncErrors } from "./asyncRoutes.js";
 import { registerQrPayLoginRoutes } from "./qrPayLoginRoutes.js";
 import { buildQrPayLoginDeepLink } from "./qrPayLogin.js";
 import { resolvePublicBaseUrl } from "./publicBaseUrl.js";
 import { headerAnnouncements } from "./headerAnnouncements.js";
+import { registerAddonRoutes, startAddons } from "./addons/index.js";
+import { registerDocsRoutes } from "./docsPages.js";
 import {
   INTEGRATION_HEADER_KEY,
   INTEGRATION_HEADER_SIGNATURE,
@@ -50,7 +55,11 @@ import {
   isInviteLobbyRoomId,
   makeInviteLobbyRoomId,
 } from "./directInvite/config.js";
-import { listRecentSessionAddresses } from "./playerLastSessionStore.js";
+import {
+  flushPlayerLastSessionSync,
+  listRecentSessionAddresses,
+} from "./playerLastSessionStore.js";
+import { flushLoginStreaksSync } from "./loginStreakStore.js";
 import {
   addClient,
   claimAccountForWindow,
@@ -65,7 +74,9 @@ import {
   syncDayNightState,
   syncHolidayState,
   deliverAchievementUnlocksForWallet,
+  MAX_OWNED_ROOMS_PER_PLAYER,
   notifyCosmeticUnlockGranted,
+  notifyMembershipChanged,
   canTeleporterDestinationRoom,
   clearSpentTutorialMineClaimsForWallet,
   directInviteOnCreated,
@@ -75,6 +86,14 @@ import {
   setLandPricing,
   checkLandPricing,
   getLandPricing,
+  closeGoldRooms,
+  getGoldRoomAdmin,
+  getGoldRoomForIntegrations,
+  moveGoldToPlaza,
+  setGoldRoomMode,
+  setGoldSubSettings,
+  goldRoomForSub,
+  setGoldSpaceBlocked,
   getLandAdminRooms,
   applyLandDefaults,
   renameLandZone,
@@ -86,10 +105,12 @@ import {
   getRoomLayoutSnapshot,
   listOnlineRealPlayers,
   getWildsLeaderboardJson,
+  connectedSessionIds,
   getWalletCurrentRoomId,
   canPreviewRoomLayout,
   resolveResumeLogin,
   setDirectInvitePublicBaseUrl,
+  liveRoomIds,
   snapshotChatHistoryForWallet,
   startRoomTick,
   syncPlayerProfileDisplayNameForWallet,
@@ -97,12 +118,7 @@ import {
 } from "./rooms.js";
 import { startGameWsMetricsFlushTimer } from "./gameWsMetrics.js";
 import { flushPersistWorldStateSync } from "./worldPersistence.js";
-import {
-  flushEventLogSync,
-  getEventsForSession,
-  listRecentPlayerAddresses,
-  listSessionsForPlayer,
-} from "./eventLog.js";
+import { flushEventLogSync } from "./eventLog.js";
 import {
   buildAmbientCastSnapshot,
   utcDayKey,
@@ -131,13 +147,14 @@ import { flushSignboardsSync } from "./signboards.js";
 import { flushRoomThumbsUpSync } from "./roomThumbsUp.js";
 import { flushPublicDemotionNoticesSync } from "./roomPublicDemotion.js";
 import {
+  designsAvailable,
   designToWire,
   flushDesignsSync,
   getDesignSnapshotForWallet,
   listPlaceableDesigns,
   listPublicDesigns,
 } from "./designs.js";
-import { flushBillboardsSync } from "./billboards.js";
+import { flushBillboardsSync, hasPatronsBoard } from "./billboards.js";
 import { flushSaleDisplaysSync } from "./saleDisplays.js";
 import { flushVoxelTextsSync } from "./voxelTexts.js";
 import { getTopMazeRecords } from "./mazeRecords.js";
@@ -206,11 +223,15 @@ import { analyticsAdminPageHtml } from "./analyticsAdminPage.js";
 import { adminSystemPageHtml } from "./adminSystemPage.js";
 import { adminSettingsPageHtml } from "./adminSettingsPage.js";
 import { adminLandPageHtml } from "./adminLandPage.js";
+import { registerAdminReplayRoutes } from "./adminReplayRoutes.js";
+import { deviceFromUserAgent } from "./replayCapture.js";
 import { reportBotScript } from "./roomBots.js";
 import { LAND_ROOM_ID, changePricing, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
 import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
+import { adminGamesPageHtml } from "./adminGamesPage.js";
 import { adminSoundPageHtml } from "./adminSoundPage.js";
+import { communityGameStates, registerCommunityGameRoutes, serveAddonFiles } from "./communityGames/index.js";
 import { SoundFeedbackStore } from "./sound/feedbackStore.js";
 import { registerSoundFeedbackRoutes } from "./sound/routes.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
@@ -295,7 +316,9 @@ import {
   listRotationSetIdsContainingCampaign,
 } from "./rotationSetStore.js";
 import { rebuildBillboardsForRotationSet } from "./rotationSetSync.js";
-import { getPaymentIntent } from "./paymentIntentClient.js";
+import { getPaymentIntent, getPaymentRecipients, isPaymentIntentClientConfigured } from "./paymentIntentClient.js";
+import { getPayoutWalletAddress, isPayoutServiceClientConfigured } from "./payoutServiceClient.js";
+import { residentWallet } from "./goldRoom/config.js";
 import {
   initCosmeticStore,
   listCosmeticPresets,
@@ -322,7 +345,7 @@ import {
   dailyShaperDealSku,
 } from "./cosmeticStore.js";
 import { getUnlockIntent } from "./cosmeticUnlockIntents.js";
-import { nimUsdRateLastError, refreshNimUsdRate, startNimUsdRateRefresher } from "./nimUsdRate.js";
+import { getNimUsdRate, nimUsdRateLastError, refreshNimUsdRate, startNimUsdRateRefresher } from "./nimUsdRate.js";
 import { isShopEnvEnabled, isShopPubliclyOpen } from "./shopAccess.js";
 import type { PassiveSlot } from "./cosmeticPresets.js";
 import {
@@ -340,6 +363,15 @@ import {
   startPaymentMonitor,
   paymentTxHash,
 } from "./paymentMonitor.js";
+import {
+  confirmMembershipOrder,
+  MEMBERSHIP_KIND,
+  resumeMembershipOrders,
+  setMembershipGrantedHandler,
+} from "./membership/payments.js";
+import { registerMembershipDebugRoutes } from "./membership/debug.js";
+import { registerMembershipRoutes } from "./membership/routes.js";
+import { freeItemsOf } from "./membership/store.js";
 import { buildNimiqPaymentLink, devShopPriceLuna } from "./cosmeticDevPrice.js";
 import {
   confirmUnlockPadPayment,
@@ -362,7 +394,7 @@ import {
 import { playerLevelFromPoints } from "./playerLevel.js";
 import { peekDailyEarnRemaining } from "./dailyEarnAllowance.js";
 import { BILLBOARD_ADVERTS_CATALOG } from "./billboardAdvertsCatalog.js";
-import { sendTelegramPlainText } from "./telegramNotify.js";
+import { isTelegramConfigured, sendTelegramPlainText } from "./telegramNotify.js";
 import {
   addAdminFeedbackMessage,
   addPlayerFeedbackMessage,
@@ -401,6 +433,7 @@ import {
   parseShaperModeSetting,
   type LandModeSetting,
   type ShaperModeSetting,
+  getMembershipModeSetting,
 } from "./adminRuntimeSettingsStore.js";
 import {
   canEnterShaper,
@@ -425,6 +458,8 @@ import {
   trackOpenRequest,
 } from "./adminSystemMonitor.js";
 import { cpuRecordingState, startCpuRecording } from "./stallProfiler.js";
+import { featureSetup, type SetupRow } from "./featureSetup.js";
+import { serviceRows, startServiceHealth, type ServiceRow } from "./serviceHealth.js";
 import { probePaymentIntentService } from "./paymentIntentProbe.js";
 import { probePayoutService } from "./payoutServiceProbe.js";
 import { probeAnalyticsService } from "./analyticsServiceProbe.js";
@@ -524,6 +559,8 @@ const repoRootEnv = path.join(__dirname, "../../.env");
 const serverEnv = path.join(__dirname, "../.env");
 dotenv.config({ path: repoRootEnv });
 dotenv.config({ path: serverEnv });
+checkStoreFiles(); // files that .env moved
+refuseIfDamaged("rooms.json", "unlock-pad-grants.json");
 const SWARM_ERROR_LOG_PATH =
   process.env.SWARM_ERROR_LOG_PATH ??
   path.join(__dirname, "../data/swarm-errors.log");
@@ -558,6 +595,7 @@ const DEV_AUTH_BYPASS =
   NODE_ENV === "development" && process.env.DEV_AUTH_BYPASS === "1";
 
 const app = express();
+answerAsyncErrors(app);
 app.use(cors({ origin: true, credentials: true }));
 const jsonBody = express.json({ limit: "64kb" });
 /** Binary image upload - skip JSON parser (base64 JSON was slow/hung on large bodies). */
@@ -1525,6 +1563,10 @@ app.get("/admin/feedback", (_req, res) => {
   res.type("html").send(adminFeedbackPageHtml());
 });
 
+app.get("/admin/games", (_req, res) => {
+  res.type("html").send(adminGamesPageHtml());
+});
+
 app.get("/admin/sound", (_req, res) => {
   res.type("html").send(adminSoundPageHtml());
 });
@@ -1614,7 +1656,7 @@ function adminChatRowWallets(rows: AdminChatMessageRow[]): string[] {
   return out;
 }
 
-function adminChatRoomNames(): Record<string, string> {
+function adminRoomNames(): Record<string, string> {
   const names: Record<string, string> = {};
   for (const d of listDeletedRoomDefinitions()) names[d.id] = d.displayName || d.id;
   for (const d of listRoomDefinitions()) names[d.id] = d.displayName || d.id;
@@ -1663,7 +1705,7 @@ app.get("/api/admin/chat", requireSystemAdminWallet, async (req, res) => {
       ...out.facets.senders.map((s) => s.wallet),
       ...(wallet ? [wallet] : []),
     ]);
-    res.json({ ...out, wallet: wallet ?? null, people, roomNames: adminChatRoomNames() });
+    res.json({ ...out, wallet: wallet ?? null, people, roomNames: adminRoomNames() });
   } catch (e) {
     console.error("[api/admin/chat]", e);
     res.status(500).json({ error: "internal" });
@@ -1746,6 +1788,8 @@ app.get("/api/admin/chat/message", requireSystemAdminWallet, async (req, res) =>
 app.get("/advertise", (_req, res) => {
   res.type("html").send(advertisePageHtml());
 });
+
+registerDocsRoutes(app);
 
 app.get("/advertise/how-it-works", (_req, res) => {
   res.type("html").send(advertiseGuidePageHtml());
@@ -2512,6 +2556,7 @@ app.get("/api/cosmetics/wardrobe", requireJwt, (req, res) => {
     loadout: getLoadout(wallet),
     shop: listWardrobeShop(wallet),
     featured: isShopPubliclyOpen() ? listDailyFeaturedShop(wallet) : [],
+    freeItems: freeItemsOf(wallet),
   });
 });
 
@@ -2638,6 +2683,18 @@ app.post("/api/cosmetics/unlock-sync", requireJwt, async (req, res) => {
     console.error("[api/cosmetics/unlock-sync]", e);
     res.status(500).json({ error: "internal" });
   }
+});
+
+registerMembershipRoutes(app, {
+  requireJwt,
+  walletOf: jwtAddressFromReq,
+  roomsWhenOff: MAX_OWNED_ROOMS_PER_PLAYER,
+  publicBaseUrl: () => PUBLIC_BASE_URL,
+});
+registerMembershipDebugRoutes(app, {
+  requireJwt,
+  walletOf: jwtAddressFromReq,
+  onChanged: notifyMembershipChanged,
 });
 
 app.post("/api/unlock-pad/intent", requireJwt, async (req, res) => {
@@ -2830,15 +2887,41 @@ app.post("/api/admin/payments/monitor/test-alert", requireSystemAdminWallet, (_r
   res.json({ queued: sendPaymentMonitorTestAlert() });
 });
 
+async function setupRows(services: ServiceRow[]): Promise<SetupRow[]> {
+  const [recipients, payoutWallet] = await Promise.all([
+    isPaymentIntentClientConfigured() ? getPaymentRecipients() : null,
+    isPayoutServiceClientConfigured() ? getPayoutWalletAddress() : null,
+  ]);
+  const gold = getGoldRoomAdmin();
+  return featureSetup({
+    services,
+    recipients,
+    payoutWallet,
+    usdRateKnown: getNimUsdRate() !== null,
+    membership: getMembershipModeSetting(),
+    patronsBoard: hasPatronsBoard(),
+    goldRooms: gold?.mode ?? "off",
+    goldSubs: gold?.subs.on ?? false,
+    residentSet: residentWallet() !== null,
+    landOpen: landMode() !== "off",
+    integrationScopes: new Set([...integrationKeyConfig.keys.values()].flatMap((k) => [...k.scopes])),
+    games: communityGameStates(),
+    telegram: isTelegramConfigured(),
+    restartHook: getDeployRestartHookSecret() !== null,
+  });
+}
+
 app.get("/api/admin/system/snapshot", requireSystemAdminWallet, async (_req, res) => {
   try {
     const snapshot = getAdminSystemSnapshot();
-    const [paymentIntent, payoutService, analyticsService] = await Promise.all([
+    const [paymentIntent, payoutService, analyticsService, services] = await Promise.all([
       probePaymentIntentService(),
       probePayoutService(),
       probeAnalyticsService(),
+      serviceRows(),
     ]);
-    res.json({ ...snapshot, paymentIntent, payoutService, analyticsService });
+    const setup = await setupRows(services);
+    res.json({ ...snapshot, paymentIntent, payoutService, analyticsService, services, setup });
   } catch (e) {
     console.error("[api/admin/system/snapshot]", e);
     res.status(500).json({ error: "internal" });
@@ -2937,6 +3020,34 @@ app.put("/api/admin/land/:roomId/zones/:zoneId", requireSystemAdminWallet, (req,
   res.json({ ok: true });
 });
 
+/** goldRoom: who can gift, what is gold now, and what is waiting. */
+app.get("/api/admin/gold-rooms", requireSystemAdminWallet, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(getGoldRoomAdmin());
+});
+
+app.put("/api/admin/gold-rooms", requireSystemAdminWallet, (req, res) => {
+  const body = (req.body ?? {}) as { mode?: unknown; toPlaza?: unknown; subs?: { on?: unknown; usd?: unknown; dailyUsd?: unknown }; block?: { roomId?: unknown; zoneId?: unknown; on?: unknown } };
+  if (body.mode === "public" || body.mode === "admin" || body.mode === "off") setGoldRoomMode(body.mode);
+  else if (body.subs) {
+    if (!setGoldSubSettings(body.subs)) {
+      res.status(400).json({ error: "Each sub needs at least $0.01, and the daily limit must cover one sub." });
+      return;
+    }
+  } else if (body.toPlaza === true) {
+    if (!moveGoldToPlaza()) {
+      res.status(400).json({ error: "Nothing to move: no gold room is on, or it is already in the public middle." });
+      return;
+    }
+  } else if (body.block && Number.isInteger(body.block.zoneId) && Number(body.block.zoneId) > 0) {
+    setGoldSpaceBlocked(String(body.block.roomId ?? ""), Number(body.block.zoneId), body.block.on === true);
+  } else {
+    res.status(400).json({ error: "Nothing to change." });
+    return;
+  }
+  res.json({ ok: true });
+});
+
 /** land: payments that arrived after the land had gone to someone else. */
 app.get("/api/admin/land/late", requireSystemAdminWallet, (_req, res) => {
   res.json({
@@ -2976,6 +3087,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     miningChallengeAdminSelfCheck?: boolean;
     shaperMode?: ShaperModeSetting | null;
     landMode?: LandModeSetting;
+    membershipMode?: ShaperModeSetting;
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
     dayNightMode?: DayNightModeSetting;
@@ -3030,6 +3142,14 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
       return;
     }
     patch.landMode = mode;
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, "membershipMode")) {
+    const mode = parseShaperModeSetting(body.membershipMode);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_membership_mode" });
+      return;
+    }
+    patch.membershipMode = mode;
   }
   if (body && Object.prototype.hasOwnProperty.call(body, "holidayMode")) {
     const mode = parseHolidayModeSetting(body.holidayMode);
@@ -3158,6 +3278,7 @@ const handleIntegrationEvent = createIntegrationEventHandler({
     headerAnnouncements.add(a);
     broadcastHeaderAnnouncement(a);
   },
+  goldForSub: goldRoomForSub,
 });
 const integrationRawBody = express.raw({ type: () => true, limit: "16kb" });
 
@@ -3201,31 +3322,34 @@ app.post("/api/integrations/v1/events", integrationRawBody, (req, res) => {
   res.status(outcome.status).json(outcome.body);
 });
 
+/** goldRoom: where the Resident should be now, for the Resident and the stream. */
+app.get("/api/integrations/v1/gold-room", (req, res) => {
+  if (integrationKeyConfig.keys.size === 0) {
+    res.status(404).json({ error: "not_configured" });
+    return;
+  }
+  const auth = verifyIntegrationRequest({
+    keys: integrationKeyConfig.keys,
+    keyId: req.get(INTEGRATION_HEADER_KEY),
+    timestamp: req.get(INTEGRATION_HEADER_TIMESTAMP),
+    signature: req.get(INTEGRATION_HEADER_SIGNATURE),
+    method: req.method,
+    path: "/api/integrations/v1/gold-room",
+    body: Buffer.alloc(0),
+    nowMs: Date.now(),
+    requiredScope: "gold-room.read",
+  });
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ now: getGoldRoomForIntegrations() });
+});
+
 /** Backward-compat redirect. */
 app.get("/analytics/admin", (_req, res) => {
   res.redirect(302, "/admin");
-});
-
-app.get("/api/replay/players", requireJwt, (req, res) => {
-  const maxDays = Math.min(30, Math.max(1, Number(req.query.days) || 7));
-  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
-  res.json({ players: listRecentPlayerAddresses(maxDays, limit) });
-});
-
-app.get("/api/replay/sessions", requireJwt, (req, res) => {
-  const address = String(req.query.address ?? "");
-  if (!address) {
-    res.status(400).json({ error: "missing_address" });
-    return;
-  }
-  const maxDays = Math.min(30, Math.max(1, Number(req.query.days) || 7));
-  res.json({ sessions: listSessionsForPlayer(address, maxDays) });
-});
-
-app.get("/api/replay/session/:sessionId/events", requireJwt, (req, res) => {
-  const maxDays = Math.min(30, Math.max(1, Number(req.query.days) || 7));
-  const events = getEventsForSession(req.params.sessionId, maxDays);
-  res.json({ events });
 });
 
 /**
@@ -4012,17 +4136,17 @@ app.put("/api/player-profile/username", requireJwt, (req, res) => {
   });
 });
 
-app.post("/api/admin/moderation", requireSystemAdminWallet, (req, res) => {
-  const actor = normalizeWalletId(jwtAddressFromReq(req) ?? "");
-  const body = req.body as Record<string, unknown> | null;
-  const action = String(body?.action ?? "");
-  const resolved = resolveAdminPlayerTarget(String(body?.target ?? ""));
-  if (!resolved.ok) {
-    res.status(400).json({ error: resolved.error });
-    return;
-  }
-  const target = resolved.wallet;
+app.post("/api/admin/moderation", requireSystemAdminWallet, async (req, res) => {
   try {
+    const actor = normalizeWalletId(jwtAddressFromReq(req) ?? "");
+    const body = req.body as Record<string, unknown> | null;
+    const action = String(body?.action ?? "");
+    const resolved = resolveAdminPlayerTarget(String(body?.target ?? ""));
+    if (!resolved.ok) {
+      res.status(400).json({ error: resolved.error });
+      return;
+    }
+    const target = resolved.wallet;
     if (action === "clear_username") {
       adminClearPlayerUsername(target);
       syncPlayerProfileDisplayNameForWallet(target);
@@ -4132,7 +4256,7 @@ app.post("/api/admin/moderation", requireSystemAdminWallet, (req, res) => {
       return;
     }
     if (action === "tutorial_reset") {
-      const reset = adminResetPlayerTutorial(
+      const reset = await adminResetPlayerTutorial(
         target,
         {
           currentRoomId: getWalletCurrentRoomId(target),
@@ -4209,22 +4333,27 @@ app.post("/api/mining-challenge/open", requireJwt, (req, res) => {
  * Look up a player by full NQ wallet or custom username.
  * Returns tutorial, sanctions, activity, rooms, and live presence.
  */
-app.get("/api/admin/player", requireSystemAdminWallet, (req, res) => {
-  const q = String(req.query.q ?? req.query.target ?? "").trim();
-  const resolved = resolveAdminPlayerTarget(q);
-  if (!resolved.ok) {
-    res.status(resolved.error === "not_found" ? 404 : 400).json({ error: resolved.error });
-    return;
+app.get("/api/admin/player", requireSystemAdminWallet, async (req, res) => {
+  try {
+    const q = String(req.query.q ?? req.query.target ?? "").trim();
+    const resolved = resolveAdminPlayerTarget(q);
+    if (!resolved.ok) {
+      res.status(resolved.error === "not_found" ? 404 : 400).json({ error: resolved.error });
+      return;
+    }
+    const out = await lookupAdminPlayer(q, {
+      currentRoomId: getWalletCurrentRoomId(resolved.wallet),
+      roomPlayerCount: (roomId) => getLiveRealPlayerCountInRoom(roomId),
+    });
+    if (!out.ok) {
+      res.status(out.error === "not_found" ? 404 : 400).json({ error: out.error });
+      return;
+    }
+    res.json({ ok: true, player: out.player });
+  } catch (err) {
+    console.error("[admin/player]", err);
+    res.status(500).json({ error: "internal" });
   }
-  const out = lookupAdminPlayer(q, {
-    currentRoomId: getWalletCurrentRoomId(resolved.wallet),
-    roomPlayerCount: (roomId) => getLiveRealPlayerCountInRoom(roomId),
-  });
-  if (!out.ok) {
-    res.status(out.error === "not_found" ? 404 : 400).json({ error: out.error });
-    return;
-  }
-  res.json({ ok: true, player: out.player });
 });
 
 /**
@@ -4317,25 +4446,30 @@ app.get("/api/admin/player/activity", requireSystemAdminWallet, async (req, res)
 app.post(
   "/api/admin/player/tutorial-reset",
   requireSystemAdminWallet,
-  (req, res) => {
-    const body = req.body as Record<string, unknown> | null;
-    const targetRaw = String(body?.target ?? "");
-    const resolved = resolveAdminPlayerTarget(targetRaw);
-    const live = resolved.ok
-      ? {
-          currentRoomId: getWalletCurrentRoomId(resolved.wallet),
-          roomPlayerCount: (roomId: string) =>
-            getLiveRealPlayerCountInRoom(roomId),
-        }
-      : undefined;
-    const out = adminResetPlayerTutorial(targetRaw, live);
-    if (!out.ok) {
-      const status = out.error === "not_found" ? 404 : 400;
-      res.status(status).json({ error: out.error });
-      return;
+  async (req, res) => {
+    try {
+      const body = req.body as Record<string, unknown> | null;
+      const targetRaw = String(body?.target ?? "");
+      const resolved = resolveAdminPlayerTarget(targetRaw);
+      const live = resolved.ok
+        ? {
+            currentRoomId: getWalletCurrentRoomId(resolved.wallet),
+            roomPlayerCount: (roomId: string) =>
+              getLiveRealPlayerCountInRoom(roomId),
+          }
+        : undefined;
+      const out = await adminResetPlayerTutorial(targetRaw, live);
+      if (!out.ok) {
+        const status = out.error === "not_found" ? 404 : 400;
+        res.status(status).json({ error: out.error });
+        return;
+      }
+      clearSpentTutorialMineClaimsForWallet(out.wallet);
+      res.json({ ok: true, wallet: out.wallet, player: out.player });
+    } catch (err) {
+      console.error("[admin/player/tutorial-reset]", err);
+      res.status(500).json({ error: "internal" });
     }
-    clearSpentTutorialMineClaimsForWallet(out.wallet);
-    res.json({ ok: true, wallet: out.wallet, player: out.player });
   }
 );
 
@@ -4433,6 +4567,12 @@ app.post("/api/hooks/pre-deploy-restart", (req, res) => {
   res.json({ ok: true, ...out });
 });
 
+
+/* 503 and not an empty list or 404: the prefabs still exist, they just cannot be read. */
+app.use("/api/designs", (_req, res, next) => {
+  if (designsAvailable()) return next();
+  res.status(503).json({ error: "designs_unavailable" });
+});
 
 app.get("/api/designs", (req, res) => {
   const kind = req.query.kind === "room" ? "room" : req.query.kind === "object" ? "object" : undefined;
@@ -4541,6 +4681,12 @@ if (NODE_ENV !== "production") {
   console.log(`QR Pay login links: ${PUBLIC_BASE_URL}/auth/qr/{ticket}`);
 }
 
+registerAdminReplayRoutes(app, {
+  requireSystemAdminWallet,
+  roomNames: adminRoomNames,
+  connectedSessionIds,
+});
+
 registerQrPayLoginRoutes(app, {
   jwtSecret,
   publicBaseUrl: PUBLIC_BASE_URL,
@@ -4591,6 +4737,8 @@ registerSoundFeedbackRoutes(app, {
   requireAdmin: requireSystemAdminWallet,
   identity: adminPlayerIdentity,
 });
+registerAddonRoutes(app, requireSystemAdminWallet);
+registerCommunityGameRoutes(app, requireSystemAdminWallet, liveRoomIds);
 
 const server = createServer(app);
 
@@ -4631,6 +4779,8 @@ setInterval(() => {
   syncHolidayState();
 }, 60_000);
 startAdminSystemMonitor();
+startServiceHealth();
+startAddons();
 startGameWsMetricsFlushTimer();
 startPayoutOutboxDeliveryLoop();
 startPayoutBalancePullLoop();
@@ -4645,6 +4795,8 @@ function headerValue(value: string | string[] | undefined): string | undefined {
 }
 
 wss.on("connection", (ws, req) => {
+  // Without a listener, data that is not valid WebSocket traffic ends the process. The socket closes itself.
+  ws.on("error", (err) => console.warn("[ws] connection error:", err.message));
   const started = performance.now();
   handleGameConnection(ws, req);
   reportSlowWork("client join", started);
@@ -4692,9 +4844,11 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
     return;
   }
   const windowId = url.searchParams.get("win")?.slice(0, 64) || null;
+  const attempt = Number(url.searchParams.get("try")) || 0;
   if (
     !claimAccountForWindow(address, {
       windowId,
+      attempt,
       autoReconnect: url.searchParams.get("auto") === "1",
       streamObserver: streamRequested,
       roomId: roomIdParam,
@@ -4772,6 +4926,8 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
     guestId,
     explorationDoorSpawn,
     windowId,
+    device: deviceFromUserAgent(headerValue(req.headers["user-agent"])),
+    attempt,
     adminInvisible:
       url.searchParams.get("adminInvisible") === "1" && isAdmin(address),
     clientIp: clientIpFromProxyRequest({
@@ -4793,6 +4949,7 @@ function sendStaticHtmlPage(res: Response, htmlFileName: string): void {
   res.sendFile(resolved);
 }
 
+serveAddonFiles(app, path.join(clientDist, "addons"));
 if (fs.existsSync(clientDist)) {
   app.get(["/tacs", "/tacs/"], (_req, res) => {
     sendStaticHtmlPage(res, "tacs.html");
@@ -4802,6 +4959,15 @@ if (fs.existsSync(clientDist)) {
   });
   app.get(["/forum", "/forum/*"], (_req, res) => {
     sendStaticHtmlPage(res, "forum.html");
+  });
+  // Which client build is online: never cached, and never the page itself (see "*" below).
+  app.get("/version.json", (_req, res) => {
+    const file = path.join(clientDist, "version.json");
+    if (!fs.existsSync(file)) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.sendFile(file, { cacheControl: false, headers: { "Cache-Control": "no-store" } });
   });
   app.use(express.static(clientDist));
   app.get("*", (req, res) => {
@@ -4833,6 +4999,7 @@ function shutdown(signal: string): void {
     announceRestartTimer = null;
   }
   console.log(`\n${signal} - flushing world state…`);
+  closeGoldRooms();
   flushPersistWorldStateSync();
   flushPendingProgress();
   flushEventLogSync();
@@ -4844,6 +5011,8 @@ function shutdown(signal: string): void {
   flushVoxelTextsSync();
   flushRoomThumbsUpSync();
   flushPublicDemotionNoticesSync();
+  flushPlayerLastSessionSync();
+  flushLoginStreaksSync();
   process.exit(0);
 }
 
@@ -4868,6 +5037,9 @@ setCosmeticUnlockGrantedHandler(({ wallet, cosmeticSku, intentId }) => {
 
 registerPaymentFulfilment("nspace.cosmetic.unlock", (intentId) => confirmRecordedCosmeticUnlock(intentId));
 
+setMembershipGrantedHandler((order) => notifyMembershipChanged(order.wallet));
+registerPaymentFulfilment(MEMBERSHIP_KIND, (intentId) => confirmMembershipOrder(intentId));
+
 server.listen(PORT, HOST, () => {
   listOpenMiningChallengeWallets();
   // Index the last week of chat in the background so /admin/chat opens fast.
@@ -4876,6 +5048,7 @@ server.listen(PORT, HOST, () => {
   }, 5_000).unref();
   startPaymentMonitor();
   {
+    resumeMembershipOrders();
     const resumed = resumeCosmeticUnlockWatchers();
     if (resumed) console.log(`[cosmetic-unlock] watching ${resumed} pending payment(s)`);
     const dev = devShopPriceLuna();

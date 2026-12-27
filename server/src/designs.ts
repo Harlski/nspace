@@ -77,6 +77,8 @@ let designs: DesignRecord[] = [];
 let snapshots: DesignSnapshotRecord[] = [];
 let entitlements: DesignEntitlement[] = [];
 let dirty = false;
+/** The file exists but could not be read: it holds what players own, so never write over it. */
+let unreadable = false;
 
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -84,15 +86,30 @@ function ensureDataDir(): void {
   }
 }
 
+/** Throws unless the whole file is there: a part of it must not pass for the catalog. */
+function parseDesigns(raw: string): DesignsData {
+  const data = JSON.parse(raw) as DesignsData;
+  for (const key of ["designs", "snapshots", "entitlements"] as const) {
+    const rows: unknown = data?.[key];
+    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object")) {
+      throw new Error(`"${key}" is missing or damaged`);
+    }
+  }
+  return data;
+}
+
 export function loadDesigns(): void {
   ensureDataDir();
-  if (!fs.existsSync(DESIGNS_FILE)) return;
+  designs = [];
+  snapshots = [];
+  entitlements = [];
+  dirty = false;
+  unreadable = false;
   try {
-    const raw = fs.readFileSync(DESIGNS_FILE, "utf-8");
-    const data = JSON.parse(raw) as DesignsData;
-    designs = data.designs ?? [];
-    snapshots = data.snapshots ?? [];
-    entitlements = data.entitlements ?? [];
+    const data = parseDesigns(fs.readFileSync(DESIGNS_FILE, "utf-8"));
+    designs = data.designs;
+    snapshots = data.snapshots;
+    entitlements = data.entitlements;
     for (const d of designs) {
       if ((d.visibility as string) === "unlisted") {
         d.visibility = "private";
@@ -103,19 +120,32 @@ export function loadDesigns(): void {
     }
     console.log(`[designs] Loaded ${designs.length} designs`);
   } catch (err) {
-    console.error("[designs] Failed to load:", err);
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    unreadable = true;
+    console.error(
+      `[designs] CANNOT READ ${DESIGNS_FILE}. The file is left as it is, and prefabs are ` +
+        "off until it is repaired or restored from a backup and the server is restarted.",
+      err
+    );
   }
+}
+
+/** False while `designs.json` exists but could not be read; nothing may be changed then. */
+export function designsAvailable(): boolean {
+  return !unreadable;
 }
 
 function saveDesigns(): void {
   ensureDataDir();
   const data: DesignsData = { designs, snapshots, entitlements };
-  fs.writeFileSync(DESIGNS_FILE, JSON.stringify(data, null, 2), "utf-8");
+  const tmp = `${DESIGNS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data), "utf-8");
+  fs.renameSync(tmp, DESIGNS_FILE);
   dirty = false;
 }
 
 export function flushDesignsSync(): void {
-  if (dirty) saveDesigns();
+  if (dirty && !unreadable) saveDesigns();
 }
 
 function hashPayload(payload: DesignSnapshotV1): string {
@@ -245,6 +275,7 @@ export type PublishDesignResult =
   | { ok: false; code: string };
 
 export function publishDesign(input: PublishDesignInput): PublishDesignResult {
+  if (unreadable) return { ok: false, code: "designs_unavailable" };
   const bbox: DesignBbox = {
     minX: Math.floor(input.minX),
     maxX: Math.floor(input.maxX),
@@ -317,12 +348,13 @@ export function publishDesign(input: PublishDesignInput): PublishDesignResult {
 
 export type DeleteDesignResult =
   | { ok: true }
-  | { ok: false; code: "not_found" | "forbidden" };
+  | { ok: false; code: "not_found" | "forbidden" | "designs_unavailable" };
 
 export function deleteDesign(
   wallet: string,
   designId: string
 ): DeleteDesignResult {
+  if (unreadable) return { ok: false, code: "designs_unavailable" };
   const w = normalizeWalletKey(wallet);
   const idx = designs.findIndex((d) => d.id === designId);
   if (idx < 0) return { ok: false, code: "not_found" };
@@ -337,13 +369,14 @@ export function deleteDesign(
 
 export type UpdateDesignVisibilityResult =
   | { ok: true; design: DesignRecord }
-  | { ok: false; code: "not_found" | "forbidden" };
+  | { ok: false; code: "not_found" | "forbidden" | "designs_unavailable" };
 
 export function updateDesignVisibility(
   wallet: string,
   designId: string,
   visibility: DesignVisibility
 ): UpdateDesignVisibilityResult {
+  if (unreadable) return { ok: false, code: "designs_unavailable" };
   const w = normalizeWalletKey(wallet);
   const d = getDesignById(designId);
   if (!d) return { ok: false, code: "not_found" };
@@ -355,7 +388,9 @@ export function updateDesignVisibility(
   return { ok: true, design: d };
 }
 
-export function grantEntitlement(e: Omit<DesignEntitlement, "purchasedAt">): void {
+/** False when the entitlement could not be stored; a caller must not charge for it then. */
+export function grantEntitlement(e: Omit<DesignEntitlement, "purchasedAt">): boolean {
+  if (unreadable) return false;
   const wallet = normalizeWalletKey(e.wallet);
   const existing = entitlements.findIndex(
     (x) => x.wallet === wallet && x.designId === e.designId
@@ -365,4 +400,5 @@ export function grantEntitlement(e: Omit<DesignEntitlement, "purchasedAt">): voi
   else entitlements.push(row);
   dirty = true;
   saveDesigns();
+  return true;
 }

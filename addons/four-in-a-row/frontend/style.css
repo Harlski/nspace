@@ -1,0 +1,42 @@
+/* Full columns can be pressed, so there are no gaps between the squares. */
+.grid {
+  gap: 0;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.grid button {
+  border-radius: 0;
+  background: none;
+}
+.grid button::before {
+  content: "";
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.38);
+}
+.grid button.p1::before {
+  background: var(--p1);
+}
+/* A ring inside, so that the pieces differ in more than color. */
+.grid button.p2::before {
+  background: radial-gradient(circle, transparent 0 32%, rgba(0, 0, 0, 0.3) 33% 44%, transparent 45%) var(--p2);
+}
+.grid button.last::before {
+  animation: fall calc(0.12s + var(--y) * 0.05s) cubic-bezier(0.5, 0, 0.9, 0.6);
+}
+@keyframes fall {
+  from {
+    transform: translateY(calc((var(--y) + 1) * -122%));
+  }
+}
+.grid button.line::before {
+  box-shadow: 0 0 0 3px var(--text);
+}
+@media (hover: hover) {
+  .mine button.hover {
+    background: var(--surface);
+  }
+}

@@ -1,4 +1,5 @@
 import HubApi from "@nimiq/hub-api";
+import { holdReloadWhile } from "../clientRefresh/safety.js";
 import { apiUrl } from "../net/apiBase.js";
 
 const HUB_URL = import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com";
@@ -131,10 +132,11 @@ export async function signInWithWallet(nonce: string): Promise<LoginSignPayload>
  * Sign an arbitrary UTF-8 message via Nimiq Pay (`nimiq.sign`) or Hub `signMessage`.
  * Used for wallet UX that must not require a spendable balance (e.g. tutorial Unlock).
  */
-export async function signPlainMessage(
-  message: string,
-  appName = "nspace"
-): Promise<void> {
+export function signPlainMessage(message: string, appName = "nspace"): Promise<void> {
+  return holdReloadWhile("signing", () => signPlain(message, appName));
+}
+
+async function signPlain(message: string, appName: string): Promise<void> {
   const text = String(message ?? "");
   if (!text) throw new Error("empty_message");
   if (isNimiqPayMiniApp()) {

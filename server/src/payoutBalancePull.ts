@@ -3,7 +3,12 @@
  * Claim fund-gating reads this cache synchronously - no network on the hot path.
  * When `NIM_PAYOUT_DEV_FAKE_BALANCE` is on, a failed pull seeds a local fake balance
  * so local play (HUD + claims) still works without chain consensus.
+ * The last pulled balance is also kept on disk, so a server that starts during a Payout Service
+ * outage goes on with the balance it knew, like a server that keeps running.
  */
+import fs from "node:fs";
+import path from "node:path";
+import { outboxDir } from "./payoutOutbox.js";
 import {
   fetchBalanceFromService,
   isPayoutServiceClientConfigured,
@@ -22,6 +27,12 @@ const BALANCE_BACKGROUND_REFRESH_MS = Math.max(
   Number(process.env.NIM_BALANCE_BACKGROUND_REFRESH_MS ?? 45_000)
 );
 
+/** A balance pulled longer ago than this is not used after a restart. */
+const SAVED_BALANCE_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** An unchanged balance is only written again after this long, to keep its age about right. */
+const SAVED_BALANCE_REWRITE_MS = 10 * 60_000;
+
 type PulledCache = {
   luna: bigint;
   at: number;
@@ -31,6 +42,48 @@ type PulledCache = {
 let pulledBalanceCache: PulledCache | null = null;
 let pullInFlight: Promise<bigint | null> | null = null;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
+/** What the balance file holds. */
+let savedBalance: { luna: bigint; at: number } | null = null;
+
+function savedBalanceFile(): string {
+  return path.join(outboxDir(), "last-balance.json");
+}
+
+function saveBalance(luna: bigint, at: number): void {
+  if (savedBalance?.luna === luna && at - savedBalance.at < SAVED_BALANCE_REWRITE_MS) return;
+  try {
+    const file = savedBalanceFile();
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ balanceLuna: luna.toString(), at }), "utf8");
+    fs.renameSync(tmp, file);
+    savedBalance = { luna, at };
+  } catch (e) {
+    console.error("[payout-balance] Failed to save the last balance:", e);
+  }
+}
+
+/**
+ * Seeds the cache from disk with the time of the original pull. As on a running server, rewards
+ * waiting in the outbox are not subtracted. An empty wallet is restored as empty.
+ */
+function restoreSavedBalance(): void {
+  if (pulledBalanceCache) return;
+  try {
+    const o = JSON.parse(fs.readFileSync(savedBalanceFile(), "utf8")) as {
+      balanceLuna?: unknown;
+      at?: unknown;
+    } | null;
+    if (typeof o?.balanceLuna !== "string" || !/^\d+$/.test(o.balanceLuna)) return;
+    if (typeof o.at !== "number") return;
+    const ageMs = Date.now() - o.at;
+    if (!(ageMs >= 0 && ageMs <= SAVED_BALANCE_MAX_AGE_MS)) return;
+    savedBalance = { luna: BigInt(o.balanceLuna), at: o.at };
+    pulledBalanceCache = { ...savedBalance };
+  } catch {
+    /* missing or unreadable: the balance is unknown until the first pull */
+  }
+}
 
 function envFlagOn(name: string): boolean {
   const v = String(process.env[name] ?? "")
@@ -75,7 +128,9 @@ export async function pullBalanceFromService(): Promise<bigint | null> {
   const p = (async () => {
     const r = await fetchBalanceFromService();
     if (!r.ok) return null;
-    return storePulledBalance(r.balanceLuna);
+    storePulledBalance(r.balanceLuna);
+    saveBalance(r.balanceLuna, Date.now());
+    return r.balanceLuna;
   })().finally(() => {
     if (pullInFlight === p) pullInFlight = null;
   });
@@ -86,6 +141,8 @@ export async function pullBalanceFromService(): Promise<bigint | null> {
 export type PulledBalanceRead = {
   luna: bigint;
   fromDevFake?: true;
+  /** The pull failed; this is the last known balance. */
+  stale?: true;
 };
 
 /**
@@ -108,7 +165,9 @@ export async function readPulledBalance(): Promise<PulledBalanceRead> {
   if (pulledBalanceCache) {
     return {
       luna: pulledBalanceCache.luna,
-      ...(pulledBalanceCache.fromDevFake ? { fromDevFake: true as const } : {}),
+      ...(pulledBalanceCache.fromDevFake
+        ? { fromDevFake: true as const }
+        : { stale: true as const }),
     };
   }
   if (isDevFakePayoutBalanceEnabled()) {
@@ -125,6 +184,7 @@ export async function getPulledBalanceLuna(): Promise<bigint> {
 export function startPayoutBalancePullLoop(): void {
   if (!isPayoutServiceClientConfigured()) return;
   if (refreshTimer) return;
+  restoreSavedBalance();
   const tick = (): void => {
     void pullBalanceFromService().catch(() => {
       /* next interval retries */
@@ -136,6 +196,7 @@ export function startPayoutBalancePullLoop(): void {
 
 export function resetPulledBalanceCacheForTests(): void {
   pulledBalanceCache = null;
+  savedBalance = null;
   pullInFlight = null;
   if (refreshTimer) {
     clearInterval(refreshTimer);

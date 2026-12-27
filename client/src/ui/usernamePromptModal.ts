@@ -1,4 +1,4 @@
-import { identiconDataUrl } from "../game/identiconTexture.js";
+import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import { isValidUsernameCandidate, USERNAME_MAX_LEN } from "../auth/usernameConstants.js";
 import { nimiqHexLoaderSvg } from "./nimiqHexLoader.js";
 

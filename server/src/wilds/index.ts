@@ -24,6 +24,15 @@ export {
   zoneByRoomId as wildsZoneByRoomId,
   type ZoneDef as WildsZoneDef,
 } from "./layout.js";
+export {
+  OVERSPACE_BOUNDS,
+  OVERSPACE_PORTAL,
+  OVERSPACE_ROOM_ID,
+  OVERSPACE_SCENERY,
+  OVERSPACE_SPAWNS,
+  Overspace,
+  overspaceExtraFloor,
+} from "./overspace.js";
 export { WildsWorld, type WildsSnapshot } from "./world.js";
 export { utcDay as wildsUtcDay } from "./ranked.js";
 export type { WildsProgressEvent } from "./progress.js";
@@ -40,4 +49,5 @@ export const WILDS_INBOUND_TYPES: ReadonlySet<string> = new Set([
   "wildsTravel",
   "wildsRankedStart",
   "wildsBoard",
+  "wildsDevKnockout",
 ]);

@@ -33,7 +33,9 @@ function persistThumbs(): void {
     rooms[roomId] = [...wallets];
   }
   const payload: PersistedThumbsFile = { version: 1, rooms };
-  fs.writeFileSync(THUMBS_FILE, JSON.stringify(payload, null, 2), "utf-8");
+  const tmp = `${THUMBS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), "utf-8");
+  fs.renameSync(tmp, THUMBS_FILE);
   dirty = false;
 }
 

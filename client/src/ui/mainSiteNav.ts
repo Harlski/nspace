@@ -3,6 +3,7 @@ import { t } from "@nspace/i18n";
 export type MainSiteNavPage =
   | "analytics"
   | "analyticsV2"
+  | "replay"
   | "admin"
   | "stats"
   | "system"
@@ -10,6 +11,7 @@ export type MainSiteNavPage =
   | "header"
   | "feedback"
   | "sound"
+  | "games"
   | "campaign"
   | "cosmetics"
   | "pricing"
@@ -18,7 +20,8 @@ export type MainSiteNavPage =
   | "chat"
   | "moderation"
   | "advertise"
-  | "forum";
+  | "forum"
+  | "docs";
 
 export type MainSiteNavAuthStatus = {
   signedIn: boolean;
@@ -50,6 +53,7 @@ type MainSiteNavGroup = {
 const SITE_NAV_ITEMS: MainSiteNavItem[] = [
   { page: "forum", href: "/forum", label: "Forum", labelKey: "forum.title" },
   { page: "stats", href: "/stats", label: "My Stats", labelKey: "nav.stats" },
+  { page: "docs", href: "/docs", label: "Make a game", labelKey: "nav.docs" },
   { page: "advertise", href: "/advertise", label: "Advertise", labelKey: "nav.advertise", authKey: "advertise" },
 ];
 
@@ -62,6 +66,7 @@ export const ADMIN_NAV_GROUPS: MainSiteNavGroup[] = [
       { page: "admin", href: "/admin", label: "Admin", authKey: "admin" },
       { page: "analytics", href: "/analytics", label: "Analytics", labelKey: "nav.analytics", authKey: "analytics" },
       { page: "analyticsV2", href: "/analytics/v2", label: "Analytics 2.0", authKey: "analytics" },
+      { page: "replay", href: "/admin/replay", label: "Session replay", authKey: "systemAdmin" },
     ],
   },
   {
@@ -72,6 +77,7 @@ export const ADMIN_NAV_GROUPS: MainSiteNavGroup[] = [
       { page: "chat", href: "/admin/chat", label: "Chat", authKey: "systemAdmin" },
       { page: "feedback", href: "/admin/feedback", label: "Feedback", authKey: "systemAdmin" },
       { page: "sound", href: "/admin/sound", label: "Sound", authKey: "systemAdmin" },
+      { page: "games", href: "/admin/games", label: "Games", authKey: "systemAdmin" },
     ],
   },
   {

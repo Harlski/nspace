@@ -38,6 +38,8 @@ Branch naming conventions:
 
 ### 2. Make Your Changes
 
+Proposing a community addon? The platform for it is not built yet, but outlines are welcome. Read [addons/guidelines.md](addons/guidelines.md) and use the [addon pull request template](../.github/PULL_REQUEST_TEMPLATE/addon.md).
+
 - Write clean, readable TypeScript code
 - Follow existing code style and conventions
 - Add comments for complex logic
@@ -135,7 +137,8 @@ Test your changes by:
 **Client:**
 - `client/src/game/Game.ts` - Main game engine, Three.js rendering
 - `client/src/ui/hud.ts` - HUD, menus, overlays
-- `client/src/main.ts` - App initialization, WebSocket handling
+- `client/src/boot.ts`, `client/src/lobby.ts` - What the page starts with, the login screen, loading the game
+- `client/src/main.ts` - The game after the login screen, WebSocket handling
 - `client/src/net/ws.ts` - WebSocket client, message types
 
 **Server:**
@@ -188,6 +191,10 @@ Before submitting a PR, ensure:
 - [ ] Commit messages are clear and descriptive
 - [ ] No sensitive data (API keys, secrets) included
 - [ ] `.env` files not committed (only `.env.example`)
+
+## 🎲 Making a Game
+
+Small 1v1 games live in `addons/`, each in a folder of its own. Start with [Making a game](addons/making-a-game.md). If a rule or a missing setting is in your way, [propose a change](addons/proposing-a-change.md).
 
 ## 🎯 Good First Issues
 

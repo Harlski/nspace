@@ -662,6 +662,36 @@ test("achievement_seen and achievement_daily_state tables exist on init", async 
   });
 });
 
+test("a database with the old duplicate seen index keeps its rows and loses the index", async () => {
+  await withAchievementStore(async (mod) => {
+    const { getCampaignDatabase } = await import("../src/campaignStore.js");
+    const { recordAchievementSeen, countAchievementSeenWithPrefix } = mod;
+    recordAchievementSeen(WALLET, "marathon:tile:hub:1,1");
+    recordAchievementSeen(WALLET, "other:1");
+    getCampaignDatabase().exec(
+      "CREATE INDEX idx_achievement_seen_wallet_prefix ON achievement_seen (wallet, seen_key)"
+    );
+
+    mod._resetAchievementStoreForTests();
+    mod.initAchievementStore();
+
+    const db = getCampaignDatabase();
+    const indexes = db.pragma("index_list(achievement_seen)") as Array<{ origin: string }>;
+    assert.deepEqual(indexes.map((i) => i.origin), ["pk"]);
+    assert.equal(recordAchievementSeen(WALLET, "marathon:tile:hub:1,1"), false);
+    assert.equal(recordAchievementSeen(WALLET, "marathon:tile:hub:1,2"), true);
+    assert.equal(countAchievementSeenWithPrefix(WALLET, "marathon:tile:"), 2);
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT COUNT(*) FROM achievement_seen
+         WHERE wallet = ? AND seen_key >= ? AND seen_key < ?`
+      )
+      .all(WALLET, "a", "b") as Array<{ detail: string }>;
+    assert.match(plan[0]!.detail, /COVERING INDEX .*seen_key>/);
+    assert.equal(db.pragma("integrity_check", { simple: true }), "ok");
+  });
+});
+
 test("recordDistinctTileWalked dedupes tiles and rejects ineligible rooms", async () => {
   await withAchievementStore(async ({
     recordDistinctTileWalked,

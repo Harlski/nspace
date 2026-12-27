@@ -58,7 +58,7 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
   const poses = new Map<string, Pose>();
   const sent: Sent[] = [];
   const blocks = new Map<string, Map<string, number>>();
-  const hubbed: string[] = [];
+  const raised: string[] = [];
   const travels: string[] = [];
   const notified: Array<{ to: string; msg: WildsOutMsg }> = [];
   const progress: Array<{ who: string } & WildsProgressEvent> = [];
@@ -92,8 +92,8 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
         return true;
       },
       teleportInRoom: (address, x, z) => poses.set(address, { x, z, moving: false }),
-      sendToHub: (address) => {
-        hubbed.push(address);
+      sendToOverspace: (address) => {
+        raised.push(address);
         where.delete(address);
         poses.delete(address);
       },
@@ -125,7 +125,7 @@ function makeWorld(snapshot: WildsSnapshot | null = null) {
     where,
     sent,
     blocks,
-    hubbed,
+    raised,
     travels,
     notified,
     progress,
@@ -661,7 +661,7 @@ test("the summit waystone clears the Wilds for good; the run carries on and you 
   w.advance(100);
   w.send("A", { type: "wildsEngage", target: { kind: "waystone", id: ws.id } });
   w.advance(100);
-  assert.deepEqual(w.hubbed, [], "no trip home");
+  assert.deepEqual(w.raised, [], "no trip home");
   const cleared = w.sent.find((s) => s.msg.type === "wildsCleared")?.msg;
   assert.deepEqual(cleared, { type: "wildsCleared", abilities: 2, first: true });
   const prof = w.world.profile("A");
@@ -681,7 +681,7 @@ test("a knockout drops the bag as a grave, ends the run, and the grave is recove
   w.world.profile("A").inv = { wood: 5, fish: 2 };
   waitForTelegraph(w);
   w.advance(ENEMIES.slime.windupMs + 400);
-  assert.deepEqual(w.hubbed, ["A"]);
+  assert.deepEqual(w.raised, ["A"]);
   assert.ok(w.sent.some((s) => s.msg.type === "wildsDeath"));
   const graves = [...w.eng()._debug().bags.values()].filter((b) => b.kind === "grave");
   assert.equal(graves.length, 1);
@@ -694,6 +694,57 @@ test("a knockout drops the bag as a grave, ends the run, and the grave is recove
   w.advance(100);
   assert.deepEqual(w.world.profile("A").inv, { wood: 5, fish: 2 });
   assert.equal(w.eng()._debug().bags.size, 0);
+});
+
+/** What the client replays on the island below the Overspace. */
+function lastBlow(w: W) {
+  const deaths = w.sent.filter((s) => s.msg.type === "wildsDeath");
+  assert.equal(deaths.length, 1);
+  const { blow } = deaths[0]!.msg as Extract<WildsOutMsg, { type: "wildsDeath" }>;
+  assert.ok(blow, "known who did it");
+  return blow!;
+}
+
+test("a knockout tells which enemy did it, from where, and the tiles it struck", () => {
+  const toad = seedOf(Z2, "toad:-8,-3");
+  const w = makeWorld(snap({ A: profile({}, 1, { reached: 2, picked: [1, 2] }) }));
+  w.enter("A", toad.x, toad.z + 3, Z2);
+  const t = waitForTelegraph(w, Z2);
+  w.advance(ENEMIES.toad.windupMs + 400);
+  assert.deepEqual(w.raised, ["A"]);
+  assert.deepEqual(lastBlow(w), {
+    enemyId: toad.id,
+    kind: "toad",
+    x: toad.x,
+    z: toad.z,
+    strikes: [{ tiles: t.tiles, windupMs: ENEMIES.toad.windupMs }],
+  });
+});
+
+test("a knockout by the second half of a combo tells both halves", () => {
+  const golem = seedOf(Z3, "golem:1,-3");
+  const w = makeWorld(snap({ A: profile({}, 1, { reached: 3, picked: [1, 2, 3] }) }));
+  w.enter("A", golem.x, golem.z + 2, Z3);
+  waitForTelegraph(w, Z3);
+  w.move("A", golem.x + 1, golem.z + 2); // out of the cross, and then not out of what follows
+  w.advance(ENEMIES.golem.windupMs + ENEMIES.golem.followUp!.windupMs + 500);
+  assert.deepEqual(w.raised, ["A"]);
+  const blow = lastBlow(w);
+  assert.equal(blow.kind, "golem");
+  assert.deepEqual(blow.strikes.map((s) => s.windupMs), [ENEMIES.golem.windupMs, ENEMIES.golem.followUp!.windupMs]);
+  assert.deepEqual(blow.strikes[1]!.tiles, telegraphs(w, Z3)[1]!.tiles);
+  assert.ok(blow.strikes[1]!.tiles.some(([x, z]) => x === golem.x + 1 && z === golem.z + 2));
+});
+
+test("the dev panel's knockout is staged with the attack of the enemy asked for", () => {
+  const w = makeWorld(snap({ A: profile({}, 100, { reached: 3, picked: [1, 2, 3] }) }));
+  const at = WILDS_SPAWN;
+  w.enter("A", at.x, at.z, Z3);
+  w.send("A", { type: "wildsDevKnockout", enemy: "golem" });
+  const blow = lastBlow(w);
+  assert.equal(blow.kind, "golem");
+  assert.equal(blow.strikes.length, 2);
+  for (const s of blow.strikes) assert.ok(s.tiles.some(([x, z]) => x === at.x && z === at.z), "it hits the player");
 });
 
 test("someone else cannot loot your grave", () => {
@@ -1198,8 +1249,8 @@ test("a ranked knockout records depth and time, keeps the run's bag in the grave
   const toad = Z2.enemies[0]!;
   w.world.profile("A").hp = 1;
   w.move("A", toad.x + 1, toad.z);
-  for (let i = 0; i < 80 && w.hubbed.length === 0; i++) w.advance(100);
-  assert.deepEqual(w.hubbed, ["A"]);
+  for (let i = 0; i < 80 && w.raised.length === 0; i++) w.advance(100);
+  assert.deepEqual(w.raised, ["A"]);
   const [r] = rankedResults(w);
   assert.equal(r!.depth, 2);
   assert.equal(r!.zoneName, Z2.name);
@@ -1409,7 +1460,7 @@ test("gathering, cooking, a last-moment meal, a knockout and getting the bag bac
 
   w.world.profile("A").hp = 1;
   w.move("A", SLIME.x + 1, SLIME.z);
-  for (let i = 0; i < 80 && w.hubbed.length === 0; i++) w.advance(100);
+  for (let i = 0; i < 80 && w.raised.length === 0; i++) w.advance(100);
   assert.equal(w.did("A", "knockout").length, 1);
   assert.equal(w.did("A", "bagRecovered").length, 0);
   const grave = [...w.eng()._debug().bags.values()].find((b) => b.kind === "grave")!;

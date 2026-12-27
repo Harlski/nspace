@@ -33,6 +33,21 @@ export type ConnPathMoveState = {
   tilesEmitted: number;
   /** Path Playback speed for this walk (defaults to {@link DEFAULT_PATH_MOVE_SPEED}). */
   speed?: number;
+  /** Where the walk had got to when it was last read; see {@link resolveConnPathMoveAt}. */
+  cursor?: PathCursor;
+};
+
+/** A walk after a number of whole ticks, with everything outside the walk that those ticks used. */
+type PathCursor = {
+  ticks: number;
+  pose: PathMovePose;
+  pathQueue: PathWaypoint[];
+  arrivedTiles: PathTileCrossing[];
+  tickMs: number;
+  speed: number;
+  bounds: PathMoveBounds;
+  /** Height of each waypoint reached so far, and of the one being walked to. */
+  waypointYs: number[];
 };
 
 /**
@@ -64,6 +79,30 @@ export function snapshotPathMoveBegin(args: {
   };
 }
 
+function cursorStillHolds(
+  cursor: PathCursor,
+  path: readonly PathWaypoint[],
+  now: Pick<PathCursor, "ticks" | "tickMs" | "speed" | "bounds">,
+  waypointY: WaypointYFn
+): boolean {
+  const { bounds } = cursor;
+  return (
+    cursor.ticks <= now.ticks &&
+    cursor.tickMs === now.tickMs &&
+    cursor.speed === now.speed &&
+    bounds.minX === now.bounds.minX &&
+    bounds.maxX === now.bounds.maxX &&
+    bounds.minZ === now.bounds.minZ &&
+    bounds.maxZ === now.bounds.maxZ &&
+    cursor.waypointYs.every((y, i) => y === waypointY(path[i]!.layer, path[i]!.x, path[i]!.z))
+  );
+}
+
+/**
+ * Pose of the walk at `nowMs`, exactly as {@link poseAlongPathAtTime} from its start gives it.
+ * Goes on from the last read, so the cost does not grow with the distance walked. When the bounds
+ * or a block under the walked part changed since, the walk is replayed from the start.
+ */
 export function resolveConnPathMoveAt(args: {
   state: ConnPathMoveState;
   nowMs: number;
@@ -76,16 +115,53 @@ export function resolveConnPathMoveAt(args: {
   pathQueue: PathWaypoint[];
   arrivedTiles: PathTileCrossing[];
 } {
-  return poseAlongPathAtTime({
-    startPose: args.state.startPose,
-    pathQueue: args.state.pathQueue,
-    startAtMs: args.state.startAtMs,
-    nowMs: args.nowMs,
-    bounds: args.bounds,
-    waypointY: args.waypointY,
-    speed: args.speed ?? args.state.speed ?? DEFAULT_PATH_MOVE_SPEED,
-    tickMs: args.tickMs ?? DEFAULT_PATH_TICK_MS,
-  });
+  const { state, bounds, waypointY } = args;
+  const speed = args.speed ?? state.speed ?? DEFAULT_PATH_MOVE_SPEED;
+  const tickMs = args.tickMs ?? DEFAULT_PATH_TICK_MS;
+  const elapsedMs = Math.max(0, args.nowMs - state.startAtMs);
+  const ticks = Math.floor(elapsedMs / tickMs);
+  const walkOn = (
+    from: { pose: PathMovePose; pathQueue: PathWaypoint[] },
+    ms: number
+  ): ReturnType<typeof poseAlongPathAtTime> =>
+    poseAlongPathAtTime({
+      startPose: from.pose,
+      pathQueue: from.pathQueue,
+      startAtMs: 0,
+      nowMs: ms,
+      bounds,
+      waypointY,
+      speed,
+      tickMs,
+    });
+
+  let cursor = state.cursor;
+  if (!cursor || !cursorStillHolds(cursor, state.pathQueue, { ticks, tickMs, speed, bounds }, waypointY)) {
+    cursor = {
+      ticks: 0,
+      pose: state.startPose,
+      pathQueue: state.pathQueue,
+      arrivedTiles: [],
+      tickMs,
+      speed,
+      bounds: { ...bounds },
+      waypointYs: [],
+    };
+    state.cursor = cursor;
+  }
+  if (cursor.ticks < ticks) {
+    const next = walkOn(cursor, (ticks - cursor.ticks) * tickMs);
+    cursor.ticks = ticks;
+    cursor.pose = next.pose;
+    cursor.pathQueue = next.pathQueue;
+    cursor.arrivedTiles.push(...next.arrivedTiles);
+    const reached = state.pathQueue.length - next.pathQueue.length;
+    for (const w of state.pathQueue.slice(cursor.waypointYs.length, reached + 1)) {
+      cursor.waypointYs.push(waypointY(w.layer, w.x, w.z));
+    }
+  }
+  const now = walkOn(cursor, elapsedMs - ticks * tickMs);
+  return { ...now, arrivedTiles: [...cursor.arrivedTiles, ...now.arrivedTiles] };
 }
 
 /** Pose at `nowMs` for gameplay authority (ball kick, range checks, teleporter tile, …). */

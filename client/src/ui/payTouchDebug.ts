@@ -146,7 +146,7 @@ function removeKnownStuckOverlays(): string[] {
   return removed;
 }
 
-export function installPayTouchDebug(hooks: PayTouchDebugHooks): () => void {
+function installPayTouchDebug(hooks: PayTouchDebugHooks): () => void {
   const root = document.createElement("div");
   root.className = "pay-touch-debug";
   root.setAttribute("role", "status");
@@ -289,6 +289,18 @@ export function installPayTouchDebug(hooks: PayTouchDebugHooks): () => void {
     window.removeEventListener("pointercancel", onPtr, opts);
     root.remove();
   };
+}
+
+let uninstall: (() => void) | null = null;
+
+/** Put the debugger up, or take it down, by whether it is asked for. */
+export function syncPayTouchDebug(hooks: PayTouchDebugHooks): void {
+  if (!isPayTouchDebugEnabled()) {
+    uninstall?.();
+    uninstall = null;
+    return;
+  }
+  uninstall ??= installPayTouchDebug(hooks);
 }
 
 export function defaultForceUnfreezeExtras(): { releasedCaptures: number; removed: string[] } {

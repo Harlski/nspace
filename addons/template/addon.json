@@ -1,0 +1,46 @@
+{
+  "id": "template",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "🎲",
+  "frontend": "frontend/index.html",
+  "kind": "board",
+  "capabilities": [
+    "session",
+    "board"
+  ],
+  "calls": [
+    "board.place"
+  ],
+  "rules": {
+    "lobby": {
+      "mode": "1v1"
+    },
+    "board": {
+      "width": 3,
+      "height": 3,
+      "place": "any-empty",
+      "win": {
+        "line": 3
+      },
+      "full": "draw"
+    },
+    "turns": {
+      "first": "random",
+      "seconds": 20,
+      "timeout": "forfeit"
+    }
+  },
+  "storage": "none",
+  "budgets": {
+    "callsPerSecond": 2,
+    "bundleKB": 30,
+    "memoryMB": 20
+  },
+  "strings": {
+    "en": {
+      "title": "My game"
+    }
+  },
+  "dependencies": {}
+}

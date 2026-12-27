@@ -2,11 +2,13 @@ import type { Game, InspectorPreviewLayoutProfileId } from "../game/Game.js";
 import type { MineTier } from "../miningFx/tiers.js";
 import { mountEffectsAdminControl } from "./effectsAdminControl.js";
 import { mountHolidayAdminControl } from "../holiday/adminControl.js";
+import { mountMembershipAdminControl } from "../membership/adminControl.js";
+import type { MembershipController } from "../membership/controller.js";
 import type { RoomBots } from "../net/ws.js";
 
 const DEV_ENABLED = import.meta.env.VITE_ADMIN_ENABLED === "true";
 
-type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "bots" | "holiday" | "effects";
+type TabId = "layout" | "fog" | "camera" | "avatar" | "watch" | "bots" | "holiday" | "effects" | "membership";
 
 export function installAdminOverlay(
   hudRoot: HTMLElement,
@@ -26,6 +28,8 @@ export function installAdminOverlay(
     getAuthToken?: () => string | null;
     /** Play a mining burst on this admin, only on their screen. */
     onPreviewMine?: (tier: MineTier) => void;
+    /** Membership tab: its window, banners and rehearsed payments. */
+    membership?: MembershipController["debug"];
     /** Open or clear a Mining Challenge on this admin's own wallet. */
     onMiningChallengeSelf?: (action: "open" | "clear") => void;
     /** Re-run build-dock thumbnail strip after inspector preview layout tweaks. */
@@ -78,6 +82,7 @@ export function installAdminOverlay(
       <button type="button" class="admin-overlay-tab" data-tab="bots" role="tab" aria-selected="false" id="admin-tab-bots" hidden>Bots</button>
       <button type="button" class="admin-overlay-tab" data-tab="holiday" role="tab" aria-selected="false" id="admin-tab-holiday" hidden>Holiday</button>
       <button type="button" class="admin-overlay-tab" data-tab="effects" role="tab" aria-selected="false" id="admin-tab-effects" hidden>Effects</button>
+      <button type="button" class="admin-overlay-tab" data-tab="membership" role="tab" aria-selected="false" id="admin-tab-membership" hidden>Membership</button>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="layout">
       <p class="admin-overlay-hint">Floor tile overlap - scale on shared 1×1 quads to hide subpixel blue seams. Persists locally.</p>
@@ -185,6 +190,7 @@ export function installAdminOverlay(
     </div>
     <div class="admin-overlay-tab-panel" data-panel="holiday" id="admin-holiday-panel" hidden></div>
     <div class="admin-overlay-tab-panel" data-panel="effects" id="admin-effects-panel" hidden></div>
+    <div class="admin-overlay-tab-panel" data-panel="membership" id="admin-membership-panel" hidden></div>
     <div class="admin-overlay-status" id="admin-status"></div>
   `;
 
@@ -219,6 +225,17 @@ export function installAdminOverlay(
       getAuthToken: () => opts.getAuthToken?.() ?? null,
       onPreviewMine: (tier) => opts.onPreviewMine?.(tier),
     });
+    if (opts.membership) {
+      $("admin-tab-membership").hidden = false;
+      mountMembershipAdminControl($("admin-membership-panel"), {
+        getAuthToken: () => opts.getAuthToken?.() ?? null,
+        membership: opts.membership,
+        // On a phone the panel would cover what it opens.
+        makeRoom: () => {
+          if (frame.clientWidth < 900) panel.hidden = true;
+        },
+      });
+    }
     let pref = false;
     try {
       pref = localStorage.getItem("NSPACE_MOVEMENT_WATCH") === "1";

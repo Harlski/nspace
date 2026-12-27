@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import { LUNA_PER_NIM } from "./config.js";
+import { appendLine } from "./appendLine.js";
 import { isMiningPayoutHeldForBannedWallet } from "./miningBanGate.js";
 import { loadEarningsIndex, recordSentForEarnings } from "./earningsIndex.js";
 
@@ -183,6 +184,15 @@ function readSentHistoryFromDisk(maxLines: number): SentHistoryDiskLine[] {
   }
 }
 
+/** Ids of all jobs that already have a sent-history line. Reads the whole file. */
+export function readSentJobIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const line of readSentHistoryFromDisk(Number.MAX_SAFE_INTEGER)) {
+    if (line.jobId) ids.add(line.jobId);
+  }
+  return ids;
+}
+
 function recipientSentHistoryPath(normalizedRecipient: string): string {
   return path.join(recipientSentDir, `${normalizedRecipient}.jsonl`);
 }
@@ -194,11 +204,7 @@ function appendRecipientSentHistoryLine(
   try {
     ensureDataDir();
     fs.mkdirSync(recipientSentDir, { recursive: true });
-    fs.appendFileSync(
-      recipientSentHistoryPath(normalizedRecipient),
-      `${JSON.stringify(line)}\n`,
-      "utf8"
-    );
+    appendLine(recipientSentHistoryPath(normalizedRecipient), JSON.stringify(line));
   } catch (e) {
     console.error("[payout-service] Failed to append recipient sent-history:", e);
   }
@@ -268,7 +274,7 @@ export function appendSentHistoryLine(
       manualBulk: extras?.manualBulk,
       bulkTotalLuna: extras?.bulkTotalLuna,
     };
-    fs.appendFileSync(sentHistoryFile, `${JSON.stringify(line)}\n`, "utf8");
+    appendLine(sentHistoryFile, JSON.stringify(line), true);
     recordSentForEarnings(line);
     appendRecipientSentHistoryLine(
       normalizeNimWalletId(job.recipientAddress),
@@ -282,7 +288,7 @@ export function appendSentHistoryLine(
 export function appendManualBulkPayoutLogEntry(entry: ManualBulkLogDisk): void {
   try {
     ensureDataDir();
-    fs.appendFileSync(manualBulkLogFile, `${JSON.stringify(entry)}\n`, "utf8");
+    appendLine(manualBulkLogFile, JSON.stringify(entry));
   } catch (e) {
     console.error("[payout-service] Failed to append manual-bulk log:", e);
   }
@@ -663,18 +669,51 @@ export type SentHistoryApiRow = {
   bulkTotalLuna?: string;
 };
 
+const SENT_HISTORY_PAGES_IDLE_MS = 60_000;
+
+/** Rows sorted by `sentAt`, kept only while a caller is paging through them. */
+let sentHistoryPages: { fileKey: string; rows: SentHistoryDiskLine[] } | null = null;
+let sentHistoryPagesTimer: NodeJS.Timeout | undefined;
+
+/** Changes whenever the file is appended to, replaced, truncated or restored. */
+function sentHistoryFileKey(): string | null {
+  try {
+    const st = fs.statSync(sentHistoryFile, { bigint: true });
+    return [sentHistoryFile, st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
+  } catch {
+    return null;
+  }
+}
+
+function dropSentHistoryPages(): void {
+  clearTimeout(sentHistoryPagesTimer);
+  sentHistoryPages = null;
+}
+
+function sentHistoryBySentAt(): SentHistoryDiskLine[] {
+  // Taken before the read: a write during the read makes the next call read again.
+  const fileKey = sentHistoryFileKey();
+  if (fileKey && sentHistoryPages?.fileKey === fileKey) return sentHistoryPages.rows;
+  dropSentHistoryPages();
+  const rows = readSentHistoryFromDisk(500_000).sort((a, b) => a.sentAt - b.sentAt);
+  if (fileKey) sentHistoryPages = { fileKey, rows };
+  return rows;
+}
+
 /** Recent successful sends for game-server analytics backfill (newest last within batch). */
 export function listSentHistorySince(
   sinceMs: number,
   limit: number
 ): SentHistoryApiRow[] {
   const cap = Math.min(5000, Math.max(1, limit));
-  const fromDisk = readSentHistoryFromDisk(500_000);
-  const filtered = fromDisk
-    .filter((row) => row.sentAt >= sinceMs)
-    .sort((a, b) => a.sentAt - b.sentAt)
-    .slice(0, cap);
-  return filtered.map((row) => ({
+  const rows = sentHistoryBySentAt();
+  const start = rows.findIndex((row) => row.sentAt >= sinceMs);
+  const page = start < 0 ? [] : rows.slice(start, start + cap);
+  clearTimeout(sentHistoryPagesTimer);
+  // A short page is the last one.
+  if (page.length < cap) dropSentHistoryPages();
+  else sentHistoryPagesTimer = setTimeout(dropSentHistoryPages, SENT_HISTORY_PAGES_IDLE_MS).unref();
+  return page.map((row) => ({
     sentAt: row.sentAt,
     enqueuedAt: row.enqueuedAt,
     recipient: row.recipient,

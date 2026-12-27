@@ -10,15 +10,17 @@ For historical mutex/balance-cache incident notes, see **`docs/toremove/LEARNEDL
 
 The single rule that keeps payouts correct:
 
-> **Once a transaction is broadcast to the network, its jobs are never re-sent.**
+> **Once a transaction may have reached the network, no other transaction is sent for its jobs unless the first is proven dead.**
 
 `ChainClient.sendPayout` (`payout-service/src/chain/nimiqClient.ts`) enforces this at the seam:
 
-- It **rejects only when nothing was broadcast** (no consensus, build/sign error, or the network rejected the submission). Callers may safely retry.
+- After signing and **before the broadcast** it hands the hash and the signed transaction to the queue (`onSigned`). The queue writes them to `nim-payout-pending.json` for every job the transaction pays and syncs the file and its directory to disk. If that fails, nothing is broadcast and the jobs are retried.
+- A rejection **before** that point means nothing was broadcast. Callers may safely retry.
+- A rejection **after** it says nothing about whether the transaction was sent (`sendTransaction` throws on network errors). The queue parks the jobs as `awaiting_confirmation`; it does not retry with a new transaction.
 - If it **resolves**, the transaction **was** broadcast. The returned `state` says how far confirmation got:
   - `confirmed` / `included` - settled; recorded immediately.
   - `pending` - broadcast but not confirmed within `NIM_TX_CONFIRM_TIMEOUT_MS`; the job is parked as `awaiting_confirmation` and never re-sent.
-  - `expired` / `invalidated` - the broadcast transaction is provably dead (moved no funds), so the jobs are safely re-queued.
+  - `expired` / `invalidated` - only for a client that can prove the transaction is dead (moved no funds and cannot be included any more). The jobs are re-queued. The `@nimiq/core` client cannot prove this: "Transaction not found" only means that no asked peer delivered a proof, so our client never returns these states.
 
 A transient `getTransaction` "Transaction not found" during confirmation polling is **swallowed** and polling continues to the deadline. Previously this aborted the send and the caller re-broadcast the same jobs - the root cause of the double-payout incident.
 
@@ -30,9 +32,57 @@ A periodic pass (`reconcileUnconfirmedSends`, every `NIM_PAYOUT_RECONCILE_INTERV
 |-------------|--------|
 | `confirmed` / `included` | Finalize: record sent-history + analytics, adjust balance cache, drop from queue. |
 | `expired` / `invalidated` | Re-queue the jobs (safe - no funds moved). |
+| `unknown`, and the send was interrupted or reported an error | Broadcast the **same** signed transaction again on every pass, while at least 600 blocks (~10 min) of its 7,200-block (~2 h) validity window are left. The network includes a transaction only once, so this cannot pay twice, and a payout that never got out is still paid. |
 | still `pending` / `unknown`, older than `NIM_PAYOUT_UNCONFIRMED_REVIEW_MS` (default 3h) | Escalate to **`nim-payout-needs-review.jsonl`** and remove from the queue. **Never auto re-queued**, so a transaction the node has merely pruned from its lookup index can never be double-paid. |
 
-`awaiting_confirmation` jobs are persisted in `nim-payout-pending.json` and preserved verbatim across restarts (only `processing` jobs, which were never confirmed broadcast, revert to `pending`).
+`awaiting_confirmation` jobs are persisted in `nim-payout-pending.json` and preserved across restarts.
+
+### Restarts, upgrades and rollbacks
+
+- **Queue file:** a job being sent is stored as `pending` until its transaction is recorded, then as `awaiting_confirmation` with `txHash` and `signedTx`. `processing` is no longer written. Every write is synced to disk before it replaces the old file, so a power loss leaves the old or the new content. A claim is accepted only after its payout is stored; if that fails the game server delivers it again.
+- **Start:** a stored job that already has a line in `nim-payout-sent.jsonl` was settled and is dropped from the queue. Other jobs with a hash wait for the reconciliation pass.
+- **First start after an upgrade:** earlier versions stored `processing` without a hash. Such a job may or may not have been paid, so it goes to `nim-payout-needs-review.jsonl` with the reason `interrupted send, transaction unknown` and is not sent again.
+- **Rollback:** an earlier version leaves recorded jobs as `awaiting_confirmation` and does not pay them again. It cannot broadcast them again either, so one that never got out ends in manual review. It can write a second history line for a job that was settled just before the stop. Sends that the earlier version starts itself follow its own rules.
+
+### Handling a needs-review entry
+
+1. With a `txHash`: look it up in a block explorer more than two hours after `sentAt`. If it is there, the jobs are paid. If it is not there, they were not paid.
+2. Without a `txHash`: look for an outgoing payout-wallet transaction to the recipient with that amount around the last stop of the service. A bulk payout is one transaction with the sum of all its jobs. `reconcileOnchain.js` (below) lists transactions that were never recorded.
+3. Only if there is none, pay by hand. The service does not accept the same claim id again.
+
+## Unreadable data files
+
+The payout service does not start if `nim-payout-pending.json` or the accepted claim ids exist but cannot be read completely (cut off, not valid JSON, one bad entry, no permission, I/O error). It does not change the file. With part of the queue missing, payouts would be lost; with part of the claim ids missing, a claim could be paid twice.
+
+**What you see:** the `payout` container keeps restarting (Docker waits longer each time, up to a minute), **Admin → System** shows Payout in red, and the log says:
+
+```
+[payout-service] Refusing to start: /data/nim-payout-pending.json exists but cannot be read completely (<reason>). …
+```
+
+**What happens to the game meanwhile:**
+
+- New rewards wait in the game server's outbox (`data/payout-outbox/outbox.jsonl`). There is no time or number limit. They are delivered when the payout service is back.
+- A running game server keeps using the last known wallet balance, so mining goes on. **A game server that starts while the payout service is down has no balance. Mining then finds nothing until the payout service is back.** Do not restart the game server before the file is repaired.
+- Pending payouts and earnings are not available, and "Payout in full" fails.
+
+**Recovery of `nim-payout-pending.json`:**
+
+1. Stop the service: `docker compose stop payout`. Copy the whole `data/payout-service/` directory to a safe place.
+2. Read the reason in the log. For a permission or I/O error, fix the permission or the disk; the file itself may be fine.
+3. If the content is damaged, repair a copy: a JSON array with one object per payout. For a file that is cut off, remove the incomplete last entry and close the array with `]`. A bad entry is named by its position, counted from 0. Keep `txHash` and `signedTx` as they are. Do not change `awaiting_confirmation` to `pending`: that can pay twice.
+4. Look for payouts that are no longer in the file. Every payout has a claim id in `accepted-claim-ids.jsonl`. Those that are neither in the queue file nor in `nim-payout-sent.jsonl`, `nim-payout-dead-letter.jsonl` or `nim-payout-needs-review.jsonl` were lost from the queue. The amount and recipient are in the game server's event log (`claimId`, `amountLuna`). Check the chain as described under "Handling a needs-review entry", then pay by hand.
+5. Put the repaired file in place and start: `docker compose start payout`.
+
+- **An older backup of the queue file** may only be used together with the *current* `nim-payout-sent.jsonl`. At the start the service drops every job that has a line there. Remove entries that are in `nim-payout-needs-review.jsonl` or `nim-payout-dead-letter.jsonl` by hand. Also check on the chain any payout that was being sent when the file was damaged. Never restore the whole directory from an older backup: payouts made since then would be paid again.
+- **If nothing can be recovered**, write `[]` into the file to start with an empty queue, and do step 4 for all missing claims.
+- **Do not go back to an earlier version while a file is damaged.** Versions before this check start with an empty queue and overwrite the file.
+
+**Accepted claim ids:** `accepted-claim-ids.jsonl` has one id per line. A last line that was cut off by a crash is normal and does not stop the start. For the old format `accepted-claim-ids.json`, repair the JSON array of strings. Do not delete these files: they keep a claim from being paid a second time.
+
+**A missing file** does not stop the start, because a new installation has none. If the other files show that the service has run before, the log says `… is MISSING although this service has run here before`. Then stop the service, look for the file and put it back, or check the missing claims as in step 4.
+
+A leftover `nim-payout-pending.json.<pid>.tmp` is an unfinished write. The service ignores it; it can help with step 3.
 
 ## Log lines to grep (payout-service stdout)
 
@@ -43,9 +93,15 @@ A periodic pass (`reconcileUnconfirmedSends`, every `NIM_PAYOUT_RECONCILE_INTERV
 | `[payout-service] Bulk broadcast (unconfirmed) <hash> <recip>…` | Manual/auto bulk broadcast, unconfirmed; parked. |
 | `[payout-service] Confirmed unconfirmed payout <hash>… (<n> job(s))` | Reconciliation finalized a parked send. |
 | `[payout-service] Re-queued <n> job(s) after tx <state> <hash>…` | Reconciliation re-queued a provably dead broadcast. |
+| `[payout-service] Broadcast result unknown <hash>… (<n> job(s))` | The send reported an error after the transaction was recorded; parked. |
+| `[payout-service] Broadcast again <hash>… (<n> job(s))` | Reconciliation repeated the same transaction. |
+| `[payout-service] Broadcast again failed <hash>…: <msg>` | That did not work, or the validity window is ending; the job stays parked. |
+| `[payout-service] Refusing to start: <file> exists but cannot be read completely (<reason>)…` | See "Unreadable data files". |
+| `[payout-service] <file> is MISSING although this service has run here before…` | Same section. |
+| `[payout-service] Interrupted send without a stored transaction moved to manual review claim=…` | Found at start in a queue file of an earlier version; see above. |
 | `[payout-service] Escalated <n> job(s) to manual review - tx <hash>… still <state>` | Ambiguous unconfirmed send handed off for human review. |
 | `[payout-service] Auto bulk payout (<ms> age) <recip>… {…}` | Auto bulk settled a recipient. |
-| `[payout-service] Send failed (attempt <n>) claim=…: <msg>` | Pre-broadcast failure; will retry. |
+| `[payout-service] Send failed (attempt <n>) claim=…: <msg>` | Failure before the broadcast (including a failed queue write); will retry. |
 
 ## Durable audit files (in `NIM_PAYOUT_DATA_DIR`, default `/data`)
 
@@ -55,8 +111,18 @@ A periodic pass (`reconcileUnconfirmedSends`, every `NIM_PAYOUT_RECONCILE_INTERV
 | `nim-payout-recipient-sent/<WALLET>.jsonl` | Same, per normalized recipient. |
 | `nim-payout-manual-bulk.jsonl` | One line per bulk payout - best file for spotting a duplicate bulk. |
 | `nim-payout-dead-letter.jsonl` | Jobs that exhausted retries. |
-| `nim-payout-needs-review.jsonl` | Broadcasts stuck unconfirmed past the review window - **needs a human decision**. |
-| `nim-payout-pending.json` | Live queue (`pending` / `processing` / `awaiting_confirmation`). |
+| `nim-payout-needs-review.jsonl` | Sends whose outcome could not be determined - **needs a human decision**. |
+| `nim-payout-pending.json` | Live queue (`pending` / `awaiting_confirmation`). |
+
+Each entry in the `.jsonl` files is one line. If a crash cuts off the last line, the next append ends it first, so only that line is lost. Lines in `nim-payout-sent.jsonl`, `nim-payout-dead-letter.jsonl` and `nim-payout-needs-review.jsonl` are synced to disk before the queue file is written without their jobs.
+
+## Analytics backfill at game server start
+
+At each start the game server pages through `GET /v1/sent-history` and writes a `nim_payout_sent` event for every send it has not recorded yet (`server/src/payoutAnalyticsBridge.ts`). It never announces anything.
+
+- A page is 500 rows. The next page starts at the last time of a full page, so sends that share that time are not skipped. If they do not fit in one page, the page grows to 5,000 rows, the most the payout service returns; more sends at one exact time than that are left out with a log line.
+- Recorded claim ids are in `payout-analytics/`. An event is written before its id, so after a sudden stop the newest events in the log are checked for ids that were not saved.
+- Added events go to the event file of the day they are added, with the original time in `sentAt`. The overview and the daily report count them on the day of `sentAt`; Analytics 2.0 counts payouts by event file, so it shows them on the day of the start.
 
 ## Reconciling against the chain (finding phantom payouts)
 

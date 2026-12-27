@@ -1,4 +1,5 @@
 import nimiqIconsData from "nimiq-icons/icons.json";
+import type { NimiqIconId } from "./nimiqIconIds.js";
 
 /**
  * Nimiq Design sprite (`@nimiq/style`). Shipped as `client/public/nimiq-style.icons.svg`;
@@ -37,7 +38,7 @@ export function nimiqLogosHexOutlineMonoPlusMarkup(opts?: { graphicClass?: strin
 }
 
 export function nimiqIconifyMarkup(
-  iconId: string,
+  iconId: NimiqIconId,
   opts?: { class?: string; width?: number; height?: number }
 ): string {
   const ic = nimiqIconsData.icons[iconId];

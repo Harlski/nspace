@@ -649,7 +649,7 @@ export class WorldcupCrowd {
         depthWrite: false,
       });
       this.poolMats.push(mat);
-      void loadIdenticonTexture(WorldcupCrowd.randomIdenticonSeed())
+      void loadIdenticonTexture(WorldcupCrowd.randomIdenticonSeed(), mat)
         .then((tex) => {
           if (this.disposed) {
             tex.dispose();

@@ -33,17 +33,20 @@ export function createFakeChainClient(opts?: {
     async getWalletBalanceLuna() {
       return balanceLuna;
     },
-    async sendPayout(send) {
+    async sendPayout({ onSigned, ...send }) {
       sends.push(send);
-      if (opts?.onSend) {
-        return opts.onSend(send);
-      }
       seq += 1;
-      return {
-        txHash: `fake-tx-${seq.toString(16).padStart(8, "0")}`,
-        state: "included",
-      };
+      // `onSend` throwing stands for a failure before the transaction is signed.
+      const res: PayoutSendResult = opts?.onSend
+        ? await opts.onSend(send)
+        : {
+            txHash: `fake-tx-${seq.toString(16).padStart(8, "0")}`,
+            state: "included",
+          };
+      onSigned({ txHash: res.txHash, signedTx: `signed-${res.txHash}` });
+      return res;
     },
+    async rebroadcast() {},
     async getTransactionState(txHash) {
       if (opts?.onGetState) {
         return opts.onGetState(txHash);

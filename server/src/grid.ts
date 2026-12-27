@@ -148,13 +148,19 @@ const DIRS4: readonly [number, number][] = [
 
 /** Safety cap for very large maps (500×500 worst-case search space). */
 const PATHFIND_MAX_STEPS = 500_000;
-/** Goal-side probe cap in {@link pathfindTerrain}; pockets larger than this fall back to A*. */
-const PATHFIND_GOAL_PROBE_MAX = 1024;
+/** Beyond this many nodes the goal-side probe in {@link pathfindTerrain} runs at a quarter pace. */
+const PATHFIND_GOAL_PROBE_FULL_PACE = 4096;
 
 /** Match client block vertical extent (world units). */
 const BLOCK_SIZE = 0.82;
 
-export type TerrainProps = {
+type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+
+/**
+ * One placed block. Read-only on purpose: caches (e.g. the room welcome) see a change only when
+ * a new value is `set` on the room's map, never when one is edited in place.
+ */
+export type TerrainProps = DeepReadonly<{
   passable: boolean;
   half: boolean;
   quarter: boolean;
@@ -248,7 +254,7 @@ export type TerrainProps = {
   cubeRotZ?: number;
   /** @deprecated Migrated to `cubeRotX` on load. */
   cubePitch?: number;
-};
+}>;
 
 export function normalizeWalletKey(addr: string): string {
   return String(addr).replace(/\s+/g, "").toUpperCase();
@@ -757,6 +763,19 @@ function canLeaveRampToFloorNeighbor(
   return false;
 }
 
+/** One cardinal floor step (layer 0 to layer 0) between tiles already known to be walkable. */
+function canStepOnFloor(
+  fromX: number,
+  fromZ: number,
+  from: TerrainProps | undefined,
+  toX: number,
+  toZ: number,
+  to: TerrainProps | undefined
+): boolean {
+  if (from?.ramp && !canLeaveRampToFloorNeighbor(fromX, fromZ, from, toX, toZ, to)) return false;
+  return !to?.ramp || canEnterRampFrom(fromX, fromZ, toX, toZ, to);
+}
+
 /** Numeric A* node id (x, z within ±1024 tiles; layer 0|1). */
 function terrainNodeId(x: number, z: number, layer: 0 | 1): number {
   return ((x + 1024) * 2048 + (z + 1024)) * 2 + layer;
@@ -898,6 +917,11 @@ export function pathfindTerrain(
   cameFrom.set(startKey, null);
   gScore.set(startKey, 0);
   open.push({ x: sx, z: sz, layer: startLayer, g: 0, f: heuristic(sx, sz) });
+  /** Already reached in `g` steps or fewer, so another way in changes nothing. */
+  const settled = (nk: number, g: number): boolean => {
+    const prev = gScore.get(nk);
+    return prev !== undefined && prev <= g;
+  };
   const relax = (
     nk: number,
     nx: number,
@@ -906,18 +930,21 @@ export function pathfindTerrain(
     fromKey: number,
     g: number
   ): void => {
-    if (closed.has(nk)) return;
-    const prev = gScore.get(nk);
-    if (prev !== undefined && prev <= g) return;
+    if (settled(nk, g)) return;
     gScore.set(nk, g);
     cameFrom.set(nk, fromKey);
     open.push({ x: nx, z: nz, layer, g, f: g + heuristic(nx, nz) });
   };
-  /** Emit every node one step from (cx, cz, clayer); `skip` prunes before the costly checks. */
+  /**
+   * Emit every node one step from (cx, cz, clayer), or with `reverse` every node one step
+   * before it; `skip` prunes before the costly checks. Only two kinds of step are one-way:
+   * ramp to ramp, and between block tops when one of them stands on unwalkable floor.
+   */
   const expand = (
     cx: number,
     cz: number,
     clayer: 0 | 1,
+    reverse: boolean,
     visit: (nk: number, nx: number, nz: number, layer: 0 | 1) => void,
     skip: (nk: number) => boolean
   ): void => {
@@ -926,30 +953,14 @@ export function pathfindTerrain(
       for (const [dx, dz] of DIRS4) {
         const nx = cx + dx;
         const nz = cz + dz;
-        if (!isWalkableTile(nx, nz, extraWalkable, roomId, baseRemoved, noWalkFloor)) continue;
         const n0 = terrainNodeId(nx, nz, 0);
         if (skip(n0)) continue;
         if (!fw(nx, nz)) continue;
-        const pTarget = floorLevelTerrain(placed, nx, nz);
-        if (
-          pCurFloor?.ramp &&
-          !canLeaveRampToFloorNeighbor(
-            cx,
-            cz,
-            pCurFloor,
-            nx,
-            nz,
-            pTarget
-          )
-        ) {
-          continue;
-        }
-        if (
-          pTarget?.ramp &&
-          !canEnterRampFrom(cx, cz, nx, nz, pTarget)
-        ) {
-          continue;
-        }
+        const pNext = floorLevelTerrain(placed, nx, nz);
+        const stepOk = reverse
+          ? canStepOnFloor(nx, nz, pNext, cx, cz, pCurFloor)
+          : canStepOnFloor(cx, cz, pCurFloor, nx, nz, pNext);
+        if (!stepOk) continue;
         visit(n0, nx, nz, 0);
       }
 
@@ -968,17 +979,25 @@ export function pathfindTerrain(
       const pHere = floorLevelTerrain(placed, cx, cz);
       if (!isSolidTerrain(pHere)) return;
       const h0 = terrainObstacleHeight(pHere);
+      // A step between tops needs walkable floor under the top being stepped onto.
+      const topStepsOk =
+        !reverse || isWalkableTile(cx, cz, extraWalkable, roomId, baseRemoved, noWalkFloor);
 
       for (const [dx, dz] of RAMP_NEIGHBOR) {
         const nx = cx + dx;
         const nz = cz + dz;
-        if (!isWalkableTile(nx, nz, extraWalkable, roomId, baseRemoved, noWalkFloor)) continue;
+        if (
+          !reverse &&
+          !isWalkableTile(nx, nz, extraWalkable, roomId, baseRemoved, noWalkFloor)
+        ) {
+          continue;
+        }
         const pN = floorLevelTerrain(placed, nx, nz);
         if (fw(nx, nz) && rampFacesSolid(pN, nx, nz, cx, cz)) {
           const fk = terrainNodeId(nx, nz, 0);
           visit(fk, nx, nz, 0);
         }
-        if (isSolidTerrain(pN) && level1SurfaceOpen(placed, nx, nz)) {
+        if (topStepsOk && isSolidTerrain(pN) && level1SurfaceOpen(placed, nx, nz)) {
           if (terrainObstacleHeight(pN) === h0) {
             const tk = terrainNodeId(nx, nz, 1);
             visit(tk, nx, nz, 1);
@@ -988,12 +1007,11 @@ export function pathfindTerrain(
     }
   };
 
-  // Goal-side probe, stepped alongside the A*: a flood out from the goal with the same
-  // moves. If it runs dry without meeting the start, the goal sits in a closed pocket (a
-  // block top with no ramp, a walled-off patch) and we stop at once, instead of the A*
-  // draining every tile reachable from the start (~140 ms in the Commons) on each click.
-  // Moves are symmetric (floor steps, ramps up/down, level-1 steps), so the pocket the
-  // goal can reach is exactly the set of tiles that can reach the goal.
+  // Goal-side probe, stepped alongside the A*: a flood out from the goal along reversed
+  // moves, so it holds only nodes that can reach the goal. If it runs dry, no route exists
+  // and we stop, instead of the A* draining every tile reachable from the start. Once it
+  // touches a node the A* has reached, a route is certain and the probe ends. A big probe
+  // slows down so that it adds little to a long search. It never affects the route found.
   let probeActive = startKey !== goalKey;
   const probeSeen = new Set<number>([goalKey]);
   const probeQueue: { x: number; z: number; layer: 0 | 1 }[] = [
@@ -1003,7 +1021,7 @@ export function pathfindTerrain(
   const probeVisit = (nk: number, nx: number, nz: number, layer: 0 | 1): void => {
     if (probeSeen.has(nk)) return;
     probeSeen.add(nk);
-    if (nk === startKey) {
+    if (gScore.has(nk)) {
       probeActive = false;
       return;
     }
@@ -1030,18 +1048,18 @@ export function pathfindTerrain(
       return out;
     }
 
-    if (probeActive) {
+    if (probeActive && (probeSeen.size <= PATHFIND_GOAL_PROBE_FULL_PACE || steps % 4 === 0)) {
       if (probeHead >= probeQueue.length) return null;
       const pn = probeQueue[probeHead++]!;
-      expand(pn.x, pn.z, pn.layer, probeVisit, probeSkip);
-      if (probeSeen.size > PATHFIND_GOAL_PROBE_MAX) probeActive = false;
+      expand(pn.x, pn.z, pn.layer, true, probeVisit, probeSkip);
     }
     expand(
       cur.x,
       cur.z,
       cur.layer,
+      false,
       (nk, nx, nz, layer) => relax(nk, nx, nz, layer, ck, cur.g + 1),
-      (nk) => closed.has(nk)
+      (nk) => settled(nk, cur.g + 1)
     );
   }
   return null;

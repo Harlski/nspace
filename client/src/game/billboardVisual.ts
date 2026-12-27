@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import { billboardPlaneCenterXZ } from "./billboardFootprintMath.js";
+import { FIRE, FIRE_HEIGHT, FIRE_WIDTH } from "./voxelFire.js";
 
 const FACE_HEIGHT_TILES = 3;
+/** `billboardKind` of the Patrons board: a square frame, and room for the flames beside and above it. */
+export const PATRONS_BOARD_KIND = "patrons";
 
 /**
  * Push the plane slightly along its **world-space** −normal so it sits off the floor /
@@ -21,9 +24,14 @@ function billboardPlaneWorldNormalXZ(yawSteps: number): { nx: number; nz: number
 
 export function billboardFaceSize(
   orientation: "horizontal" | "vertical",
-  blockSize: number
+  blockSize: number,
+  kind?: string
 ): { faceW: number; faceH: number } {
   const faceW = orientation === "horizontal" ? 4 : 2;
+  if (kind === PATRONS_BOARD_KIND) {
+    const cube = faceW / FIRE.frame;
+    return { faceW: cube * FIRE_WIDTH, faceH: cube * FIRE_HEIGHT };
+  }
   const faceH = FACE_HEIGHT_TILES * blockSize;
   return { faceW, faceH };
 }
@@ -46,17 +54,34 @@ export function makeFallbackBillboardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Names would be mirrored on the back of the plane, so turn the picture around there. */
+function readableFromBehind(mat: THREE.MeshBasicMaterial): void {
+  // Drawn in two passes, each side would count as the front.
+  mat.forceSinglePass = true;
+  mat.onBeforeCompile = (shader: { fragmentShader: string }) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      THREE.ShaderChunk.map_fragment.replace(
+        "vMapUv",
+        "vec2( gl_FrontFacing ? vMapUv.x : 1.0 - vMapUv.x, vMapUv.y )"
+      )
+    );
+  };
+  mat.customProgramCacheKey = () => "billboard-readable-from-behind";
+}
+
 export function createBillboardRoot(
   spec: {
     anchorX: number;
     anchorZ: number;
     orientation: "horizontal" | "vertical";
     yawSteps: number;
+    billboardKind?: string;
   },
   blockSize: number,
   texture: THREE.Texture
 ): THREE.Group {
-  const { faceW, faceH } = billboardFaceSize(spec.orientation, blockSize);
+  const { faceW, faceH } = billboardFaceSize(spec.orientation, blockSize, spec.billboardKind);
   const group = new THREE.Group();
   const geo = new THREE.PlaneGeometry(faceW, faceH);
   const mat = new THREE.MeshBasicMaterial({
@@ -68,6 +93,7 @@ export function createBillboardRoot(
     /** Drop nearly invisible texels so semi-transparent PNG edges do not smear the depth buffer. */
     alphaTest: 0.001,
   });
+  if (spec.billboardKind === PATRONS_BOARD_KIND) readableFromBehind(mat);
   const mesh = new THREE.Mesh(geo, mat);
   /** Draw before player sprites (higher renderOrder) so the plane writes depth first. */
   mesh.renderOrder = -20;
@@ -98,10 +124,11 @@ export function updateBillboardRootPose(
     anchorZ: number;
     orientation: "horizontal" | "vertical";
     yawSteps: number;
+    billboardKind?: string;
   },
   blockSize: number
 ): void {
-  const { faceW, faceH } = billboardFaceSize(spec.orientation, blockSize);
+  const { faceW, faceH } = billboardFaceSize(spec.orientation, blockSize, spec.billboardKind);
   const mesh = root.userData["billboardMesh"] as THREE.Mesh | undefined;
   if (!mesh) return;
   const geo = mesh.geometry as THREE.PlaneGeometry;
@@ -131,7 +158,7 @@ export function disposeBillboardRoot(root: THREE.Group): void {
     if (child instanceof THREE.Mesh) {
       child.geometry.dispose();
       const m = child.material as THREE.MeshBasicMaterial;
-      if (m.map) m.map.dispose();
+      if (m.map && !m.map.userData["shared"]) m.map.dispose();
       m.dispose();
     }
   });

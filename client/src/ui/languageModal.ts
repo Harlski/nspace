@@ -112,8 +112,11 @@ export function createLanguageModal(parent: HTMLElement): LanguageModal {
 
       btn.append(flag, name);
       btn.addEventListener("click", () => {
-        setClientLocale(loc as SupportedLocale);
-        closeModal();
+        btn.disabled = true;
+        setClientLocale(loc as SupportedLocale).then(closeModal, () => {
+          // Offline: stay open in the current language, so that the player can try again.
+          btn.disabled = false;
+        });
       });
       list.appendChild(btn);
     }

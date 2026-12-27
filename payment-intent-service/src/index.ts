@@ -1,6 +1,6 @@
 import cors from "cors";
 import express from "express";
-import { loadConfig } from "./config.js";
+import { loadConfig, recipientForFeature } from "./config.js";
 import { bearerApiAuth } from "./auth.js";
 import { registerBuiltinFeatureHandlers } from "./features/builtin.js";
 import { listRegisteredFeatureKinds } from "./features/registry.js";
@@ -12,6 +12,7 @@ import {
   verifyIntentTx,
   type CreateIntentBody,
 } from "./intents.js";
+import { runInfo } from "./runInfo.js";
 import { IntentStore } from "./store.js";
 
 registerBuiltinFeatureHandlers();
@@ -30,13 +31,16 @@ app.use(cors({ origin: false }));
 app.use(express.json({ limit: "64kb" }));
 
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, service: "nspace-payment-intent" });
+  res.json({ ok: true, service: "nspace-payment-intent", ...runInfo() });
 });
 
 const auth = bearerApiAuth(cfg);
 
 app.get("/v1/meta/features", auth, (_req, res) => {
-  res.json({ featureKinds: listRegisteredFeatureKinds() });
+  const featureKinds = listRegisteredFeatureKinds();
+  // Public addresses: the game server compares them with the payout wallet where they have to match.
+  const recipients = Object.fromEntries(featureKinds.map((kind) => [kind, recipientForFeature(cfg, kind)]));
+  res.json({ featureKinds, recipients });
 });
 
 app.post("/v1/intents", auth, async (req, res) => {

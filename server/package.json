@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "test": "tsx --test test/**/*.test.ts",
     "land:agents": "tsx scripts/land-agents.ts",
-    "bench:world-state": "tsx scripts/benchmark-world-state.ts"
+    "bench:world-state": "tsx scripts/benchmark-world-state.ts",
+    "bench:server": "tsx scripts/benchmark-server.ts"
   },
   "dependencies": {
     "@nspace/i18n": "*",

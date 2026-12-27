@@ -1,6 +1,7 @@
 import {
   createTranslator,
   getSharedTranslator,
+  loadCatalog,
   LOCALE_STORAGE_KEY,
   resolveLocale,
   setSharedTranslator,
@@ -64,16 +65,28 @@ function applyDocumentLang(locale: SupportedLocale): void {
   document.documentElement.lang = locale;
 }
 
-/**
- * Boot the shared translator from Locale Preference / browser / en.
- * Call once early in client startup.
- */
-export function bootstrapClientI18n(): Translator {
-  const preference = readStoredPreference();
-  const locale = resolveLocale({
-    preference,
+function startLocale(): SupportedLocale {
+  return resolveLocale({
+    preference: readStoredPreference(),
     hints: browserHints(),
   });
+}
+
+/**
+ * Load the player's language, then boot. Wait for it before drawing anything with text. Without
+ * the catalog (offline) the page starts in English and keeps the preference.
+ */
+export async function loadClientI18n(): Promise<Translator> {
+  await loadCatalog(startLocale()).catch((e: unknown) => console.warn("[i18n] language not loaded", e));
+  return bootstrapClientI18n();
+}
+
+/**
+ * Boot the shared translator from Locale Preference / browser / en.
+ * Call once early in client startup, on a page that has every catalog (`@nspace/i18n/all`).
+ */
+export function bootstrapClientI18n(): Translator {
+  const locale = startLocale();
   const translator = createTranslator(locale);
   setSharedTranslator(translator);
   applyDocumentLang(locale);
@@ -81,8 +94,9 @@ export function bootstrapClientI18n(): Translator {
   return translator;
 }
 
-/** Apply an explicit Locale Preference and notify subscribers. */
-export function setClientLocale(locale: SupportedLocale): void {
+/** Apply an explicit Locale Preference and notify subscribers. Rejects if it cannot be loaded. */
+export async function setClientLocale(locale: SupportedLocale): Promise<void> {
+  await loadCatalog(locale);
   const translator = getSharedTranslator();
   translator.setLocale(locale);
   persistPreference(locale);

@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "./jsonFileCache.js";
+import { checkStoreFile } from "./storeGuard.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import { isUsernameSetBanned } from "./moderationStore.js";
-import { usernameAssignmentError } from "./usernamePolicy.js";
+import { canonicalUsername, usernameAssignmentError } from "./usernamePolicy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -64,6 +65,7 @@ function parseStore(): StoreFile {
   } catch {
     /* fall through */
   }
+  checkStoreFile(STORE_FILE);
   return { profiles: {} };
 }
 
@@ -403,8 +405,8 @@ function applyUsernameChange(
   const key = profileWalletKey(normalizedKey);
   if (!key) return { ok: false, error: "invalid_address" };
   if (isUsernameSetBanned(key)) return { ok: false, error: "username_set_banned" };
-  const next = String(rawUsername ?? "").trim();
-  const policyErr = usernameAssignmentError(next);
+  const next = canonicalUsername(rawUsername);
+  const policyErr = usernameAssignmentError(next, key);
   if (policyErr) return { ok: false, error: policyErr };
 
   const data = parseStore();

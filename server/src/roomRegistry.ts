@@ -591,7 +591,7 @@ export function createDynamicRoom(
   maxOwnedRoomsPerPlayer: number,
   displayNameRaw: string,
   isPublic: boolean
-): { ok: true; id: string } | { ok: false; reason: string } {
+): { ok: true; id: string } | { ok: false; reason: string; full?: boolean } {
   const displayName = validateDisplayName(displayNameRaw);
   if (!displayName) {
     return { ok: false, reason: "Room name must be 1–48 characters." };
@@ -607,6 +607,7 @@ export function createDynamicRoom(
   if (owned >= maxOwnedRoomsPerPlayer) {
     return {
       ok: false,
+      full: true,
       reason: `You can own at most ${maxOwnedRoomsPerPlayer} ${maxOwnedRoomsPerPlayer === 1 ? "room" : "rooms"}. Delete one to create another.`,
     };
   }

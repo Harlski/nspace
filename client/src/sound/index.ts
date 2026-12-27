@@ -135,6 +135,20 @@ export function mountGameSound(opts: {
       cue("mosquito-pass", 300);
     },
 
+    /** A move in a community game. */
+    gameMove(): void {
+      cue("block-place", 120, { rate: nextPitch() });
+    },
+    gameWon(): void {
+      cue("goal", 1500);
+    },
+    /** Rock paper scissors over the heads of players. */
+    gameShow(what: "shake" | "open" | "smash" | "snip" | "wrap" | "clash" | "win"): void {
+      if (what === "smash" || what === "clash") cue("ball-kick", 200);
+      else if (what === "snip" || what === "wrap") cue("block-place", 150, { rate: nextPitch() });
+      else if (what === "open") cue("countdown-go", 500);
+    },
+
     /** This player asked for a block; it sounds once the server has placed it. */
     blockAsked(x: number, z: number): void {
       const now = performance.now();
@@ -194,6 +208,17 @@ export function mountGameSound(opts: {
     },
     wildsLevelUp(): void {
       cue("level-up", 500);
+    },
+    /** Stuck in the portal on the way out of the Overspace. `force` 0..1: harder is louder and higher. */
+    portalPull(force: number): void {
+      cue("portal-pull", 200, { gain: 0.35 + 0.65 * force, rate: 0.82 + 0.3 * force });
+    },
+    portalPop(): void {
+      cue("portal-pop", 500);
+    },
+    /** Out of the sky and onto the ground. */
+    landed(): void {
+      cue("block-place", 200, { rate: 0.7 });
     },
 
     /** Sound window: hear a sound to judge it. Null without audio. */

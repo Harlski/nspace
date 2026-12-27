@@ -368,9 +368,29 @@ export async function forEachRecentEvent(
 }
 
 /**
+ * Sessions a day-file leaves unfinished, for reports that follow play across files.
+ * Apply in this order: `ended`, `rooms`, `started`.
+ */
+export type SessionCarry = {
+  /** Sessions from an earlier file that ended here. */
+  ended: string[];
+  /** Last room of each session from an earlier file that is still open. */
+  rooms: { sessionId: string; roomId: string }[];
+  /** Sessions that started here and are still open at the end of the file. */
+  started: { sessionId: string; address: string; roomId: string }[];
+};
+
+/**
+ * Normally only sessions that cross midnight or were cut off by a restart. A file with
+ * more than this keeps no carry and is read in full instead, so the index stays small.
+ */
+export const SESSION_CARRY_MAX_PER_FILE = 500;
+
+/**
  * What a day-file can add to a report whose window starts after every event in it:
- * only "this wallet signed in before the window". Cached per file, so the long
- * first-time lookback (hundreds of day-files) is read once, not on every request.
+ * "this wallet signed in before the window", and the sessions still open at its end.
+ * Cached per file, so the long first-time lookback (hundreds of day-files) is read once,
+ * not on every request.
  */
 type LookbackFileSummary = {
   size: number;
@@ -382,6 +402,8 @@ type LookbackFileSummary = {
   maxWindowTs: number;
   /** Distinct non-empty addresses with a `session_start` in the file. */
   sessionStartAddresses: string[];
+  /** Null when over {@link SESSION_CARRY_MAX_PER_FILE}. */
+  carry: SessionCarry | null;
 };
 
 const lookbackSummaryCache = new Map<string, LookbackFileSummary>();
@@ -398,6 +420,9 @@ async function buildLookbackFileSummary(
 ): Promise<LookbackFileSummary> {
   let maxWindowTs = -Infinity;
   const addresses = new Set<string>();
+  const started = new Map<string, { address: string; roomId: string }>();
+  const ended = new Set<string>();
+  const rooms = new Map<string, string>();
   await streamEventFile(filePath, (rec) => {
     let ts = rec.ts;
     if (rec.kind === ANALYTICS_EVENT_KINDS.nimPayoutSent) {
@@ -408,8 +433,29 @@ async function buildLookbackFileSummary(
     if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart && rec.address) {
       addresses.add(rec.address);
     }
+    const sid = rec.sessionId;
+    if (!sid) return;
+    if (rec.kind === ANALYTICS_EVENT_KINDS.sessionStart) {
+      if (!rec.address?.trim()) return;
+      started.set(sid, { address: rec.address, roomId: rec.roomId || "" });
+    } else if (rec.kind === ANALYTICS_EVENT_KINDS.sessionEnd) {
+      if (!started.delete(sid)) ended.add(sid);
+      rooms.delete(sid);
+    } else if (rec.roomId && kindContributesToActivePlay(rec.kind)) {
+      const live = started.get(sid);
+      if (live) live.roomId = rec.roomId;
+      else if (!ended.has(sid)) rooms.set(sid, rec.roomId);
+    }
   });
-  return { size, mtimeMs, maxWindowTs, sessionStartAddresses: [...addresses] };
+  const carry =
+    started.size + ended.size + rooms.size > SESSION_CARRY_MAX_PER_FILE
+      ? null
+      : {
+          ended: [...ended],
+          rooms: [...rooms].map(([sessionId, roomId]) => ({ sessionId, roomId })),
+          started: [...started].map(([sessionId, v]) => ({ sessionId, ...v })),
+        };
+  return { size, mtimeMs, maxWindowTs, sessionStartAddresses: [...addresses], carry };
 }
 
 async function getLookbackFileSummary(filePath: string): Promise<LookbackFileSummary | null> {
@@ -460,12 +506,14 @@ export async function warmLookbackIndex(): Promise<{ files: number; ms: number }
  * `windowStartMs` come from the cached index: `onPriorSessionStart` gets each of their
  * `session_start` addresses and `visitor` never sees them. From the first file that
  * may hold a window event onward, every record goes to `visitor` as before.
+ * A report that follows sessions across files passes `onCarry` to get their open sessions.
  */
-async function forEachEventWithLookbackIndex(
+export async function forEachEventWithLookbackIndex(
   maxDays: number,
   windowStartMs: number | null | undefined,
   onPriorSessionStart: (address: string) => void,
-  visitor: (rec: EventRecord) => void
+  visitor: (rec: EventRecord) => void,
+  onCarry?: (carry: SessionCarry) => void
 ): Promise<void> {
   const windowStartDay = windowStartMs != null ? utcDayKey(windowStartMs) : null;
   let skipping = windowStartMs != null;
@@ -473,7 +521,12 @@ async function forEachEventWithLookbackIndex(
     if (skipping && windowStartDay != null && eventFileDayKey(filePath) < windowStartDay) {
       const summary = await getLookbackFileSummary(filePath);
       if (summary && summary.maxWindowTs < (windowStartMs as number)) {
+        if (onCarry && !summary.carry) {
+          await streamEventFile(filePath, visitor);
+          continue;
+        }
         for (const address of summary.sessionStartAddresses) onPriorSessionStart(address);
+        if (onCarry && summary.carry) onCarry(summary.carry);
         continue;
       }
     }

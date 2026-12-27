@@ -1,4 +1,16 @@
 import { currentDayNightState, isNight, type DayNightState } from "./dayNight.js";
+import { getNimUsdRate } from "./nimUsdRate.js";
+import {
+  GoldRooms,
+  GoldRoomStore,
+  goldPayments,
+  type GoldAdminView,
+  type GoldHost,
+  type GoldOutMsg,
+  type GoldRoomMode,
+  type GoldSubResult,
+} from "./goldRoom/index.js";
+import { isTelegramConfigured, sendTelegramPlainText } from "./telegramNotify.js";
 import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
 import { pickFollowLanding } from "./followLanding.js";
 import {
@@ -14,6 +26,7 @@ import {
   advanceWanderer, allowsWanderers, NPC_REST_MS, pickNpcSpawn, planWander, type Wanderer,
 } from "./npcWandering.js";
 import { allowedBots, limitBots, runningBotScript } from "./roomBots.js";
+import { observed, observeWork } from "./addons/host.js";
 import { reportSlowWork } from "./adminSystemMonitor.js";
 import { randomBytes, randomInt } from "node:crypto";
 import type { RawData, WebSocket } from "ws";
@@ -45,7 +58,7 @@ import {
   gateWirePayload,
   normalizeBlockPrismParts,
   normalizeGateConfig,
-  pathfindTerrain,
+  pathfindTerrain as pathfindTerrainUntimed,
   level1SurfaceOpen,
   snapToTile,
   terrainObstacleHeight,
@@ -77,6 +90,7 @@ import {
   isPlayerCreatedRoom,
   playerRoomCanGrowTo,
   isLandRoomId,
+  isOverspaceRoomId,
   isWildsRoomId,
   listDeletedRoomDefinitions,
   listRoomDefinitions,
@@ -246,6 +260,7 @@ import {
   enqueueBlockClaimPayIntent,
   enqueuePayIntent,
   getPayoutWalletBalanceLuna,
+  getPendingQueueTotals,
   isPayoutSenderConfigured,
   peekPayoutBalanceCacheLuna,
   LUNA_PER_NIM,
@@ -345,6 +360,12 @@ import {
   type MosquitoTagWire,
   type TagEvent,
 } from "./mosquitoTag/index.js";
+import {
+  ADDON_CALL_MAX_BYTES,
+  createCommunityGames,
+  type GamesMsg,
+  type GamesWelcome,
+} from "./communityGames/index.js";
 // wilds: dev gathering / building / PvE room (feature-flagged, deletable - grep "wilds")
 import {
   WILDS_ENABLED,
@@ -355,6 +376,13 @@ import {
   WILDS_SPAWN,
   WILDS_TICK_MS,
   WILDS_ZONES,
+  OVERSPACE_BOUNDS,
+  OVERSPACE_PORTAL,
+  OVERSPACE_ROOM_ID,
+  OVERSPACE_SCENERY,
+  OVERSPACE_SPAWNS,
+  Overspace,
+  overspaceExtraFloor,
   WildsWorld,
   loadWildsSnapshot,
   scheduleWildsPersist,
@@ -502,6 +530,9 @@ import {
   decideAndCommitGameplayEarn,
 } from "./dailyEarnAllowance.js";
 import { playerLevelFromPoints, canBeginClaimableBlockEarn } from "./playerLevel.js";
+import { membershipOpenTo, noteVisit, roomLimitFor, visitsLeft } from "./membership/access.js";
+import { MEMBERSHIP_PERKS, type MembershipLevel } from "./membership/levels.js";
+import { memberDiscountPct, membershipLevelOf } from "./membership/store.js";
 import {
   goalieCollider as worldcupGoalieCollider,
   goalieLineX as worldcupGoalieLineX,
@@ -570,6 +601,7 @@ import {
   hasBillboardFootprintConflict,
   isAllowedBillboardImageUrl,
   isManagedCampaignBillboard,
+  PATRONS_BOARD_SLIDE,
   patchBillboardRecord,
   loadBillboards,
   setBillboardContent,
@@ -694,6 +726,14 @@ import {
   type ConnPathMoveState,
 } from "./playerPathPose.js";
 import {
+  isPlausibleClick,
+  noteBlockedClick,
+  REPLAY_EVENT_KINDS,
+  walkPayloadForLog,
+  type BlockedClickState,
+  type SessionDevice,
+} from "./replayCapture.js";
+import {
   BLOCK_COLOR_BILLBOARD_SLAB_RGB,
   BLOCK_COLOR_EXIT_PORTAL_RGB,
   BLOCK_COLOR_MAZE_RGB,
@@ -711,6 +751,8 @@ import {
 
 /** land: one world per room with land. Up here because room migrations save rooms while this file is still loading. */
 const landWorlds = new Map<string, LandWorld>();
+/** goldRoom: null until the land worlds stand. */
+let goldRooms: GoldRooms | null = null;
 
 function buildBillboardSlidesFromAdvertIds(
   ids: readonly string[]
@@ -792,7 +834,8 @@ function tickPlayerStatesEqual(a: PlayerState, b: PlayerState): boolean {
     (a.cosmeticTrail ?? null) === (b.cosmeticTrail ?? null) &&
     (a.adminInvisible ?? false) === (b.adminInvisible ?? false) &&
     (a.frozen ?? false) === (b.frozen ?? false) &&
-    (a.playerLevel ?? null) === (b.playerLevel ?? null)
+    (a.playerLevel ?? null) === (b.playerLevel ?? null) &&
+    (a.membership ?? null) === (b.membership ?? null)
   );
 }
 
@@ -1049,9 +1092,9 @@ const PLACE_RADIUS_BLOCKS = Math.max(
 
 /**
  * Max custom rooms a single wallet may create (default 10).
- * Override with `MAX_OWNED_ROOMS_PER_PLAYER` (e.g. higher tiers for subscribers later).
+ * Override with `MAX_OWNED_ROOMS_PER_PLAYER`. Counts while membership is off; see `roomLimitFor`.
  */
-const MAX_OWNED_ROOMS_PER_PLAYER = ((): number => {
+export const MAX_OWNED_ROOMS_PER_PLAYER = ((): number => {
   const raw = process.env.MAX_OWNED_ROOMS_PER_PLAYER;
   if (raw === undefined || raw === "") return 10;
   const n = Math.floor(Number(raw));
@@ -1142,6 +1185,8 @@ export interface PlayerState {
   frozen?: boolean;
   /** Wallet Player Level from Achievement Points; omitted for guests. */
   playerLevel?: number;
+  /** Paid membership, for the badge by the name; omitted without one. */
+  membership?: MembershipLevel;
 }
 
 export type ObstacleTile = {
@@ -1248,6 +1293,8 @@ interface ClientConn {
   ws: WebSocket;
   /** Which game window this is; null from a client that does not say. See `claimAccountForWindow`. */
   windowId: string | null;
+  /** Counts up with every connect of the window; 0 from a client that does not say. */
+  attempt: number;
   /** Take the player out of the game now, once; also runs when the socket closes. */
   leave: (o?: { keepPlaySpace?: boolean }) => void;
   address: string;
@@ -1263,6 +1310,7 @@ interface ClientConn {
   voxelTextBudget: { tokens: number; at: number };
   /** land: last buy / link / go-to request, for rate limiting. */
   lastLandActionAt?: number;
+  lastGoldActionAt?: number;
   lastPublishDesignAt?: number;
   lastDesignStampAt?: number;
   /** Whisper: normalized wallet of the last person this connection whispered with (send or receive); target for `/r`. */
@@ -1317,6 +1365,8 @@ interface ClientConn {
   movementWatch?: boolean;
   /** Throttle Click Markers emitted for this mover's intents. */
   movementWatchThrottle: MovementWatchClickThrottleState;
+  /** Thins out Event Log lines for the same unreachable tile clicked repeatedly. */
+  blockedClickLog: BlockedClickState;
   /** Admin Invisibility: omitted from non-admin presence while set. */
   adminInvisible?: boolean;
   /** Admin Freeze: locomotion lock until Unfreeze / leave / disconnect. */
@@ -1407,6 +1457,51 @@ function haltConnPath(conn: ClientConn, nowMs: number = Date.now()): void {
   haltPathVelocity(conn.player);
 }
 
+/** Event Log: a walk that did not come from a click (see `REPLAY_EVENT_KINDS.auto`). */
+function logAutoWalk(roomId: string, conn: ClientConn): void {
+  const walk = walkPayloadForLog(conn.pathMove);
+  if (!walk.route) return;
+  logGameplayEvent(conn.sessionId, conn.address, roomId, REPLAY_EVENT_KINDS.auto, walk);
+}
+
+/** Event Log: a click that led nowhere, because there is no way to it or no NIM left in it. */
+function logBlockedClick(
+  roomId: string,
+  conn: ClientConn,
+  at: { x: number; z: number; layer: 0 | 1 },
+  nowMs: number,
+  /** `stopped`: the server also ended the walk that was going on. */
+  { why = "blocked", stopped = false }: { why?: "blocked" | "empty"; stopped?: boolean } = {}
+): void {
+  const { log, skipped } = noteBlockedClick(
+    conn.blockedClickLog,
+    `${why}:${roomId}:${at.x},${at.z},${at.layer}`,
+    nowMs
+  );
+  if (!log) return;
+  const pose = playerPoseNow(conn, nowMs, roomId, placedMap(roomId));
+  logGameplayEvent(conn.sessionId, conn.address, roomId, REPLAY_EVENT_KINDS[why], {
+    x: at.x,
+    z: at.z,
+    layer: at.layer,
+    fromX: Math.round(pose.x * 100) / 100,
+    fromZ: Math.round(pose.z * 100) / 100,
+    ...(stopped ? { stopped } : {}),
+    ...(skipped > 0 ? { skipped } : {}),
+  });
+}
+
+/** Event Log: the player was put here without walking. */
+function logArrival(roomId: string, conn: ClientConn, fromRoomId: string | null): void {
+  logGameplayEvent(conn.sessionId, conn.address, roomId, REPLAY_EVENT_KINDS.arrive, {
+    x: conn.player.x,
+    z: conn.player.z,
+    ...(fromRoomId && normalizeRoomId(fromRoomId) !== normalizeRoomId(roomId)
+      ? { fromRoomId }
+      : {}),
+  });
+}
+
 /** Floor recolor: axis-aligned square from the player's tile (±R tiles on X and Z). */
 function withinFloorActionRange(
   player: { x: number; z: number },
@@ -1454,9 +1549,9 @@ function compactAddress(addr: string): string {
   return String(addr).replace(/\s+/g, "").toUpperCase();
 }
 
-/** Placer or admin may change/remove/move/rotate/update a billboard (managed campaign boards: admin only). */
+/** Placer or admin may change/remove/move/rotate/update a billboard (managed campaign boards and the Patrons board: admin only). */
 function canModifyOwnBillboard(bb: Billboard, address: string): boolean {
-  if (isManagedCampaignBillboard(bb)) return isAdmin(address);
+  if (isManagedCampaignBillboard(bb) || bb.billboardKind === "patrons") return isAdmin(address);
   if (isAdmin(address)) return true;
   const owner = String(bb.createdBy ?? "").trim();
   if (!owner) return false;
@@ -1483,7 +1578,7 @@ function canPlaceMineableBlocks(address: string): boolean {
 function canEditRoomContent(roomId: string, address: string): boolean {
   const id = normalizeRoomId(roomId);
   // wilds: code-seeded map; only resource-cost blocks (`wildsPlace`) change it.
-  if (isWildsRoomId(id)) return false;
+  if (isWildsRoomId(id) || isOverspaceRoomId(id)) return false;
   if (id === PUBLIC_DIRECTORY_ROOM_ID) return isAdmin(address);
   if (isInviteLobbyRoomId(id)) return true;
   if (id === CANVAS_ROOM_ID) return false;
@@ -1538,7 +1633,7 @@ function trackFloorRecolorAchievement(
 
 export function canPlaceBlocksInRoom(roomId: string, address: string): boolean {
   // wilds: blocks cost resources there and go through `wildsPlace`, never free Build.
-  if (isWildsRoomId(roomId)) return false;
+  if (isWildsRoomId(roomId) || isOverspaceRoomId(roomId)) return false;
   // The Shaper: admins get full Build (Sale Displays + terrain/props); players stay locked out.
   if (isCosmeticGalleryRoom(roomId)) return isAdmin(address);
   if (isInviteLobbyRoomId(roomId)) return canEditRoomContent(roomId, address);
@@ -1610,6 +1705,7 @@ export function canTeleporterDestinationRoom(
   }
   // wilds: alpha - only admins can point a teleporter at it, and only at zone 1
   if (isWildsRoomId(id)) return id === WILDS_ROOM_ID && isAdmin(address);
+  if (isOverspaceRoomId(id)) return false;
   if (isClosedLand(id, address)) return false;
   if (
     WORLDCUP_ENABLED &&
@@ -1684,6 +1780,7 @@ function canPublishDesign(roomId: string, address: string): boolean {
 type OutMsg =
   | WildsOutMsg
   | LandOutMsg
+  | GoldOutMsg
   | {
       type: "welcome";
       self: PlayerState;
@@ -1831,6 +1928,8 @@ type OutMsg =
       saleDisplays?: SaleDisplayWire[];
       /** Mosquito Tag Tag Call / Tag Round snapshot (omitted when idle). */
       mosquitoTag?: MosquitoTagWire;
+      /** Community games: what can be started here, and what is running. */
+      addons?: GamesWelcome;
     }
   | {
       type: "roomBackgroundHue";
@@ -1896,7 +1995,9 @@ type OutMsg =
   | PoseHeartbeatOutMsg
   | MovementWatchOutMsg
   | { type: "onlineCount"; count: number }
-  | { type: "onlinePlayers"; players: OnlinePlayerWire[] }
+  /** `visitsLeft`: trips left today without a membership; omitted when there is no limit. */
+  | { type: "onlinePlayers"; players: OnlinePlayerWire[]; visitsLeft?: number }
+  | { type: "membershipChanged"; level: MembershipLevel | null; paid: boolean }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
   | {
       type: "obstaclesDelta";
@@ -2101,7 +2202,7 @@ type OutMsg =
   | {
       type: "joinRoomFailed";
       roomId: string;
-      reason: "not_found" | "forbidden" | "tag_round" | "same_room";
+      reason: "not_found" | "forbidden" | "tag_round" | "same_room" | "visit_limit";
     }
   | {
       type: "shaperReturnFailed";
@@ -2244,6 +2345,7 @@ type OutMsg =
       kickoffMs: number;
     }
   | ({ type: "mosquitoTag"; roomId: string } & MosquitoTagWire)
+  | GamesMsg
   | {
       type: "worldcupLeaderboard";
       roomId: string;
@@ -2452,6 +2554,37 @@ export function notifyCosmeticUnlockGranted(
   }
 }
 
+/** A membership was paid for, or it changed or ended (`paid` false): show the badge, tell the player, and update the land price for them. */
+export function notifyMembershipChanged(wallet: string, paid = true): void {
+  const compact = compactAddress(wallet);
+  const level = membershipLevelOf(wallet);
+  for (const [roomId, room] of rooms) {
+    for (const conn of room.values()) {
+      if (compactAddress(conn.address) !== compact) continue;
+      shownMembership.set(conn, level);
+      wsSafeSend(conn.ws, { type: "membershipChanged", level, paid } satisfies OutMsg);
+      if (conn.streamObserver) continue;
+      broadcastPresenceStateDelta(roomId, [conn]);
+      if (isLandRoomId(roomId)) landWorld(roomId)?.tellPrice(conn.address);
+    }
+  }
+}
+
+const MEMBERSHIP_SWEEP_MS = 10_000;
+const shownMembership = new WeakMap<ClientConn, MembershipLevel | null>();
+
+/** Paid time runs out by the clock, and someone standing still sends nothing that would drop their badge. */
+function sweepEndedMemberships(): void {
+  for (const room of rooms.values()) {
+    for (const conn of [...room.values()]) {
+      const level = membershipLevelOf(conn.address);
+      const shown = shownMembership.get(conn);
+      if (shown === undefined) shownMembership.set(conn, level);
+      else if (shown !== level) notifyMembershipChanged(conn.address, false);
+    }
+  }
+}
+
 /** HTTP/fulfill paths that unlock achievements while a wallet is online. */
 export function deliverAchievementUnlocksForWallet(
   wallet: string,
@@ -2470,8 +2603,11 @@ function onPlayerEnteredRoom(
     doorSpawn?: boolean;
   }
 ): void {
+  // goldRoom: the stream shows the banner too.
+  goldRooms?.onEnter(conn.player.address);
   if (conn.streamObserver) return;
   if (isWildsRoomId(roomId)) wildsEngineFor(roomId)?.onEnter(conn.player.address);
+  if (isOverspaceRoomId(roomId)) wildsOverspace?.onConnect(conn.player.address);
   if (isLandRoomId(roomId)) landWorld(roomId)?.onEnter(conn.player.address);
   ensureAchievementRewardEntitlements(conn.player.address);
   const onUnlock = achievementUnlockHandler(conn.ws);
@@ -3555,8 +3691,8 @@ function tickClaimableBlockReactivations(now: number): void {
       }
       if (now < due) continue;
       changed = true;
-      props.active = true;
-      delete props.claimReactivateAtMs;
+      const { claimReactivateAtMs: _due, ...rest } = props;
+      placed.set(tileKeyStr, { ...rest, active: true });
       const tile = obstacleTileFromPlaced(roomId, tileKeyStr);
       if (tile) {
         broadcast(roomId, {
@@ -3569,6 +3705,17 @@ function tickClaimableBlockReactivations(now: number): void {
     }
     if (changed) scheduleRoomSave(roomId, "reactivation");
   }
+}
+
+/** Change a placed block, unless it was removed or replaced since `from` was read. */
+function updatePlacedProps(
+  roomId: string,
+  key: string,
+  from: PlacedProps,
+  changes: Partial<PlacedProps>
+): void {
+  const placed = roomPlaced.get(roomId);
+  if (placed?.get(key) === from) placed.set(key, { ...from, ...changes });
 }
 
 function finalizeClaimableBlockReward(
@@ -3587,10 +3734,12 @@ function finalizeClaimableBlockReward(
 } {
   const proposedLuna = randomClaimRewardLuna();
   const cooldown = claimableCooldownMs(props);
-  props.active = false;
-  props.lastClaimedAt = now;
-  props.claimReactivateAtMs = now + cooldown;
-  props.claimedBy = address;
+  updatePlacedProps(roomId, tileKeyStr, props, {
+    active: false,
+    lastClaimedAt: now,
+    claimReactivateAtMs: now + cooldown,
+    claimedBy: address,
+  });
   const tile = obstacleTileFromPlaced(roomId, tileKeyStr);
   if (tile) {
     broadcast(roomId, {
@@ -3639,6 +3788,68 @@ function finalizeClaimableBlockReward(
     remainingAfterLuna: earn.remainingAfterLuna,
     ceilingLuna: peekBefore.ceilingLuna,
   };
+}
+
+/** goldRoom: pay for a block of the gold room. Asks again after the balance check, as others mine meanwhile. */
+async function completeGoldClaim(
+  ws: WebSocket,
+  conn: ClientConn,
+  roomId: string,
+  claimId: string,
+  tileKeyStr: string,
+  s: BlockClaimSession
+): Promise<void> {
+  const { address } = conn;
+  const ip = conn.clientIp ?? null;
+  const at = { x: s.tileX, z: s.tileZ };
+  const refuse = (reason: string): void => {
+    releaseBlockClaimSession(claimId);
+    wsSafeSend(ws, { type: "blockClaimResult", ok: false, reason, ...at } satisfies OutMsg);
+  };
+  const ask = (): { payLuna: bigint; test: boolean } | string => {
+    const c = goldRooms?.claim(normalizeRoomId(roomId), tileKeyStr, address, ip);
+    return !c?.gold ? "This block is no longer available." : "no" in c ? c.no : c;
+  };
+  const first = ask();
+  if (typeof first === "string") return refuse(first);
+  if (!first.test) {
+    let funded = false;
+    if (isPayoutSenderConfigured()) {
+      try {
+        const peek = NIM_CLAIM_BALANCE_PEEK_MAX_MS > 0 ? peekPayoutBalanceCacheLuna() : null;
+        funded = (peek ? peek.luna : await getPayoutWalletBalanceLuna()) >= first.payLuna;
+      } catch (err) {
+        console.error("[gold-room] Failed to check payout wallet balance:", err);
+      }
+    }
+    if (!funded) return refuse("The gold can't be paid out right now. Try again in a moment.");
+  }
+  if (spentBlockClaimIds.has(claimId)) return;
+  const now = ask();
+  if (typeof now === "string") return refuse(now);
+  noteSpentBlockClaimId(claimId, Date.now());
+  releaseBlockClaimSession(claimId);
+  goldRooms!.take(tileKeyStr, address, ip);
+  if (!now.test) enqueuePayIntent({ claimId, recipientAddress: address, amountLuna: now.payLuna, roomId, tileKey: tileKeyStr });
+  logGameplayEvent(conn.sessionId, address, roomId, "claim_block", {
+    ...at,
+    y: s.tileY,
+    claimId,
+    amountLuna: now.test ? "0" : now.payLuna.toString(),
+    goldRoom: true,
+  });
+  wsSafeSend(ws, {
+    type: "blockClaimResult",
+    ok: true,
+    ...at,
+    y: s.tileY,
+    amountNim: (Number(now.payLuna) / 100_000).toFixed(4),
+    mineTier: "great",
+  } satisfies OutMsg);
+  if (!conn.adminInvisible) {
+    broadcast(roomId, { type: "mineBurst", ...at, y: s.tileY, tier: "great", minerAddress: address }, address);
+  }
+  recordBlockMined(address, achievementUnlockHandler(ws));
 }
 
 function formatDailyEarnNimLabel(luna: bigint): string {
@@ -3917,7 +4128,7 @@ function obstacleTileFromPlaced(roomId: string, tileKeyStr: string): ObstacleTil
   const [x, z, yRaw] = tileKeyStr.split(",").map(Number);
   const y = Number.isFinite(yRaw) ? Math.max(0, Math.min(2, Math.floor(yRaw))) : 0;
   const signboard = getSignboardAt(roomId, x, z);
-  return {
+  const tile: ObstacleTile = {
     x: x!,
     z: z!,
     y,
@@ -3971,6 +4182,12 @@ function obstacleTileFromPlaced(roomId: string, tileKeyStr: string): ObstacleTil
       : undefined,
     saleDisplayId: v.saleDisplayId ? String(v.saleDisplayId) : undefined,
   };
+  return dressed(roomId, tileKeyStr, tile);
+}
+
+/** goldRoom: how a block looks to players right now. What is saved stays as the builder left it. */
+function dressed(roomId: string, k: string, tile: ObstacleTile): ObstacleTile {
+  return goldRooms ? goldRooms.dress(roomId, k, tile) : tile;
 }
 
 function signboardIdsByTile(roomId: string): Map<string, string> {
@@ -3984,7 +4201,7 @@ function obstaclesToList(roomId: string): ObstacleTile[] {
   if (!m) return [];
   const signboardMap = signboardIdsByTile(roomId);
   const out: ObstacleTile[] = [];
-  for (const [k, v] of m) out.push(obstacleTileFromEntry(k, v, signboardMap));
+  for (const [k, v] of m) out.push(dressed(roomId, k, obstacleTileFromEntry(k, v, signboardMap)));
   return out;
 }
 
@@ -4534,6 +4751,7 @@ function restampConnWalkSpeed(
     return;
   }
   beginConnPathMove(conn, nowMs, connPathSpeedForRoom(roomId, conn.address, nowMs));
+  logAutoWalk(roomId, conn);
   maybeBroadcastMoveOrder(roomId, conn.address, conn, nowMs);
 }
 
@@ -4639,13 +4857,52 @@ function tickMosquitoTagRooms(nowMs: number): void {
       type: "tick",
       nowMs,
       poses: mosquitoTagPoses(roomId, nowMs),
-      walkable: mosquitoTagWalkableTiles(roomId),
+      walkable: () => mosquitoTagWalkableTiles(roomId),
       rng: Math.random,
     });
     applyMosquitoTagMovementEffects(roomId, result.prev, result.next, nowMs);
     applyMosquitoTagProgress(result.prev, result.next, nowMs);
     if (result.prev !== result.next) broadcastMosquitoTag(roomId);
   }
+}
+
+/** Quick 1v1 games made by the community (`addons/`). Rules, seats and clocks: `communityGames/`. */
+export const communityGames = createCommunityGames(
+  {
+    now: Date.now,
+    random: Math.random,
+    playerName: (roomId, address) => {
+      const c = rooms.get(roomId)?.get(address);
+      return c && !c.streamObserver && !c.adminInvisible ? c.player.displayName : null;
+    },
+    findPlayer: (roomId, named) => {
+      const key = compactAddress(named);
+      for (const address of rooms.get(roomId)?.keys() ?? []) if (compactAddress(address) === key) return address;
+      return null;
+    },
+    busyElsewhere: (roomId, address) => {
+      const c = rooms.get(roomId)?.get(address);
+      return (
+        Boolean(c?.matchId || c?.pendingMatchId || c?.challengeOpen) ||
+        (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(roomId), address))
+      );
+    },
+    send: (address, msg) => {
+      const roomId = findPlayerRoom(address);
+      const c = roomId && rooms.get(roomId)?.get(address);
+      if (c) wsSafeSend(c.ws, msg);
+    },
+    broadcast: (roomId, msg) => broadcast(roomId, msg),
+    log: ({ address, roomId, event, ...rest }) => {
+      const c = rooms.get(roomId)?.get(address);
+      if (c) logGameplayEvent(c.sessionId, address, roomId, `community_game_${event}`, rest);
+    },
+  },
+  (roomId) => mosquitoTagAllowedInRoom(roomId) && !isWildsRoomId(roomId) && !isOverspaceRoomId(roomId)
+);
+
+export function liveRoomIds(): string[] {
+  return [...rooms.keys()];
 }
 
 function spawnMap(roomId: string): Map<string, { x: number; z: number; y?: number }> {
@@ -4755,6 +5012,8 @@ function resolveStandardJoinSpawn(targetRoomId: string): { x: number; z: number 
     spawnZ = PUBLIC_DIRECTORY_SPAWN.z;
   } else if (isWildsRoomId(targetRoomId)) {
     ({ x: spawnX, z: spawnZ } = wildsSpawnFor(targetRoomId));
+  } else if (isOverspaceRoomId(targetRoomId)) {
+    ({ x: spawnX, z: spawnZ } = OVERSPACE_SPAWNS[0]!);
   } else if (isLandRoomId(targetRoomId)) {
     ({ x: spawnX, z: spawnZ } = LAND_SPAWN);
   }
@@ -4966,7 +5225,7 @@ function obstaclesInChunks(
   const out: ObstacleTile[] = [];
   for (const k of keysInChunks(m, chunks)) {
     const v = m.get(k);
-    if (v) out.push(obstacleTileFromEntry(k, v, signboardMap));
+    if (v) out.push(dressed(roomId, k, obstacleTileFromEntry(k, v, signboardMap)));
   }
   return out;
 }
@@ -5979,6 +6238,13 @@ export function listOnlineRealPlayers(): OnlineRealPlayer[] {
   return out;
 }
 
+/** Visits going on right now, by Event Log session id. */
+export function connectedSessionIds(): Set<string> {
+  const out = new Set<string>();
+  for (const room of rooms.values()) for (const c of room.values()) out.add(c.sessionId);
+  return out;
+}
+
 /**
  * What a viewer may learn about, and do with, the room another player is in.
  * Private rooms stay unnamed, and no room id is ever sent: a private room's id is its join code.
@@ -6439,6 +6705,7 @@ const WORLD_MUTATION_BLOCKED_MSG_TYPES: ReadonlySet<string> = new Set([
   "setChallenge",
   "acceptChallenge",
   "mosquitoTag",
+  "addonCall",
   "cancelDirectInvite",
   "requestSpectate",
   "placeBall",
@@ -6502,6 +6769,7 @@ function setConnAdminInvisible(
   const was = Boolean(conn.adminInvisible);
   if (was === enabled) return;
   conn.adminInvisible = enabled;
+  if (enabled) communityGames.depart(conn.address);
   console.log(
     `[rooms] adminInvisible ${enabled ? "on" : "off"} ${conn.address.slice(0, 12)}… room=${roomId}`
   );
@@ -6747,6 +7015,13 @@ function clearConnPathQueue(
 ): void {
   const hadPathQueue = conn.pathQueue.length > 0;
   maybeBroadcastMoveAbort(roomId, address, conn, { hadPathQueue });
+  if (hadPathQueue) {
+    const at = playerPoseNow(conn, Date.now(), roomId, placedMap(roomId));
+    logGameplayEvent(conn.sessionId, address, roomId, REPLAY_EVENT_KINDS.stop, {
+      x: Math.round(at.x * 100) / 100,
+      z: Math.round(at.z * 100) / 100,
+    });
+  }
   haltConnPath(conn);
   if (hadPathQueue) emitMovementWatchClear(roomId, address);
 }
@@ -6793,6 +7068,8 @@ function playerToOutState(conn: ClientConn, roomId: string): PlayerState {
     : { ...conn.player };
   applyCosmeticLoadoutToPlayer(base);
   refreshPlayerLevelOnPlayer(base);
+  const membership = membershipLevelOf(conn.address);
+  if (membership) base.membership = membership;
   if (conn.chatTyping) base.chatTyping = true;
   if (conn.challengeOpen) base.challengeOpen = true;
   if (conn.adminInvisible) base.adminInvisible = true;
@@ -6807,7 +7084,7 @@ function playerToOutState(conn: ClientConn, roomId: string): PlayerState {
   );
 }
 
-function snapshotPlayers(roomId: string): PlayerState[] {
+function buildPlayerSnapshot(roomId: string): PlayerState[] {
   const humans = [...roomOf(roomId).values()]
     .filter((c) => !c.streamObserver)
     .map((c) => playerToOutState(c, roomId));
@@ -6815,6 +7092,8 @@ function snapshotPlayers(roomId: string): PlayerState[] {
   if (group) for (const { player } of group.bots) humans.push({ ...player });
   return humans;
 }
+const snapshotPlayers = observed("player snapshot", buildPlayerSnapshot);
+const pathfindTerrain = observed("path search", pathfindTerrainUntimed);
 
 /** Canvas room timer state */
 let canvasTimerEndTime = 0;
@@ -7876,9 +8155,78 @@ function handleCanvasPortalEntry(conn: ClientConn, room: Map<string, ClientConn>
 
 function wsSafeSend(ws: WebSocket, msg: OutMsg): void {
   if (ws.readyState !== 1) return;
-  const payload = JSON.stringify(msg);
-  recordGameWsOutbound(msg.type, Buffer.byteLength(payload, "utf8"), 1);
+  sendPayload(ws, msg.type, JSON.stringify(msg));
+}
+
+function sendPayload(ws: WebSocket, type: OutMsg["type"], payload: string): void {
+  recordGameWsOutbound(type, Buffer.byteLength(payload, "utf8"), 1);
   ws.send(payload);
+}
+
+type WelcomeMsg = Extract<OutMsg, { type: "welcome" }>;
+type WelcomeTileLists = ReturnType<typeof welcomeSpatialLists>;
+
+type CachedJson = { key: string | number; json: string };
+/**
+ * JSON of the big tile lists in a room's welcome, which are the same for every joiner. Reused
+ * while the maps they come from keep their `version`; dropped once the room is empty.
+ */
+const welcomeTilesJson = new Map<string, Record<"blocks" | "floor" | "colors", CachedJson>>();
+
+function reuseJson(hit: CachedJson | undefined, key: string | number, build: () => unknown): CachedJson {
+  return hit?.key === key ? hit : { key, json: JSON.stringify(build()) };
+}
+
+function mapVersion(m: Map<string, unknown> | undefined): number {
+  if (!m) return 0;
+  // Only ChunkIndexedMap tracks edits; any other Map gets a new number, so it is never reused.
+  return m instanceof ChunkIndexedMap ? m.version : -Math.random();
+}
+
+/** `spatial`: the joiner's own chunks in a very big room, otherwise null for the whole room. */
+function sendWelcome(
+  ws: WebSocket,
+  roomId: string,
+  spatial: WelcomeTileLists | null,
+  msg: Omit<WelcomeMsg, keyof WelcomeTileLists>
+): void {
+  if (spatial) return wsSafeSend(ws, { ...msg, ...spatial });
+  if (ws.readyState !== 1) return;
+  const hit = welcomeTilesJson.get(roomId);
+  const tiles = {
+    // Blocks also carry the id of a signpost on their tile, which lives in another store, and
+    // look different while a gold room is on, without the saved ones changing.
+    blocks: reuseJson(
+      hit?.blocks,
+      JSON.stringify([
+        mapVersion(roomPlaced.get(roomId)),
+        goldRooms?.look(roomId) ?? "",
+        ...getSignboardsForRoom(roomId).map((s) => [s.id, s.x, s.z]),
+      ]),
+      () => obstaclesToList(roomId)
+    ),
+    floor: reuseJson(hit?.floor, mapVersion(roomExtraFloor.get(roomId)), () => extraFloorToList(roomId)),
+    colors: reuseJson(hit?.colors, mapVersion(roomBaseFloorColors.get(roomId)), () =>
+      baseFloorColorToList(roomId)
+    ),
+  };
+  welcomeTilesJson.set(roomId, tiles);
+  const rest = JSON.stringify({
+    ...msg,
+    removedBaseFloorTiles: removedBaseFloorToList(roomId),
+    noWalkFloorTiles: listRoomNoWalkFloor(roomId),
+  });
+  sendPayload(
+    ws,
+    msg.type,
+    `${rest.slice(0, -1)},"obstacles":${tiles.blocks.json},"extraFloorTiles":${tiles.floor.json},"baseFloorColorTiles":${tiles.colors.json}}`
+  );
+}
+
+function dropWelcomeTilesOfEmptyRooms(): void {
+  for (const roomId of welcomeTilesJson.keys()) {
+    if (!rooms.get(roomId)?.size) welcomeTilesJson.delete(roomId);
+  }
 }
 
 function startCanvasTimer(): void {
@@ -8302,6 +8650,22 @@ function seedWildsRoomLayout(zone: WildsZoneDef): void {
   replaceRoomNoWalkFloor(zone.roomId, wildsStaticBlockedTiles(zone));
 }
 
+/** Pale stone, in case a client paints no look of its own over it. */
+const OVERSPACE_FLOOR_RGB = 0xb9c3d3;
+
+/** The Overspace island: round, plain ground (each look paints its own) and scenery to walk around. */
+function seedOverspaceLayout(): void {
+  const base = baseFloorColorMap(OVERSPACE_ROOM_ID);
+  base.clear();
+  for (let x = OVERSPACE_BOUNDS.minX; x <= OVERSPACE_BOUNDS.maxX; x++) {
+    for (let z = OVERSPACE_BOUNDS.minZ; z <= OVERSPACE_BOUNDS.maxZ; z++) base.set(tileKey(x, z), OVERSPACE_FLOOR_RGB);
+  }
+  const extra = extraFloorMap(OVERSPACE_ROOM_ID);
+  extra.clear();
+  for (const t of overspaceExtraFloor()) extra.set(tileKey(t.x, t.z), OVERSPACE_FLOOR_RGB);
+  replaceRoomNoWalkFloor(OVERSPACE_ROOM_ID, OVERSPACE_SCENERY);
+}
+
 /**
  * Start a server-side grid walk (same pathfinding as `moveTo`, without the client-intent
  * bookkeeping). Used by Wilds to walk players into range of what they tapped.
@@ -8339,9 +8703,30 @@ function startServerWalk(
   conn.pathQueue = full.slice(1);
   if (conn.pathQueue.length === 0) return true;
   beginConnPathMove(conn, now, connPathSpeedForRoom(roomId, address, now));
+  logAutoWalk(roomId, conn);
   maybeBroadcastMoveOrder(roomId, address, conn, now);
   return true;
 }
+
+/** wilds: who is up in the Overspace, and who is on their way out of it. Null when the Wilds are off. */
+const wildsOverspace = WILDS_ENABLED
+  ? new Overspace({
+      now: () => Date.now(),
+      beginLaunch: (address, ms) => {
+        const c = roomOf(OVERSPACE_ROOM_ID).get(address);
+        if (!c) return;
+        // Onto the middle of the portal's tile, and no further until it lets go (see `moveTo`).
+        teleportPlayer(c, OVERSPACE_ROOM_ID, OVERSPACE_PORTAL.x, OVERSPACE_PORTAL.z);
+        broadcast(OVERSPACE_ROOM_ID, { type: "wildsAscend", address, ms });
+      },
+      leave: (address) => {
+        const c = roomOf(OVERSPACE_ROOM_ID).get(address);
+        const start = wildsSpawnFor(WILDS_ROOM_ID);
+        if (c) teleportPlayer(c, WILDS_ROOM_ID, start.x, start.z);
+      },
+    })
+  : null;
+if (wildsOverspace) seedOverspaceLayout();
 
 function wildsHostFor(zone: WildsZoneDef): WildsHost {
   const roomId = zone.roomId;
@@ -8380,11 +8765,14 @@ function wildsHostFor(zone: WildsZoneDef): WildsHost {
       const c = connOf(address);
       if (c) teleportPlayer(c, roomId, x, z);
     },
-    sendToHub: (address) => {
+    sendToOverspace: (address) => {
       const c = connOf(address);
       if (!c) return;
       c.lastTeleporterOrigin = undefined;
-      teleportPlayer(c, CHAMBER_ROOM_ID, CHAMBER_DEFAULT_SPAWN.x, CHAMBER_DEFAULT_SPAWN.z);
+      wildsOverspace?.admit(address);
+      const taken = roomOf(OVERSPACE_ROOM_ID);
+      const spot = OVERSPACE_SPAWNS.find((t) => !anyPlayerOnTile(taken, t)) ?? OVERSPACE_SPAWNS[0]!;
+      teleportPlayer(c, OVERSPACE_ROOM_ID, spot.x, spot.z);
     },
     travelToZone: (address, targetRoomId, x, z) => {
       const c = connOf(address);
@@ -8470,6 +8858,7 @@ function tickWildsRoom(now: number): void {
   wildsLastTickAt = now;
   const world = wildsWorld();
   if (!world) return;
+  wildsOverspace?.tick();
   for (const engine of world.allEngines()) {
     // Empty zones still tick so respawns, bag expiry and leftover telegraphs resolve.
     engine.tick();
@@ -8507,6 +8896,7 @@ export function getWildsLeaderboardJson(): WildsBoardWire | null {
 // ---------------------------------------------------------------------------
 
 const RATE_LAND_MS = 400;
+const RATE_GOLD_MS = 150;
 const landStarting = new Set<string>();
 let landPaymentsInst: LandPayments | null = null;
 
@@ -8628,6 +9018,7 @@ const LAND_HARMLESS_MSG_TYPES: ReadonlySet<string> = new Set([
   "setChallenge",
   "acceptChallenge",
   "mosquitoTag",
+  "addonCall",
   "cancelDirectInvite",
   "requestSpectate",
   "campaignLinkClick",
@@ -8638,6 +9029,9 @@ const LAND_HARMLESS_MSG_TYPES: ReadonlySet<string> = new Set([
   "placeDesignInRoom",
   "openGate",
   "updateRoom",
+  // Only go on with a claim that `beginBlockClaim` let through.
+  "blockClaimTick",
+  "completeBlockClaim",
 ]);
 
 /**
@@ -8660,6 +9054,12 @@ function landEditProblem(roomId: string, address: string, msg: Record<string, un
     case "placePendingTeleporter":
       tiles = at(msg.x, msg.z);
       break;
+    case "beginBlockClaim": {
+      // goldRoom: the only blocks to mine on land.
+      const [tile] = at(msg.x, msg.z);
+      const found = getPlacedAtLevel(placedMap(roomId), tile!.x, tile!.z, 0);
+      return found && goldRooms?.claim(roomId, found.key, address, null).gold ? null : "notHere";
+    }
     case "placeTeleporterBidirectionalPair":
       tiles = [...at(msg.x, msg.z), ...at(msg.destX, msg.destZ)];
       break;
@@ -8720,6 +9120,7 @@ const landHostFor = (landRoomId: string): LandHost => ({
   mayBuildOnPlaza: (address) =>
     landRoomId !== LAND_ROOM_ID && (isAdmin(address) || isDynamicRoomBuilder(landRoomId, address)),
   defaultPricing: getLandDefaults,
+  memberPercent: (address) => memberDiscountPct(address),
   blocks: () => placedMap(landRoomId),
   floor: () => extraFloorMap(landRoomId),
   noWalk: () => noWalkReadonly(landRoomId) ?? new Set<string>(),
@@ -8839,8 +9240,173 @@ const landHostFor = (landRoomId: string): LandHost => ({
       teleportPlayer(c, landRoomId, safe.x, safe.z);
     }
   },
+  frozen: (x, z) => goldRooms?.frozen(landRoomId, x, z) ?? false,
   progress: recordLandProgress,
 });
+
+// ---------------------------------------------------------------------------
+// goldRoom: a gifted Space turns gold for a while (rules live in ./goldRoom)
+// ---------------------------------------------------------------------------
+
+function goldConns(): ClientConn[] {
+  return [...rooms.values()].flatMap((room) => [...room.values()]);
+}
+
+const goldHost: GoldHost = {
+  open: () => landMode() !== "off",
+  rooms: () => {
+    const names = new Map(listRoomDefinitions().map((d) => [d.id, d.displayName]));
+    return [...landWorlds.keys()].map((id) => ({ id, name: names.get(id) ?? id, plaza: { ...getRoomBaseBounds(id) } }));
+  },
+  spaces: () =>
+    [...landWorlds].flatMap(([roomId, world]) =>
+      world.allZones().map((z) => ({
+        roomId,
+        zoneId: z.id,
+        owner: z.owner,
+        ownerName: getEffectivePlayerDisplayName(z.owner),
+        name: z.name,
+        parts: z.parts,
+      }))
+    ),
+  zoneAt: (roomId, x, z) => landWorlds.get(roomId)?.zoneAt(x, z)?.id ?? 0,
+  map: (roomId) => {
+    const placed = placedMap(roomId);
+    const floor = extraFloorMap(roomId);
+    const removed = baseRemovedReadonly(roomId);
+    const noWalk = noWalkReadonly(roomId);
+    const clear = new Set([
+      ...getSignboardsForRoom(roomId).map((s) => tileKey(s.x, s.z)),
+      ...getBillboardsForRoom(roomId).flatMap((b) => footprintTileCoords(b).map((t) => tileKey(t.x, t.z))),
+      ...getDoorsForRoom(roomId).map((d) => tileKey(d.x, d.z)),
+      tileKey(LAND_SPAWN.x, LAND_SPAWN.z),
+    ]);
+    return {
+      blocks: placed,
+      walkable: (x, z) => floorWalkableTerrain(x, z, placed, floor, roomId, removed, noWalk),
+      path: (x, z) =>
+        !landWorlds.get(roomId)?.zoneAt(x, z) && floorWalkableTerrain(x, z, placed, floor, roomId, removed, noWalk),
+      keepClear: (x, z) => clear.has(tileKey(x, z)),
+    };
+  },
+  playersIn: (roomId, parts) =>
+    [...(rooms.get(roomId)?.values() ?? [])]
+      .filter((c) => !c.streamObserver && !c.adminInvisible)
+      .map((c) => ({ address: c.address, ...snapToTile(c.player.x, c.player.z) }))
+      .filter((p) => parts.some((r) => rectHas(r, p.x, p.z))),
+  putExtra: (roomId, blocks) => {
+    const placed = placedMap(roomId);
+    for (const [k, props] of blocks) placed.set(k, props);
+    scheduleRoomSave(roomId, "land");
+  },
+  removeExtra: (roomId, keys) => {
+    const placed = placedMap(roomId);
+    for (const k of keys) placed.delete(k);
+    broadcast(roomId, { type: "obstaclesDelta", roomId, add: [], remove: keys });
+    scheduleRoomSave(roomId, "land");
+  },
+  redraw: (roomId, keys) => {
+    const add = keys.map((k) => obstacleTileFromPlaced(roomId, k)).filter((t): t is ObstacleTile => t !== null);
+    if (add.length > 0) broadcast(roomId, { type: "obstaclesDelta", roomId, add, remove: [] });
+  },
+  usdRate: () => getNimUsdRate()?.usd ?? null,
+  displayName: (address) => getEffectivePlayerDisplayName(address),
+  isAdmin,
+  mayEnter: (address) => canEnterLand(address),
+  everyone: () => goldConns().map((c) => c.address),
+  send: (address, msg) => {
+    for (const c of goldConns()) if (c.address === address) wsSafeSend(c.ws, msg satisfies OutMsg);
+  },
+  bring: (address, roomId, zoneId) => {
+    const c = goldConns().find((o) => o.address === address);
+    if (c) bringToGoldRoom(c, roomId, zoneId);
+  },
+  freeLuna: async () => {
+    // Asked again rather than remembered: a top-up should be seen soon.
+    const [balance, pending] = await Promise.all([getPayoutWalletBalanceLuna(), getPendingQueueTotals()]);
+    return balance - BigInt(pending.totalLuna);
+  },
+  tellAdmins: (text) => {
+    console.warn(`[gold-room] ${text}`);
+    if (isTelegramConfigured()) void sendTelegramPlainText(text, "gold-room");
+  },
+  limitConnections: process.env.NODE_ENV === "production",
+};
+
+/** The "Go" button. Whatever keeps a player from changing rooms keeps them here too. */
+function bringToGoldRoom(conn: ClientConn, roomId: string, zoneId: number): void {
+  const address = conn.address;
+  const from = findPlayerRoom(address);
+  if (!from || conn.streamObserver || movementBlockedByFreeze(Boolean(conn.frozen))) return;
+  const elsewhere = normalizeRoomId(from) !== roomId;
+  if (elsewhere) {
+    if (isTutorialRuntimeRoomId(from) || isTutorialStagingRoomId(from)) return;
+    if (isWildsRoomId(from) && wildsEngineFor(from)?.inCombat(address)) {
+      wsSafeSend(conn.ws, { type: "wildsNotice", text: "You can't leave in the middle of a fight.", tone: "warn" } satisfies OutMsg);
+      return;
+    }
+    if (conn.matchId || conn.pendingMatchId) {
+      wsSafeSend(conn.ws, { type: "goldNotice", key: "inMatch", tone: "warn" } satisfies OutMsg);
+      return;
+    }
+    conn.spectatingMatchId = null;
+  }
+  if (mosquitoTagBlocksRoomChange(from, address)) {
+    if (elsewhere) sendTagRoomLockedNotice(conn.ws);
+    return;
+  }
+  const plaza = getRoomBaseBounds(roomId);
+  const middle =
+    roomId === LAND_ROOM_ID
+      ? LAND_SPAWN
+      : { x: Math.floor((plaza.minX + plaza.maxX) / 2), z: Math.floor((plaza.minZ + plaza.maxZ) / 2) };
+  const to = (zoneId && landWorlds.get(roomId)?.doorOf(zoneId)) || middle;
+  teleportPlayer(conn, roomId, to.x, to.z);
+}
+
+function startGoldRooms(): void {
+  goldRooms ??= new GoldRooms(goldHost, new GoldRoomStore(), goldPayments());
+}
+
+/** goldRoom: for `/admin/land`. */
+export function getGoldRoomAdmin(): GoldAdminView | null {
+  return goldRooms?.adminView() ?? null;
+}
+
+export function setGoldRoomMode(mode: GoldRoomMode): void {
+  goldRooms?.setMode(mode);
+}
+
+/** False when they make no sense. */
+export function setGoldSubSettings(raw: { on?: unknown; usd?: unknown; dailyUsd?: unknown }): boolean {
+  return Boolean(goldRooms?.setSubSettings(raw));
+}
+
+/** goldRoom: somebody subscribed on Twitch. */
+export function goldRoomForSub(key: string, name: string): GoldSubResult {
+  return goldRooms?.sub(key, name) ?? { ok: false, error: "off" };
+}
+
+export function moveGoldToPlaza(): boolean {
+  return goldRooms?.moveToPlaza() ?? false;
+}
+
+export function setGoldSpaceBlocked(roomId: string, zoneId: number, on: boolean): void {
+  goldRooms?.setBlocked(roomId, zoneId, on);
+}
+
+/** goldRoom: for the Resident and the stream, with the tile to walk to. */
+export function getGoldRoomForIntegrations(): Record<string, unknown> | null {
+  const now = goldRooms?.publicView();
+  if (!now) return null;
+  return { ...now, door: now.zoneId ? (landWorlds.get(now.roomId)?.doorOf(now.zoneId) ?? null) : LAND_SPAWN };
+}
+
+/** goldRoom: take temporary blocks off the map before the rooms are saved for the last time. */
+export function closeGoldRooms(): void {
+  goldRooms?.close();
+  goldRooms = null;
+}
 
 function recordLandProgress(owner: string, what: LandProgress): void {
   const onUnlock = achievementUnlockHandlerForAddress(owner);
@@ -8927,6 +9493,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
     conn.player.z = z;
     conn.player.y = 0;
     haltConnPath(conn);
+    logArrival(currentRoomId, conn, null);
     maybeBroadcastMoveAbort(currentRoomId, address, conn, {
       hadPathQueue,
       poseCorrection: true,
@@ -8953,11 +9520,13 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       const wasWatching = Boolean(conn.movementWatch);
       clearConnFrozenOnLeave(currentRoomId, conn);
       mosquitoTagOnPlayerLeave(currentRoomId, address);
+      if (currentRoomId !== targetRoomId) communityGames.depart(address);
       if (isWildsRoomId(currentRoomId)) {
         wildsEngineFor(currentRoomId)?.onLeave(address);
         // Leaving the Wilds for any other room ends the run (abilities, barrier unlocks).
         if (!isWildsRoomId(targetRoomId)) wildsWorld()?.endRun(address, "left", Date.now());
       }
+      if (isOverspaceRoomId(currentRoomId)) wildsOverspace?.onLeave(address);
       room.delete(address);
       if (!room.size && currentRoomId !== targetRoomId) clearWanderers(currentRoomId);
       if (wasWatching) broadcastMovementWatchActive(currentRoomId);
@@ -8985,6 +9554,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   conn.player.z = z;
   conn.player.y = 0;
   haltConnPath(conn);
+  logArrival(targetRoomId, conn, fromRoomId);
   // The leave-room moveAbort above queued a duplicate carrying the *old* room's pose; it
   // must not be re-broadcast into the new room (it snapped the avatar back to stale coords).
   conn.moveAbortDup = null;
@@ -8999,6 +9569,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   targetRoom.set(address, conn);
   
   // Send welcome message for new room
+  const welcomeStarted = performance.now();
   const others = playersVisibleToViewer(
     { isGameAdmin: isAdmin(address) },
     snapshotPlayers(targetRoomId).filter(p => p.address !== address)
@@ -9050,7 +9621,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
     tutorialWelcome
   );
 
-  wsSafeSend(conn.ws, {
+  sendWelcome(conn.ws, targetRoomId, teleportSpatialWelcome, {
       type: "welcome",
       self: playerToOutState(conn, targetRoomId),
       others,
@@ -9061,21 +9632,6 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       roomBounds: rb,
       doors,
       placeRadiusBlocks: PLACE_RADIUS_BLOCKS,
-      obstacles: teleportSpatialWelcome
-        ? teleportSpatialWelcome.obstacles
-        : obstaclesToList(targetRoomId),
-      extraFloorTiles: teleportSpatialWelcome
-        ? teleportSpatialWelcome.extraFloorTiles
-        : extraFloorToList(targetRoomId),
-      baseFloorColorTiles: teleportSpatialWelcome
-        ? teleportSpatialWelcome.baseFloorColorTiles
-        : baseFloorColorToList(targetRoomId),
-      removedBaseFloorTiles: teleportSpatialWelcome
-        ? teleportSpatialWelcome.removedBaseFloorTiles
-        : removedBaseFloorToList(targetRoomId),
-      noWalkFloorTiles: teleportSpatialWelcome
-        ? teleportSpatialWelcome.noWalkFloorTiles
-        : listRoomNoWalkFloor(targetRoomId),
       canvasClaims: isCanvas ? getClaimsInBounds(rb.minX, rb.maxX, rb.minZ, rb.maxZ) : undefined,
       signboards,
       attentionMarkers: listRoomAttentionMarkers(targetRoomId),
@@ -9109,6 +9665,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
           : undefined,
       ...worldcupWelcomeExtras(targetRoomId, address),
       ...mosquitoTagWelcomeExtras(targetRoomId),
+      addons: communityGames.arrive(address, targetRoomId),
       worldcupPortals: WORLDCUP_ENABLED
         ? worldcupPortalsForRoom(targetRoomId)
         : undefined,
@@ -9120,8 +9677,10 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       tutorialEnabled: isTutorialFeatureEnabled(),
       ...shopAccessWire(address),
       ...(tutorialWelcome ? { tutorial: tutorialWelcome } : {}),
-    } satisfies OutMsg);
+    });
+  observeWork("welcome", performance.now() - welcomeStarted);
   logChatBacklogDelivered(conn.sessionId, address, targetRoomId, chatBacklog);
+  communityGames.resume(address);
   worldcupSendGoalieStateToConn(conn, targetRoomId);
   if (conn.movementWatch) {
     broadcastMovementWatchActive(targetRoomId);
@@ -9876,6 +10435,7 @@ function worldcupKickoffReset(m: WorldcupMatchRuntime, now: number): void {
     conn.player.y = 0;
     const hadPathQueue = conn.pathQueue.length > 0;
     haltConnPath(conn);
+    logArrival(m.pitchRoomId, conn, null);
     maybeBroadcastMoveAbort(m.pitchRoomId, conn.address, conn, {
       hadPathQueue,
       poseCorrection: true,
@@ -10605,6 +11165,8 @@ export function startRoomTick(): void {
   wildsWorld();
   // land: lay the paths and refresh linked rooms, likewise
   startLandWorlds();
+  startGoldRooms();
+  setInterval(sweepEndedMemberships, MEMBERSHIP_SWEEP_MS);
   setInterval(() => {
     const tickStart = performance.now();
     const now = Date.now();
@@ -10649,6 +11211,7 @@ export function startRoomTick(): void {
       reportSlowWork("directory refresh (inside game tick)", directoryStart);
     }
 
+    const roomsStart = performance.now();
     for (const [roomId, room] of rooms) {
       const dt = TICK_MS / 1000;
       let changed = false;
@@ -10890,6 +11453,9 @@ export function startRoomTick(): void {
       }
     }
 
+    const gamesStart = performance.now();
+    observeWork("tick: rooms", gamesStart - roomsStart);
+
     // worldcup: advance live 1v1 Match clocks / reclaim finished pitches + expire stale challenges
     if (WORLDCUP_ENABLED) {
       worldcupTickPending(now);
@@ -10897,11 +11463,15 @@ export function startRoomTick(): void {
       worldcupSweepStaleChallenges(now);
     }
     tickMosquitoTagRooms(now);
+    communityGames.tick();
     tickWildsRoom(now);
     for (const world of landWorlds.values()) world.tick(now);
+    goldRooms?.tick(now);
     if (DIRECT_INVITE_ENABLED) {
       directInviteSweepExpired(now);
     }
+    dropWelcomeTilesOfEmptyRooms();
+    observeWork("tick: matches, tag, wilds, land", performance.now() - gamesStart);
     reportSlowWork("game tick", tickStart);
   }, TICK_MS);
 }
@@ -10958,11 +11528,12 @@ export const WS_OPENED_ELSEWHERE = 4010;
  * starts from its spot.
  *
  * @returns false when this window should go to the login screen instead: it only reconnects by
- * itself (e.g. a laptop waking up) while the player has moved on to another one.
+ * itself (e.g. a laptop waking up) while the player has moved on to another one. Also false for
+ * an attempt the window has given up on, which a bad connection delivered after a newer one.
  */
 export function claimAccountForWindow(
   address: string,
-  o: { windowId: string | null; autoReconnect: boolean; streamObserver: boolean; roomId: string }
+  o: { windowId: string | null; attempt?: number; autoReconnect: boolean; streamObserver: boolean; roomId: string }
 ): boolean {
   const key = compactAddress(address);
   const others: ClientConn[] = [];
@@ -10978,6 +11549,9 @@ export function claimAccountForWindow(
     o.autoReconnect &&
     others.some((c) => c.windowId !== o.windowId && c.ws.readyState === 1)
   ) {
+    return false;
+  }
+  if (others.some((c) => c.windowId === o.windowId && c.attempt > (o.attempt ?? 0))) {
     return false;
   }
   for (const c of others) {
@@ -11012,6 +11586,9 @@ export function addClient(
     /** Admin Invisibility requested at connect (admin + query only). */
     adminInvisible?: boolean;
     windowId?: string | null;
+    /** Coarse device type, for the Event Log. */
+    device?: SessionDevice;
+    attempt?: number;
   }
 ): void {
   const streamObserver = sessionFlags?.streamObserver === true;
@@ -11062,6 +11639,11 @@ export function addClient(
     wildsRedirect = true;
   } else if (isWildsRoomId(roomId) && !wildsWorld()?.canEnter(address, normalizeRoomId(roomId))) {
     roomId = WILDS_ROOM_ID;
+    wildsRedirect = true;
+  }
+  // wilds: only a knockout leads to the Overspace; a lost connection finds its way back there.
+  if (isOverspaceRoomId(roomId) && !wildsOverspace?.mayEnter(address)) {
+    roomId = HUB_ROOM_ID;
     wildsRedirect = true;
   }
 
@@ -11225,6 +11807,10 @@ export function addClient(
     player.z = sp.z;
     resolvedSpawnTile = true;
   }
+  if (!resolvedSpawnTile && isOverspaceRoomId(roomId)) {
+    ({ x: player.x, z: player.z } = OVERSPACE_SPAWNS[0]!);
+    resolvedSpawnTile = true;
+  }
   if (!resolvedSpawnTile && !isCanvasRoom) {
     const def = resolveDefaultSpawnForPlayerRoom(roomId);
     if (def) {
@@ -11241,11 +11827,17 @@ export function addClient(
   const { sessionId, startedAt: sessionStartedAt } = beginSession(
     address,
     roomId,
-    { nimiqPay: sessionFlags?.nimiqPay === true }
+    {
+      nimiqPay: sessionFlags?.nimiqPay === true,
+      spawn: { x: player.x, z: player.z },
+      device: sessionFlags?.device,
+      streamObserver,
+    }
   );
   const conn: ClientConn = {
     ws,
     windowId: sessionFlags?.windowId ?? null,
+    attempt: sessionFlags?.attempt ?? 0,
     leave: (o) => onClose(o),
     address,
     displayName,
@@ -11284,6 +11876,7 @@ export function addClient(
     },
     subscribedChunks: new Set<string>(),
     movementWatchThrottle: { lastMarkerKey: null, lastMarkerAtMs: 0 },
+    blockedClickLog: { key: "", at: 0, skipped: 0 },
     mosquitoTagStungUntilMs: 0,
     ...(streamObserver ? { streamObserver: true } : {}),
     ...(sessionFlags?.nimiqPay ? { sessionNimiqPay: true } : {}),
@@ -11299,6 +11892,7 @@ export function addClient(
     `[rooms] connect ${address.slice(0, 12)}… room=${roomId} name="${displayName}"${streamObserver ? " streamObserver" : ""}`
   );
 
+  const welcomeStarted = performance.now();
   const others = playersVisibleToViewer(
     { isGameAdmin: isAdmin(address) },
     snapshotPlayers(roomId).filter((p) => p.address !== address)
@@ -11376,7 +11970,7 @@ export function addClient(
   );
   conn.tutorialSuppressSocial = tutorialLessonSuppressesChat(roomId, tutorialWelcome);
 
-  wsSafeSend(ws, {
+  sendWelcome(ws, roomId, spatialWelcome, {
       type: "welcome",
       self: selfOut,
       others,
@@ -11387,21 +11981,6 @@ export function addClient(
       roomBounds: rb,
       doors,
       placeRadiusBlocks: PLACE_RADIUS_BLOCKS,
-      obstacles: spatialWelcome
-        ? spatialWelcome.obstacles
-        : obstaclesToList(roomId),
-      extraFloorTiles: spatialWelcome
-        ? spatialWelcome.extraFloorTiles
-        : extraFloorToList(roomId),
-      baseFloorColorTiles: spatialWelcome
-        ? spatialWelcome.baseFloorColorTiles
-        : baseFloorColorToList(roomId),
-      removedBaseFloorTiles: spatialWelcome
-        ? spatialWelcome.removedBaseFloorTiles
-        : removedBaseFloorToList(roomId),
-      noWalkFloorTiles: spatialWelcome
-        ? spatialWelcome.noWalkFloorTiles
-        : listRoomNoWalkFloor(roomId),
       canvasClaims: isCanvas ? getClaimsInBounds(rb.minX, rb.maxX, rb.minZ, rb.maxZ) : undefined,
       signboards,
       attentionMarkers: listRoomAttentionMarkers(roomId),
@@ -11436,6 +12015,7 @@ export function addClient(
           : undefined,
       ...worldcupWelcomeExtras(roomId, address),
       ...mosquitoTagWelcomeExtras(roomId),
+      addons: communityGames.arrive(address, roomId),
       worldcupPortals: WORLDCUP_ENABLED
         ? worldcupPortalsForRoom(roomId)
         : undefined,
@@ -11444,8 +12024,10 @@ export function addClient(
       ...shopAccessWire(address),
       ...(tutorialWelcome ? { tutorial: tutorialWelcome } : {}),
       unlockedPadInstanceIds: listUnlockPadInstanceIdsForWallet(address, roomId),
-    } satisfies OutMsg);
+    });
+  observeWork("welcome", performance.now() - welcomeStarted);
   logChatBacklogDelivered(conn.sessionId, address, roomId, chatBacklog);
+  communityGames.resume(address);
   worldcupSendGoalieStateToConn(conn, roomId);
   wsSafeSend(ws, buildMovementWatchActive(roomHasMovementWatchSubscribers(roomId)));
   sendRoomCatalog(ws, address);
@@ -11592,7 +12174,6 @@ export function addClient(
       const intentConn = roomOf(currentRoomIdEarly).get(address);
       if (!intentConn) return;
       if (intentConn.streamObserver) return;
-      if (!roomHasMovementWatchSubscribers(currentRoomIdEarly)) return;
       const reason = parseMovementWatchClientIntentReason(
         (msg as { reason?: unknown }).reason
       );
@@ -11605,6 +12186,17 @@ export function addClient(
       const fieldFreeMove = worldcupIsFieldLikeRoom(currentRoomIdEarly);
       const destX = fieldFreeMove ? tx : snapToTile(tx, tz).x;
       const destZ = fieldFreeMove ? tz : snapToTile(tx, tz).z;
+      // Session replay: these clicks end on the client, so this is the only sign of them.
+      if (reason !== "mine" && isPlausibleClick(destX, destZ)) {
+        logBlockedClick(
+          currentRoomIdEarly,
+          intentConn,
+          { x: destX, z: destZ, layer },
+          Date.now(),
+          { why: reason === "mine_empty" ? "empty" : "blocked" }
+        );
+      }
+      if (!roomHasMovementWatchSubscribers(currentRoomIdEarly)) return;
       emitMovementWatchRejected(currentRoomIdEarly, address, intentConn, {
         x: destX,
         z: destZ,
@@ -11667,6 +12259,13 @@ export function addClient(
     ) {
       return;
     }
+    if (String(msg.type).startsWith("gold")) {
+      const goldNow = Date.now();
+      if (conn.streamObserver || goldNow - (conn.lastGoldActionAt ?? 0) < RATE_GOLD_MS) return;
+      conn.lastGoldActionAt = goldNow;
+      goldRooms?.handleMessage(address, msg);
+      return;
+    }
     if (isLandRoomId(currentRoomId)) {
       const problem = landEditProblem(normalizeRoomId(currentRoomId), address, msg);
       if (problem) {
@@ -11683,11 +12282,13 @@ export function addClient(
     }
     if (msg.type === "listOnlinePlayers") {
       if (conn.streamObserver) return;
+      const left = visitsLeft(address);
       wsSafeSend(ws, {
         type: "onlinePlayers",
         players: listOnlinePlayersFor(address, currentRoomId, listOnlineRealPlayers(), (roomId) =>
           onlineRoomAccess(roomId, address)
         ),
+        ...(left === null ? {} : { visitsLeft: left }),
       } satisfies OutMsg);
       return;
     }
@@ -11771,6 +12372,7 @@ export function addClient(
         if (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(currentRoomId), address)) {
           return;
         }
+        if (communityGames.isPlaying(address)) return;
         if (conn.challengeOpen) return;
         conn.challengeOpen = true;
         conn.challengeRaisedAtMs = Date.now();
@@ -11796,6 +12398,7 @@ export function addClient(
       if (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(currentRoomId), address)) {
         return;
       }
+      if (communityGames.isPlaying(address)) return;
       const targetAddress = String(
         (msg as { targetAddress?: unknown }).targetAddress ?? ""
       ).trim();
@@ -11827,11 +12430,16 @@ export function addClient(
       wildsEngineFor(currentRoomId)?.handleMessage(address, msg);
       return;
     }
+    if (msg.type === "addonCall") {
+      if (rawInBytes <= ADDON_CALL_MAX_BYTES) communityGames.call(address, currentRoomId, msg);
+      return;
+    }
     if (msg.type === "mosquitoTag") {
       if (!MOSQUITO_TAG_ENABLED) return;
       if (connBlocksWorldEdit(conn)) return;
       if (conn.adminInvisible) return;
       if (conn.matchId || conn.pendingMatchId || conn.challengeOpen) return;
+      if (communityGames.isPlaying(address)) return;
       if (!mosquitoTagAllowedInRoom(currentRoomId)) return;
       const action = String(
         (msg as { action?: unknown }).action ?? ""
@@ -12108,7 +12716,7 @@ export function addClient(
         widthTiles,
         heightTiles,
         address,
-        MAX_OWNED_ROOMS_PER_PLAYER,
+        roomLimitFor(address, MAX_OWNED_ROOMS_PER_PLAYER),
         displayName,
         isPublic
       );
@@ -12117,7 +12725,11 @@ export function addClient(
             type: "chat",
             from: "System",
             fromAddress: "SYSTEM",
-            text: created.reason,
+            text:
+              created.reason +
+              (created.full && membershipOpenTo(address) && roomLimitFor(address, 0) < MEMBERSHIP_PERKS.patron.rooms
+                ? " Members can have more: see Membership in the player menu."
+                : ""),
             at: Date.now(),
           } satisfies OutMsg);
         return;
@@ -12773,6 +13385,10 @@ export function addClient(
         }
         followRoomId = normalizeRoomId(target.roomId);
         followAddress = target.address;
+        if (followRoomId !== normalizeRoomId(currentRoomId) && visitsLeft(address) === 0) {
+          wsSafeSend(ws, { type: "joinRoomFailed", roomId: "", reason: "visit_limit" } satisfies OutMsg);
+          return;
+        }
       }
       // Guests are confined to their Play Space; they cannot navigate to other rooms.
       if (address.startsWith("guest:")) {
@@ -12789,7 +13405,8 @@ export function addClient(
       if (
         (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) ||
         isClosedPublicRoomsHall(targetRoomId) ||
-        isClosedLand(targetRoomId, address)
+        isClosedLand(targetRoomId, address) ||
+        isOverspaceRoomId(targetRoomId)
       ) {
         wsSafeSend(ws, {
           type: "joinRoomFailed",
@@ -12930,6 +13547,7 @@ export function addClient(
         : resolveStandardJoinSpawn(targetRoomId);
       if (normalizeRoomId(targetRoomId) !== normalizeRoomId(currentRoomId)) {
         conn.lastTeleporterOrigin = undefined;
+        if (followRoomId) noteVisit(address);
       } else if (followRoomId) {
         // They walked into this room meanwhile: no welcome follows, so end the client's room change.
         wsSafeSend(ws, {
@@ -13010,6 +13628,8 @@ export function addClient(
       if (conn.spectatingMatchId) return; // worldcup: Spectators are fixed in the stands
       // Admin Freeze: silent locomotion reject (no error payload / toast).
       if (movementBlockedByFreeze(Boolean(conn.frozen))) return;
+      // wilds: stuck in the portal on the way out of the Overspace.
+      if (wildsOverspace?.isLaunching(address)) return;
       // wilds: a manual walk cancels gathering / fighting / pending builds.
       wildsEngineFor(currentRoomId)?.onManualMove(address);
       // worldcup: during the post-goal kickoff freeze, both players are locked in place until
@@ -13085,6 +13705,8 @@ export function addClient(
           toX: fx,
           toZ: fz,
           goalLayer: 0,
+          free: true,
+          ...walkPayloadForLog(conn.pathMove),
         });
         maybeBroadcastMoveOrder(currentRoomId, address, conn, now);
         emitMovementWatchAccepted(currentRoomId, address, conn, {
@@ -13125,6 +13747,7 @@ export function addClient(
           reason: "no_path",
           nowMs: now,
         });
+        logBlockedClick(currentRoomId, conn, { x: dest.x, z: dest.z, layer: goalLayerEarly }, now, { stopped: true });
         pendingTickStateBroadcast.add(currentRoomId);
         return;
       }
@@ -13212,6 +13835,7 @@ export function addClient(
             reason: "no_path",
             nowMs: now,
           });
+          logBlockedClick(currentRoomId, conn, { x: dest.x, z: dest.z, layer: goalLayer }, now, { stopped: true });
           pendingTickStateBroadcast.add(currentRoomId);
           return;
         }
@@ -13255,6 +13879,7 @@ export function addClient(
         toX: dest.x,
         toZ: dest.z,
         goalLayer,
+        ...walkPayloadForLog(conn.pathMove),
       });
       maybeBroadcastMoveOrder(currentRoomId, address, conn, now);
       emitMovementWatchAccepted(currentRoomId, address, conn, {
@@ -13277,6 +13902,11 @@ export function addClient(
       const portalPlaced = placedMap(currentRoomId);
       const portalPose = playerPoseNow(conn, portalNow, currentRoomId, portalPlaced);
       const here = snapToTile(portalPose.x, portalPose.z);
+      // wilds: the portal takes its time (`Overspace.tick` sends them on to zone 1).
+      if (isOverspaceRoomId(currentRoomId)) {
+        wildsOverspace?.launch(address, here);
+        return;
+      }
       const tileProps = getTopPlacedAtTile(portalPlaced, here.x, here.z)?.props;
       if (tileProps?.teleporter) {
         const t = tileProps.teleporter;
@@ -13561,7 +14191,12 @@ export function addClient(
       if (!result.ok) {
         wsSafeSend(ws, {
           type: "error",
-          code: result.code === "forbidden" ? "design_delete_forbidden" : "design_not_found",
+          code:
+            result.code === "forbidden"
+              ? "design_delete_forbidden"
+              : result.code === "not_found"
+                ? "design_not_found"
+                : result.code,
         } satisfies OutMsg);
         return;
       }
@@ -13587,7 +14222,9 @@ export function addClient(
           code:
             result.code === "forbidden"
               ? "design_visibility_forbidden"
-              : "design_not_found",
+              : result.code === "not_found"
+                ? "design_not_found"
+                : result.code,
         } satisfies OutMsg);
         return;
       }
@@ -14358,6 +14995,7 @@ export function addClient(
       } else {
         conn.pathQueue = full.slice(1);
         beginConnPathMove(conn, now, connPathSpeedForRoom(currentRoomId, address, now));
+        logAutoWalk(currentRoomId, conn);
         const onAcl = gNorm.authorizedAddresses.some(
           (a) => compactAddress(a) === whoC
         );
@@ -16137,7 +16775,12 @@ export function addClient(
         return;
       }
       const { props } = atLevel;
-      if (!props.claimable) {
+      const gold = goldRooms?.claim(normalizeRoomId(currentRoomId), atLevel.key, address, conn.clientIp ?? null);
+      if (gold?.gold && "no" in gold) {
+        wsSafeSend(ws, { type: "blockClaimResult", ok: false, reason: gold.no } satisfies OutMsg);
+        return;
+      }
+      if (!gold?.gold && !props.claimable) {
         wsSafeSend(ws, {
             type: "blockClaimResult",
             ok: false,
@@ -16145,7 +16788,7 @@ export function addClient(
           } satisfies OutMsg);
         return;
       }
-      if (!props.active) {
+      if (!gold?.gold && !props.active) {
         recordMineCooldownAttempt(address, achievementUnlockHandler(ws));
         wsSafeSend(ws, {
             type: "blockClaimResult",
@@ -16155,7 +16798,8 @@ export function addClient(
         return;
       }
 
-      if (isDailyEarnGatedBlockClaimRoom(currentRoomId)) {
+      // Gold rooms are paid for by the one who gifts them, not out of the daily allowance.
+      if (!gold?.gold && isDailyEarnGatedBlockClaimRoom(currentRoomId)) {
         const earnPeek = peekDailyEarnRemaining({
           wallet: address,
           achievementPoints: totalPointsForWallet(address),
@@ -16431,6 +17075,11 @@ export function addClient(
       }
       const k = atComplete.key;
       const props = atComplete.props;
+      const goldRoomId = normalizeRoomId(currentRoomId);
+      if (goldRooms?.claim(goldRoomId, k, address, conn.clientIp ?? null).gold) {
+        await completeGoldClaim(ws, conn, currentRoomId, claimId, k, s);
+        return;
+      }
       if (!props.claimable || !props.active) {
         releaseBlockClaimSession(claimId);
         wsSafeSend(ws, {
@@ -16493,9 +17142,11 @@ export function addClient(
         }
         noteSpentBlockClaimId(tutorialClaim.claimId, now);
         releaseBlockClaimSession(claimId);
-        props.active = false;
-        props.lastClaimedAt = now;
-        props.claimedBy = address;
+        updatePlacedProps(currentRoomId, k, props, {
+          active: false,
+          lastClaimedAt: now,
+          claimedBy: address,
+        });
         const tile = obstacleTileFromPlaced(currentRoomId, k);
         if (tile) {
           broadcast(currentRoomId, {
@@ -16762,6 +17413,7 @@ export function addClient(
       const rawMsg = msg as Record<string, unknown>;
       const liveChart = parseBillboardLiveChartFromMessage(rawMsg);
       const rotationSetId = String(rawMsg.rotationSetId ?? "").trim();
+      const patronsBoard = rawMsg.kind === "patrons";
       let advertIds: string[] = [];
       let slides: string[] = [];
       let intervalMs: number;
@@ -16782,7 +17434,12 @@ export function addClient(
           }
         | undefined;
 
-      if (rotationSetId) {
+      if (patronsBoard) {
+        slides = [PATRONS_BOARD_SLIDE];
+        intervalMs = 60_000;
+        visitName = "";
+        visitUrl = "";
+      } else if (rotationSetId) {
         if (!getRotationSetById(rotationSetId)) {
           wsSafeSend(ws, { type: "error", code: "invalid_rotation_set" });
           return;
@@ -16933,6 +17590,8 @@ export function addClient(
               slideshowEpochMs: now,
               liveChart,
             }
+          : patronsBoard
+          ? { visitName, visitUrl, slideshowEpochMs: now, billboardKind: "patrons" }
           : {
               advertId: advertIds[0],
               advertIds,
@@ -17000,6 +17659,7 @@ export function addClient(
         wsSafeSend(ws, { type: "error", code: "billboard_forbidden" });
         return;
       }
+      if (bb.billboardKind === "patrons") return; // Nothing on it to edit.
       const orientRaw = String(msg.orientation ?? bb.orientation).toLowerCase();
       const orientation: BillboardOrientation =
         orientRaw === "vertical" ? "vertical" : "horizontal";
@@ -17470,7 +18130,7 @@ export function addClient(
   ws.on("message", (raw) => {
     const started = performance.now();
     messageLabel = "WS message";
-    void onMessage(raw);
+    onMessage(raw).catch((err) => console.error(`[rooms] ${messageLabel} failed:`, err));
     reportSlowWork(messageLabel, started);
   });
 
@@ -17523,7 +18183,9 @@ export function addClient(
       conn.movementWatch = false;
       clearConnFrozenOnLeave(playerCurrentRoom, conn);
       mosquitoTagOnPlayerLeave(playerCurrentRoom, address);
+      communityGames.disconnect(address);
       wildsEngineFor(playerCurrentRoom)?.onLeave(address);
+      if (isOverspaceRoomId(playerCurrentRoom)) wildsOverspace?.onDisconnect(address);
       room.delete(address);
       clearRoomClickInterval(playerCurrentRoom, address);
       console.log(

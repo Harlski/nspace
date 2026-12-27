@@ -40,6 +40,7 @@ export const SOUND_CATALOG: readonly SoundInfo[] = [
   { id: "wilds-warning", kind: "effect", name: "Wilds: warning", when: "An attack is coming down on your tile", files: ["wilds-warning.mp3"], version: "2a876bb7" },
   { id: "wilds-hit", kind: "effect", name: "Wilds: hit", when: "Your swing lands, many times in a fight", files: ["wilds-hit.mp3"], version: "e916b8c7" },
   { id: "level-up", kind: "effect", name: "Wilds: level up", when: "You reach a new level", files: ["level-up.mp3"], version: "efdd84aa" },
+  { id: "wilds-portal", kind: "effect", name: "Wilds: portal", when: "Leaving the Overspace after a knockout: stuck in the portal, then free", files: ["portal-pull.mp3", "portal-pop.mp3"], version: "345e35c5" },
   { id: GENERAL_SOUND_ID, kind: "general", name: "Anything else", when: "Missing sounds and ideas for the whole soundscape", files: [], version: "1" },
 ];
 

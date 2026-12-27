@@ -1,6 +1,6 @@
 # Music and sound effects
 
-Quiet music in every room and twelve sound effects. The game server and the wire know nothing about them; only [feedback](#feedback-from-players) is stored on the server.
+Quiet music in every room and thirteen sound effects. The game server and the wire know nothing about them; only [feedback](#feedback-from-players) is stored on the server.
 
 Players set both under **Player menu → Sound** (a switch and a volume each, kept in `localStorage` as `nspace_sound`). Music starts at 40, effects at 60. Switched off, music is not downloaded.
 
@@ -11,7 +11,7 @@ Five loops in one style, chosen by `trackForRoom` in `client/src/sound/rules.ts`
 | Track | Rooms |
 |-------|-------|
 | `commons` | Everything not listed below |
-| `night` | The same rooms while their sky is dark ([day-night.md](day-night.md)) |
+| `night` | The same rooms while their sky is dark ([day-night.md](day-night.md)), and the Overspace |
 | `pixel` | Pixel and Canvas |
 | `field` | Play Field and Match Pitches |
 | `wilds` | All zones of The Wilds |
@@ -34,6 +34,7 @@ A track is 1.2 to 2.5 MB. It is downloaded when the player heads for its room; u
 | Wilds warning | An attack is coming down on your tile | You |
 | Wilds hit | Your swing lands | You |
 | Wilds level up | You reach a new level | You |
+| Wilds portal | You leave the Overspace: a hum that strains and shudders with each pull, louder and higher as it pulls harder, then a pop. Coming down in the Meadow is the Block placed sound | You |
 | Mosquito passed | The Mosquito has a new Holder | Players in the round |
 | Ball kick | A ball near you is kicked | Everyone, quieter with distance, silent from 16 tiles |
 

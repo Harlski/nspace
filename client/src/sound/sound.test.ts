@@ -13,6 +13,7 @@ describe("trackForRoom", () => {
     expect(trackForRoom("wc-match-abc", false)).toBe("field");
     expect(trackForRoom("dev-wilds", false)).toBe("wilds");
     expect(trackForRoom("dev-wilds-3", false)).toBe("wilds");
+    expect(trackForRoom("dev-wilds-overspace", false)).toBe("night");
   });
 
   it("only has loops of whole 25.6 s cycles, so the chords line up", () => {

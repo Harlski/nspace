@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { appendLine } from "./appendLine.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -53,7 +54,7 @@ export function recordAnalyticsPageViewEvent(
             ...(anonymousReason ? { r: anonymousReason } : {}),
           })
         : JSON.stringify({ t: Date.now(), w: wallet });
-    fs.appendFileSync(VIEWS_FILE, `${line}\n`, "utf8");
+    appendLine(VIEWS_FILE, line);
   } catch (err) {
     console.error("[analytics/page-views] append failed:", err);
   }

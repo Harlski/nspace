@@ -150,3 +150,36 @@ test("land orders are paid to the Shaper wallet, for the quoted amount, from any
   await assert.rejects(createIntent(store, cfg, { featureKind: "nspace.land.grant", payerWallet: testRecipient, featurePayload: { ...order, orderId: "" } }));
   await assert.rejects(createIntent(store, cfg, { featureKind: "nspace.land.grant", payerWallet: testRecipient }));
 });
+
+test("gold room gifts carry the game's price and go to their own wallet when one is set", async () => {
+  const store = new IntentStore(":memory:");
+  const wallet = "NQ07 0000 0000 0000 0000 0000 0000 0000 0000";
+  const before = process.env.PAYMENT_INTENT_GOLD_ROOM_RECIPIENT_ADDRESS;
+  process.env.PAYMENT_INTENT_GOLD_ROOM_RECIPIENT_ADDRESS = wallet;
+  const cfg = { ...testCfg, recipientByFeature: featureRecipients() };
+  if (before === undefined) delete process.env.PAYMENT_INTENT_GOLD_ROOM_RECIPIENT_ADDRESS;
+  else process.env.PAYMENT_INTENT_GOLD_ROOM_RECIPIENT_ADDRESS = before;
+  const gift = { giftId: "g-1", minutes: 10, amountLuna: "1818200000" };
+  const make = (featurePayload: unknown, c = cfg) =>
+    createIntent(store, c, { featureKind: "nspace.gold_room.gift", payerWallet: testRecipient, featurePayload });
+  const pub = await make(gift);
+  assert.equal(pub.amountLuna, "1818200000");
+  assert.equal(pub.recipient.replace(/\s/g, ""), wallet.replace(/\s/g, ""));
+  assert.equal((await make(gift, testCfg)).recipient.replace(/\s/g, ""), testRecipient.replace(/\s/g, ""));
+  assert.ok(isSenderAllowed({ feature_kind: "nspace.gold_room.gift", payer_wallet: testRecipient }, wallet));
+  await assert.rejects(make({ ...gift, amountLuna: "0" }));
+  await assert.rejects(make({ ...gift, giftId: "" }));
+  await assert.rejects(make({ ...gift, minutes: 0 }));
+});
+
+test("nspace.membership: price from the game server, any sender, same wallet as the shop", async () => {
+  const store = new IntentStore(":memory:");
+  const make = (featurePayload: unknown) =>
+    createIntent(store, testCfg, { featureKind: "nspace.membership", payerWallet: testRecipient, featurePayload });
+  const order = { level: "member", months: 1, amountLuna: "900000000" };
+  assert.equal((await make(order)).amountLuna, "900000000");
+  assert.ok(isSenderAllowed({ feature_kind: "nspace.membership", payer_wallet: testRecipient }, "NQ00"));
+  await assert.rejects(make({ ...order, level: "" }));
+  await assert.rejects(make({ ...order, months: 0 }));
+  await assert.rejects(make({ ...order, amountLuna: "0" }));
+});

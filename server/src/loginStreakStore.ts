@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bufferedRows } from "./jsonFileCache.js";
+import { checkStoreFile } from "./storeGuard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,15 +48,13 @@ function readStore(): StoreFile {
   if (!fs.existsSync(storeFile)) return { streaks: {} };
   try {
     const raw = fs.readFileSync(storeFile, "utf8");
-    const j = JSON.parse(raw) as unknown;
-    if (!j || typeof j !== "object") return { streaks: {} };
-    const o = j as Record<string, unknown>;
-    const streaks = o.streaks;
-    if (!streaks || typeof streaks !== "object") return { streaks: {} };
-    return { streaks: streaks as Record<string, Row> };
+    const streaks = (JSON.parse(raw) as Partial<StoreFile> | null)?.streaks;
+    if (streaks && typeof streaks === "object") return { streaks };
   } catch {
-    return { streaks: {} };
+    /* fall through */
   }
+  checkStoreFile(storeFile);
+  return { streaks: {} };
 }
 
 function writeStore(data: StoreFile): void {
@@ -63,6 +63,16 @@ function writeStore(data: StoreFile): void {
   const tmp = `${storeFile}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 0), "utf8");
   fs.renameSync(tmp, storeFile);
+}
+
+const store = bufferedRows<Row>(
+  storeFilePath,
+  () => readStore().streaks,
+  (streaks) => writeStore({ streaks })
+);
+
+export function flushLoginStreaksSync(): void {
+  store.flush();
 }
 
 /** `YYYY-MM-DD` in UTC for the given instant. */
@@ -99,8 +109,7 @@ export function recordLoginStreakForWallet(
   const mem = creditedToday.get(addr);
   if (mem && mem.day === today) return { streakDays: mem.streakDays };
 
-  const data = readStore();
-  const cur = data.streaks[addr];
+  const cur = store.all()[addr];
   if (cur && cur.lastLoginDayUtc === today) {
     const days =
       typeof cur.streakDays === "number" && cur.streakDays >= 1
@@ -123,12 +132,11 @@ export function recordLoginStreakForWallet(
     }
   }
 
-  data.streaks[addr] = {
+  store.set(addr, {
     lastLoginDayUtc: today,
     streakDays,
     updatedAt: at.getTime(),
-  };
-  writeStore(data);
+  });
   creditedToday.set(addr, { day: today, streakDays });
   return { streakDays };
 }
@@ -141,7 +149,7 @@ export type LoginStreakRow = {
 
 export function getTopLoginStreaks(limit: number): LoginStreakRow[] {
   const cap = Math.min(50, Math.max(1, Math.floor(limit)));
-  const { streaks } = readStore();
+  const streaks = store.all();
   const rows: LoginStreakRow[] = [];
   for (const [wallet, r] of Object.entries(streaks)) {
     if (!r || typeof r.streakDays !== "number" || r.streakDays < 1) continue;
@@ -175,8 +183,7 @@ export function getTopLoginStreaks(limit: number): LoginStreakRow[] {
 export function getLoginStreakDaysForWallet(normalizedAddress: string): number {
   const addr = normalizeStreakWallet(normalizedAddress);
   if (!addr || addr.length < 4 || isGuestWallet(addr)) return 0;
-  const { streaks } = readStore();
-  const cur = streaks[addr];
+  const cur = store.all()[addr];
   if (!cur || typeof cur.streakDays !== "number" || cur.streakDays < 1) return 0;
   return cur.streakDays;
 }

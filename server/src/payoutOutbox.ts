@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { appendLine } from "./appendLine.js";
 import { appendAdminSystemLog } from "./adminSystemMonitor.js";
 import { shouldHoldMiningPayoutForBannedWallet } from "./payoutMiningGate.js";
 import type { PayIntent } from "./payoutServiceClient.js";
@@ -12,7 +13,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function outboxDir(): string {
+export function outboxDir(): string {
   return process.env.PAYOUT_OUTBOX_DIR
     ? path.resolve(process.env.PAYOUT_OUTBOX_DIR)
     : path.join(__dirname, "..", "data", "payout-outbox");
@@ -114,7 +115,7 @@ function loadDeliveredClaimIds(): void {
 function appendDeliveredClaimId(claimId: string): void {
   try {
     ensureOutboxDir();
-    fs.appendFileSync(deliveredJsonlFile(), `${claimId}\n`, "utf8");
+    appendLine(deliveredJsonlFile(), claimId);
   } catch (e) {
     console.error("[payout-outbox] Failed to append delivered claim id:", e);
   }
@@ -232,7 +233,7 @@ export function appendPayIntentToOutbox(intent: PayIntent): void {
     enqueuedAt: Date.now(),
   };
   pendingRecords.push(record);
-  fs.appendFileSync(outboxFile(), `${recordToLine(record)}\n`, "utf8");
+  appendLine(outboxFile(), recordToLine(record));
   console.log(
     `[payout-outbox] Appended claim=${intent.claimId.slice(0, 10)}…`
   );

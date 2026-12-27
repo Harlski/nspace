@@ -169,6 +169,8 @@ export type LandHost = {
   mayBuildOnPlaza(address: string): boolean;
   /** What rooms without a price of their own charge. */
   defaultPricing(): LandPricing;
+  /** Percent off land for this player (membership). */
+  memberPercent?(address: string): number;
   blocks(): ReadonlyMap<string, TerrainProps>;
   floor(): ReadonlyMap<string, number>;
   noWalk(): ReadonlySet<string>;
@@ -192,6 +194,8 @@ export type LandHost = {
   moveTo(address: string, x: number, z: number): void;
   /** Move everyone in `area` who can no longer stand where they are. */
   rescueStuck(area: LandRect, to: () => LandTile): void;
+  /** This tile belongs to a Space that is a gold room right now: hands off until it is over. */
+  frozen?(x: number, z: number): boolean;
   /** Something worth keeping count of (achievements). Wallets come compact. */
   progress?(owner: string, what: LandProgress): void;
 };
@@ -199,7 +203,7 @@ export type LandHost = {
 export type LandProgress = { type: "owner" | "roomPlaced" | "named" } | { type: "visitor"; visitor: string };
 
 /** Why a tile cannot be edited; doubles as the notice key. */
-export type LandEditProblem = "path" | "notYours";
+export type LandEditProblem = "path" | "notYours" | "goldRoom";
 
 const compact = (a: string): string => a.replace(/\s+/g, "").toUpperCase();
 const key = (t: { x: number; z: number }): string => `${t.x},${t.z}`;
@@ -310,6 +314,7 @@ export class LandWorld {
 
   /** Null when `address` may build on this tile. Paths, plaza and void are off limits to all. */
   editProblem(address: string, x: number, z: number): LandEditProblem | null {
+    if (this.host.frozen?.(x, z)) return "goldRoom";
     const zone = this.zoneAt(x, z);
     if (!zone) return rectHas(this.host.plaza, x, z) && this.host.mayBuildOnPlaza(address) ? null : "path";
     return zone.owner !== compact(address) && !this.host.isAdmin(address) ? "notYours" : null;
@@ -351,7 +356,7 @@ export class LandWorld {
       zones: [...this.zones.values()].map((z) => this.wire(z)),
       held: this.heldParts(),
       rooms: this.host.roomsOwnedBy(compact(address)),
-      price: this.priceWire(),
+      price: this.priceWire(Date.now(), address),
       order: order?.intentId ? this.orderWire(order) : null,
     });
   }
@@ -421,8 +426,10 @@ export class LandWorld {
     return { ...p, since: Math.max(p.since, this.lastSaleAt) };
   }
 
-  private priceWire(now = Date.now()): LandPriceWire {
-    return { luna: currentPriceLuna(this.pricing, now), fullLuna: this.pricing.priceLuna };
+  /** The price everyone pays, or what `viewer` pays. */
+  private priceWire(now = Date.now(), viewer?: string): LandPriceWire {
+    const memberPercent = (viewer && this.host.memberPercent?.(viewer)) || 0;
+    return { luna: currentPriceLuna(this.pricing, now, memberPercent), fullLuna: this.pricing.priceLuna };
   }
 
   pricingView(now = Date.now()): LandPricingView {
@@ -465,7 +472,12 @@ export class LandWorld {
     const price = this.priceWire(now);
     if (price.luna === this.toldLuna && !always) return;
     this.toldLuna = price.luna;
-    for (const v of this.host.viewers()) this.host.send(v, { type: "landPrice", price });
+    for (const v of this.host.viewers()) this.tellPrice(v, now);
+  }
+
+  /** Also when only this player's price changed (membership). */
+  tellPrice(viewer: string, now = Date.now()): void {
+    this.host.send(viewer, { type: "landPrice", price: this.priceWire(now, viewer) });
   }
 
   // ------------------------------------------------------------------ opening and closing sales
@@ -550,8 +562,10 @@ export class LandWorld {
     const { tiles, problem, joins } = this.grid.quote(area, zoneId ?? 0, this.zoneIdsOf(owner));
     if (problem) return this.warn(address, problem);
     const now = Date.now();
-    const { luna } = this.priceWire(now);
+    const { luna } = this.priceWire(now, address);
     if (tiles.length !== seen.tiles || luna !== seen.priceLuna || joins.length !== seen.joins) {
+      // The price can also change for one player alone (membership), so say what it is now.
+      this.tellPrice(address, now);
       return this.warn(address, "changed");
     }
     const { maxTiles } = this.pricing;
@@ -837,6 +851,10 @@ export class LandWorld {
     const owner = compact(address);
     if (this.zoneIdsOf(owner).length === 0 || !/^NQ[0-9A-Z]{34}$/.test(who) || who === owner) return;
     if (state && this.host.isAdmin(who)) return this.warn(address, "notAdmins");
+    // The gold is for everybody: nobody is shut out while it lasts.
+    if (state === "blocked" && this.zoneIdsOf(owner).some((id) => this.isFrozen(this.zones.get(id)!.parts))) {
+      return this.warn(address, "goldRoom");
+    }
     const list = this.restrictedBy(owner);
     if (state && !list.has(who) && list.size >= LAND_MAX_RESTRICTED) return this.warn(address, "tooManyBlocked");
     if (state) list.set(who, state);
@@ -945,6 +963,7 @@ export class LandWorld {
     const found = this.roomToCopy(address, roomId, x, z, yaw);
     if (!found) return;
     if (!this.isOneSpaceOf(address, found.area)) return this.warn(address, "roomOutside");
+    if (this.isFrozen([found.area])) return this.warn(address, "goldRoom");
     const before = this.contentsOf(found.area);
     this.write(found.area, found.copy, zoneFloorRgb(compact(address)));
     this.undo.set(address, { area: found.area, before, until: Date.now() + UNDO_MS + UNDO_GRACE_MS });
@@ -955,6 +974,7 @@ export class LandWorld {
   /** Put back what was there before the room, also over anything changed there since. */
   private undoRoom(address: string): void {
     const last = this.undo.get(address);
+    if (last && this.isFrozen([last.area])) return this.warn(address, "goldRoom");
     this.undo.delete(address);
     this.host.send(address, { type: "landUndoGone" });
     if (!last || last.until < Date.now() || !this.isOneSpaceOf(address, last.area)) return this.warn(address, "undoTooLate");
@@ -983,12 +1003,31 @@ export class LandWorld {
     };
   }
 
+  private isFrozen(parts: readonly LandRect[]): boolean {
+    return this.host.frozen !== undefined && partsTiles(parts).some((t) => this.host.frozen!(t.x, t.z));
+  }
+
+  /** Every Space on this map. */
+  allZones(): LandZone[] {
+    return [...this.zones.values()];
+  }
+
   private goTo(address: string, id: number): void {
-    const zone = this.ownZone(address, id);
-    if (!zone) return;
+    if (this.ownZone(address, id)) this.bring(address, id);
+  }
+
+  /** To the path in front of a Space, whoever owns it. */
+  bring(address: string, id: number): void {
+    const to = this.doorOf(id);
+    if (to) this.host.moveTo(address, to.x, to.z);
+  }
+
+  /** The path in front of a Space. */
+  doorOf(id: number): LandTile | null {
+    const zone = this.zones.get(id);
+    if (!zone) return null;
     const main = zone.parts.reduce((a, b) => (rectWidth(b) * rectDepth(b) > rectWidth(a) * rectDepth(a) ? b : a));
-    const door = this.grid.nearestPublic({ x: Math.floor((main.minX + main.maxX) / 2), z: main.maxZ + 1 });
-    this.host.moveTo(address, door.x, door.z);
+    return this.grid.nearestPublic({ x: Math.floor((main.minX + main.maxX) / 2), z: main.maxZ + 1 });
   }
 
   /** Way out for a visitor whom the owner has walled in. */

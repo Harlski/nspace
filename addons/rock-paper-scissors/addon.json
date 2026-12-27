@@ -1,0 +1,108 @@
+{
+  "id": "rock-paper-scissors",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "✊",
+  "frontend": "frontend/index.html",
+  "kind": "sealed",
+  "capabilities": [
+    "session",
+    "sealed"
+  ],
+  "calls": [
+    "sealed.submit"
+  ],
+  "rules": {
+    "lobby": {
+      "mode": "1v1"
+    },
+    "sealed": {
+      "options": [
+        "rock",
+        "paper",
+        "scissors"
+      ],
+      "rounds": 5,
+      "seconds": 10,
+      "revealSeconds": 5,
+      "show": "rock-paper-scissors",
+      "score": {
+        "by": "beats",
+        "beats": {
+          "rock": [
+            "scissors"
+          ],
+          "paper": [
+            "rock"
+          ],
+          "scissors": [
+            "paper"
+          ]
+        }
+      }
+    }
+  },
+  "storage": "none",
+  "budgets": {
+    "callsPerSecond": 2,
+    "bundleKB": 20,
+    "memoryMB": 20
+  },
+  "strings": {
+    "en": {
+      "title": "Rock paper scissors",
+      "rock": "Rock",
+      "paper": "Paper",
+      "scissors": "Scissors",
+      "round": "{name} wins the round",
+      "same": "Same choice",
+      "nobody": "No one chose"
+    },
+    "es": {
+      "title": "Piedra, papel o tijera",
+      "rock": "Piedra",
+      "paper": "Papel",
+      "scissors": "Tijera",
+      "round": "{name} gana la ronda",
+      "same": "Misma elección",
+      "nobody": "Nadie eligió"
+    },
+    "fil": {
+      "title": "Bato bato pik",
+      "rock": "Bato",
+      "paper": "Papel",
+      "scissors": "Gunting",
+      "round": "Panalo si {name} sa round",
+      "same": "Pareho ang pinili",
+      "nobody": "Walang pumili"
+    },
+    "pt-BR": {
+      "title": "Pedra, papel e tesoura",
+      "rock": "Pedra",
+      "paper": "Papel",
+      "scissors": "Tesoura",
+      "round": "{name} vence a rodada",
+      "same": "Mesma escolha",
+      "nobody": "Ninguém escolheu"
+    },
+    "tr": {
+      "title": "Taş kağıt makas",
+      "rock": "Taş",
+      "paper": "Kağıt",
+      "scissors": "Makas",
+      "round": "{name} turu kazandı",
+      "same": "Aynı seçim",
+      "nobody": "Kimse seçmedi"
+    },
+    "vi": {
+      "title": "Oẳn tù tì",
+      "rock": "Búa",
+      "paper": "Bao",
+      "scissors": "Kéo",
+      "round": "{name} thắng lượt này",
+      "same": "Chọn giống nhau",
+      "nobody": "Không ai chọn"
+    }
+  },
+  "dependencies": {}
+}

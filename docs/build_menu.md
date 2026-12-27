@@ -27,7 +27,7 @@ Build mode shows a single compact **hotbar** centered at the bottom (desktop and
 | `bhb-pill` | `.bhb-pill` | Rotate, walk-through, gate permissions, delete, prefab Place/Cancel, admin Gold, Deselect. Anchored via `hud.setBuildSelectionAnchor` (main loop, `game.getTileViewportPosition`) |
 | `bhb-satellite` | `.bhb-satellite` | Live GL preview; shown only for **Prefabs** |
 
-**Categories** (`BUILD_DOCK_CATEGORY_LABEL` in `hud.ts`; internal ids unchanged): Blocks = `terrain` (Cube, Hex, Pyramid, Sphere, Ramp) · Interactive = `buildings` (Teleporter, Gate, Unlock Pad, Attention Marker) · Display = `props` (Signpost, Text, Billboard, Sale Display, seasonal Ball) · Prefabs = `prefab` (**+** Create and **Library** are always offered; Library shows an empty state until prefabs exist). Admin-only tools are unchanged.
+**Categories** (`BUILD_DOCK_CATEGORY_LABEL` in `hud.ts`; internal ids unchanged): Blocks = `terrain` (Cube, Hex, Pyramid, Sphere, Ramp) · Interactive = `buildings` (Teleporter, Gate, Unlock Pad, Attention Marker) · Display = `props` (Signpost, Text, Billboard, Sale Display, Patrons board, seasonal Ball) · Prefabs = `prefab` (**+** Create and **Library** are always offered; Library shows an empty state until prefabs exist). Admin-only tools are unchanged.
 
 **Floor tools** (Floor tab): Floor paint always; **No-walk** only when `welcome.allowNoWalkFloorPaint` (same ACL as `setNoWalkFloor`); **Spawn** only when the player may set Join Spawn. Hidden tools are left out of the strip, not shown disabled. `main.ts` `syncHudRoomBuildPerms` → `hud.setRoomBuildPerms({ noWalk, joinSpawn, roomSettings })`.
 

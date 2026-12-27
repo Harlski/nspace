@@ -14,43 +14,12 @@ import { runQrPayLoginDesktop } from "../auth/qrPayLoginDesktop.js";
 import { hasTermsPrivacyAckCachedLocally } from "../auth/termsPrivacyAckLocal.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
 import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
-import { identiconDataUrl } from "../game/identiconTexture.js";
+import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import { APP_DISPLAY_VERSION } from "../appVersion.js";
-import { apiUrl } from "../net/apiBase.js";
 import { TELEGRAM_URL, X_URL } from "../socialLinks.js";
 import { nimiqLogosHexOutlineMonoPlusMarkup } from "./nimiqIcons.js";
 import { mountAmbientCast } from "../ambientCast/mountAmbientCast.js";
 import { mountServerStatusDot } from "./serverStatusDot.js";
-
-/** Session replay UI only on loopback - not on public deployments (e.g. Vercel). */
-function isReplayMenuHost(): boolean {
-  if (typeof location === "undefined") return false;
-  const h = location.hostname;
-  return (
-    h === "localhost" ||
-    h === "127.0.0.1" ||
-    h === "[::1]" ||
-    h === "::1"
-  );
-}
-
-type ReplaySessionRow = {
-  sessionId: string;
-  address: string;
-  roomId: string;
-  startedAt: number;
-  endedAt: number | null;
-};
-
-type ReplayEventRow = {
-  ts: number;
-  kind: string;
-  sessionId: string;
-  address: string;
-  roomId: string;
-  durationMs?: number;
-  payload?: Record<string, unknown>;
-};
 
 type CachedSessionMenuEntry = {
   address: string;
@@ -60,31 +29,6 @@ type CachedSessionMenuEntry = {
   isExpired: boolean;
   nimiqPay?: boolean;
 };
-
-const REPLAY_KIND_LABEL: Record<string, string> = {
-  session_start: "Connected",
-  session_end: "Disconnected",
-  move_to: "Move",
-  place_block: "Place block",
-  set_obstacle_props: "Edit block",
-  remove_obstacle: "Remove block",
-  move_obstacle: "Reposition block",
-  place_extra_floor: "Expand floor",
-  remove_extra_floor: "Remove floor",
-  chat: "Chat",
-};
-
-function formatReplayTime(ts: number): string {
-  return new Date(ts).toLocaleString();
-}
-
-function formatDuration(startedAt: number, endedAt: number | null): string {
-  if (endedAt === null) return "in progress";
-  const sec = Math.round((endedAt - startedAt) / 1000);
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  return `${m}m ${sec % 60}s`;
-}
 
 function formatRelativeExpiry(expiresAtMs: number | null): string {
   if (!expiresAtMs) return "No expiry";
@@ -99,50 +43,9 @@ function formatRelativeExpiry(expiresAtMs: number | null): string {
   return `Expires in ${d}d ${hr % 24}h`;
 }
 
-function summarizePayload(kind: string, p?: Record<string, unknown>): string {
-  if (!p) return "-";
-  switch (kind) {
-    case "chat":
-      return JSON.stringify(String(p.text ?? "")).slice(0, 80);
-    case "whisper":
-      return `→ ${String(p.toName ?? p.toAddress ?? "?")}: ${JSON.stringify(
-        String(p.text ?? "")
-      ).slice(0, 60)}`;
-    case "move_to":
-      return `→ (${p.toX},${p.toZ}) layer ${p.goalLayer ?? 0}`;
-    case "place_block":
-    case "remove_obstacle":
-    case "set_obstacle_props":
-      return `tile (${p.x},${p.z})`;
-    case "move_obstacle":
-      return `(${p.fromX},${p.fromZ}) → (${p.toX},${p.toZ})`;
-    case "place_extra_floor":
-    case "remove_extra_floor":
-      return `tile (${p.x},${p.z})`;
-    default:
-      return JSON.stringify(p).slice(0, 96);
-  }
-}
-
-async function replayFetchJson<T>(
-  token: string,
-  path: string
-): Promise<T> {
-  const r = await fetch(apiUrl(path), {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!r.ok) {
-    const t = await r.text();
-    throw new Error(t || r.statusText);
-  }
-  return r.json() as Promise<T>;
-}
-
 export type MainMenuOptions = {
   app: HTMLElement;
   cachedSessions: CachedSessionMenuEntry[];
-  /** JWT for `/api/replay/*` (session action log). */
-  authToken: string | null;
   devBypass: boolean;
   /** Why the player is back here, when it was not their own doing. */
   notice?: string;
@@ -164,7 +67,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   const {
     app,
     cachedSessions,
-    authToken,
     devBypass,
     onReconnect,
     onLoggedIn,
@@ -172,7 +74,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   } = opts;
   app.innerHTML = "";
 
-  const replayUiEnabled = isReplayMenuHost();
 
   const root = document.createElement("div");
   root.className = "main-menu";
@@ -225,38 +126,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
             </div>
             </div>
           </div>
-      ${
-        replayUiEnabled
-          ? `
-      <div class="main-menu__replay">
-        <button type="button" class="nq-button-s light-blue main-menu__nq-btn main-menu__replay-toggle" id="btn-replay-toggle" aria-expanded="false">
-          Session replay
-        </button>
-        <div class="main-menu__replay-panel" id="replay-panel" hidden>
-          <p class="main-menu__replay-hint" id="replay-hint"></p>
-          <label class="main-menu__replay-field">
-            <span>Player</span>
-            <div class="main-menu__replay-row">
-              <select class="main-menu__replay-select" id="replay-player-select" aria-label="Known players"></select>
-              <input type="text" class="main-menu__replay-input" id="replay-address-input"
-                placeholder="Or type address" spellcheck="false" autocomplete="off" />
-            </div>
-          </label>
-          <div class="main-menu__replay-actions">
-            <button type="button" class="nq-button-s light-blue main-menu__nq-btn" id="btn-replay-refresh-players">Refresh list</button>
-            <button type="button" class="nq-button-s light-blue main-menu__nq-btn" id="btn-replay-load-sessions">Load sessions</button>
-          </div>
-          <div class="main-menu__replay-sessions" id="replay-sessions" role="list"></div>
-          <div class="main-menu__replay-events-wrap" id="replay-events-wrap" hidden>
-            <div class="main-menu__replay-events-title" id="replay-events-title">Actions</div>
-            <pre class="main-menu__replay-events" id="replay-events"></pre>
-          </div>
-          <div class="main-menu__replay-err" id="replay-err" hidden></div>
-        </div>
-      </div>
-      `
-          : ""
-      }
           <footer class="main-menu__footer">
             <p class="main-menu__footer-social-lead">Community</p>
             <div class="main-menu__social">
@@ -674,6 +543,8 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
       setBusy(true);
       try {
         await onReconnect(selectedCachedSession.address);
+      } catch (e) {
+        showErr(e instanceof Error ? e.message : "enter_failed");
       } finally {
         setBusy(false);
       }
@@ -863,158 +734,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
       showErr(e instanceof Error ? e.message : "dev_login_failed");
     } finally {
       if (root.isConnected) setBusy(false);
-    }
-  });
-
-  if (!replayUiEnabled) {
-    return () => {
-      clearTermsRequiredIndication();
-      clearCachedAccountSelection();
-      for (const d of disposeCachedMenuListeners) d();
-      root.remove();
-    };
-  }
-
-  const replayToggle = root.querySelector("#btn-replay-toggle") as HTMLButtonElement;
-  const replayPanel = root.querySelector("#replay-panel") as HTMLElement;
-  const replayHint = root.querySelector("#replay-hint") as HTMLElement;
-  const replayPlayerSelect = root.querySelector("#replay-player-select") as HTMLSelectElement;
-  const replayAddressInput = root.querySelector("#replay-address-input") as HTMLInputElement;
-  const replaySessionsEl = root.querySelector("#replay-sessions") as HTMLElement;
-  const replayEventsWrap = root.querySelector("#replay-events-wrap") as HTMLElement;
-  const replayEventsTitle = root.querySelector("#replay-events-title") as HTMLElement;
-  const replayEventsPre = root.querySelector("#replay-events") as HTMLElement;
-  const replayErr = root.querySelector("#replay-err") as HTMLElement;
-
-  const showReplayErr = (s: string): void => {
-    if (!s) {
-      replayErr.hidden = true;
-      replayErr.textContent = "";
-      return;
-    }
-    replayErr.hidden = false;
-    replayErr.textContent = s;
-  };
-
-  replayToggle.addEventListener("click", () => {
-    const open = replayPanel.hidden;
-    replayPanel.hidden = !open;
-    replayToggle.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) {
-      if (authToken) {
-        replayHint.textContent =
-          "Pick a player, load their sessions, then open one to see moves, builds, and chat from that visit.";
-      } else {
-        replayHint.textContent =
-          "Sign in (wallet or dev) to load replay data from the server.";
-      }
-    }
-  });
-
-  const effectiveReplayToken = (): string | null => authToken;
-
-  const setPlayersInSelect = (players: string[]): void => {
-    replayPlayerSelect.innerHTML = "";
-    const opt0 = document.createElement("option");
-    opt0.value = "";
-    opt0.textContent = "- select -";
-    replayPlayerSelect.appendChild(opt0);
-    for (const p of players) {
-      const o = document.createElement("option");
-      o.value = p;
-      o.textContent = p.length > 22 ? `${p.slice(0, 10)}…${p.slice(-8)}` : p;
-      replayPlayerSelect.appendChild(o);
-    }
-  };
-
-  root.querySelector("#btn-replay-refresh-players")?.addEventListener("click", async () => {
-    showReplayErr("");
-    const token = effectiveReplayToken();
-    if (!token) {
-      showReplayErr("Sign in first.");
-      return;
-    }
-    try {
-      const data = await replayFetchJson<{ players: string[] }>(
-        token,
-        "/api/replay/players?days=7&limit=200"
-      );
-      setPlayersInSelect(data.players ?? []);
-    } catch (e) {
-      showReplayErr(e instanceof Error ? e.message : "replay_failed");
-    }
-  });
-
-  const selectedPlayerAddress = (): string => {
-    const fromSelect = replayPlayerSelect.value.trim();
-    const manual = replayAddressInput.value.trim();
-    return manual || fromSelect;
-  };
-
-  root.querySelector("#btn-replay-load-sessions")?.addEventListener("click", async () => {
-    showReplayErr("");
-    replayEventsWrap.hidden = true;
-    replaySessionsEl.innerHTML = "";
-    const token = effectiveReplayToken();
-    if (!token) {
-      showReplayErr("Sign in first.");
-      return;
-    }
-    const address = selectedPlayerAddress();
-    if (!address) {
-      showReplayErr("Choose or enter a player address.");
-      return;
-    }
-    try {
-      const data = await replayFetchJson<{ sessions: ReplaySessionRow[] }>(
-        token,
-        `/api/replay/sessions?address=${encodeURIComponent(address)}&days=14`
-      );
-      const sessions = data.sessions ?? [];
-      if (sessions.length === 0) {
-        replaySessionsEl.textContent = "No sessions found in the last 14 days.";
-        return;
-      }
-      for (const s of sessions) {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "main-menu__replay-session-btn";
-        row.setAttribute("role", "listitem");
-        const when = formatReplayTime(s.startedAt);
-        const dur = formatDuration(s.startedAt, s.endedAt);
-        row.textContent = `${when} · ${s.roomId} · ${dur}`;
-        row.title = s.sessionId;
-        row.addEventListener("click", async () => {
-          showReplayErr("");
-          try {
-            const ev = await replayFetchJson<{ events: ReplayEventRow[] }>(
-              token,
-              `/api/replay/session/${encodeURIComponent(s.sessionId)}/events?days=14`
-            );
-            const events = ev.events ?? [];
-            replayEventsTitle.textContent = `Actions (${events.length}) - ${s.sessionId.slice(0, 12)}…`;
-            const lines: string[] = [];
-            for (const e of events) {
-              if (e.kind === "session_start" || e.kind === "session_end") {
-                lines.push(
-                  `[${formatReplayTime(e.ts)}] ${REPLAY_KIND_LABEL[e.kind] ?? e.kind}`
-                );
-                continue;
-              }
-              const label = REPLAY_KIND_LABEL[e.kind] ?? e.kind;
-              const extra = summarizePayload(e.kind, e.payload);
-              lines.push(`[${formatReplayTime(e.ts)}] ${label}: ${extra}`);
-            }
-            replayEventsPre.textContent = lines.join("\n");
-            replayEventsWrap.hidden = false;
-          } catch (err) {
-            showReplayErr(err instanceof Error ? err.message : "events_failed");
-          }
-        });
-        replaySessionsEl.appendChild(row);
-      }
-    } catch (e) {
-      showReplayErr(e instanceof Error ? e.message : "sessions_failed");
     }
   });
 

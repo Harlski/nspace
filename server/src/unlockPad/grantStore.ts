@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cachedFileRead } from "../jsonFileCache.js";
+import { checkStoreFile } from "../storeGuard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,16 +36,17 @@ function readStore(): StoreFile {
   const file = storeFile();
   if (!fs.existsSync(file)) return { grants: {} };
   try {
-    const j = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    if (!j || typeof j !== "object") return { grants: {} };
-    const grants = (j as StoreFile).grants;
-    return {
-      grants: grants && typeof grants === "object" ? grants : {},
-    };
+    const grants = (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<StoreFile> | null)?.grants;
+    if (grants && typeof grants === "object") return { grants };
   } catch {
-    return { grants: {} };
+    /* fall through */
   }
+  checkStoreFile(file);
+  return { grants: {} };
 }
+
+/** Shared copy for reads: a path search asks this for every pad tile it looks at. */
+const readShared = cachedFileRead(storeFile, readStore);
 
 function writeStore(data: StoreFile): void {
   const file = storeFile();
@@ -60,7 +63,7 @@ export function hasUnlockPadGrant(
 ): boolean {
   const k = grantKey(wallet, roomId, instanceId);
   if (!normalizeWalletKey(wallet) || !instanceId.trim()) return false;
-  return Boolean(readStore().grants[k]);
+  return Boolean(readShared().grants[k]);
 }
 
 export function recordUnlockPadGrant(opts: {
@@ -134,7 +137,7 @@ export function listUnlockPadInstanceIdsForWallet(
   if (!w || !rid) return [];
   const prefix = `${w}|${rid}|`;
   const out: string[] = [];
-  for (const k of Object.keys(readStore().grants)) {
+  for (const k of Object.keys(readShared().grants)) {
     if (k.startsWith(prefix)) {
       const instanceId = k.slice(prefix.length);
       if (instanceId) out.push(instanceId);

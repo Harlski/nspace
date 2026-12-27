@@ -15,6 +15,7 @@ async function withLoginStreakStore(
   try {
     await fn(mod);
   } finally {
+    mod.flushLoginStreaksSync();
     mod._resetLoginStreakMemoryForTests();
     fs.rmSync(dir, { recursive: true, force: true });
     if (prev === undefined) delete process.env.LOGIN_STREAK_STORE_FILE;
@@ -54,18 +55,20 @@ test("wallet presence on consecutive UTC days increments the streak", async () =
 });
 
 test("same UTC day does not increment or rewrite the ledger", async () => {
-  await withLoginStreakStore(async ({ recordLoginStreakForWallet }) => {
+  await withLoginStreakStore(async ({ recordLoginStreakForWallet, flushLoginStreaksSync }) => {
     const wallet = "NQTESTSAMEDAY00000000000000000000002";
     const first = recordLoginStreakForWallet(
       wallet,
       new Date("2026-08-28T07:22:00Z")
     );
     const file = process.env.LOGIN_STREAK_STORE_FILE!;
+    flushLoginStreaksSync();
     const before = fs.readFileSync(file, "utf8");
     const second = recordLoginStreakForWallet(
       wallet,
       new Date("2026-08-28T21:00:00Z")
     );
+    flushLoginStreaksSync();
     assert.equal(first.streakDays, 1);
     assert.equal(second.streakDays, 1);
     assert.equal(fs.readFileSync(file, "utf8"), before);

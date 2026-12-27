@@ -57,7 +57,9 @@ function saveSignboards(): void {
   ensureDataDir();
   try {
     const data: SignboardsData = { signboards };
-    fs.writeFileSync(SIGNBOARDS_FILE, JSON.stringify(data, null, 2), "utf-8");
+    const tmp = `${SIGNBOARDS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+    fs.renameSync(tmp, SIGNBOARDS_FILE);
     dirty = false;
     console.log(`[signboards] Saved ${signboards.length} signboards`);
   } catch (err) {

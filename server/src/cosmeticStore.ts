@@ -13,8 +13,10 @@ import {
   type DeployDefaults,
   type PassiveSlot,
 } from "./cosmeticPresets.js";
+import { memberDiscountPct, spendFreeItem } from "./membership/store.js";
 import { getNimUsdRate, onNimUsdRate, seedNimUsdRate, type NimUsdRate } from "./nimUsdRate.js";
 import { isShopPubliclyOpen } from "./shopAccess.js";
+import { WalletReadCache } from "./walletReadCache.js";
 import { canEnterShaper } from "./cosmeticGallery.js";
 import {
   SHAPER_CATALOG,
@@ -47,10 +49,12 @@ export type CatalogEntryPublic = {
   collection: string;
   sortOrder: number;
   priceLuna: string;
-  /** Set on today's Shaper deal: the normal price before the discount. */
+  /** Set on today's Shaper deal and for members: the normal price before the discount. */
   listPriceLuna?: string;
   /** Set on today's Shaper deal: percent off `listPriceLuna`. */
   dealPct?: number;
+  /** Set instead of `dealPct` when it is the membership that lowers the price. */
+  memberPct?: number;
   cooldownSec: number | null;
   durationSec: number | null;
   roomCap: number | null;
@@ -248,6 +252,7 @@ export function initCosmeticStore(): void {
     );
   `);
     runCosmeticsV2HardResetIfNeeded();
+    publicLoadoutCache.watch(database, ["cosmetic_loadouts", "cosmetic_catalog"]);
     cosmeticTablesReady = true;
   }
   if (!nimUsdRateHooked) {
@@ -260,6 +265,7 @@ export function initCosmeticStore(): void {
 /** Test-only: reset module singletons so each temp SQLite file is isolated. */
 export function _resetCosmeticStoreForTests(): void {
   cosmeticTablesReady = false;
+  publicLoadoutCache.reset();
   nimUsdRateHooked = false;
   usdPricingCache = null;
   _resetCampaignStoreForTests();
@@ -364,10 +370,10 @@ function listPublishedShopRows(): CatalogEntryPublic[] {
 }
 
 /** Published, shop-purchasable entries at the price a player pays today (dev price, daily deal). */
-export function listPublishedShop(dayKey: string = utcDayKey()): CatalogEntryPublic[] {
+export function listPublishedShop(dayKey: string = utcDayKey(), memberPct = 0): CatalogEntryPublic[] {
   const rows = listPublishedShopRows();
   const dealSku = pickShaperDealSku(rows, dayKey);
-  return rows.map((e) => withShopPricing(e, dealSku));
+  return rows.map((e) => withShopPricing(e, dealSku, memberPct));
 }
 
 /** Percent off the Shaper Daily Deal. */
@@ -410,11 +416,17 @@ export function dailyShaperDealFeatured(): { presetId: string; listPriceNim: str
 
 /**
  * The price a player pays for `entry`: USD price by Rarity (when on and a rate is known), then the
- * dev override, then the daily deal discount.
+ * dev override, then the daily deal or the member discount, whichever takes more off.
  */
-function withShopPricing(entry: CatalogEntryPublic, dealSku: string | null): CatalogEntryPublic {
+function withShopPricing(
+  entry: CatalogEntryPublic,
+  dealSku: string | null,
+  memberPct = 0
+): CatalogEntryPublic {
   const priced = withDevShopPrice(withUsdPrice(entry));
-  if (!dealSku || entry.cosmeticSku !== dealSku) return priced;
+  const isDeal = Boolean(dealSku) && entry.cosmeticSku === dealSku && SHAPER_DEAL_PCT >= memberPct;
+  const off = isDeal ? SHAPER_DEAL_PCT : memberPct;
+  if (off <= 0) return priced;
   let list: bigint;
   try {
     list = BigInt(priced.priceLuna);
@@ -422,13 +434,13 @@ function withShopPricing(entry: CatalogEntryPublic, dealSku: string | null): Cat
     return priced;
   }
   if (list <= 0n) return priced;
-  const pct = BigInt(SHAPER_DEAL_PCT);
+  const pct = BigInt(off);
   const sale = (list * (100n - pct)) / 100n;
   return {
     ...priced,
     priceLuna: (sale < 1n ? 1n : sale).toString(),
     listPriceLuna: list.toString(),
-    dealPct: SHAPER_DEAL_PCT,
+    ...(isDeal ? { dealPct: SHAPER_DEAL_PCT } : { memberPct }),
   };
 }
 
@@ -675,7 +687,7 @@ export function listDailyFeaturedShop(
   count = 5,
   dayKey: string = utcDayKey()
 ): Array<CatalogEntryPublic & { owned: boolean }> {
-  const shop = listPublishedShop(dayKey);
+  const shop = listPublishedShop(dayKey, memberDiscountPct(wallet));
   // Today's Shaper deal always leads the shelf.
   const deal = shop.find((e) => e.dealPct);
   const rest = selectDailyFeatured(
@@ -698,7 +710,7 @@ export function listWardrobeShop(
   const ownedSkus = new Set(listEntitlements(wallet).map((e) => e.cosmeticSku));
   const bySku = new Map<string, CatalogEntryPublic & { owned: boolean }>();
 
-  for (const entry of listPublishedShop()) {
+  for (const entry of listPublishedShop(utcDayKey(), memberDiscountPct(wallet))) {
     bySku.set(entry.cosmeticSku, {
       ...entry,
       owned: ownedSkus.has(entry.cosmeticSku),
@@ -1146,7 +1158,7 @@ export function validateUnlockIntent(
   if (hasEntitlement(wallet, entry.cosmeticSku)) {
     return { ok: false, error: "already_owned" };
   }
-  const priced = withShopPricing(entry, dailyShaperDealSku());
+  const priced = withShopPricing(entry, dailyShaperDealSku(), memberDiscountPct(wallet));
   let amountLuna: bigint;
   try {
     amountLuna = BigInt(priced.priceLuna);
@@ -1155,6 +1167,20 @@ export function validateUnlockIntent(
   }
   if (amountLuna < 1n) return { ok: false, error: "invalid_price" };
   return { ok: true, entry: priced, amountLuna };
+}
+
+/** Take a shop item with one of the free ones that come with a membership. */
+export function claimFreeItem(
+  wallet: string,
+  cosmeticSku: string
+): { ok: true; entry: CatalogEntryPublic } | { ok: false; error: string } {
+  const valid = validateUnlockIntent(wallet, cosmeticSku);
+  if (!valid.ok) return valid;
+  const spent = spendFreeItem(wallet, () => {
+    const r = grantEntitlementFromPurchase(wallet, valid.entry.cosmeticSku, { intentId: "membership", txHash: "" });
+    return r.ok && r.granted;
+  });
+  return spent ? { ok: true, entry: valid.entry } : { ok: false, error: "no_free_item" };
 }
 
 export function getLoadout(wallet: string): LoadoutPublic {
@@ -1242,9 +1268,17 @@ export function getResolvedDeployRules(
   });
 }
 
-export function getPublicLoadoutForWallet(
-  wallet: string
-): LoadoutPublic & { presetIds: Partial<Record<PassiveSlot, string>> } {
+type LoadoutWithPresets = LoadoutPublic & {
+  presetIds: Partial<Record<PassiveSlot, string>>;
+};
+
+const publicLoadoutCache = new WalletReadCache<Readonly<LoadoutWithPresets>>("public_loadout");
+
+export function getPublicLoadoutForWallet(wallet: string): Readonly<LoadoutWithPresets> {
+  return publicLoadoutCache.get(normalizeWallet(wallet), () => readPublicLoadout(wallet));
+}
+
+function readPublicLoadout(wallet: string): LoadoutWithPresets {
   const loadout = getLoadout(wallet);
   const presetIds: Partial<Record<PassiveSlot, string>> = {};
   const slots: PassiveSlot[] = ["aura", "nameplate", "chatBubble", "trail"];

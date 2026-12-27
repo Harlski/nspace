@@ -1,50 +1,47 @@
 import * as THREE from "three";
-// Use the ESM bundle entry so `IdenticonsAssets` is available; the package
-// `browser` field points at identicons.min.js which has no named export.
-import Identicons, { IdenticonsAssets } from "@nimiq/identicons/dist/identicons.bundle.min.js";
-import { toNimiqUserFriendlyForIdenticon } from "../nimiqIdenticonAddress.js";
+import { forgetIdenticonDataUrl, identiconCacheKey, identiconDataUrl } from "./identiconDataUrl.js";
 
-/**
- * @nimiq/identicons loads sprite parts from `IdenticonsAssets` only if that
- * name exists as a **global**. The ESM bundle exports the string but does not
- * set `globalThis`, so Vite/Rollup builds fall back to fetching
- * `/node_modules/@nimiq/identicons/dist/identicons.min.svg` (404) and only the
- * base hex/circle renders.
- */
-type IdenticonsGlobal = typeof globalThis & { IdenticonsAssets?: string };
-const identiconsGlobal = globalThis as IdenticonsGlobal;
-if (identiconsGlobal.IdenticonsAssets === undefined) {
-  identiconsGlobal.IdenticonsAssets = IdenticonsAssets;
-}
+export { identiconDataUrl };
 
-function identiconCacheKey(address: string): string {
-  return toNimiqUserFriendlyForIdenticon(address);
-}
-
-const dataUrlPending = new Map<string, Promise<string>>();
-const dataUrlResolved = new Map<string, string>();
 const texturePending = new Map<string, Promise<THREE.CanvasTexture>>();
+/** Oldest first; a face moves to the back when its last material goes. */
 const textureResolved = new Map<string, THREE.CanvasTexture>();
+/** How many live materials show, or wait for, each face. */
+const textureHolders = new Map<string, number>();
+/** Faces nobody shows that are kept anyway, so a player who comes back is drawn at once. */
+const SPARE_TEXTURES = 32;
+
+/** Keep this face from being freed until `user` is disposed. */
+function holdTexture(key: string, user: THREE.Material): void {
+  textureHolders.set(key, (textureHolders.get(key) ?? 0) + 1);
+  const release = (): void => {
+    user.removeEventListener("dispose", release);
+    const left = textureHolders.get(key)! - 1;
+    if (left > 0) {
+      textureHolders.set(key, left);
+      return;
+    }
+    textureHolders.delete(key);
+    const tex = textureResolved.get(key);
+    if (!tex) return;
+    textureResolved.delete(key);
+    textureResolved.set(key, tex);
+  };
+  user.addEventListener("dispose", release);
+}
 
 /**
- * SVG data URL for `<img src>` (e.g. lobby).
- * `@nimiq/identicons` composes the face from embedded sprite paths into one SVG document;
- * `toDataUrl()` returns `data:image/svg+xml;base64,...` - plate / background shapes are normal SVG fills, not separate HTML.
+ * Runs when a new face is added, not when one is released: leaving a room and coming straight
+ * back must not redraw everybody in it.
  */
-export function identiconDataUrl(address: string): Promise<string> {
-  const key = identiconCacheKey(address);
-  if (!key) return Promise.resolve("");
-  const resolved = dataUrlResolved.get(key);
-  if (resolved) return Promise.resolve(resolved);
-  let pending = dataUrlPending.get(key);
-  if (!pending) {
-    pending = Identicons.toDataUrl(key).then((url) => {
-      dataUrlResolved.set(key, url);
-      return url;
-    });
-    dataUrlPending.set(key, pending);
+function freeSpareTextures(): void {
+  const spare = [...textureResolved.keys()].filter((key) => !textureHolders.has(key));
+  for (const key of spare.slice(0, -SPARE_TEXTURES)) {
+    textureResolved.get(key)!.dispose();
+    textureResolved.delete(key);
+    texturePending.delete(key);
+    forgetIdenticonDataUrl(key);
   }
-  return pending;
 }
 
 async function buildIdenticonTexture(key: string): Promise<THREE.CanvasTexture> {
@@ -70,6 +67,7 @@ async function buildIdenticonTexture(key: string): Promise<THREE.CanvasTexture> 
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.needsUpdate = true;
       textureResolved.set(key, tex);
+      freeSpareTextures();
       resolve(tex);
     };
     img.onerror = () => reject(new Error("identicon_load"));
@@ -79,12 +77,16 @@ async function buildIdenticonTexture(key: string): Promise<THREE.CanvasTexture> 
 
 /**
  * Nimiq wallet identicon as a texture (deterministic from address string).
+ * The texture is shared and may be freed once no material holds it: pass the material that will
+ * show it as `user`. It holds the texture from this call until the material is disposed.
  */
 export function loadIdenticonTexture(
-  address: string
+  address: string,
+  user?: THREE.Material
 ): Promise<THREE.CanvasTexture> {
   const key = identiconCacheKey(address);
   if (!key) return Promise.reject(new Error("identicon_empty"));
+  if (user) holdTexture(key, user);
   const resolved = textureResolved.get(key);
   if (resolved) return Promise.resolve(resolved);
   let pending = texturePending.get(key);

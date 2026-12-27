@@ -2,9 +2,9 @@ import { t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconTexture.js";
 import { MOSQUITO_EMOJI, mosquitoAssetUrl, mosquitoNeedsTwemoji } from "./flags.js";
 
-/** An open soccer Challenge or Mosquito Tag Call, anchored above the player who raised it. */
+/** An open soccer Challenge, Mosquito Tag Call or community game, anchored at the player who raised it. */
 export type GameCall = {
-  kind: "soccer" | "tag";
+  kind: "soccer" | "tag" | "community";
   /** Player who raised it. */
   address: string;
   isSelf: boolean;
@@ -15,13 +15,23 @@ export type GameCall = {
   /** Canvas-local pixel the tail of the card points at. */
   x: number;
   y: number;
+  community?: {
+    /** `asked`: a personal invitation to this player. `watch`: a running game, shown below the player. */
+    mode: "open" | "asked" | "watch";
+    gameId: string;
+    icon: string;
+    title: string;
+    /** Line under the title, with the picture of a player. */
+    note: string;
+    noteAddress: string;
+  };
 };
 
-export type GameCallAction = "accept" | "join" | "start" | "cancel";
+export type GameCallAction = "accept" | "decline" | "join" | "start" | "cancel" | "watch";
 
 export type GameCallHandler = (
   action: GameCallAction,
-  call: Pick<GameCall, "kind" | "address">
+  call: Pick<GameCall, "kind" | "address" | "community">
 ) => void;
 
 export type GameCallButton = {
@@ -34,8 +44,22 @@ export type GameCallButton = {
 
 /** Buttons for one card. Start keeps its place while disabled so Cancel never moves. */
 export function gameCallButtons(
-  call: Pick<GameCall, "kind" | "isSelf" | "party" | "joined">
+  call: Pick<GameCall, "kind" | "isSelf" | "party" | "joined" | "community">
 ): GameCallButton[] {
+  if (call.community) {
+    const { mode, title } = call.community;
+    const make = (action: GameCallAction, key: string, tone: "go" | "quiet"): GameCallButton => ({
+      action,
+      label: t(key),
+      ariaLabel: `${title}: ${t(key)}`,
+      tone,
+      disabled: false,
+    });
+    if (mode === "watch") return [make("watch", "games.watch", "quiet")];
+    if (call.isSelf) return [make("cancel", "gameCall.cancel", "quiet")];
+    const accept = make("accept", "gameCall.accept", "go");
+    return mode === "asked" ? [accept, make("decline", "games.decline", "quiet")] : [accept];
+  }
   const soccer = call.kind === "soccer";
   if (call.isSelf) {
     const cancel: GameCallButton = {
@@ -80,7 +104,10 @@ export function gameCallButtons(
   ];
 }
 
-type Card = { el: HTMLDivElement; sig: string };
+type Card = { el: HTMLDivElement; sig: string; half: number };
+
+/** Space between a card and the side of the screen. */
+const EDGE = 6;
 
 /** Cards above players with an open Challenge or Tag Call. Synced once per frame. */
 export class GameCallCards {
@@ -100,21 +127,27 @@ export class GameCallCards {
   sync(calls: readonly GameCall[]): void {
     if (calls.length === 0 && this.cards.size === 0) return;
     const live = new Set<string>();
+    const width = this.root.clientWidth;
     for (const call of calls) {
-      const key = `${call.kind}:${call.address}`;
+      const key = `${call.kind}:${call.community?.gameId ?? call.address}`;
       live.add(key);
       let card = this.cards.get(key);
       if (!card) {
         const el = document.createElement("div");
         this.root.appendChild(el);
-        card = { el, sig: "" };
+        card = { el, sig: "", half: 0 };
         this.cards.set(key, card);
       }
-      const sig = `${call.isSelf}|${call.joined}|${call.party.join(",")}`;
+      const sig = `${call.isSelf}|${call.joined}|${call.party.join(",")}|${call.community?.mode}|${call.community?.note}`;
       if (card.sig !== sig) {
         card.sig = sig;
         this.fill(card.el, call);
+        card.half = (card.el.firstElementChild as HTMLElement).offsetWidth / 2;
       }
+      // The card stays on the screen; its tail keeps pointing at the player.
+      const min = EDGE + card.half;
+      const shift = Math.max(min, Math.min(width - min, call.x)) - call.x;
+      card.el.style.setProperty("--shift", `${width > 2 * min ? shift.toFixed(1) : 0}px`);
       card.el.style.transform = `translate(${call.x.toFixed(1)}px, ${call.y.toFixed(1)}px)`;
     }
     for (const [key, card] of this.cards) {
@@ -125,7 +158,7 @@ export class GameCallCards {
   }
 
   private fill(el: HTMLDivElement, call: GameCall): void {
-    el.className = `game-call game-call--${call.kind}${call.isSelf ? " game-call--self" : ""}`;
+    el.className = `game-call game-call--${call.kind}${call.isSelf ? " game-call--self" : ""}${call.community ? ` game-call--${call.community.mode}` : ""}`;
     const body = document.createElement("div");
     body.className = "game-call__card";
 
@@ -140,15 +173,16 @@ export class GameCallCards {
       img.alt = "";
       icon.appendChild(img);
     } else {
-      icon.textContent = call.kind === "tag" ? MOSQUITO_EMOJI : "⚽";
+      icon.textContent = call.community?.icon ?? (call.kind === "tag" ? MOSQUITO_EMOJI : "⚽");
     }
     const title = document.createElement("span");
     title.className = "game-call__title";
-    title.textContent = t(call.kind === "tag" ? "mosquitoTag.name" : "gameCall.soccer");
+    title.textContent = call.community?.title ?? t(call.kind === "tag" ? "mosquitoTag.name" : "gameCall.soccer");
     head.append(icon, title);
     body.appendChild(head);
 
     if (call.kind === "tag") body.appendChild(this.partyRow(call.party));
+    if (call.community?.note) body.appendChild(this.partyRow([call.community.noteAddress].filter(Boolean), call.community.note));
 
     const buttons = gameCallButtons(call);
     if (buttons.length > 0) {
@@ -160,7 +194,7 @@ export class GameCallCards {
     el.replaceChildren(body);
   }
 
-  private partyRow(party: string[]): HTMLDivElement {
+  private partyRow(party: string[], text?: string): HTMLDivElement {
     const row = document.createElement("div");
     row.className = "game-call__party";
     for (const address of party) {
@@ -173,7 +207,7 @@ export class GameCallCards {
     }
     const count = document.createElement("span");
     count.textContent =
-      party.length < 2 ? t("gameCall.waiting") : t("gameCall.playersIn", { count: party.length });
+      text ?? (party.length < 2 ? t("gameCall.waiting") : t("gameCall.playersIn", { count: party.length }));
     row.appendChild(count);
     return row;
   }

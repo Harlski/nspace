@@ -16,6 +16,12 @@ const BILLBOARDS_FILE = path.join(DATA_DIR, "billboards.json");
 
 export type BillboardOrientation = "horizontal" | "vertical";
 
+/** `patrons`: the client draws the names of all Patrons on it, on a face of 4 by 4 tiles. */
+export type BillboardKind = "rotation_set" | "static_slot" | "patrons";
+
+/** A billboard needs a slide; there is no picture behind this one. */
+export const PATRONS_BOARD_SLIDE = "/patrons-board";
+
 export type Billboard = {
   id: string;
   roomId: string;
@@ -53,7 +59,7 @@ export type Billboard = {
   slideMiniappTargetUrls?: string[];
   slideCampaignIds?: string[];
   /** Future: user-claimable static billboard slot. */
-  billboardKind?: "rotation_set" | "static_slot";
+  billboardKind?: BillboardKind;
   /** Live NIM candlestick chart (client fetches OHLC from nim-chart-service). */
   liveChart?: BillboardLiveChart;
   createdBy: string;
@@ -272,8 +278,8 @@ function normalizeLoaded(raw: unknown): Billboard | null {
   const slideCampaignIds = parseStringArray(o.slideCampaignIds, BILLBOARD_MAX_SLIDES);
   const kindRaw = String(o.billboardKind ?? "").trim();
   const billboardKind =
-    kindRaw === "static_slot"
-      ? "static_slot"
+    kindRaw === "static_slot" || kindRaw === "patrons"
+      ? kindRaw
       : rotationSetId
         ? "rotation_set"
         : undefined;
@@ -312,7 +318,9 @@ function saveBillboards(): void {
   ensureDataDir();
   try {
     const data: BillboardsData = { billboards };
-    fs.writeFileSync(BILLBOARDS_FILE, JSON.stringify(data, null, 2), "utf-8");
+    const tmp = `${BILLBOARDS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+    fs.renameSync(tmp, BILLBOARDS_FILE);
     dirty = false;
     console.log(`[billboards] Saved ${billboards.length} billboards`);
   } catch (err) {
@@ -351,7 +359,7 @@ export function createBillboard(
     slideVisitUrls?: string[];
     slideMiniappTargetUrls?: string[];
     slideCampaignIds?: string[];
-    billboardKind?: "rotation_set" | "static_slot";
+    billboardKind?: BillboardKind;
     slideshowEpochMs: number;
     liveChart?: BillboardLiveChart;
   }
@@ -459,6 +467,10 @@ export function isManagedCampaignBillboard(b: Billboard): boolean {
   if (b.billboardKind === "static_slot") return true;
   if (String(b.campaignId ?? "").trim()) return true;
   return false;
+}
+
+export function hasPatronsBoard(): boolean {
+  return billboards.some((b) => b.billboardKind === "patrons");
 }
 
 export function listBillboardsWithRotationSet(setId?: string): Billboard[] {

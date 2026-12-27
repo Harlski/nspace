@@ -30,4 +30,6 @@ export interface PlayerState {
   frozen?: boolean;
   /** Wallet Player Level from Achievement Points; omitted for guests. */
   playerLevel?: number;
+  /** Paid membership: colours the level badge by the name. */
+  membership?: "supporter" | "member" | "patron";
 }

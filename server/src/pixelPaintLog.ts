@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { appendLine } from "./appendLine.js";
 import { DEFAULT_PIXEL_CANVAS_COLOR_RGB } from "./blockColors.js";
 import { compactWalletKey, formatWalletAddressGrouped } from "./walletAddresses.js";
 
@@ -37,7 +38,7 @@ function ensureLogDir(): void {
 
 function appendRecord(record: PixelPaintLogRecord): void {
   ensureLogDir();
-  fs.appendFileSync(LOG_FILE, `${JSON.stringify(record)}\n`, "utf8");
+  appendLine(LOG_FILE, JSON.stringify(record));
 }
 
 /** Append one successful Pixel room floor paint (forward-only timelapse log). */

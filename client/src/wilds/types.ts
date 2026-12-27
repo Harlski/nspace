@@ -109,6 +109,14 @@ export type ZoneWire = {
   /** Camp stone: fast travel, ranked run, leaderboard. */
   campStone: { id: string; x: number; z: number };
 };
+/** The attack that knocked a player out: who, from where, and the tiles of each of its stages. */
+export type FinalBlow = {
+  enemyId: string;
+  kind: EnemyKind;
+  x: number;
+  z: number;
+  strikes: Array<{ tiles: Array<[number, number]>; windupMs: number }>;
+};
 export type HitProc = "crit" | "cleave" | "storm" | "burn" | "echo" | "thorns";
 
 export type Engage =
@@ -258,7 +266,8 @@ export type WildsServerMsg =
   | { type: "wildsGain"; items: Inventory; x: number; z: number; note?: string; noteKey?: string }
   | { type: "wildsXp"; amount: number }
   | { type: "wildsNotice"; text: string; tone: "info" | "warn"; key?: string; params?: Record<string, string> }
-  | { type: "wildsDeath"; lost: Inventory; x: number; z: number }
+  | { type: "wildsDeath"; lost: Inventory; x: number; z: number; blow: FinalBlow | null }
+  | { type: "wildsAscend"; address: string; ms: number }
   | { type: "wildsPing"; t: number; rttMs: number };
 
 export function isWildsServerMsg(msg: { type?: unknown }): msg is WildsServerMsg {

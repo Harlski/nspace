@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountQrPayLoginPhonePage } from "./qrPayLoginPhone.js";
 
-vi.mock("../game/identiconTexture.js", () => ({
+vi.mock("../game/identiconDataUrl.js", () => ({
   identiconDataUrl: vi.fn(async () => "data:image/svg+xml,ok"),
 }));
 

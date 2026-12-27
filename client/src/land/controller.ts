@@ -111,6 +111,7 @@ export class LandController {
   /** The visitor list, while it is open. */
   private visitors: LandVisitorWire[] | null = null;
   private cleanup: Array<() => void> = [];
+  private giftGold: ((want: { roomId: string; zoneId: number } | null) => void) | null = null;
 
   constructor(private readonly o: LandControllerOpts) {
     this.scene = new LandScene(() => o.game.requestRenderFor(200));
@@ -139,7 +140,16 @@ export class LandController {
       restrict: (address, state) => this.send({ type: "landRestrict", address, state }),
       closePlaces: () => this.setChoosingPlace(false),
       toPath: () => this.send({ type: "landToPath" }),
+      giftGold: () => {
+        const zone = this.here();
+        this.giftGold?.(zone && { roomId: this.o.game.getRoomId(), zoneId: zone.id });
+      },
     });
+  }
+
+  /** In the middle of buying land or setting a room down on it. */
+  isTrading(): boolean {
+    return this.buying !== null || this.paying !== null || this.placing !== null;
   }
 
   onRoomWelcome(roomId: string): void {
@@ -147,6 +157,12 @@ export class LandController {
     this.chatZone = 0;
     if (here && !this.active) this.enter();
     else if (!here && this.active) this.exit();
+  }
+
+  /** goldRoom: offer to gift a gold room, or not (null). */
+  setGoldGifts(open: ((want: { roomId: string; zoneId: number } | null) => void) | null): void {
+    this.giftGold = open;
+    this.refresh();
   }
 
   get chatZoneId(): number {
@@ -682,6 +698,7 @@ export class LandController {
       zone: zone ? { mine } : null,
       ownsLand: this.mine().length > 0,
       selling: this.selling,
+      goldGifts: this.giftGold !== null,
       places: this.choosingPlace ? this.places() : null,
       visitors: this.visitors,
       rooms: this.choosingRoom

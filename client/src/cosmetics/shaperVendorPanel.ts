@@ -14,6 +14,8 @@ import type { AtelierTab, CosmeticGallerySlot } from "./galleryTypes.js";
 import { cosmeticThumbnailDataUrl } from "./cosmeticThumbnail.js";
 import { deployableEmoji } from "./cosmeticLooks.js";
 import { createPresetSwatch } from "./presetSwatch.js";
+import { claimFreeItem } from "../membership/api.js";
+import { t as tr } from "@nspace/i18n";
 import { openShaperCheckout } from "./shaperCheckout.js";
 import { loadCachedSession } from "../auth/session.js";
 import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
@@ -125,6 +127,7 @@ export function createShaperVendorPanel(
   let owned = new Set<string>();
   let loadout: WardrobeLoadout | null = null;
   let signedIn = true;
+  let freeItems = 0;
   let busy = false;
   let loadSeq = 0;
 
@@ -166,6 +169,7 @@ export function createShaperVendorPanel(
       featured = w.featured ?? [];
       owned = new Set(w.entitlements.map((e) => e.cosmeticSku));
       loadout = w.loadout;
+      freeItems = w.freeItems ?? 0;
     } catch {
       try {
         const pub = await fetchPublishedShop();
@@ -175,6 +179,7 @@ export function createShaperVendorPanel(
         featured = [];
         owned = new Set();
         loadout = null;
+        freeItems = 0;
       } catch (e) {
         if (seq !== loadSeq) return;
         gridEl.replaceChildren(
@@ -232,7 +237,7 @@ export function createShaperVendorPanel(
             own ? "shaper-vendor__owned" : "",
             own ? "Owned" : isEarnedEntry(r) ? "Achievement" : price ? `${price} NIM` : "Free"
           );
-          if (!own && r.dealPct && r.listPriceLuna) {
+          if (!own && r.listPriceLuna) {
             small.prepend(el("s", "shaper-vendor__was", formatLunaAsNimLabel(r.listPriceLuna)), " ");
           }
           b.append(small);
@@ -261,7 +266,7 @@ export function createShaperVendorPanel(
       el("span", "", ` · ${SLOT_LABEL[it.slot] ?? it.slot}`)
     );
     detailEl.append(thumb(it, "lg"), el("h3", "", it.displayName), meta);
-    if (it.dealPct && it.listPriceLuna && !own) {
+    if (it.listPriceLuna && !own) {
       const deal = el("div", "shaper-vendor__deal");
       deal.append(el("s", "", formatLunaAsNimLabel(it.listPriceLuna)), ` ${price} NIM`);
       detailEl.append(deal);
@@ -315,6 +320,13 @@ export function createShaperVendorPanel(
     }
     if (busy) main.disabled = true;
     detailEl.append(main);
+    if (freeItems > 0 && signedIn && !own && !earned && price) {
+      const free = el("button", "shaper-vendor__btn shaper-vendor__btn--free", `${tr("membership.useFreeItem")} (${freeItems})`);
+      free.type = "button";
+      free.disabled = busy;
+      free.addEventListener("click", () => void takeFree(it));
+      detailEl.append(free);
+    }
   }
 
   async function equip(it: ShopEntry, sku: string | null): Promise<void> {
@@ -334,6 +346,23 @@ export function createShaperVendorPanel(
     }
   }
 
+  async function takeFree(it: ShopEntry): Promise<void> {
+    busy = true;
+    render();
+    try {
+      await claimFreeItem(it.cosmeticSku);
+      invalidateWardrobeCache();
+      owned.add(it.cosmeticSku);
+      freeItems--;
+      say(`It's yours! ${it.displayName} is in your Wardrobe.`, true);
+    } catch {
+      say("Hmm, that didn't work. Try again in a moment.");
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
   function buy(it: ShopEntry): void {
     const slot = it.slot as CosmeticGallerySlot;
     say("Excellent choice! Let's wrap it up.");
@@ -346,9 +375,7 @@ export function createShaperVendorPanel(
         displayName: it.displayName,
         rarity: it.rarity ?? "common",
         priceLabel: formatLunaAsNimLabel(it.priceLuna),
-        ...(it.dealPct && it.listPriceLuna
-          ? { listPriceLabel: formatLunaAsNimLabel(it.listPriceLuna), dealPct: it.dealPct }
-          : {}),
+        ...(it.listPriceLuna ? { listPriceLabel: formatLunaAsNimLabel(it.listPriceLuna) } : {}),
         thumb: () => thumb(it, "lg"),
         equippable: slot !== "deployable",
       },

@@ -7,6 +7,7 @@ import {
   BANNER_TEXT_MAX,
   createIntegrationEventHandler,
   parseIntegrationEvent,
+  scopeForEventType,
   sanitizeBannerText,
 } from "../src/integrations/events.js";
 import {
@@ -180,4 +181,25 @@ test("header announcement store reports remaining time and drops expired lines",
   assert.deepEqual(store.active(), [{ id: "a", text: "first", remainingMs: 3_500 }]);
   now = 20_000;
   assert.deepEqual(store.active(), []);
+});
+
+test("a Twitch sub is passed on with a key of its own, and refusals are told apart", () => {
+  const parsed = parseIntegrationEvent({ type: "gold-sub", idempotencyKey: "sub-1", name: "  Viewer\n" });
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.event, { type: "gold-sub", idempotencyKey: "sub-1", name: "Viewer" });
+  assert.equal(scopeForEventType("gold-sub"), "events.gold-sub");
+  assert.deepEqual(parseIntegrationEvent({ type: "gold-sub", idempotencyKey: "x", name: " " }), { ok: false, error: "missing_name" });
+  const asked: string[][] = [];
+  let answer: ReturnType<NonNullable<Parameters<typeof createIntegrationEventHandler>[0]["goldForSub"]>> = { ok: true, id: "g", startsInMs: 60_000 };
+  const handle = createIntegrationEventHandler({
+    nowMs: () => 0,
+    showBanner: () => {},
+    goldForSub: (key, name) => (asked.push([key, name]), answer),
+  });
+  assert.deepEqual(handle("nimiqlive", parsed.event), { status: 200, body: { type: "gold-sub", ok: true, id: "g", startsInMs: 60_000 } });
+  assert.deepEqual(asked, [["nimiqlive:sub-1", "Viewer"]]);
+  answer = { ok: false, error: "daily_limit" };
+  assert.deepEqual(handle("nimiqlive", parsed.event), { status: 409, body: { error: "daily_limit" } });
+  answer = { ok: false, error: "no_price" };
+  assert.equal(handle("nimiqlive", parsed.event).status, 503);
 });

@@ -2,6 +2,8 @@ import { tileChunkKey } from "./interestChunks.js";
 
 const EMPTY: ReadonlySet<string> = new Set();
 
+let lastVersion = 0;
+
 /** `x` and `z` from a tile key (`x,z`) or block key (`x,z,y`). */
 export function parseKeyXZ(k: string): { x: number; z: number } | null {
   const a = k.indexOf(",");
@@ -25,6 +27,12 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
    * from which keys exist - e.g. a room's walk bounds - can be cached until the next edit.
    */
   keyVersion = 0;
+  /**
+   * Bumped on every write, value-only updates included. No two maps ever share a version, so
+   * data derived from the contents can be cached by this number alone, even if a room's map is
+   * replaced by another one. Values must not be changed in place: `set` a new value instead.
+   */
+  version = ++lastVersion;
 
   constructor(entries?: Iterable<readonly [string, V]> | null) {
     super();
@@ -32,6 +40,7 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
   }
 
   override set(k: string, v: V): this {
+    this.version = ++lastVersion;
     if (!super.has(k)) {
       this.keyVersion++;
       const p = parseKeyXZ(k);
@@ -50,6 +59,7 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
 
   override delete(k: string): boolean {
     if (!super.has(k)) return false;
+    this.version = ++lastVersion;
     this.keyVersion++;
     const p = parseKeyXZ(k);
     if (p) {
@@ -64,6 +74,7 @@ export class ChunkIndexedMap<V> extends Map<string, V> {
   }
 
   override clear(): void {
+    this.version = ++lastVersion;
     if (this.size > 0) this.keyVersion++;
     super.clear();
     this.keysByChunk.clear();

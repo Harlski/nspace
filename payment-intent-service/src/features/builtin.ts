@@ -158,6 +158,54 @@ const landGrantHandler: PaymentFeatureHandler = {
   },
 };
 
+/** A Space turned gold for everyone. The game sets the price and says how much is for the players. */
+const goldRoomGiftHandler: PaymentFeatureHandler = {
+  kind: "nspace.gold_room.gift",
+  // Hub lets the donor pick any of their addresses; the gift stays with payerWallet.
+  anySender: true,
+  validatePayload(payload) {
+    if (payload === null || typeof payload !== "object") {
+      throw new Error("featurePayload must be an object");
+    }
+    const o = payload as Record<string, unknown>;
+    if (!String(o.giftId ?? "").trim()) throw new Error("featurePayload.giftId is required");
+    const minutes = readBigIntLuna(o.minutes, "minutes");
+    if (minutes < 1n) throw new Error("featurePayload.minutes must be >= 1");
+    const amountLuna = readBigIntLuna(o.amountLuna, "amountLuna");
+    if (amountLuna < 1n) throw new Error("amountLuna must be >= 1");
+  },
+  quote(input: FeatureQuoteInput) {
+    const o = input.featurePayload as Record<string, unknown>;
+    return {
+      amountLuna: readBigIntLuna(o.amountLuna, "amountLuna"),
+      quoteMetadata: { giftId: String(o.giftId), minutes: String(o.minutes), tier: "gold_room" },
+    };
+  },
+};
+
+/** Time as a member (added by the game server). */
+const membershipHandler: PaymentFeatureHandler = {
+  kind: "nspace.membership",
+  // Paid by QR or from any Hub address; the membership goes to payerWallet.
+  anySender: true,
+  validatePayload(payload) {
+    if (payload === null || typeof payload !== "object") {
+      throw new Error("featurePayload must be an object");
+    }
+    const o = payload as Record<string, unknown>;
+    if (!String(o.level ?? "").trim()) throw new Error("featurePayload.level is required");
+    if (readBigIntLuna(o.months, "months") < 1n) throw new Error("featurePayload.months must be >= 1");
+    if (readBigIntLuna(o.amountLuna, "amountLuna") < 1n) throw new Error("amountLuna must be >= 1");
+  },
+  quote(input: FeatureQuoteInput) {
+    const o = input.featurePayload as Record<string, unknown>;
+    return {
+      amountLuna: readBigIntLuna(o.amountLuna, "amountLuna"),
+      quoteMetadata: { level: String(o.level), months: String(o.months), tier: "membership" },
+    };
+  },
+};
+
 function notImplemented(kind: string): PaymentFeatureHandler {
   return {
     kind,
@@ -177,4 +225,6 @@ export function registerBuiltinFeatureHandlers(): void {
   registerFeatureHandler(unlockPadHandler);
   registerFeatureHandler(notImplemented("nspace.teleporter.purchase"));
   registerFeatureHandler(landGrantHandler);
+  registerFeatureHandler(goldRoomGiftHandler);
+  registerFeatureHandler(membershipHandler);
 }

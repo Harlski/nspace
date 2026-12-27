@@ -19,6 +19,7 @@ RUN npm ci
 # i18n sources before client/server so `npm run build` can compile catalogs first.
 COPY packages/i18n/ packages/i18n/
 COPY client/ client/
+COPY addons/ addons/
 COPY server/ server/
 
 # Vite embeds VITE_* at build time. Set in repo root .env for `docker compose build` substitution.
@@ -42,6 +43,10 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/i18n/dist ./packages/i18n/dist
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/client/dist ./client/dist
+# The server reads each addon.json; the frames come from client/dist/addons.
+COPY --from=build /app/addons ./addons
+# Text of the public pages at /docs.
+COPY docs/addons ./docs/addons
 
 WORKDIR /app/server
 ENV NODE_ENV=production

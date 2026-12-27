@@ -1,15 +1,15 @@
 /**
  * Short combat animations on a player's identicon sprite (it has no limbs, so the whole
  * picture moves): a lean lunge for a normal swing, a swell-and-release for a Hex Pulse swing
- * from range, and a red flash with a shake when hit. The sprite is restored to its rest pose
- * when each animation ends.
+ * from range, a red flash with a shake when hit, and tipping over when knocked out. The sprite is
+ * restored to its rest pose when each animation ends.
  */
 import * as THREE from "three";
 
-export type AvatarAnim = "lunge" | "pulse" | "hurt";
+export type AvatarAnim = "lunge" | "pulse" | "hurt" | "fall";
 
-/** How long each animation runs, and when its blow lands (ms after start). */
-export const AVATAR_ANIM_MS: Record<AvatarAnim, number> = { lunge: 320, pulse: 400, hurt: 280 };
+/** How long each animation runs, and when its blow lands (ms after start). `fall` lies still until the room changes. */
+export const AVATAR_ANIM_MS: Record<AvatarAnim, number> = { lunge: 320, pulse: 400, hurt: 280, fall: 6000 };
 export const LUNGE_IMPACT_MS = 115;
 /** Pulse: the identicon swells for this long, then the hexagon leaves it. */
 export const PULSE_CHARGE_MS = 230;
@@ -82,6 +82,7 @@ export class AvatarFx {
       let side = 0;
       let red = 0;
       let bright = 0;
+      let grey = 0;
       const a = slot.attack;
       if (a) {
         const k = (nowMs - a.start) / AVATAR_ANIM_MS[a.kind];
@@ -126,6 +127,14 @@ export class AvatarFx {
           }
         }
         rot *= a.tilt;
+        if (a.kind === "fall") {
+          // Over backwards, one small bounce, and the colour goes.
+          const ms = nowMs - a.start;
+          const t = Math.min(1, ms / 420);
+          rot = 86 * t * t - (ms > 420 && ms < 640 ? 9 * Math.sin(((ms - 420) / 220) * Math.PI) : 0);
+          sx = sy = 1 - 0.12 * t;
+          grey = ease(Math.min(1, ms / 700));
+        }
       }
       const h = slot.hurt;
       if (h) {
@@ -144,6 +153,7 @@ export class AvatarFx {
       mat.rotation = THREE.MathUtils.degToRad(rot);
       if (red > 0) mat.color.setRGB(1, 1 - 0.65 * red, 1 - 0.65 * red);
       else if (bright > 0) mat.color.setRGB(1, 1, 1 - 0.35 * bright);
+      else if (grey > 0) mat.color.setScalar(1 - 0.55 * grey);
       else restColor(mat);
       if (!slot.attack && !slot.hurt) this.runs.delete(address);
     }

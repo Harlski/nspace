@@ -23,6 +23,8 @@ export type BuildDockContextTool =
   | "gate"
   | "unlock-pad"
   | "attention-marker"
+  | "sale-display"
+  | "patrons-board"
   | "prefab";
 
 export function buildDockContextParamVisible(

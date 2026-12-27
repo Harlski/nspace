@@ -2,7 +2,7 @@ import cors from "cors";
 import express from "express";
 import type { Server } from "node:http";
 import { bearerApiAuth } from "./auth.js";
-import { createNimiqChainClient } from "./chain/nimiqClient.js";
+import { createNimiqChainClient, getPayoutWalletAddress } from "./chain/nimiqClient.js";
 import type { ChainClient } from "./chain/types.js";
 import { loadConfig, type AppConfig } from "./config.js";
 import {
@@ -26,6 +26,7 @@ import {
 import { initAnalyticsCallback } from "./analyticsCallback.js";
 import { initMiningBanGate } from "./miningBanGate.js";
 import { listSentHistorySince } from "./history.js";
+import { runInfo } from "./runInfo.js";
 
 export type CreatePayoutAppOptions = {
   cfg?: AppConfig;
@@ -50,7 +51,7 @@ export function createPayoutApp(opts: CreatePayoutAppOptions = {}) {
   app.use(express.json({ limit: "64kb" }));
 
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "nspace-payout" });
+    res.json({ ok: true, service: "nspace-payout", ...runInfo() });
   });
 
   const auth = bearerApiAuth(cfg);
@@ -87,6 +88,14 @@ export function createPayoutApp(opts: CreatePayoutAppOptions = {}) {
       }
       console.error("[payout-service] balance", e);
       res.status(500).json({ error: "internal" });
+    }
+  });
+
+  app.get("/v1/wallet", auth, async (_req, res) => {
+    try {
+      res.json({ address: await getPayoutWalletAddress() });
+    } catch {
+      res.status(503).json({ error: "not_configured" });
     }
   });
 

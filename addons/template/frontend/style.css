@@ -1,0 +1,16 @@
+/* Pieces. `grid()` puts the classes p1, p2, last and line on the squares. */
+.grid button.p1::before,
+.grid button.p2::before {
+  content: "";
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  background: var(--p1);
+}
+.grid button.p2::before {
+  border-radius: 20%;
+  background: var(--p2);
+}
+.grid button.line {
+  outline: 2px solid var(--text);
+}

@@ -5,6 +5,11 @@ import type {
   PayoutSendResult,
   TxLifecycleState,
 } from "./types.js";
+import { isDeadState } from "./types.js";
+
+/** A signed transaction is broadcast again only while at least this many blocks
+ *  (~10 min) of its validity window are left. */
+const REBROADCAST_MIN_BLOCKS_LEFT = 600;
 
 let clientPromise: Promise<Client> | null = null;
 let nimiqMutexChain: Promise<void> = Promise.resolve();
@@ -49,6 +54,11 @@ async function getKeyPair(): Promise<import("@nimiq/core").KeyPair> {
   return Nimiq.KeyPair.derive(Nimiq.PrivateKey.fromHex(hex));
 }
 
+/** Where payouts are sent from. A public address; the key never leaves this process. */
+export async function getPayoutWalletAddress(): Promise<string> {
+  return (await getKeyPair()).toAddress().toUserFriendlyAddress();
+}
+
 /**
  * Waits for a broadcast transaction to confirm.
  *
@@ -57,8 +67,8 @@ async function getKeyPair(): Promise<import("@nimiq/core").KeyPair> {
  * the fix for the double-payout incident - previously a transient lookup failure
  * aborted the send and the caller re-broadcast the same jobs.
  *
- * Returns the terminal state if the transaction settles or dies within the
- * timeout, otherwise `"pending"` (broadcast succeeded, confirmation still pending).
+ * Returns the state if the transaction settles within the timeout, otherwise
+ * `"pending"` (broadcast succeeded, confirmation still pending).
  */
 async function awaitConfirmation(
   hash: string,
@@ -68,12 +78,7 @@ async function awaitConfirmation(
   let last = initialDetails;
   for (;;) {
     const state = last.state as TxLifecycleState;
-    if (
-      state === "confirmed" ||
-      state === "included" ||
-      state === "invalidated" ||
-      state === "expired"
-    ) {
+    if (state === "confirmed" || state === "included") {
       return { txHash: hash, state };
     }
     if (Date.now() >= deadline) {
@@ -109,8 +114,9 @@ export function createNimiqChainClient(defaultTxMessage: string): ChainClient {
       const txMessage =
         opts.txMessage?.trim() || defaultTxMessage || "You mined NIM on Nimiq.Space!";
 
-      // Phase 1 - build, sign, broadcast. A throw here means the transaction was
-      // NOT submitted to the network, so the caller may safely retry.
+      // Phase 1 - build, sign, let the caller record the transaction, broadcast.
+      // `sendTransaction` throws on network errors, which does not tell whether the
+      // transaction was submitted.
       const { hash, initialDetails } = await withNimiqMutex(async () => {
         const Nimiq = await import("@nimiq/core");
         const { TransactionBuilder, Address } = Nimiq;
@@ -134,6 +140,7 @@ export function createNimiqChainClient(defaultTxMessage: string): ChainClient {
           networkId
         );
         tx.sign(keyPair, undefined);
+        opts.onSigned({ txHash: tx.hash(), signedTx: tx.toHex() });
         const details = await client.sendTransaction(tx);
         return { hash: details.transactionHash, initialDetails: details };
       });
@@ -142,13 +149,34 @@ export function createNimiqChainClient(defaultTxMessage: string): ChainClient {
       // report how far confirmation got.
       return awaitConfirmation(hash, initialDetails);
     },
+    async rebroadcast(signedTx) {
+      await withNimiqMutex(async () => {
+        const { Transaction, Policy } = await import("@nimiq/core");
+        const client = await getClient();
+        await client.waitForConsensusEstablished();
+        const tx = Transaction.fromAny(signedTx);
+        const blocksLeft =
+          tx.validityStartHeight +
+          Policy.TRANSACTION_VALIDITY_WINDOW_BLOCKS -
+          (await client.getHeadHeight());
+        if (blocksLeft < REBROADCAST_MIN_BLOCKS_LEFT) {
+          throw new Error("validity window is over or about to end");
+        }
+        await client.sendTransaction(tx);
+      });
+    },
     async getTransactionState(txHash) {
       try {
         const details = await withNimiqMutex(async () => {
           const client = await getClient();
+          // Without consensus every lookup fails, which would look like "unknown".
+          await client.waitForConsensusEstablished();
           return client.getTransaction(txHash);
         });
-        return details.state as TxLifecycleState;
+        const state = details.state as TxLifecycleState;
+        // This client finds transactions that are on the chain but cannot prove that
+        // one is not, so it never reports a transaction as dead.
+        return isDeadState(state) ? "unknown" : state;
       } catch {
         return "unknown";
       }

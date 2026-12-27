@@ -1,6 +1,7 @@
 /** When a sound plays and which one: plain functions, no audio in here. */
 import { phaseAfter, type DayNightState } from "../dayNight/sky.js";
 import { CANVAS_ROOM_ID, PIXEL_ROOM_ID, normalizeRoomId } from "../game/roomLayouts.js";
+import { isOverspaceRoomId } from "../wilds/overspace/layout.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import { FIELD_ROOM_ID, isMatchPitchRoomId } from "../worldcup/config.js";
 
@@ -24,6 +25,8 @@ export function isNight(sky: DayNightState, elapsedMs: number): boolean {
 export function trackForRoom(roomId: string, night: boolean): TrackId {
   const id = normalizeRoomId(roomId);
   if (isWildsRoomId(id)) return "wilds";
+  // The fight is over.
+  if (isOverspaceRoomId(id)) return "night";
   if (id === FIELD_ROOM_ID || isMatchPitchRoomId(id)) return "field";
   if (id === PIXEL_ROOM_ID || id === CANVAS_ROOM_ID) return "pixel";
   return night ? "night" : "commons";

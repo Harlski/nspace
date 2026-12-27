@@ -6,7 +6,7 @@ const ME = "NQ07 0000 0000 0000 0000 0000 0000 0000 0001";
 const OTHER = "NQ07 0000 0000 0000 0000 0000 0000 0000 0002";
 
 test("the maze, the tutorial and later Wilds zones cannot be followed into; zone 1 can", () => {
-  for (const id of ["canvas", "tutorial", "tutorial-staging", "dev-wilds-2", "dev-wilds-6"]) {
+  for (const id of ["dev-wilds-overspace", "canvas", "tutorial", "tutorial-staging", "dev-wilds-2", "dev-wilds-6"]) {
     assert.equal(isEarnedEntryRoom(id), true, id);
   }
   for (const id of ["hub", "chamber", "pixel", "dev-wilds", "abc123"]) {

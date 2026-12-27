@@ -14,7 +14,8 @@ export type OnlinePlayersMenu = {
   open: () => void;
   close: () => void;
   isOpen: () => boolean;
-  setPlayers: (players: OnlinePlayerWire[]) => void;
+  /** `visitsLeft`: trips left today; undefined when there is no limit. */
+  setPlayers: (players: OnlinePlayerWire[], visitsLeft?: number) => void;
 };
 
 /**
@@ -26,6 +27,8 @@ export function createOnlinePlayersMenu(
   opts: {
     requestPlayers: () => void;
     goToPlayer: (address: string) => void;
+    /** `usedUp`: they pressed Go with no trips left. */
+    openMembership: (usedUp: boolean) => void;
     loadIdenticon: (img: HTMLImageElement, address: string) => void;
     onOpenChange?: (open: boolean) => void;
   }
@@ -68,11 +71,22 @@ export function createOnlinePlayersMenu(
   const nextBtn = button("online-menu__icon-btn", "›");
   pager.append(prevBtn, pageLabel, nextBtn);
 
-  dialog.append(head, list, pager);
+  // Without a membership: trips left today, and the way to have no limit.
+  const limit = document.createElement("div");
+  limit.className = "online-menu__limit";
+  limit.hidden = true;
+  const limitText = document.createElement("span");
+  const limitBtn = document.createElement("button");
+  limitBtn.type = "button";
+  limitBtn.className = "online-menu__limit-link";
+  limit.append(limitText, limitBtn);
+
+  dialog.append(head, list, pager, limit);
   root.append(backdrop, dialog);
   parent.appendChild(root);
 
   let players: OnlinePlayerWire[] | null = null;
+  let visits: number | undefined;
   let page = 0;
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
   let returnFocus: HTMLElement | null = null;
@@ -103,7 +117,8 @@ export function createOnlinePlayersMenu(
       go.dataset.address = p.address;
       go.addEventListener("click", () => {
         close();
-        opts.goToPlayer(p.address);
+        if (visits === 0) opts.openMembership(true);
+        else opts.goToPlayer(p.address);
       });
       li.append(go);
     } else if (p.self || p.here) {
@@ -122,7 +137,12 @@ export function createOnlinePlayersMenu(
     nextBtn.setAttribute("aria-label", t("online.next"));
     const all = players ?? [];
     // Everything in the dialog except the list: padding, heading, pager, and the overlay's margins.
-    const perPage = onlineRowsPerPage(root.clientHeight - 170);
+    limit.hidden = visits === undefined;
+    if (visits !== undefined) {
+      limitText.textContent = t("online.visitsLeft", { count: visits });
+      limitBtn.textContent = t("online.member");
+    }
+    const perPage = onlineRowsPerPage(root.clientHeight - (limit.hidden ? 170 : 206));
     const pages = Math.max(1, Math.ceil(all.length / perPage));
     page = Math.min(page, pages - 1);
     const focused = document.activeElement as HTMLElement | null;
@@ -192,6 +212,10 @@ export function createOnlinePlayersMenu(
 
   backdrop.addEventListener("click", close);
   closeBtn.addEventListener("click", close);
+  limitBtn.addEventListener("click", () => {
+    close();
+    opts.openMembership(false);
+  });
   prevBtn.addEventListener("click", () => {
     page -= 1;
     render();
@@ -208,9 +232,10 @@ export function createOnlinePlayersMenu(
     open,
     close,
     isOpen: () => !root.hidden,
-    setPlayers(next) {
+    setPlayers(next, visitsLeft) {
       if (root.hidden) return;
       players = next;
+      visits = visitsLeft;
       render();
     },
   };

@@ -248,3 +248,74 @@ test("message detail includes surrounding room lines", async () => {
   assert.ok(detail);
   assert.deepEqual(detail.context.map((m) => m.text), ["before", "target", "after"]);
 });
+
+/** A day several scan slices long: multi-byte chat between filler lines, and one line longer than a slice. */
+function writeBigDay(logDir: string, at: number): string[] {
+  const texts: string[] = [];
+  const records: unknown[] = [];
+  const say = (text: string) => {
+    records.push(chat(at + texts.length, texts.length % 2 ? A : B, "hub", text));
+    texts.push(text);
+  };
+  for (let i = 0; i < 3000; i++) {
+    say(`m${i} ${"é😀漢".repeat(i % 60)}.`);
+    records.push({ ts: at, kind: "claim_block", roomId: "hub", address: A, payload: { pad: "漢".repeat(i % 97) } });
+    if (i === 1500) say(`long ${"漢".repeat(150_000)}`);
+  }
+  writeEvents(logDir, "2023-11-14", records);
+  return texts;
+}
+
+async function allTexts(window: { logDir: string; fromTs: number; toTs: number }): Promise<string[]> {
+  const out: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await queryAdminChatMessages({ ...window, limit: 200, cursor });
+    out.push(...page.messages.map((m) => m.text));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return out.reverse();
+}
+
+const turn = () => new Promise<void>((r) => setImmediate(r));
+
+test("a day longer than one scan slice is indexed completely while the event loop keeps turning", async () => {
+  resetAdminChatIndexForTests();
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-log-"));
+  const at = 1_700_000_000_000;
+  const texts = writeBigDay(logDir, at);
+  const file = path.join(logDir, "events-2023-11-14.jsonl");
+  const last = JSON.stringify(chat(at + 5000, B, "hub", "last"));
+  fs.appendFileSync(file, last.slice(0, -5));
+  const window = { logDir, fromTs: at - 1, toTs: at + 9000 };
+
+  let done = false;
+  const scan = queryAdminChatMessages(window).finally(() => (done = true));
+  // Wait until lines are being indexed, then finish the torn line and start a second reader.
+  for (let i = 0; i < 5; i++) await turn();
+  assert.equal(done, false, "the scan yields between slices");
+  fs.appendFileSync(file, last.slice(-5) + "\n");
+  const second = queryAdminChatMessages(window);
+  // Neither reader sees a half-built index.
+  assert.ok((await scan).total >= texts.length);
+  assert.ok((await second).total >= texts.length);
+  assert.deepEqual(await allTexts(window), [...texts, "last"]);
+});
+
+for (const change of ["cut short", "deleted"]) {
+  test(`a day ${change} during its scan ends the scan, and the next query starts over`, async () => {
+    resetAdminChatIndexForTests();
+    const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-log-"));
+    const at = 1_700_000_000_000;
+    const texts = writeBigDay(logDir, at);
+    const file = path.join(logDir, "events-2023-11-14.jsonl");
+    const window = { logDir, fromTs: at - 1, toTs: at + 9000 };
+    const scan = queryAdminChatMessages(window);
+    for (let i = 0; i < 5; i++) await turn();
+    if (change === "deleted") fs.unlinkSync(file);
+    else fs.truncateSync(file, 200_000);
+    assert.ok((await scan).total <= texts.length);
+    writeEvents(logDir, "2023-11-14", [chat(at, A, "hub", "fresh")]);
+    assert.deepEqual(await allTexts(window), ["fresh"]);
+  });
+}

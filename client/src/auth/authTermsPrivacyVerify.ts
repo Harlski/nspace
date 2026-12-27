@@ -1,3 +1,4 @@
+import { holdReloadWhile } from "../clientRefresh/safety.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
 import { showTermsPrivacyAckModal } from "../ui/termsPrivacyAckModal.js";
 import type { LoginSignPayload } from "./nimiq.js";
@@ -11,7 +12,14 @@ import {
 import { persistTermsPrivacyAckLocal } from "./termsPrivacyAckLocal.js";
 
 /** Fetch nonce → build verify body → POST; show acknowledgement modal after `terms_privacy_ack_required`. */
-export async function completeAuthVerifyWithTermsPrivacyRetry(
+export function completeAuthVerifyWithTermsPrivacyRetry(
+  buildBodyForNonce: (nonce: string) => Promise<LoginSignPayload>,
+  opts?: { initialAcceptedTermsPrivacy?: string }
+): Promise<VerifyAuthResponse> {
+  return holdReloadWhile("login", () => signAndVerify(buildBodyForNonce, opts));
+}
+
+async function signAndVerify(
   buildBodyForNonce: (nonce: string) => Promise<LoginSignPayload>,
   opts?: { initialAcceptedTermsPrivacy?: string }
 ): Promise<VerifyAuthResponse> {

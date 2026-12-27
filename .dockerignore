@@ -4,7 +4,8 @@ node_modules
 .git
 .github
 *.md
-docs
+docs/*
+!docs/addons
 .env
 .env.*
 !.env.example

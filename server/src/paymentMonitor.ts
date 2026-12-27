@@ -268,6 +268,8 @@ const FEATURE_LABELS: Record<string, string> = {
   "nspace.billboard.slot": "Billboard ad",
   "nspace.unlock_pad": "Unlock pad",
   "nspace.land.grant": "Land",
+  "nspace.gold_room.gift": "Gold room",
+  "nspace.membership": "Membership",
 };
 
 function what(row: Row): string {
@@ -786,6 +788,7 @@ function envAddresses(): string[] {
   return [
     process.env.PAYMENT_MONITOR_ADDRESSES ?? "",
     process.env.PAYMENT_INTENT_COSMETIC_RECIPIENT_ADDRESS ?? "",
+    process.env.PAYMENT_INTENT_GOLD_ROOM_RECIPIENT_ADDRESS ?? "",
   ]
     .join(",")
     .split(",")

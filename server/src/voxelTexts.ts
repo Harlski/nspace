@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkStoreFile } from "./storeGuard.js";
 import { normalizeVoxelTextSpec, type VoxelTextSpec } from "./voxelTextSpec.js";
 
 export type { VoxelTextSpec } from "./voxelTextSpec.js";
@@ -101,13 +102,8 @@ export function loadVoxelTexts(): void {
       `[voxelTexts] Loaded ${count} voxel text objects${skipped ? `, skipped ${skipped} invalid` : ""}`
     );
   } catch (err) {
-    // Later saves replace the file, so keep a copy of whatever was there.
     console.error("[voxelTexts] Failed to load:", err);
-    try {
-      fs.copyFileSync(file, `${file}.unreadable-${Date.now()}.bak`);
-    } catch {
-      /* nothing readable to keep */
-    }
+    checkStoreFile(file);
   }
 }
 

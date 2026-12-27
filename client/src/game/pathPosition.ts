@@ -106,6 +106,8 @@ export function stepHumanAlongPath(args: {
 
 /**
  * Pose at `nowMs` from `startAtMs`, stepping in `tickMs` slices (same cadence as the room tick loop).
+ * Same as the server's. Playback uses the resumable `remotePoseFromMoveOrder` instead, which must
+ * give exactly this result (moveOrderPlayback.parity.test.ts compares the two).
  */
 export function poseAlongPathAtTime(args: {
   startPose: PathMovePose;

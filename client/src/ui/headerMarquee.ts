@@ -602,7 +602,8 @@ export function mountHeaderMarquee(
   async function pull(): Promise<void> {
     if (cancelled) return;
     try {
-      const r = await fetch(apiUrl("/api/header-marquee"), { cache: "no-store" });
+      // Still asks the server every time, but an unchanged answer comes back as a small 304.
+      const r = await fetch(apiUrl("/api/header-marquee"), { cache: "no-cache" });
       if (!r.ok) return;
       const j = (await r.json()) as MarqueePayload & { newsMessage?: string };
       if (!Array.isArray(j.newsMessages)) {

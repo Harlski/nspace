@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkStoreFile } from "./storeGuard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -138,6 +139,7 @@ function readStore(): StoreFile {
     if (!s || typeof s !== "object") return { settings: { ...DEFAULTS } };
     return { settings: mergeSettings(s as Partial<HeaderMarqueeSettings> & { newsMessage?: string }) };
   } catch {
+    checkStoreFile(STORE_FILE);
     return { settings: { ...DEFAULTS } };
   }
 }

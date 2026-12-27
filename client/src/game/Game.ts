@@ -3,6 +3,7 @@ import type { PlayerState } from "../types.js";
 import { VoxelTextLayer } from "../voxelText/layer.js";
 import type { VoxelTextSpec } from "../voxelText/spec.js";
 import { formatAvatarNameLabel, nameplatePlayerLevel } from "./avatarNameLabel.js";
+import { paintMemberBadge } from "./memberBadge.js";
 import {
   syncCosmeticLoadoutVfx,
   spawnDeployableVfx,
@@ -105,6 +106,7 @@ import {
 import { FogOfWarPass } from "./fogOfWar.js";
 import { forEachPaddedTileOnSegment } from "./signpostHintOcclusion.js";
 import { OverviewBatches } from "./overviewBatches.js";
+import { ViewCull } from "./viewCull.js";
 import {
   buildSignpostModel,
   createSignpostMaterial,
@@ -194,6 +196,7 @@ import {
   disposeBillboardRoot,
   makeFallbackBillboardTexture,
   updateBillboardRootPose,
+  PATRONS_BOARD_KIND,
 } from "./billboardVisual.js";
 import { billboardFootprintTilesXZ } from "./billboardFootprintMath.js";
 import {
@@ -217,6 +220,7 @@ import {
   type WardrobePreviewFloorContext,
 } from "./wardrobePreviewBackdrop.js";
 import { BILLBOARD_VERTICAL_PLACEMENT_TEMP_DISABLED } from "./billboardPlacementFlags.js";
+import { PatronsBoardFace } from "./patronsBoard.js";
 import { pickBillboardVisitOnFootprintTile } from "./billboardVisitProximity.js";
 import { billboardSlideshowPhaseIndex } from "./billboardSlideshowPhase.js";
 import {
@@ -738,12 +742,16 @@ type ChatBubbleEntry = {
   texHeight: number;
   /** Larger on-screen bubble for emoji-only messages (quick reactions). */
   emojiOnly: boolean;
+  /** Texture version last asked to be drawn. */
+  shownVersion?: number;
 };
 
 type TypingIndicatorEntry = {
   sprite: THREE.Sprite;
   material: THREE.SpriteMaterial;
   texture: THREE.CanvasTexture;
+  /** Texture version last asked to be drawn. */
+  shownVersion?: number;
   canvas: HTMLCanvasElement;
   /** Logical width/height in px (unscaled canvas coordinates). */
   texWidth: number;
@@ -817,6 +825,8 @@ function createNameLabelSprite(
     nameplatePreset?: string | null;
     /** When set, draw a circle badge with this Level to the left of the nameplate pill. */
     playerLevel?: number | null;
+    /** Paid membership: the level badge becomes a coloured hexagon. */
+    membership?: PlayerState["membership"];
     /** Reserve a circle inside the pill, left of the name, for an owner identicon. */
     identiconSlot?: boolean;
   }
@@ -902,15 +912,22 @@ function createNameLabelSprite(
   if (level !== null) {
     const cx = badgeR;
     const cy = h / 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, badgeR - 0.5, 0, Math.PI * 2);
-    ctx.fillStyle = away ? "rgba(30, 41, 59, 0.92)" : "rgba(15, 23, 42, 0.92)";
-    ctx.fill();
-    ctx.strokeStyle = away
-      ? "rgba(226, 232, 240, 0.65)"
-      : "rgba(248, 250, 252, 0.9)";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    if (opts?.membership) {
+      ctx.save();
+      if (away) ctx.globalAlpha = 0.78;
+      paintMemberBadge(ctx, opts.membership, cx, cy, badgeR);
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, badgeR - 0.5, 0, Math.PI * 2);
+      ctx.fillStyle = away ? "rgba(30, 41, 59, 0.92)" : "rgba(15, 23, 42, 0.92)";
+      ctx.fill();
+      ctx.strokeStyle = away
+        ? "rgba(226, 232, 240, 0.65)"
+        : "rgba(248, 250, 252, 0.9)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.font = levelFont;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1325,6 +1342,15 @@ function poseRegrowingBlock(r: RegrowingBlock, nowMs: number): void {
 
 /** GPU particles around active (minable) claimable blocks. */
 const MINEABLE_SPARKLE_COUNT = 48;
+/** How far the shell swells and shrinks around its rest size. */
+const MINEABLE_SPARKLE_BREATHE = 0.065;
+
+/**
+ * Sparkles and signs that are all off screen don't need a new frame, but their redraws also
+ * showed whatever changed without asking for one (a texture that finished loading, a new
+ * name tag). With only those left, such a change still shows within this time.
+ */
+const HIDDEN_AMBIENT_REDRAW_MS = 100;
 
 /**
  * Decorative children inside an authoritative `THREE.Group` (placed block, avatar) carrying this
@@ -1372,8 +1398,12 @@ function makeMineableSparklePoints(hVis: number, vis: number): THREE.Points {
     toneMapped: false,
     blending: THREE.AdditiveBlending,
   });
+  // The points move every frame: bounds for the widest they get.
+  geom.boundingSphere = new THREE.Sphere(
+    new THREE.Vector3(),
+    sphereR * (1 + MINEABLE_SPARKLE_BREATHE)
+  );
   const pts = new THREE.Points(geom, mat);
-  pts.frustumCulled = false;
   pts.renderOrder = 12;
   pts.userData.isMineableSparkle = true;
   pts.userData[SKIP_BLOCK_PICK_AND_BOUNDS] = true;
@@ -1741,6 +1771,8 @@ export class Game {
   private readonly canvasHost: HTMLElement;
   private renderDirty = true;
   private continuousRenderUntilMono = 0;
+  private lastRenderMono = 0;
+  private readonly viewCull = new ViewCull();
   private lastSceneMutation: { reason: string; atMono: number } | null = null;
   private readonly raycaster = new THREE.Raycaster();
   /** Ray from camera → signpost hint; ignores hits on the hint’s own block group. */
@@ -1937,8 +1969,6 @@ export class Game {
     string,
     { x: number; z: number; recvMs: number }
   >();
-  /** Shared "house keeper" identicon texture (one fixed face for every Goalie). */
-  private worldcupGoalieIdenticonTex: THREE.CanvasTexture | null = null;
   // Mosquito Tag: Participant Markers, Holder mosquito, Boost Pads.
   private mosquitoTagSnap: MosquitoTagWire | null = null;
   private readonly mosquitoTagParticipantMarkers = new Map<string, THREE.Group>();
@@ -2010,6 +2040,7 @@ export class Game {
   /** worldcup: which side the live attacking-goal arrow is for, so it isn't rebuilt every tick. */
   private worldcupGoalArrowSide: "a" | "b" | null = null;
   private ro: ResizeObserver;
+  private hostSize = { w: 0, h: 0 };
   private tileHighlight: THREE.Mesh;
   private readonly tileHighlightMat: THREE.MeshBasicMaterial;
   private readonly defaultTileHoverOutline: THREE.Mesh;
@@ -2669,6 +2700,8 @@ export class Game {
   private readonly canvasClaims = new Map<string, string>();
   /** Bumped on every floor / block change; read by the minimap. */
   private minimapRevision = 0;
+  /** Tiles edited since the minimap last collected; null when it must collect the whole room. */
+  private minimapEditedTiles: Set<string> | null = null;
   /** Canvas room identicon meshes */
   private readonly canvasIdenticonMeshes = new Map<string, THREE.Mesh>();
   /** Time elapsed for door tile pulse animation */
@@ -2746,6 +2779,12 @@ export class Game {
   private readonly billboardTimers = new Map<string, number>();
   /** Billboard tool: show footprint + ghost before modal. */
   private billboardPlacementPreview = false;
+  /** `PATRONS_BOARD_KIND` while that tool is active, else empty. */
+  private billboardPlacementKind = "";
+  private patronsFace: PatronsBoardFace | null = null;
+  private patronsBoardClickHandler: (() => void) | null = null;
+  private readonly patronsBoardView = new THREE.Frustum();
+  private readonly patronsBoardMatrix = new THREE.Matrix4();
   /** Teleporter tool: dim portal pillar instead of block mesh. */
   private teleporterPlacementPreviewActive = false;
   private teleporterPreviewPillarMesh: THREE.Mesh | null = null;
@@ -3537,6 +3576,56 @@ export class Game {
     return this.minimapRevision;
   }
 
+  /** The room, or a large part of it, was replaced: the next minimap redraw covers all of it. */
+  private markMinimapRoomChanged(): void {
+    this.minimapRevision++;
+    this.minimapEditedTiles = null;
+  }
+
+  /** Blocks or floor changed on these tiles only. `remove` holds tile or block keys. */
+  private markMinimapTilesEdited(
+    add: readonly (string | { x: number; z: number })[],
+    remove: readonly string[]
+  ): void {
+    this.minimapRevision++;
+    const edited = this.minimapEditedTiles;
+    if (!edited) return;
+    for (const keys of [add, remove]) {
+      for (const k of keys) {
+        if (typeof k !== "string") {
+          edited.add(tileKey(k.x, k.z));
+          continue;
+        }
+        const level = k.indexOf(",", k.indexOf(",") + 1);
+        edited.add(level < 0 ? k : k.slice(0, level));
+      }
+    }
+  }
+
+  /** One tile seen from above; `topRgb` is the color of its highest block. */
+  private minimapTileAt(
+    x: number,
+    z: number,
+    k: string,
+    isBase: boolean,
+    topRgb: number | undefined
+  ): MinimapTile {
+    const portal =
+      this.doorTileKeys.has(k) ||
+      this.placedObjects.teleporterKeysAtTile(x, z).size > 0;
+    let rgb: number | null = null;
+    if (portal) rgb = TERRAIN_TILE_DOOR_COLOR;
+    else if (topRgb !== undefined) rgb = topRgb;
+    else if (isBase) {
+      if (!this.removedBaseFloorKeys.has(k)) {
+        rgb = this.baseFloorColorByKey.get(k) ?? TERRAIN_TILE_CORE_COLOR;
+      }
+    } else if (this.extraFloorKeys.has(k)) {
+      rgb = this.extraFloorColorByKey.get(k) ?? TERRAIN_TILE_EXTRA_COLOR;
+    }
+    return { x, z, rgb, raised: !portal && topRgb !== undefined };
+  }
+
   /**
    * Top-down colors of the current room for the minimap, from data the client
    * already holds. Rooms that stream by chunk report only the loaded chunks
@@ -3545,6 +3634,9 @@ export class Game {
   collectMinimapTiles(): MinimapTiles {
     const base = this.roomBounds;
     const partial = roomUsesSpatialInterest(base);
+    // From here on edits are collected tile by tile. A streamed room changes by whole
+    // chunks, so it is always collected in full (only the loaded part, which is small).
+    this.minimapEditedTiles = partial ? null : new Set();
     const tops = new Map<string, { y: number; rgb: number }>();
     for (const [k, meta] of this.placedObjects) {
       const [x, z, yRaw] = k.split(",").map(Number);
@@ -3560,23 +3652,8 @@ export class Game {
       const k = tileKey(x, z);
       if (seen.has(k)) return;
       seen.add(k);
-      const hasFloor = isBase
-        ? !this.removedBaseFloorKeys.has(k)
-        : this.extraFloorKeys.has(k);
-      const top = tops.get(k);
-      const portal =
-        this.doorTileKeys.has(k) || this.placedObjects.teleporterKeysAtTile(x, z).size > 0;
-      let rgb: number | null = null;
-      if (portal) rgb = TERRAIN_TILE_DOOR_COLOR;
-      else if (top) rgb = top.rgb;
-      else if (hasFloor) {
-        rgb = isBase
-          ? (this.baseFloorColorByKey.get(k) ?? TERRAIN_TILE_CORE_COLOR)
-          : (this.extraFloorColorByKey.get(k) ?? TERRAIN_TILE_EXTRA_COLOR);
-      }
-      if (rgb !== null || partial) {
-        tiles.push({ x, z, rgb, raised: !portal && top !== undefined });
-      }
+      const tile = this.minimapTileAt(x, z, k, isBase, tops.get(k)?.rgb);
+      if (tile.rgb !== null || partial) tiles.push(tile);
     };
     const inBase = (x: number, z: number): boolean =>
       x >= base.minX && x <= base.maxX && z >= base.minZ && z <= base.maxZ;
@@ -3599,6 +3676,35 @@ export class Game {
       }
     }
     return { tiles, partial, roomBounds: { ...base } };
+  }
+
+  /**
+   * The tiles edited since the last collect (`rgb: null` where nothing is left), or null when
+   * the whole room has to be collected. Reading a big room takes tens of milliseconds, too
+   * long to repeat for every block another player places.
+   */
+  collectEditedMinimapTiles(): MinimapTile[] | null {
+    const edited = this.minimapEditedTiles;
+    if (!edited) return null;
+    const base = this.roomBounds;
+    const tiles: MinimapTile[] = [];
+    for (const k of edited) {
+      const comma = k.indexOf(",");
+      const x = Number(k.slice(0, comma));
+      const z = Number(k.slice(comma + 1));
+      const top =
+        this.placedObjects.get(blockKey(x, z, 2)) ??
+        this.placedObjects.get(blockKey(x, z, 1)) ??
+        this.placedObjects.get(blockKey(x, z, 0)) ??
+        this.placedObjects.get(k);
+      const isBase =
+        x >= base.minX && x <= base.maxX && z >= base.minZ && z <= base.maxZ;
+      tiles.push(
+        this.minimapTileAt(x, z, k, isBase, top ? resolveBlockColorRgb(top) : undefined)
+      );
+    }
+    edited.clear();
+    return tiles;
   }
 
   getSelfPosition(): { x: number; y: number; z: number } | null {
@@ -3629,9 +3735,9 @@ export class Game {
   ): { x: number; y: number } | null {
     const world = new THREE.Vector3(wx, wy, wz);
     const projected = world.project(this.camera);
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const sx = ((projected.x + 1) * 0.5) * rect.width;
-    const sy = ((1 - projected.y) * 0.5) * rect.height;
+    const { w, h } = this.canvasSize();
+    const sx = ((projected.x + 1) * 0.5) * w;
+    const sy = ((1 - projected.y) * 0.5) * h;
     if (!Number.isFinite(sx) || !Number.isFinite(sy)) return null;
     return { x: sx, y: sy };
   }
@@ -3674,12 +3780,12 @@ export class Game {
       this.worldcupBalls.get("field") ??
       this.worldcupBalls.values().next().value;
     if (!mesh) return null;
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const { w, h } = this.canvasSize();
     const project = (wx: number, wy: number, wz: number) => {
       const world = new THREE.Vector3(wx, wy, wz);
       world.project(this.camera);
-      const sx = ((world.x + 1) * 0.5) * rect.width;
-      const sy = ((1 - world.y) * 0.5) * rect.height;
+      const sx = ((world.x + 1) * 0.5) * w;
+      const sy = ((1 - world.y) * 0.5) * h;
       if (!Number.isFinite(sx) || !Number.isFinite(sy)) return null;
       return { x: sx, y: sy };
     };
@@ -3709,12 +3815,12 @@ export class Game {
   ): { x: number; y: number; radius: number } | null {
     const g = this.avatarGroupForAddress(address);
     if (!g) return null;
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const { w, h } = this.canvasSize();
     const project = (wx: number, wy: number, wz: number) => {
       const world = new THREE.Vector3(wx, wy, wz);
       world.project(this.camera);
-      const sx = ((world.x + 1) * 0.5) * rect.width;
-      const sy = ((1 - world.y) * 0.5) * rect.height;
+      const sx = ((world.x + 1) * 0.5) * w;
+      const sy = ((1 - world.y) * 0.5) * h;
       if (!Number.isFinite(sx) || !Number.isFinite(sy)) return null;
       return { x: sx, y: sy };
     };
@@ -3872,7 +3978,7 @@ export class Game {
     ) {
       return;
     }
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     this.roomBounds = { ...bounds };
     this.walkBounds = walkBoundsForRoom(this.roomBounds, this.extraFloorKeys);
     registerClientRoomBounds(this.roomId, this.roomBounds);
@@ -3901,7 +4007,7 @@ export class Game {
     warp?: "room" | "sky";
   }): void {
     this.captureRoomWarp(msg.warp);
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     const prevRoomId = this.roomId;
     this.roomId = msg.roomId;
     this.roomBounds = msg.roomBounds;
@@ -4006,7 +4112,7 @@ export class Game {
     
     // Clear canvas identicons when leaving canvas room
     if (normalizeRoomId(prevRoomId) === CANVAS_ROOM_ID && normalizeRoomId(this.roomId) !== CANVAS_ROOM_ID) {
-      this.clearCanvasIdenticons();
+      this.clearAllCanvasClaims();
     }
   }
 
@@ -4653,6 +4759,23 @@ export class Game {
   }
 
   /**
+   * Size of the canvas host as of the last {@link resize}, which the
+   * ResizeObserver calls. For per-frame code: measuring an element there makes the browser lay
+   * the page out in the middle of the frame.
+   */
+  getCanvasHostSize(): { w: number; h: number } {
+    if (this.hostSize.w > 0 && this.hostSize.h > 0) return this.hostSize;
+    return { w: this.canvasHost.clientWidth, h: this.canvasHost.clientHeight };
+  }
+
+  /** Size the canvas is shown at: it fills its host, except in the stream view. */
+  private canvasSize(): { w: number; h: number } {
+    if (!this.streamPresentationActive) return this.getCanvasHostSize();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { w: rect.width, h: rect.height };
+  }
+
+  /**
    * Rect used for **mesh residency** in every room (including Commons). Not gated on
    * spatial room size.
    */
@@ -4719,8 +4842,7 @@ export class Game {
     let halfW: number;
     let halfH: number;
     if (this.streamPresentationActive) {
-      const w = this.canvasHost.clientWidth;
-      const h = this.canvasHost.clientHeight;
+      const { w, h } = this.getCanvasHostSize();
       const fit = this.getStreamFrustumHalfExtentsFinal(w, h);
       halfW = fit.halfW + pad;
       halfH = fit.halfH + pad;
@@ -4729,8 +4851,7 @@ export class Game {
       halfW = this.streamInterestHalfW;
       halfH = this.streamInterestHalfH;
     } else {
-      const w = this.canvasHost.clientWidth;
-      const h = this.canvasHost.clientHeight;
+      const { w, h } = this.getCanvasHostSize();
       const aspect = w > 0 && h > 0 ? w / h : 1;
       halfH = this.viewInterestFrustum() / 2 + pad;
       halfW = halfH * aspect + pad;
@@ -5194,15 +5315,14 @@ export class Game {
 
   /** Vertical world distance matching `px` at current canvas height & camera view. */
   private pixelToWorldY(px: number): number {
-    const h = this.canvasHost.clientHeight;
+    const { h } = this.getCanvasHostSize();
     if (h < 1) return px * 0.001;
     return (px / h) * this.viewWorldHeight();
   }
 
   /** Horizontal world distance matching `px` at current canvas width & camera view. */
   private pixelToWorldX(px: number): number {
-    const w = this.canvasHost.clientWidth;
-    const h = this.canvasHost.clientHeight;
+    const { w, h } = this.getCanvasHostSize();
     if (w < 1) return px * 0.001;
     return (px / w) * this.viewWorldHeight() * (w / h);
   }
@@ -7297,30 +7417,12 @@ export class Game {
   getGameCalls(): GameCall[] {
     const out: GameCall[] = [];
     if (this.streamBubblesHidden || this.catalogPreviewActive) return out;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return out;
-    let cameraReady = false;
     const add = (g: THREE.Group, address: string, isSelf: boolean): void => {
       const soccer = WORLDCUP_ENABLED_CLIENT && g.userData["challengeOpen"] === true;
       const tag = g.userData["tagCallOpen"] === true;
       if (!soccer && !tag) return;
-      if (!cameraReady) {
-        this.camera.updateMatrixWorld();
-        this.camera.updateProjectionMatrix();
-        cameraReady = true;
-      }
-      let top = this.avatarIdenticonWorldDiameter();
-      for (const entry of [
-        this.chatBubbleByAddress.get(address),
-        this.typingIndicatorByAddress.get(address),
-      ]) {
-        if (!entry) continue;
-        top = Math.max(top, entry.sprite.position.y + entry.sprite.scale.y / 2);
-      }
-      g.updateWorldMatrix(true, false);
-      const wp = g.localToWorld(new THREE.Vector3(0, top, 0));
-      const p = this.getWorldScreenPosition(wp.x, wp.y, wp.z);
-      if (!p || p.x < 0 || p.x > rect.width || p.y < 0 || p.y > rect.height) return;
+      const p = this.playerCardAnchor(address);
+      if (!p) return;
       const snap = this.mosquitoTagSnap;
       out.push({
         kind: tag ? "tag" : "soccer",
@@ -7336,6 +7438,51 @@ export class Game {
     // Last, so your own card paints on top of a neighbour's.
     if (this.selfMesh) add(this.selfMesh, this.selfAddress, true);
     return out;
+  }
+
+  /** Canvas-local point over an avatar and any chat bubble or typing dots it has. */
+  private overheadScreenPoint(g: THREE.Group, address: string): { x: number; y: number } | null {
+    let top = this.avatarIdenticonWorldDiameter();
+    for (const entry of [this.chatBubbleByAddress.get(address), this.typingIndicatorByAddress.get(address)]) {
+      if (entry) top = Math.max(top, entry.sprite.position.y + entry.sprite.scale.y / 2);
+    }
+    g.updateWorldMatrix(true, false);
+    const wp = g.localToWorld(new THREE.Vector3(0, top, 0));
+    return this.getWorldScreenPosition(wp.x, wp.y, wp.z);
+  }
+
+  /** The same for a wallet in this room, however it is spaced; null when it is not here. */
+  getOverheadScreenPoint(wallet: string): { x: number; y: number } | null {
+    if (this.catalogPreviewActive) return null;
+    const compact = (a: string): string => a.replace(/\s+/g, "").toUpperCase();
+    const want = compact(wallet);
+    if (this.selfMesh && compact(this.selfAddress) === want) return this.overheadScreenPoint(this.selfMesh, this.selfAddress);
+    for (const [address, g] of this.others) {
+      if (g.visible && compact(address) === want) return this.overheadScreenPoint(g, address);
+    }
+    return null;
+  }
+
+  /**
+   * Where a card over a player points at, clear of any chat bubble or typing dots, or below their
+   * feet. Null when the player is not in view.
+   */
+  playerCardAnchor(address: string, below = false): { x: number; y: number } | null {
+    const g = address === this.selfAddress ? this.selfMesh : this.others.get(address);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!g || this.streamBubblesHidden || this.catalogPreviewActive || rect.width < 1 || rect.height < 1) return null;
+    let top = below ? 0 : this.avatarIdenticonWorldDiameter();
+    if (!below) {
+      for (const entry of [this.chatBubbleByAddress.get(address), this.typingIndicatorByAddress.get(address)]) {
+        if (entry) top = Math.max(top, entry.sprite.position.y + entry.sprite.scale.y / 2);
+      }
+    }
+    this.camera.updateMatrixWorld();
+    this.camera.updateProjectionMatrix();
+    g.updateWorldMatrix(true, false);
+    const wp = g.localToWorld(new THREE.Vector3(0, top, 0));
+    const p = this.getWorldScreenPosition(wp.x, wp.y, wp.z);
+    return !p || p.x < 0 || p.x > rect.width || p.y < 0 || p.y > rect.height ? null : p;
   }
 
   /** Apply the room Mosquito Tag snapshot (Tag Call / Tag Round cues). */
@@ -7438,6 +7585,7 @@ export class Game {
       const stand = this.findBestAdjacentStandForBlockClaim(x, z);
       if (!stand) {
         this.showSelfPlayerActionMessage("I can't move here");
+        this.reportMovementWatchIntent({ x, z, layer: 0, reason: "no_path" });
         this.clearBlockClaimBeginIntent();
         return;
       }
@@ -8813,6 +8961,17 @@ export class Game {
     return true;
   }
 
+  /** The next quarter turn that fits here, so a wall on one side does not block the others. */
+  nextFreeBillboardYaw(id: string, delta: 1 | -1): number | null {
+    const spec = this.billboardSpecs.get(id);
+    if (!spec) return null;
+    for (let turns = 1; turns < 4; turns++) {
+      const yaw = (spec.yawSteps + delta * turns + 8) % 4;
+      if (this.isBillboardFootprintValidForMove(spec.anchorX, spec.anchorZ, spec.orientation, yaw, id)) return yaw;
+    }
+    return null;
+  }
+
   private resolveBillboardInteractTexture(): THREE.Texture {
     if (this.repositionBillboardId) {
       const root = this.billboardRoots.get(this.repositionBillboardId);
@@ -8820,6 +8979,7 @@ export class Game {
       const map = (mesh?.material as THREE.MeshBasicMaterial | undefined)?.map;
       if (map) return map;
     }
+    if (this.billboardPlacementKind === PATRONS_BOARD_KIND) return this.patronsBoardFace().texture;
     return this.billboardPreviewPlaceholderTex;
   }
 
@@ -8827,7 +8987,8 @@ export class Game {
     anchorX: number,
     anchorZ: number,
     orientation: "horizontal" | "vertical",
-    yawSteps: number
+    yawSteps: number,
+    billboardKind?: string
   ): void {
     const tex = this.resolveBillboardInteractTexture();
     const sig = `${anchorX}|${anchorZ}|${orientation}|${yawSteps}|${tex.uuid}`;
@@ -8836,6 +8997,7 @@ export class Game {
       anchorZ,
       orientation,
       yawSteps,
+      billboardKind,
     };
     if (
       this.billboardInteractGhost &&
@@ -8893,7 +9055,8 @@ export class Game {
       nAx,
       nAz,
       spec.orientation,
-      this.repositionDraftYaw
+      this.repositionDraftYaw,
+      spec.billboardKind
     );
     this.tileHighlight.position.set(dest.x, 0.02, dest.y);
     this.tileHighlight.visible = true;
@@ -8925,7 +9088,7 @@ export class Game {
       this.removeBillboardInteractGhost();
       return;
     }
-    const orient = this.billboardPlacementDraft.orientation;
+    const orient = this.billboardPlacementKind ? "horizontal" : this.billboardPlacementDraft.orientation;
     const yaw = 0;
     const anchorX = dest.x;
     const anchorZ = dest.y;
@@ -8937,10 +9100,50 @@ export class Game {
       yaw
     );
     this.syncBillboardFootprintHighlightTiles(placeTiles, ok);
-    this.syncBillboardInteractGhost(anchorX, anchorZ, orient, yaw);
+    this.syncBillboardInteractGhost(anchorX, anchorZ, orient, yaw, this.billboardPlacementKind);
     this.tileHighlight.position.set(anchorX, 0.02, anchorZ);
     this.tileHighlight.visible = true;
     this.clearPlacementPreview();
+  }
+
+  private patronsBoardFace(): PatronsBoardFace {
+    return (this.patronsFace ??= new PatronsBoardFace());
+  }
+
+  /** Rolls the names on, only while a Patrons board is in view. */
+  private updatePatronsBoards(now: number): void {
+    let inView = this.billboardPlacementKind === PATRONS_BOARD_KIND;
+    if (!inView) {
+      for (const [id, root] of this.billboardRoots) {
+        if (this.billboardSpecs.get(id)?.billboardKind !== PATRONS_BOARD_KIND) continue;
+        this.patronsBoardView.setFromProjectionMatrix(
+          this.patronsBoardMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+        );
+        if (this.patronsBoardView.intersectsObject(root.userData["billboardMesh"] as THREE.Mesh)) {
+          inView = true;
+          break;
+        }
+      }
+    }
+    if (inView && this.patronsBoardFace().draw(now)) this.requestRender();
+  }
+
+  /** A tap on a Patrons board outside build mode opens the list instead of walking. */
+  private patronsBoardAt(clientX: number, clientY: number): boolean {
+    if (!this.patronsBoardClickHandler || this.buildMode) return false;
+    const id = this.pickBillboardId(clientX, clientY);
+    return id !== null && this.billboardSpecs.get(id)?.billboardKind === PATRONS_BOARD_KIND;
+  }
+
+  setPatronsBoardClickHandler(fn: (() => void) | null): void {
+    this.patronsBoardClickHandler = fn;
+  }
+
+  isStandingAtPatronsBoard(): boolean {
+    if (!this.selfMesh) return false;
+    const at = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const id = this.billboardIdForFloorTile(at.x, at.y, 0);
+    return id !== null && this.billboardSpecs.get(id)?.billboardKind === PATRONS_BOARD_KIND;
   }
 
   private pickBillboardId(clientX: number, clientY: number): string | null {
@@ -9295,8 +9498,9 @@ export class Game {
     );
   }
 
-  setBillboardPlacementPreviewActive(active: boolean): void {
+  setBillboardPlacementPreviewActive(active: boolean, kind = ""): void {
     this.billboardPlacementPreview = active;
+    this.billboardPlacementKind = active ? kind : "";
     if (!active) {
       this.clearBillboardFootprintPreviewTiles();
       this.removeBillboardInteractGhost();
@@ -9657,6 +9861,14 @@ export class Game {
     );
   }
 
+  /** Colour of any floor tile, also of one nobody can walk on. Null where there is no floor. */
+  getFloorColorAt(x: number, z: number): number | null {
+    const k = tileKey(x, z);
+    if (this.extraFloorKeys.has(k)) return this.extraFloorColorByKey.get(k) ?? TERRAIN_TILE_EXTRA_COLOR;
+    if (!isBaseTile(x, z, this.roomId)) return null;
+    return this.baseFloorColorByKey.get(k) ?? this.implicitBaseFloorColorRgb(x, z) ?? TERRAIN_TILE_CORE_COLOR;
+  }
+
   private isFloorEyedropperSampleTarget(x: number, z: number): boolean {
     if (this.isFloorRecolorTarget(x, z)) return true;
     const k = tileKey(x, z);
@@ -9764,7 +9976,7 @@ export class Game {
     spawnX: number;
     spawnZ: number;
   }): void {
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     this.extraFloorKeys.clear();
     this.extraFloorColorByKey.clear();
     for (const t of opts.extraFloorTiles ?? []) {
@@ -9813,7 +10025,7 @@ export class Game {
   setExtraFloorTiles(
     tiles: readonly { x: number; z: number; colorRgb?: number }[]
   ): void {
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     this.extraFloorKeys.clear();
     this.extraFloorColorByKey.clear();
     for (const t of tiles) {
@@ -9848,7 +10060,7 @@ export class Game {
     add: readonly { x: number; z: number; colorRgb?: number }[],
     remove: readonly string[]
   ): void {
-    this.minimapRevision++;
+    this.markMinimapTilesEdited(add, remove);
     if (!this.spatialStreamRetainLoaded()) {
       for (const k of remove) {
         this.extraFloorKeys.delete(k);
@@ -9879,7 +10091,7 @@ export class Game {
   setBaseFloorColorTiles(
     tiles: readonly { x: number; z: number; colorRgb?: number }[]
   ): void {
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     this.baseFloorColorByKey.clear();
     for (const t of tiles) {
       const k = tileKey(t.x, t.z);
@@ -9903,7 +10115,7 @@ export class Game {
     remove: readonly string[],
     loadChunks?: readonly string[]
   ): void {
-    this.minimapRevision++;
+    this.markMinimapTilesEdited(add, remove);
     const effectiveRemove = this.spatialStreamRetainLoaded() ? [] : remove;
     for (const k of effectiveRemove) {
       this.baseFloorColorByKey.delete(k);
@@ -9927,7 +10139,7 @@ export class Game {
   }
 
   setRemovedBaseFloorTiles(tiles: readonly { x: number; z: number }[]): void {
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     this.removedBaseFloorKeys.clear();
     for (const t of tiles) {
       this.removedBaseFloorKeys.add(tileKey(t.x, t.z));
@@ -9947,7 +10159,7 @@ export class Game {
   }
 
   applyRemovedBaseFloorDelta(add: readonly string[], remove: readonly string[]): void {
-    this.minimapRevision++;
+    this.markMinimapTilesEdited(add, remove);
     const effectiveRemove = this.spatialStreamRetainLoaded() ? [] : remove;
     for (const k of effectiveRemove) {
       this.removedBaseFloorKeys.delete(k);
@@ -10883,6 +11095,7 @@ export class Game {
         anchorZ: b.anchorZ,
         orientation: b.orientation,
         yawSteps: b.yawSteps,
+        billboardKind: b.billboardKind,
       },
       BLOCK_SIZE,
       placeholderTex
@@ -10895,6 +11108,14 @@ export class Game {
     this.scene.add(root);
     root.updateMatrixWorld(true);
     this.billboardRoots.set(b.id, root);
+
+    if (b.billboardKind === PATRONS_BOARD_KIND) {
+      const mat = root.userData["billboardMat"] as THREE.MeshBasicMaterial;
+      mat.map = this.patronsBoardFace().texture;
+      placeholderTex.dispose();
+      this.requestRender();
+      return;
+    }
 
     if (
       b.liveChart?.range === "24h" || b.liveChart?.range === "7d"
@@ -10994,23 +11215,27 @@ export class Game {
     }
 
     // Load and create new identicon mesh
+    const mat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      side: THREE.DoubleSide,
+    });
     try {
-      const { loadIdenticonTexture } = await import("./identiconTexture.js");
-      const texture = await loadIdenticonTexture(address);
-      
+      mat.map = await loadIdenticonTexture(address, mat);
+      // Unclaimed, taken over, drawn by a later call, or the room was left while loading.
+      if (this.canvasClaims.get(k) !== address || this.canvasIdenticonMeshes.has(k)) {
+        mat.dispose();
+        return;
+      }
+
       const size = 0.9;
       const geo = new THREE.PlaneGeometry(size, size);
-      const mat = new THREE.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        side: THREE.DoubleSide,
-      });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(x, 0.02, z);
       this.scene.add(mesh);
       this.canvasIdenticonMeshes.set(k, mesh);
     } catch (err) {
+      mat.dispose();
       console.error(`[canvas] Failed to load identicon for ${address}:`, err);
     }
   }
@@ -11110,7 +11335,7 @@ export class Game {
       saleDisplayId?: string;
     }[]
   ): void {
-    this.minimapRevision++;
+    this.markMinimapRoomChanged();
     this.placedObjects.clear();
     this.blockingTileKeys.clear();
     for (const t of tiles) {
@@ -11248,7 +11473,7 @@ export class Game {
     }[],
     remove: readonly string[]
   ): void {
-    this.minimapRevision++;
+    this.markMinimapTilesEdited(add, remove);
     // Remove tiles first so that replacements don't leave stale blocking keys.
     if (!this.spatialStreamRetainLoaded()) {
       for (const k of remove) {
@@ -11986,7 +12211,7 @@ export class Game {
     if (Math.hypot(dx, dz) > this.placeRadiusBlocks + 1e-6) return null;
     if (this.noBuildTile(dest.x, dest.y)) return null;
     if (here.x === dest.x && here.y === dest.y) return null;
-    const orient = this.billboardPlacementDraft.orientation;
+    const orient = this.billboardPlacementKind ? "horizontal" : this.billboardPlacementDraft.orientation;
     const yaw = 0;
     if (!this.isBillboardFootprintFreeForPlace(dest.x, dest.y, orient, yaw)) {
       return null;
@@ -13095,6 +13320,11 @@ export class Game {
     if (this.streamObserverMode) return;
     if (!this.selfMesh || !this.tileClickHandler) return;
     this.pathPreviewGoal = null;
+    if (this.patronsBoardAt(clientX, clientY)) {
+      this.refreshPathLine();
+      this.patronsBoardClickHandler?.();
+      return;
+    }
     if (!this.buildMode && this.worldTapInterceptor?.(clientX, clientY)) {
       this.refreshPathLine();
       this.requestRender(250);
@@ -14686,7 +14916,7 @@ export class Game {
     // tiles, so the walkable-tile gate below would drop a tap on their base before the
     // interceptor sees it. Defer every tap to pointerup; the interceptor decides, and a miss
     // falls back to the normal walk resolution.
-    if (this.worldTapInterceptor && this.tileClickHandler) {
+    if ((this.worldTapInterceptor || this.patronsBoardAt(e.clientX, e.clientY)) && this.tileClickHandler) {
       this.pendingPrimaryWalk = {
         pointerId: e.pointerId,
         startX: e.clientX,
@@ -15071,6 +15301,7 @@ export class Game {
     this.clearPrefabSaveMeshGhost();
     this.removeBillboardInteractGhost();
     this.billboardPreviewPlaceholderTex.dispose();
+    this.patronsFace?.texture.dispose();
     this.signpostHintPlaceholderTexture.dispose();
     this.signpostHintDocTexture?.dispose();
     this.fogOfWar.dispose();
@@ -15595,7 +15826,7 @@ export class Game {
     marker.add(sprite);
     marker.userData.directoryIdenticonSprite = sprite;
     const ownerAtPaint = owner;
-    void loadIdenticonTexture(owner).then(
+    void loadIdenticonTexture(owner, sprite.material).then(
       (tex) => {
         if (marker.userData.directoryNameOwner !== ownerAtPaint) return;
         const current = marker.userData.directoryIdenticonSprite as THREE.Sprite | undefined;
@@ -16490,7 +16721,7 @@ export class Game {
     const m = new THREE.Matrix4();
     const normalMatrix = new THREE.Matrix3();
     for (const hit of rc.intersectObjects(this.collectPlacedBlockPickRoots(), true)) {
-      if (!hit.face || !hit.object.visible || !this.isPlacedBlockHit(hit)) continue;
+      if (!hit.face || !this.isPickHitDrawn(hit) || !this.isPlacedBlockHit(hit)) continue;
       m.copy(hit.object.matrixWorld);
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
         hit.object.getMatrixAt(hit.instanceId, m);
@@ -16513,9 +16744,18 @@ export class Game {
   surfaceYBelow(x: number, y: number, z: number): number {
     const down = new THREE.Raycaster(new THREE.Vector3(x, y, z), new THREE.Vector3(0, -1, 0));
     for (const hit of down.intersectObjects(this.collectPlacedBlockPickRoots(), true)) {
-      if (hit.object.visible && this.isPlacedBlockHit(hit)) return Math.max(0, hit.point.y);
+      if (this.isPickHitDrawn(hit) && this.isPlacedBlockHit(hit)) return Math.max(0, hit.point.y);
     }
     return 0;
+  }
+
+  /** Far zoomed out, merged batches hide the block and signpost meshes they draw. */
+  private isPickHitDrawn(hit: THREE.Intersection): boolean {
+    return (
+      hit.object.visible ||
+      this.overviewBlocks.replaces(hit.object) ||
+      this.overviewSigns.replaces(hit.object)
+    );
   }
 
   /** Pick roots also hold labels, glows and the like; those are not something to stand on. */
@@ -17482,6 +17722,7 @@ export class Game {
   resize(): void {
     const w = this.canvasHost.clientWidth;
     const h = this.canvasHost.clientHeight;
+    this.hostSize = { w, h };
     const renderScale = readWebglRenderScale();
     const dpr = Math.min(window.devicePixelRatio, 2) * renderScale;
     if (this.streamPresentationActive) {
@@ -18023,7 +18264,8 @@ export class Game {
       }
       let g = this.others.get(p.address);
       if (!g) {
-        g = this.makeAvatar(p.address, p.displayName);
+        // Its name label is drawn below, from the full state.
+        g = this.makeAvatar(p.address, p.displayName, false);
         this.others.set(p.address, g);
         this.scene.add(g);
         this.markSceneMutation("syncState:addRemoteAvatar");
@@ -18165,30 +18407,6 @@ export class Game {
    */
   private static readonly WORLDCUP_GOALIE_SEED = "NQGOALIEHOUSEKEEPER0000000000000000";
 
-  /** Lazily build + cache the shared keeper identicon, applying it to any live keeper sprites. */
-  private ensureWorldcupGoalieIdenticon(): void {
-    if (this.worldcupGoalieIdenticonTex) return;
-    void loadIdenticonTexture(Game.WORLDCUP_GOALIE_SEED)
-      .then((tex) => {
-        this.worldcupGoalieIdenticonTex = tex;
-        for (const group of this.worldcupGoalies.values()) {
-          const sprite = group.userData["keeperSprite"] as
-            | THREE.Sprite
-            | undefined;
-          if (sprite) {
-            const mat = sprite.material as THREE.SpriteMaterial;
-            mat.map = tex;
-            mat.color.setHex(0xffffff);
-            mat.needsUpdate = true;
-          }
-        }
-        this.requestRender(400);
-      })
-      .catch(() => {
-        /* keep the neutral placeholder color on failure */
-      });
-  }
-
   /**
    * A Goalie object: a billboarded "house keeper" identicon (one fixed face for every keeper)
    * with a persistent bright keeper ring at its feet, so it reads as a defender - never a player.
@@ -18201,10 +18419,16 @@ export class Game {
       transparent: true,
       depthWrite: false,
     });
-    if (this.worldcupGoalieIdenticonTex) {
-      spriteMat.map = this.worldcupGoalieIdenticonTex;
-      spriteMat.color.setHex(0xffffff);
-    }
+    void loadIdenticonTexture(Game.WORLDCUP_GOALIE_SEED, spriteMat)
+      .then((tex) => {
+        spriteMat.map = tex;
+        spriteMat.color.setHex(0xffffff);
+        spriteMat.needsUpdate = true;
+        this.requestRender(400);
+      })
+      .catch(() => {
+        /* keep the neutral placeholder color on failure */
+      });
     const sprite = new THREE.Sprite(spriteMat);
     sprite.scale.set(1.15, 1.15, 1);
     sprite.position.set(0, Game.WORLDCUP_GOALIE_HEIGHT * 0.62, 0);
@@ -18251,7 +18475,6 @@ export class Game {
   applyWorldcupGoalies(goalies: Array<{ id: string; x: number; z: number }>): void {
     const seen = new Set<string>();
     const now = performance.now();
-    if (goalies.length > 0) this.ensureWorldcupGoalieIdenticon();
     for (const g of goalies) {
       seen.add(g.id);
       let group = this.worldcupGoalies.get(g.id);
@@ -18734,14 +18957,20 @@ export class Game {
     return active;
   }
 
-  private updateMineableBlockSparkles(): boolean {
+  /** Moves the sparkles in view. Says if any block sparkles, and if one of them is in view. */
+  private updateMineableBlockSparkles(): { any: boolean; seen: boolean } {
+    // The room-entry animation moves the blocks and the view after this.
+    const settled = this.blockPhaseIn.isIdle();
     const t = this.mineableSparkleAnimTime;
     const emissivePulse = 0.5 + 0.5 * Math.sin(t * 2.35);
     let any = false;
+    let seen = false;
     for (const g of this.blockMeshes.values()) {
       const pts = g.userData["mineableSparklePoints"] as THREE.Points | undefined;
       if (!pts) continue;
       any = true;
+      if (settled && !this.viewCull.sees(g)) continue;
+      seen = true;
       for (const c of g.children) {
         if (c instanceof THREE.Mesh) {
           const mm = c.material;
@@ -18765,7 +18994,7 @@ export class Game {
       const arr = posAttr.array as Float32Array;
       const n = phases.length;
       for (let i = 0; i < n; i++) {
-        const breathe = 1 + 0.065 * Math.sin(t * 2.4 + phases[i]!);
+        const breathe = 1 + MINEABLE_SPARKLE_BREATHE * Math.sin(t * 2.4 + phases[i]!);
         arr[i * 3] = basePos[i * 3]! * breathe;
         arr[i * 3 + 1] = basePos[i * 3 + 1]! * breathe;
         arr[i * 3 + 2] = basePos[i * 3 + 2]! * breathe;
@@ -18775,7 +19004,7 @@ export class Game {
       const mat = pts.material as THREE.PointsMaterial;
       mat.opacity = 0.78 + 0.22 * Math.sin(t * 1.85);
     }
-    return any;
+    return { any, seen };
   }
 
   private updateRegrowingBlocks(nowMs: number): void {
@@ -18790,6 +19019,7 @@ export class Game {
     if (this.regrowingBlocks.size > 0) this.requestRender();
   }
 
+  /** Returns true when there are signs, in view or not. */
   private updateSignpostHintSprites(): boolean {
     const t = this.mineableSparkleAnimTime;
     const px = this.selfMesh?.position.x ?? this.cameraLookAt.x;
@@ -18922,6 +19152,29 @@ export class Game {
     return true;
   }
 
+  /** True while the camera, a marker, the spawn ring or a fading chat bubble moves in view. */
+  private seesUnrequestedMotion(): boolean {
+    if (this.viewCull.movedSinceDraw() || this.viewCull.sees(this.roomEntrySpawnRing)) return true;
+    for (const e of this.attentionMarkers.values()) {
+      if (this.viewCull.sees(e.group)) return true;
+    }
+    for (const e of this.chatBubbleByAddress.values()) {
+      if (e.material.opacity < 1 && this.viewCull.sees(e.sprite)) return true;
+    }
+    return false;
+  }
+
+  /** One frame for each new chat bubble, step of the typing dots or image loaded into a bubble. */
+  private requestRepaintedBubbles(): void {
+    for (const byAddress of [this.chatBubbleByAddress, this.typingIndicatorByAddress]) {
+      for (const e of byAddress.values()) {
+        if (e.shownVersion === e.texture.version || !this.viewCull.sees(e.sprite)) continue;
+        e.shownVersion = e.texture.version;
+        this.requestRender();
+      }
+    }
+  }
+
   tick(dt: number): void {
     const renderNow = performance.now();
     let visualActive = false;
@@ -19016,6 +19269,7 @@ export class Game {
     }
     if (this.updateCosmeticGallery(dt)) visualActive = true;
     if (this.updateSaleDisplays(dt)) visualActive = true;
+    this.updatePatronsBoards(renderNow);
     if (tickDeployableEffects()) visualActive = true;
     for (const hook of this.frameHooks) {
       if (hook(dt, renderNow)) visualActive = true;
@@ -19071,9 +19325,10 @@ export class Game {
     this.syncTutorialMineHighlight(renderNow * 0.001);
     const hasBlockClaimBar = this.syncBlockClaimProgressBar(renderNow * 0.001);
 
-    const hasMineableSparkles = this.updateMineableBlockSparkles();
+    this.viewCull.setCamera(this.camera);
+    const sparkles = this.updateMineableBlockSparkles();
     this.updateRegrowingBlocks(renderNow);
-    const hasSignpostHintMotion = this.updateSignpostHintSprites();
+    const hasSigns = this.updateSignpostHintSprites();
     const hasDirectoryPortalHover = this.updateDirectoryPortalChrome(renderNow);
     const hasTutorialMineHighlight = this.tutorialMineHighlightTile !== null;
     const hasTutorialAttentionCue = this.tutorialAttentionCueGroups.size > 0;
@@ -19099,9 +19354,14 @@ export class Game {
       if (this.portalFx.update(now, at, prefersReducedMotion(), viewDir)) visualActive = true;
     }
     // Too small to see at whole-room scale, and each would redraw the room every frame.
+    const hasSparklesOrSigns = !this.catalogPreviewActive && (sparkles.any || hasSigns);
     const hasAmbientMotion =
       !this.catalogPreviewActive &&
-      (hasMineableSparkles || hasSignpostHintMotion || hasDirectoryPortalHover);
+      (hasDirectoryPortalHover ||
+        sparkles.seen ||
+        (hasSigns && this.signpostHintGroupsBuf.some((g) => this.viewCull.sees(g))) ||
+        this.seesUnrequestedMotion());
+    this.requestRepaintedBubbles();
     if (
       blockPhaseInActive ||
       visualActive ||
@@ -19113,6 +19373,8 @@ export class Game {
       meshBuildPending
     ) {
       this.requestRender(250);
+    } else if (hasSparklesOrSigns && renderNow - this.lastRenderMono >= HIDDEN_AMBIENT_REDRAW_MS) {
+      this.requestRender();
     }
     if (hasTutorialAttentionCue) {
       this.syncTutorialAttentionCuePose();
@@ -19144,6 +19406,8 @@ export class Game {
       this.blockPhaseIn.restoreGuests();
       this.roomWarp.unmask();
       this.renderDirty = false;
+      this.lastRenderMono = renderNow;
+      this.viewCull.noteDrawn();
     }
   }
 
@@ -19716,6 +19980,7 @@ export class Game {
     entry.texture.dispose();
     entry.material.dispose();
     this.chatBubbleByAddress.delete(addr);
+    this.requestRender();
   }
 
   private updateChatBubbles(): void {
@@ -19906,6 +20171,7 @@ export class Game {
     e.texture.dispose();
     e.material.dispose();
     this.typingIndicatorByAddress.delete(addr);
+    this.requestRender();
   }
 
   private layoutTypingSprite(g: THREE.Group, entry: TypingIndicatorEntry): void {
@@ -20560,7 +20826,8 @@ export class Game {
     displayName: string,
     away: boolean,
     nameplatePreset?: string | null,
-    playerLevel?: number | null
+    playerLevel?: number | null,
+    membership?: PlayerState["membership"]
   ): void {
     const oldSprite = g.userData.nameSprite as THREE.Sprite | undefined;
     const oldTex = g.userData.nameTexture as THREE.CanvasTexture | undefined;
@@ -20580,6 +20847,7 @@ export class Game {
         borderColor: nameplateColorForPreset(nameplatePreset) ?? undefined,
         nameplatePreset,
         playerLevel,
+        membership,
       }
     );
     g.userData.nameSprite = nameSprite;
@@ -20599,7 +20867,7 @@ export class Game {
       adminInvisible: invisible,
       frozen,
     });
-    const state = `${away ? 1 : 0}\0${labelName}\0${p.cosmeticNameplate ?? ""}\0${invisible ? 1 : 0}\0${frozen ? 1 : 0}\0${p.playerLevel ?? ""}`;
+    const state = `${away ? 1 : 0}\0${labelName}\0${p.cosmeticNameplate ?? ""}\0${invisible ? 1 : 0}\0${frozen ? 1 : 0}\0${p.playerLevel ?? ""}\0${p.membership ?? ""}`;
     if (g.userData.nameLabelSyncState === state) {
       this.syncAdminInvisibleAvatarOpacity(g, invisible);
       return;
@@ -20611,7 +20879,8 @@ export class Game {
       labelName,
       away,
       p.cosmeticNameplate,
-      p.playerLevel
+      p.playerLevel,
+      p.membership
     );
     this.syncNameLabelScaleAndPosition(g);
     this.syncAdminInvisibleAvatarOpacity(g, invisible);
@@ -20663,7 +20932,11 @@ export class Game {
     });
   }
 
-  private makeAvatar(address: string, displayName?: string): THREE.Group {
+  private makeAvatar(
+    address: string,
+    displayName?: string,
+    withNameLabel = true
+  ): THREE.Group {
     const g = new THREE.Group();
     g.userData.address = address;
     g.userData.displayName = displayName ?? "";
@@ -20695,16 +20968,18 @@ export class Game {
       mat.map = tex;
       mat.color.setHex(0xffffff);
       mat.needsUpdate = true;
+      this.requestRender();
       if (this.wardrobeAvatarPreviewPort?.avatarGroup === g) {
         this.renderWardrobeAvatarPreview();
       }
     };
 
+    const loading = loadIdenticonTexture(address, mat);
     const cached = peekIdenticonTexture(address);
     if (cached) {
       applyIdenticonTexture(cached);
     } else {
-      void loadIdenticonTexture(address)
+      void loading
         .then((tex) => {
           if (g.userData["address"] !== address) return;
           applyIdenticonTexture(tex);
@@ -20714,6 +20989,7 @@ export class Game {
         });
     }
 
+    if (!withNameLabel) return g;
     const label = displayName || walletDisplayName(address);
     const { sprite: nameSprite, texture: nameTex } = createNameLabelSprite(
       label,
@@ -20891,6 +21167,7 @@ export class Game {
     spec: {
       orientation: "horizontal" | "vertical";
       yawSteps: number;
+      billboardKind?: string;
     },
     texture: THREE.Texture,
     scale = INSPECTOR_BILLBOARD_PREVIEW_SCALE
@@ -20902,6 +21179,7 @@ export class Game {
         anchorZ: 0,
         orientation: spec.orientation,
         yawSteps: spec.yawSteps,
+        billboardKind: spec.billboardKind,
       },
       BLOCK_SIZE,
       texture
@@ -21022,6 +21300,7 @@ export class Game {
             {
               orientation: spec.orientation,
               yawSteps: spec.yawSteps,
+              billboardKind: spec.billboardKind,
             },
             tex
           );
@@ -21708,6 +21987,7 @@ export class Game {
     }
     const port = this.getOrCreateDockStripBakePort();
     this.clearDockStripBakeBlockSlot(port);
+    port.blockSlot.position.set(0, 0, 0);
     port.floor.visible = true;
     applyWalkableFloorTileMaterials(port.floor, false, true);
     if (tool === "noWalk") {
@@ -21759,25 +22039,24 @@ export class Game {
     this.disposeDockStripBakePort();
   }
 
-  prewarmDockStripThumbnails(): void {
-    this.getDockStripThumbnailDataUrls([
+  /** One job per build dock thumbnail, so the caller can spread them out; a baked one costs nothing. */
+  dockStripThumbnailJobs(): (() => void)[] {
+    const shapes = ["cube", "hex", "pyramid", "sphere", "ramp"] as const;
+    const floorTools = ["floor", "noWalk", "spawn"] as const;
+    /* No signpost: its dock slot uses a drawn icon. */
+    const tools = [
       "teleporter",
       "gate",
       "unlock-pad",
       "billboard",
-      "signpost",
       "attention-marker",
-    ]);
-    this.getTerrainDockShapeThumbnailDataUrls([
-      "cube",
-      "hex",
-      "pyramid",
-      "sphere",
-      "ramp",
-    ]);
-    this.getRoomFloorToolDockThumbnailDataUrl("floor");
-    this.getRoomFloorToolDockThumbnailDataUrl("noWalk");
-    this.getRoomFloorToolDockThumbnailDataUrl("spawn");
+    ] as const;
+    return [
+      ...shapes.map((s) => () => void this.getTerrainDockShapeThumbnailDataUrls([s])),
+      ...tools.map((t) => () => void this.getDockStripThumbnailDataUrls([t])),
+      /* Last: these restyle the floor tile that the others stand on. */
+      ...floorTools.map((t) => () => void this.getRoomFloorToolDockThumbnailDataUrl(t)),
+    ];
   }
 
   /** First-person toggle (not wired in this build). */
@@ -22740,6 +23019,8 @@ export class Game {
         const mat = obj.material;
         if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
         else mat.dispose();
+      } else if (obj instanceof THREE.Sprite) {
+        obj.material.dispose();
       }
     });
     const fx = group.userData.deployableFx as PersistentDeployableFx | null | undefined;

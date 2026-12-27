@@ -26,6 +26,10 @@ export const WILDS_ENABLED = envFlag(
   (process.env.NODE_ENV || "development") !== "production"
 );
 
+/** Commands of the client's dev panel (`wildsDevKnockout`). Never in production. */
+export const WILDS_DEV_COMMANDS =
+  WILDS_ENABLED && (process.env.NODE_ENV || "development") !== "production";
+
 export const WILDS_ROOM_ID = "dev-wilds";
 export const WILDS_DISPLAY_NAME = "Wilds (dev)";
 

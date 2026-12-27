@@ -5,7 +5,6 @@ import {
   isShopPubliclyOpen,
   resetSessionShopAccess,
   shopEnabledFromEnvFlag,
-  SHOP_COMING_SOON_BODY,
   SHOP_COMING_SOON_HEADING,
 } from "./shopAccess.js";
 
@@ -49,6 +48,5 @@ describe("shopAccess", () => {
 
   it("uses COMING SOON copy", () => {
     expect(SHOP_COMING_SOON_HEADING).toBe("COMING SOON");
-    expect(SHOP_COMING_SOON_BODY).toMatch(/isn't open yet/i);
   });
 });

@@ -6,7 +6,56 @@ const CUSTOM_PROFANITY_WORDS = [
   "nimporn",
 ];
 
-const profanityFilter = new Filter();
+/** `bad-words`, checking its whole list with one expression instead of one per word. */
+class OnePassFilter extends Filter {
+  private pattern: RegExp | null = null;
+
+  /** Longest entries first, so that a match is the longest one at its place. */
+  private listed(): RegExp {
+    this.pattern ??= new RegExp(
+      `\\b(?:${[...this.list]
+        .sort((a, b) => b.length - a.length)
+        .map((word) => word.replace(/(\W)/g, "\\$1"))
+        .join("|")})\\b`,
+      "gi"
+    );
+    this.pattern.lastIndex = 0;
+    return this.pattern;
+  }
+
+  override isProfane(text: string): boolean {
+    return this.listed().test(text);
+  }
+
+  /** Masks every listed entry and leaves the rest of the text exactly as it is. */
+  override clean(text: string): string {
+    const listed = this.listed();
+    let out = "";
+    let done = 0;
+    for (let m = listed.exec(text); m; m = listed.exec(text)) {
+      const end = m.index + m[0].length;
+      if (end > done) {
+        const from = Math.max(done, m.index);
+        out += text.slice(done, from) + text.slice(from, end).replace(/\S/g, "*");
+        done = end;
+      }
+      // Entries can overlap: look again from the next character.
+      listed.lastIndex = m.index + 1;
+    }
+    out += text.slice(done);
+    // An underscore counts as a letter above; words joined by one are checked one by one.
+    return out.replace(/[a-z0-9]+/gi, (word) =>
+      this.isProfane(word) ? "*".repeat(word.length) : word
+    );
+  }
+
+  override addWords(...words: string[]): void {
+    super.addWords(...words);
+    this.pattern = null;
+  }
+}
+
+const profanityFilter = new OnePassFilter();
 if (CUSTOM_PROFANITY_WORDS.length > 0) {
   profanityFilter.addWords(...CUSTOM_PROFANITY_WORDS);
 }
@@ -33,7 +82,7 @@ export function censorChat(raw: string): CensorChatResult {
   if (!profanityFilter.isProfane(input)) {
     return { censored: input, wasFiltered: false };
   }
-  const censored = profanityFilter.clean(input).trim();
+  const censored = profanityFilter.clean(input);
   return {
     censored,
     wasFiltered: true,

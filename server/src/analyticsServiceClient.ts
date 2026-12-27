@@ -53,19 +53,18 @@ function overviewTimeoutMs(): number {
   return 180_000;
 }
 
-async function analyticsFetch(
+async function analyticsFetchBytes(
   path: string,
   init: RequestInit,
   opts?: { timeoutMs?: number }
-): Promise<{ ok: boolean; status: number; json: unknown | null; text: string }> {
+): Promise<{ ok: boolean; status: number; body: Buffer }> {
   const base = getAnalyticsServiceBaseUrl();
   const secret = apiSecret();
   if (!base || !secret) {
     return {
       ok: false,
       status: 0,
-      json: null,
-      text: "analytics_service_not_configured",
+      body: Buffer.from("analytics_service_not_configured"),
     };
   }
   const url = `${normalizeAnalyticsServiceBaseUrl(base)}${path}`;
@@ -79,18 +78,39 @@ async function analyticsFetch(
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await res.text();
-    let json: unknown | null = null;
+    return { ok: res.ok, status: res.status, body: Buffer.from(await res.arrayBuffer()) };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, status: 0, body: Buffer.from(msg) };
+  }
+}
+
+async function analyticsFetch(
+  path: string,
+  init: RequestInit,
+  opts?: { timeoutMs?: number }
+): Promise<{ ok: boolean; status: number; json: unknown | null; text: string }> {
+  const { ok, status, body } = await analyticsFetchBytes(path, init, opts);
+  const text = body.toString("utf8");
+  let json: unknown | null = null;
+  if (status !== 0) {
     try {
       json = JSON.parse(text) as unknown;
     } catch {
       json = null;
     }
-    return { ok: res.ok, status: res.status, json, text };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, status: 0, json: null, text: msg };
   }
+  return { ok, status, json, text };
+}
+
+/** Session replay data (`/v1/replay/*`), as the bytes the Analytics Service sent. */
+export async function fetchReplayBytes(
+  path: string,
+  query: URLSearchParams
+): Promise<AnalyticsServiceReadResult<Buffer>> {
+  const r = await analyticsFetchBytes(`/v1/replay/${path}?${query}`, { method: "GET" }, { timeoutMs: 120_000 });
+  if (r.ok) return { ok: true, value: r.body };
+  return { ok: false, error: r.body.toString("utf8") || `HTTP ${r.status}`, status: r.status || undefined };
 }
 
 function enrichOverviewSnapshot(raw: unknown): unknown {

@@ -1,10 +1,5 @@
 import { createIntl, createIntlCache, type IntlShape } from "@formatjs/intl";
-import en from "./locales/en.json" with { type: "json" };
-import es from "./locales/es.json" with { type: "json" };
-import fil from "./locales/fil.json" with { type: "json" };
-import ptBR from "./locales/pt-BR.json" with { type: "json" };
-import tr from "./locales/tr.json" with { type: "json" };
-import vi from "./locales/vi.json" with { type: "json" };
+import { getCatalog, type Catalog } from "./catalogs.js";
 import {
   DEFAULT_LOCALE,
   type SupportedLocale,
@@ -15,23 +10,11 @@ export type MessageValues = Record<
   string | number | boolean | Date | null | undefined
 >;
 
-type Catalog = Record<string, string>;
-
-const CATALOGS: Record<SupportedLocale, Catalog> = {
-  en: en as Catalog,
-  tr: tr as Catalog,
-  "pt-BR": ptBR as Catalog,
-  vi: vi as Catalog,
-  es: es as Catalog,
-  fil: fil as Catalog,
-};
-
 const intlCache = createIntlCache();
 
 function mergeMessages(locale: SupportedLocale): Catalog {
-  if (locale === "en") return { ...CATALOGS.en };
-  const merged: Catalog = { ...CATALOGS.en };
-  for (const [key, value] of Object.entries(CATALOGS[locale])) {
+  const merged: Catalog = { ...getCatalog("en") };
+  for (const [key, value] of Object.entries(getCatalog(locale) ?? {})) {
     if (typeof value === "string" && value.length > 0) {
       merged[key] = value;
     }
@@ -75,7 +58,7 @@ export function createTranslator(
   }
 
   function t(id: string, values?: MessageValues): string {
-    const defaultMessage = CATALOGS.en[id] ?? id;
+    const defaultMessage = getCatalog("en")[id] ?? id;
     try {
       return intl.formatMessage({ id, defaultMessage }, values as Record<string, string | number | boolean | Date>);
     } catch {
@@ -99,7 +82,7 @@ export function createTranslator(
       };
     },
     en(id) {
-      return CATALOGS.en[id];
+      return getCatalog("en")[id];
     },
   };
 }

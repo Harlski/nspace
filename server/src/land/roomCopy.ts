@@ -91,14 +91,14 @@ function copyProps(props: TerrainProps, o: CopyOptions, move: Move): TerrainProp
     if (!("targetRoomId" in tp)) return null;
     if (tp.targetRoomId === o.sourceRoomId) {
       const to = move(tp.targetX, tp.targetZ);
+      const { targetRoomDisplayName: _name, ...rest } = tp;
       out.teleporter = {
-        ...tp,
+        ...rest,
         targetRoomId: o.landRoomId,
         targetX: to.x,
         targetZ: to.z,
         ...(tp.pairedPeerKey ? { pairedPeerKey: moveKey(tp.pairedPeerKey, move) } : {}),
       };
-      delete out.teleporter.targetRoomDisplayName;
     } else if (!o.mayExposeRoom(tp.targetRoomId)) {
       return null;
     }

@@ -82,12 +82,12 @@ The **`payment-intent`** service is a **separate** Node container from `nspace` 
 | Method | Path | Purpose |
 |--------|------|--------|
 | `GET` | `/health` | Liveness (no auth) |
-| `GET` | `/v1/meta/features` | Lists registered `featureKind` strings |
+| `GET` | `/v1/meta/features` | Lists registered `featureKind` strings, and the wallet each one is paid to (`recipients`) |
 | `POST` | `/v1/intents` | Create intent: `featureKind`, `payerWallet`, optional `featurePayload`, optional `idempotencyKey` → `{ intent: { intentId, amountLuna, recipient, memo, … } }` |
 | `GET` | `/v1/intents/:intentId` | Read status |
 | `POST` | `/v1/intents/:intentId/verify` | Body `{ "txHash": "…" }` → `{ ok, intent, chainMessage? }`; checks recipient, sender = payer, value ≥ quoted amount, memo matches, confirmations |
 
-**Extending:** register new `PaymentFeatureHandler` modules (see `payment-intent-service/src/features/`). Built-in kinds include `nspace.test.min` (integration tests), **`nspace.billboard.slot`** (paid Hub billboard campaigns — quote via `BILLBOARD_SLOT_NIM` or `BILLBOARD_SLOT_NIM_LUNA` on the payment-intent service), **`nspace.cosmetic.unlock`** (cosmetic shop — `featurePayload.amountLuna` + `cosmeticSku` from game server at intent create), **`nspace.unlock_pad`** (paid Unlock Pad crossing — `featurePayload.roomId`, `instanceId`, `amountLuna`), and reserved stubs `nspace.username.exclusive`, `nspace.teleporter.purchase`, `nspace.land.grant`. After adding a feature kind, rebuild and recreate the `payment-intent` container so `/v1/intents` recognizes it.
+**Extending:** register new `PaymentFeatureHandler` modules (see `payment-intent-service/src/features/`). Built-in kinds include `nspace.test.min` (integration tests), **`nspace.billboard.slot`** (paid Hub billboard campaigns — quote via `BILLBOARD_SLOT_NIM` or `BILLBOARD_SLOT_NIM_LUNA` on the payment-intent service), **`nspace.cosmetic.unlock`** (cosmetic shop — `featurePayload.amountLuna` + `cosmeticSku` from game server at intent create), **`nspace.unlock_pad`** (paid Unlock Pad crossing — `featurePayload.roomId`, `instanceId`, `amountLuna`), and reserved stubs `nspace.username.exclusive`, `nspace.teleporter.purchase`. **`nspace.land.grant`** (land) and **`nspace.membership`** (`featurePayload.level`, `months`, `amountLuna`) are priced by the game server. After adding a feature kind, rebuild and recreate the `payment-intent` container so `/v1/intents` recognizes it.
 
 **Billboard campaigns (game server):** set `PAYMENT_INTENT_SERVICE_URL` + `PAYMENT_INTENT_API_SECRET` on the game server; optional `BILLBOARD_SLOT_NIM` (default **10**), `BILLBOARD_SLOT_DURATION_DAYS` (default **7**), `CAMPAIGN_STORE_SQLITE_PATH` (default `server/data/campaigns.sqlite`). Players manage campaigns at **`/advertise`**.
 
@@ -195,7 +195,7 @@ docker compose logs
 
 **`payment-intent` keeps restarting:** The sidecar requires `PAYMENT_INTENT_API_SECRET` and `PAYMENT_INTENT_RECIPIENT_ADDRESS` (and usually `NIM_NETWORK`). Put them in the **repository root** `.env` so Compose can substitute them into the service, or define them in `server/.env` (loaded via `env_file`). Check: `docker compose logs payment-intent --tail 30`.
 
-**`payout` keeps restarting:** The sidecar requires `PAYOUT_SERVICE_API_SECRET` and usually `NIM_PAYOUT_PRIVATE_KEY`. Put them in the **repository root** `.env`. Check: `docker compose logs payout --tail 30`.
+**`payout` keeps restarting:** The sidecar requires `PAYOUT_SERVICE_API_SECRET` and usually `NIM_PAYOUT_PRIVATE_KEY`. Put them in the **repository root** `.env`. Check: `docker compose logs payout --tail 30`. If the log says `Refusing to start`, a data file is damaged: follow "Unreadable data files" in [nim-payout-tracing.md](nim-payout-tracing.md) and do not delete the file.
 
 **Update to latest code:**
 ```bash
@@ -218,7 +218,9 @@ docker compose up -d
 
 ### CI/CD Integration
 
-See [docs/deploy-github-docker.md](../docs/deploy-github-docker.md) for GitHub Actions automated deployment setup. That workflow may call **`POST /api/hooks/pre-deploy-restart`** and wait **60s** when **`DEPLOY_RESTART_HOOK_SECRET`** is set in host `.env`, then stops the stack, writes **`backups/nspace-data-<timestamp>.tar.gz`** on the host (full `data/` tree), then updates git and rebuilds.
+See [docs/deploy-github-docker.md](../docs/deploy-github-docker.md) for GitHub Actions automated deployment setup. It runs [`scripts/deploy-on-host.sh`](../scripts/deploy-on-host.sh) on the host: build and copy `data/` while the stack runs, optional 60 s player countdown, then a short stop to finish the copy and switch version. The backup ends up in **`backups/nspace-data-<timestamp>.tar.gz`** (full `data/` tree).
+
+`docker-compose.yml` reads `NSPACE_IMAGE_TAG` (default `latest`) for the image tags. Only the deploy script sets it, to build `:next` images beside the running ones. Do not put it in `.env`.
 
 ## Manual Docker Build (without Compose)
 

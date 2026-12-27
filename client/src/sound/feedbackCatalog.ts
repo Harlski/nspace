@@ -28,6 +28,7 @@ export const FEEDBACK_ITEMS: readonly FeedbackItem[] = [
   effect("wilds-warning", ["wilds-warning"]),
   effect("wilds-hit", ["wilds-hit"]),
   effect("level-up", ["level-up"]),
+  effect("wilds-portal", ["portal-pull", "portal-pop"]),
   { id: "general", channel: null, sample: null },
 ];
 

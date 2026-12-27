@@ -8,9 +8,14 @@
  *
  * Catalogue today:
  * - `banner`: a Header Announcement in the in-game header marquee. Scope `events.banner`.
+ * - `gold-sub`: somebody subscribed on Twitch, so the Resident's Space (or the public
+ *   square) turns gold for a while.
+ *   How much, how often and whether at all is set on `/admin/land`. Scope `events.gold-sub`.
  */
 
-export const INTEGRATION_EVENT_TYPES = ["banner"] as const;
+import type { GoldSubResult } from "../goldRoom/index.js";
+
+export const INTEGRATION_EVENT_TYPES = ["banner", "gold-sub"] as const;
 export type IntegrationEventType = (typeof INTEGRATION_EVENT_TYPES)[number];
 
 export const BANNER_TEXT_MAX = 160;
@@ -30,7 +35,14 @@ export type BannerEvent = {
   seconds: number;
 };
 
-export type IntegrationEvent = BannerEvent;
+export type GoldSubEvent = {
+  type: "gold-sub";
+  idempotencyKey: string;
+  /** Twitch name of the subscriber. */
+  name: string;
+};
+
+export type IntegrationEvent = BannerEvent | GoldSubEvent;
 
 export type ParseResult =
   | { ok: true; event: IntegrationEvent }
@@ -56,6 +68,11 @@ export function parseIntegrationEvent(body: unknown): ParseResult {
   const idempotencyKey = String(b.idempotencyKey ?? "").trim();
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) {
     return { ok: false, error: "bad_idempotency_key" };
+  }
+  if (b.type === "gold-sub") {
+    const name = sanitizeBannerText(b.name);
+    if (!name) return { ok: false, error: "missing_name" };
+    return { ok: true, event: { type: "gold-sub", idempotencyKey, name: name.slice(0, 50) } };
   }
   if (b.type !== "banner") {
     return { ok: false, error: "unknown_event_type" };
@@ -85,6 +102,8 @@ export type BannerSink = (a: { id: string; text: string; durationMs: number }) =
 export function createIntegrationEventHandler(deps: {
   nowMs: () => number;
   showBanner: BannerSink;
+  /** Remembers the key itself, also across restarts. */
+  goldForSub?: (key: string, name: string) => GoldSubResult;
   bannerMinGapMs?: number;
 }) {
   const minGap = deps.bannerMinGapMs ?? BANNER_MIN_GAP_MS;
@@ -100,6 +119,12 @@ export function createIntegrationEventHandler(deps: {
   }
 
   return function handle(keyId: string, event: IntegrationEvent): EventOutcome {
+    if (event.type === "gold-sub") {
+      const r = deps.goldForSub?.(`${keyId}:${event.idempotencyKey}`, event.name) ?? { ok: false, error: "off" };
+      if (r.ok) return { status: 200, body: { type: event.type, ...r } };
+      // Without a price it is worth another try; the other two are an answer.
+      return { status: r.error === "no_price" ? 503 : 409, body: { error: r.error } };
+    }
     const now = deps.nowMs();
     prune(now);
     const dedupeKey = `${keyId}\u0000${event.idempotencyKey}`;

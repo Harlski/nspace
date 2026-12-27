@@ -64,3 +64,11 @@ test("draws each identicon once and yields between them", async () => {
   assert.equal(new Set(drawn).size, 3);
   assert.ok(turns >= 3, `the event loop ran between draws (${turns} turns)`);
 });
+
+test("the identicon bytes do not depend on the server process", async () => {
+  for (const wallet of [A, B, C]) {
+    const svg = Buffer.from((await nimiqIdenticonDataUrl(wallet)).split(",")[1]!, "base64").toString();
+    assert.match(svg, /<clipPath id="hexagon-clip-0">/);
+    assert.match(svg, /<g clip-path="url\(#hexagon-clip-0\)">/);
+  }
+});

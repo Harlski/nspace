@@ -1,0 +1,66 @@
+/* The look of Nimiq Space for a game's frame. The colors are set by Space when the frame opens. */
+:root {
+  --p1: #f6ae2d;
+  --p2: #38b6ff;
+  --text: #eef1f6;
+  --muted: rgba(226, 232, 240, 0.7);
+  --surface: rgba(255, 255, 255, 0.07);
+  --edge: rgba(255, 255, 255, 0.14);
+  --radius: 10px;
+  --font: system-ui, sans-serif;
+  --max-height: 420px;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  background: transparent;
+  overflow: hidden;
+}
+body {
+  margin: 0;
+  color: var(--text);
+  font: 600 14px/1.35 var(--font);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  font: inherit;
+  color: inherit;
+  touch-action: manipulation;
+}
+button:not(:disabled) {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+/* grid() from space.js. As wide as the panel, and never higher than it may be. */
+.grid {
+  --column: -1;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), 1fr);
+  gap: 4px;
+  width: min(100%, calc((var(--max-height) - 12px) * var(--columns) / var(--rows)));
+  margin: 0 auto;
+  padding: 2px;
+}
+.grid button {
+  position: relative;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

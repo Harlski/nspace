@@ -5,13 +5,16 @@
 # these files from disk relative to this compose file.
 #
 # Merge order: later files override earlier ones on duplicate keys.
+#
+# NSPACE_IMAGE_TAG is set only by scripts/deploy-on-host.sh, to build a new version next to the
+# running one. Leave it unset otherwise.
 
 services:
   nim-chart:
     build:
       context: ./nim-chart-service
       dockerfile: Dockerfile
-    image: nspace-nim-chart:latest
+    image: nspace-nim-chart:${NSPACE_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:3080:3080"
@@ -26,7 +29,7 @@ services:
       context: .
       args:
         VITE_NIM_CHART_API_URL: ${VITE_NIM_CHART_API_URL:-}
-    image: nspace:latest
+    image: nspace:${NSPACE_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       # Bind locally if nginx/Caddy terminates TLS on the host
@@ -47,6 +50,8 @@ services:
       PAYOUT_SERVICE_API_SECRET: ${PAYOUT_SERVICE_API_SECRET:-}
       ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics:3092}
       ANALYTICS_SERVICE_API_SECRET: ${ANALYTICS_SERVICE_API_SECRET:-}
+      # Watched on `/admin/system` only; players reach it through the web server.
+      NIM_CHART_SERVICE_URL: ${NIM_CHART_SERVICE_URL:-http://nim-chart:3080}
       # Same network as payment-intent / payout: the payment monitor's backup light client uses it.
       NIM_NETWORK: ${NIM_NETWORK:-testalbatross}
       # Strip hot-wallet key if still present in shared env_file (signer lives on payout only).
@@ -66,7 +71,7 @@ services:
     build:
       context: .
       dockerfile: analytics-service/Dockerfile
-    image: nspace-analytics:latest
+    image: nspace-analytics:${NSPACE_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:3092:3092"
@@ -93,7 +98,7 @@ services:
     build:
       context: .
       dockerfile: payment-intent-service/Dockerfile
-    image: nspace-payment-intent:latest
+    image: nspace-payment-intent:${NSPACE_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:3090:3090"
@@ -119,7 +124,7 @@ services:
     build:
       context: .
       dockerfile: payout-service/Dockerfile
-    image: nspace-payout:latest
+    image: nspace-payout:${NSPACE_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:3091:3091"

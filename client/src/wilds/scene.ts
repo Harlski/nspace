@@ -419,7 +419,7 @@ function makeCrystals(color: number, emissive: number, height = 0.75): { full: T
   return { full, depleted };
 }
 
-function nodeParts(kind: NodeWire["kind"]): { full: THREE.Object3D; depleted: THREE.Object3D } {
+export function nodeParts(kind: NodeWire["kind"]): { full: THREE.Object3D; depleted: THREE.Object3D } {
   switch (kind) {
     case "tree":
       return makeTree();
@@ -445,7 +445,7 @@ function nodeParts(kind: NodeWire["kind"]): { full: THREE.Object3D; depleted: TH
 }
 
 /** Decor on a wall tile, by style. Water walls are just floor colour. */
-function makeWallDecor(style: WallStyle, x: number, z: number): THREE.Object3D | null {
+export function makeWallDecor(style: WallStyle, x: number, z: number): THREE.Object3D | null {
   const h = ((x * 73856093) ^ (z * 19349663)) >>> 0;
   const r = (n: number) => ((h >>> n) & 255) / 255;
   const g = new THREE.Group();
@@ -598,7 +598,7 @@ function hashId(id: string): number {
  * Voxel enemy model. `id` seeds a variant (palette + accessory) and a slight size jitter so
  * a zone's enemies don't all look identical. Front faces +z. Units below are voxels.
  */
-function makeEnemyBody(
+export function makeEnemyBody(
   kind: EnemyWire["kind"],
   id = ""
 ): {
@@ -979,7 +979,7 @@ const BAG_SPARKLES = 9;
  * Loot bag: a faceted sack tied with gold, a soft gold glow on the ground and small gold cubes
  * drifting up out of the neck (animated in `update`). A grave adds a headstone behind it.
  */
-function makeBag(kind: "drop" | "grave"): THREE.Group {
+export function makeBag(kind: "drop" | "grave"): THREE.Group {
   const g = new THREE.Group();
   const z = kind === "grave" ? 0.08 : 0;
   if (kind === "grave") {
@@ -1072,6 +1072,8 @@ export class WildsScene {
   private worldPerPx = 0.015;
   private targetId: { kind: Pickable["kind"]; id: string } | null = null;
   private time = 0;
+
+  private wallList: Array<{ x: number; z: number; style: WallStyle }> = [];
 
   constructor() {
     this.root.name = "wilds";
@@ -1268,7 +1270,14 @@ export class WildsScene {
 
   // ------------------------------------------------------------------ zone dressing
 
+  /** What stands on the ground, by tile: for the piece of it that goes to the Overspace. */
+  groundThings(): Array<{ kind: "wall"; style: WallStyle; x: number; z: number } | { kind: "node"; node: NodeWire["kind"]; x: number; z: number }> {
+    const nodes = [...this.nodes.values()].map((v) => ({ kind: "node" as const, node: v.wire.kind, x: v.wire.x, z: v.wire.z }));
+    return [...this.wallList.map((w) => ({ kind: "wall" as const, ...w })), ...nodes];
+  }
+
   setWalls(list: Array<{ x: number; z: number; style: WallStyle }>): void {
+    this.wallList = list;
     for (const c of [...this.walls.children]) this.removeObj(c);
     for (const w of list) {
       const d = makeWallDecor(w.style, w.x, w.z);

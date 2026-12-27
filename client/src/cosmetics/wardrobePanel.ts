@@ -20,33 +20,26 @@ import {
   slotAriaLabel,
 } from "./wardrobeSlotTip.js";
 import {
+  isShaperReachable,
   isShopPubliclyOpen,
-  SHOP_COMING_SOON_BODY,
   SHOP_COMING_SOON_HEADING,
 } from "./shopAccess.js";
+import { shopPriceNim, shopRefreshLabel, shopRotatesDaily } from "./shopShelf.js";
+import { nimiqIconUseMarkup } from "../ui/nimiqIcons.js";
 
 function isPassiveSlotId(slot: string): slot is PassiveSlotId {
   return (PASSIVE_SLOTS as readonly string[]).includes(slot);
 }
 
-function nimPriceLabel(priceLuna: string): string {
-  const n = Number(priceLuna);
-  if (!Number.isFinite(n) || n <= 0) return "Free";
-  return `${(n / 100_000).toFixed(2)} NIM`;
-}
-
 function shopSlotLabel(slot: string): string {
   if (isPassiveSlotId(slot)) return SLOT_LABELS[slot];
-  if (slot === "deployable") return "Deployable";
+  if (slot === "deployable") return "Usable";
   return slot;
 }
 
 const SLOT_COMING_SOON = new Set<PassiveSlotId>([]);
 
 export const WARDROBE_SLOT_EMPTY_COPY = "Nothing to unlock yet";
-
-export const SHOP_ACHIEVEMENTS_ONLY_COPY =
-  "Earn cosmetics through Achievements - more styles coming soon.";
 
 export type WardrobeSlotStatusInput = {
   slot: PassiveSlotId;
@@ -81,6 +74,8 @@ type PreviewHandlers = {
   ) => void;
   /** Navigate to the in-world cosmetic shop (Shaper room). */
   onVisitCosmeticShop?: () => void;
+  /** Switch the host profile to its Achievements tab. */
+  onOpenAchievements?: () => void;
   /** Hide the panel's own Wardrobe/Shop tab strip (the host drives view via `setView`). */
   hideTabs?: boolean;
   /** Separate window for the Bag (owned items). Without one, the Bag renders under the character. */
@@ -205,8 +200,10 @@ export function mountWardrobePanel(
   let selectedBagSku: string | null = null;
   /** Per-slot preview override; missing key = use saved loadout. */
   const slotPreview = new Map<PassiveSlotId, string | null>();
-  /** Featured shop card selected for Wardrobe Preview on the mini doll. */
+  /** Shop shelf tile tried on by the mini doll. */
   let selectedShopSku: string | null = null;
+  /** Cosmetic Unlock in progress; blocks a second checkout until it settles. */
+  let buyingSku: string | null = null;
   let previewCanvas: HTMLCanvasElement | null = null;
   // The avatar preview is an expensive WebGL canvas. We keep the SAME element across wardrobe
   // re-renders (e.g. opening/closing a slot dropdown) so its renderer/scene is never torn down
@@ -306,7 +303,11 @@ export function mountWardrobePanel(
     return rows;
   }
 
-  async function equipSku(slot: PassiveSlotId, sku: string | null): Promise<void> {
+  async function equipSku(
+    slot: PassiveSlotId,
+    sku: string | null,
+    equipOpts?: { quiet?: boolean }
+  ): Promise<void> {
     if (!loadCachedSession()?.token) return;
     try {
       await updateLoadoutSlot(slot, sku);
@@ -314,7 +315,7 @@ export function mountWardrobePanel(
       opts.onPreviewSlot?.(slot, undefined);
       await refresh();
       opts.onLoadoutChanged?.();
-      showNote(sku ? "Equipped." : "Unequipped.");
+      if (!equipOpts?.quiet) showNote(sku ? "Equipped." : "Unequipped.");
     } catch (e) {
       showNote(String(e), true);
     }
@@ -431,13 +432,16 @@ export function mountWardrobePanel(
     body.replaceChildren();
     const layout = document.createElement("div");
     layout.className = "wardrobe-shop wardrobe-shop--skeleton";
-    const heading = document.createElement("h3");
-    heading.className = "wardrobe-shop__heading";
-    heading.textContent = "Shop";
-    const block = document.createElement("div");
-    block.className = "wardrobe-shop__skeleton-block";
-    block.setAttribute("aria-hidden", "true");
-    layout.append(heading, block);
+    layout.setAttribute("aria-label", "Shop loading");
+    const grid = document.createElement("div");
+    grid.className = "wardrobe-shop__grid";
+    for (let i = 0; i < 6; i++) {
+      const block = document.createElement("div");
+      block.className = "wardrobe-shop__skeleton-block";
+      block.setAttribute("aria-hidden", "true");
+      grid.appendChild(block);
+    }
+    layout.appendChild(grid);
     body.appendChild(layout);
   }
 
@@ -718,235 +722,289 @@ export function mountWardrobePanel(
     opts.bagHost?.replaceChildren();
   }
 
-  async function buyEntry(entry: ShopEntry, btn: HTMLButtonElement): Promise<void> {
+  async function buyEntry(entry: ShopEntry): Promise<void> {
+    if (buyingSku) return;
     if (!loadCachedSession()?.token) {
       showNote("Sign in with your wallet to buy.", true);
       return;
     }
-    previewShopEntry(entry);
-    const original = btn.textContent;
+    buyingSku = entry.cosmeticSku;
+    syncShopDetail();
     try {
-      btn.disabled = true;
       const result = await runCosmeticUnlockCheckout(entry.cosmeticSku, (msg) =>
         showNote(msg)
       );
       if (result.ok) {
-        showNote(`Unlocked ${entry.displayName}!`);
         await refresh();
+        showNote(`Unlocked ${entry.displayName}!`);
         return;
       }
       showNote(result.message, true);
     } catch (e) {
       showNote(String(e), true);
     } finally {
-      btn.disabled = false;
-      if (original !== null) btn.textContent = original;
+      buyingSku = null;
+      syncShopDetail();
     }
   }
 
-  function previewShopEntry(entry: ShopEntry): void {
+  function featuredEntries(): ShopEntry[] {
+    return data?.featured ?? [];
+  }
+
+  function isShopEntryEquipped(entry: ShopEntry): boolean {
+    if (!data || !isPassiveSlotId(entry.slot)) return false;
+    return data.loadout[loadoutSkuKey(entry.slot)] === entry.cosmeticSku;
+  }
+
+  /** Try on one shelf item over the saved loadout; drops the previous try-on. */
+  function selectShopEntry(entry: ShopEntry): void {
     selectedShopSku = entry.cosmeticSku;
-    if (isPassiveSlotId(entry.slot)) {
-      setSlotPreview(entry.slot, entry.presetId);
-    } else {
-      syncPreviewWebGl();
+    for (const slot of [...slotPreview.keys()]) {
+      if (slot !== entry.slot) revertSlotPreview(slot);
     }
-    syncShopRowPreviewHighlight();
-  }
-
-  function syncShopRowPreviewHighlight(): void {
-    body.querySelectorAll(".wardrobe-shop__row").forEach((el) => {
-      el.classList.toggle(
-        "is-previewing",
-        (el as HTMLElement).dataset.sku === selectedShopSku
-      );
+    if (isPassiveSlotId(entry.slot)) setSlotPreview(entry.slot, entry.presetId);
+    body.querySelectorAll<HTMLElement>(".wardrobe-shop__tile[data-sku]").forEach((el) => {
+      const on = el.dataset.sku === selectedShopSku;
+      el.classList.toggle("is-selected", on);
+      el.setAttribute("aria-pressed", String(on));
     });
+    syncShopDetail();
   }
 
-  function renderShopRowMeta(entry: ShopEntry, host: HTMLElement): void {
-    if (!entry.owned) {
-      const price = document.createElement("span");
-      price.className = "wardrobe-shop__row-price";
-      price.textContent = nimPriceLabel(entry.priceLuna);
-      host.appendChild(price);
-      return;
-    }
-    const tag = document.createElement("span");
-    tag.className = "wardrobe-panel__tag wardrobe-shop__row-owned";
-    tag.textContent = "Owned";
-    host.appendChild(tag);
-    if (entry.slot === "deployable") {
-      const hint = document.createElement("span");
-      hint.className = "wardrobe-shop__hint wardrobe-shop__row-hint";
-      hint.textContent = "Use from your Bag (I)";
-      host.appendChild(hint);
-    }
-  }
-
-  function renderShopRowActions(
-    entry: ShopEntry,
-    previewCol: HTMLElement,
-    primaryCol: HTMLElement
-  ): void {
-    const isDeployable = entry.slot === "deployable";
-    if (isPassiveSlotId(entry.slot)) {
-      const previewBtn = document.createElement("button");
-      previewBtn.type = "button";
-      previewBtn.className =
-        "wardrobe-panel__btn wardrobe-panel__btn--ghost wardrobe-shop__row-btn";
-      previewBtn.textContent = "Preview";
-      previewBtn.onclick = () => previewShopEntry(entry);
-      previewCol.appendChild(previewBtn);
+  function shopTileStatus(entry: ShopEntry): HTMLElement {
+    const status = document.createElement("span");
+    status.className = "wardrobe-shop__tile-status";
+    if (isShopEntryEquipped(entry)) {
+      status.classList.add("wardrobe-shop__tile-status--equipped");
+      status.textContent = "Equipped";
+    } else if (entry.owned) {
+      status.classList.add("wardrobe-shop__tile-status--owned");
+      status.innerHTML = nimiqIconUseMarkup("nq-checkmark-small", { width: 11, height: 11 });
+      status.append("Owned");
     } else {
-      previewCol.setAttribute("aria-hidden", "true");
-    }
-
-    if (!entry.owned) {
-      const buyBtn = document.createElement("button");
-      buyBtn.type = "button";
-      buyBtn.className =
-        "wardrobe-panel__btn wardrobe-panel__btn--buy wardrobe-shop__row-btn";
-      buyBtn.textContent = "Buy";
-      buyBtn.onclick = () => void buyEntry(entry, buyBtn);
-      primaryCol.appendChild(buyBtn);
-      return;
-    }
-    if (isDeployable) return;
-    if (isPassiveSlotId(entry.slot)) {
-      const equipBtn = document.createElement("button");
-      equipBtn.type = "button";
-      equipBtn.className =
-        "wardrobe-panel__btn wardrobe-panel__btn--accent wardrobe-shop__row-btn";
-      equipBtn.textContent = "Equip";
-      equipBtn.onclick = () => {
-        void equipSku(entry.slot as PassiveSlotId, entry.cosmeticSku).then(() => {
-          selectedShopSku = entry.cosmeticSku;
-          render();
+      const price = shopPriceNim(entry.priceLuna);
+      if (price) {
+        status.innerHTML = nimiqIconUseMarkup("nq-hexagon", {
+          width: 13,
+          height: 12,
+          class: "wardrobe-shop__nim",
         });
-      };
-      primaryCol.appendChild(equipBtn);
+      }
+      status.append(price ?? "-");
     }
+    return status;
   }
 
-  function renderShopRow(entry: ShopEntry): HTMLElement {
-    const row = document.createElement("div");
-    row.className = "wardrobe-shop__row";
-    row.dataset.sku = entry.cosmeticSku;
-    if (selectedShopSku === entry.cosmeticSku) row.classList.add("is-previewing");
+  function renderShopTile(entry: ShopEntry): HTMLButtonElement {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "wardrobe-shop__tile";
+    tile.dataset.sku = entry.cosmeticSku;
+    const swatchHost = document.createElement("span");
+    swatchHost.className = "wardrobe-slot wardrobe-shop__tile-swatch";
+    swatchHost.appendChild(createPresetSwatch(entry.presetId, entry.slot));
+    if (entry.dealPct && !entry.owned) {
+      const deal = document.createElement("span");
+      deal.className = "wardrobe-shop__deal";
+      deal.textContent = `-${entry.dealPct}%`;
+      swatchHost.appendChild(deal);
+    }
+    tile.append(swatchHost, shopTileStatus(entry));
+    const price = shopPriceNim(entry.priceLuna);
+    const status = isShopEntryEquipped(entry)
+      ? "equipped"
+      : entry.owned
+        ? "owned"
+        : price
+          ? `${price} NIM${entry.dealPct ? `, ${entry.dealPct}% off` : ""}`
+          : "unavailable";
+    tile.setAttribute(
+      "aria-label",
+      `${entry.displayName}, ${shopSlotLabel(entry.slot)}, ${status}`
+    );
+    tile.title = entry.displayName;
+    tile.onclick = () => selectShopEntry(entry);
+    return tile;
+  }
 
-    const card = document.createElement("div");
-    card.className = "wardrobe-shop__row-card";
+  function renderShopAction(entry: ShopEntry): HTMLElement {
+    if (entry.owned && !isPassiveSlotId(entry.slot)) {
+      const hint = document.createElement("span");
+      hint.className = "wardrobe-shop__slot";
+      hint.textContent = "Use from your Bag (I)";
+      return hint;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "wardrobe-shop__action";
+    if (isShopEntryEquipped(entry)) {
+      btn.classList.add("wardrobe-shop__action--equipped");
+      btn.disabled = true;
+      btn.textContent = "Equipped";
+      return btn;
+    }
+    if (entry.owned) {
+      btn.classList.add("wardrobe-shop__action--equip");
+      btn.textContent = "Equip";
+      btn.onclick = () => {
+        btn.disabled = true;
+        void equipSku(entry.slot as PassiveSlotId, entry.cosmeticSku, {
+          quiet: true,
+        }).finally(syncShopDetail);
+      };
+      return btn;
+    }
+    const price = shopPriceNim(entry.priceLuna);
+    if (!price) {
+      btn.disabled = true;
+      btn.textContent = "Unavailable";
+      return btn;
+    }
+    if (buyingSku === entry.cosmeticSku) {
+      btn.disabled = true;
+      btn.textContent = "Waiting for payment…";
+      return btn;
+    }
+    btn.disabled = buyingSku !== null;
+    btn.append("Buy");
+    btn.insertAdjacentHTML(
+      "beforeend",
+      nimiqIconUseMarkup("nq-hexagon", {
+        width: 16,
+        height: 14,
+        class: "wardrobe-shop__nim",
+      })
+    );
+    btn.append(`${price} NIM`);
+    btn.onclick = () => void buyEntry(entry);
+    return btn;
+  }
 
-    const label = document.createElement("div");
-    label.className = "wardrobe-shop__row-label";
-    const name = document.createElement("span");
-    name.className = "wardrobe-shop__row-name";
+  /** Repaint only the name + button, so the WebGL doll and tiles stay mounted. */
+  function syncShopDetail(): void {
+    const host = body.querySelector(".wardrobe-shop__detail-info");
+    const entry = featuredEntries().find((e) => e.cosmeticSku === selectedShopSku);
+    if (!host || !entry) return;
+    const name = document.createElement("div");
+    name.className = "wardrobe-shop__name";
     name.textContent = entry.displayName;
-    const sep = document.createElement("span");
-    sep.className = "wardrobe-shop__row-sep";
-    sep.textContent = "-";
-    sep.setAttribute("aria-hidden", "true");
-    const slot = document.createElement("em");
-    slot.className = "wardrobe-shop__row-slot";
+    const slot = document.createElement("div");
+    slot.className = "wardrobe-shop__slot";
     slot.textContent = shopSlotLabel(entry.slot);
-    label.append(name, sep, slot);
+    const was = entry.dealPct && !entry.owned ? shopPriceNim(entry.listPriceLuna ?? "") : null;
+    if (was) {
+      const old = document.createElement("s");
+      old.textContent = `${was} NIM`;
+      slot.append(" · ", old);
+    }
+    host.replaceChildren(name, slot, renderShopAction(entry));
+  }
 
-    const meta = document.createElement("div");
-    meta.className = "wardrobe-shop__row-meta";
-    renderShopRowMeta(entry, meta);
+  function renderShopRefreshClock(): HTMLElement {
+    const clock = document.createElement("span");
+    clock.className = "wardrobe-shop__clock";
+    clock.innerHTML = nimiqIconUseMarkup("nq-stopwatch", { width: 13, height: 13 });
+    clock.append(shopRefreshLabel());
+    return clock;
+  }
 
-    card.append(label, meta);
+  function renderShopShelf(layout: HTMLElement, featured: ShopEntry[]): void {
+    const rotates = shopRotatesDaily(data?.shop ?? [], featured);
+    const head = document.createElement("div");
+    head.className = "wardrobe-shop__head";
+    const heading = document.createElement("h3");
+    heading.className = "wardrobe-shop__heading";
+    heading.textContent = rotates ? "Today" : "Shop";
+    head.appendChild(heading);
+    if (rotates) head.appendChild(renderShopRefreshClock());
 
-    const actions = document.createElement("div");
-    actions.className = "wardrobe-shop__row-actions";
-    const previewCol = document.createElement("div");
-    previewCol.className =
-      "wardrobe-shop__row-action-col wardrobe-shop__row-action-col--preview";
-    const primaryCol = document.createElement("div");
-    primaryCol.className =
-      "wardrobe-shop__row-action-col wardrobe-shop__row-action-col--primary";
-    renderShopRowActions(entry, previewCol, primaryCol);
-    actions.append(previewCol, primaryCol);
+    const grid = document.createElement("div");
+    grid.className = "wardrobe-shop__grid";
+    grid.setAttribute("role", "group");
+    grid.setAttribute("aria-label", "Cosmetics on sale");
+    for (const entry of featured) grid.appendChild(renderShopTile(entry));
+    if (rotates) {
+      const more = document.createElement("div");
+      more.className = "wardrobe-shop__tile wardrobe-shop__tile--more";
+      more.textContent = "More tomorrow";
+      grid.appendChild(more);
+    }
 
-    row.append(card, actions);
-    return row;
+    const detail = document.createElement("div");
+    detail.className = "wardrobe-shop__detail";
+    const dollHost = document.createElement("div");
+    dollHost.className = "wardrobe-shop__preview";
+    const info = document.createElement("div");
+    info.className = "wardrobe-shop__detail-info";
+    detail.append(dollHost, info);
+    layout.append(head, grid, detail);
+  }
+
+  function renderShopEmpty(layout: HTMLElement, headingText: string): void {
+    const empty = document.createElement("div");
+    empty.className = "wardrobe-shop__empty";
+    const dollHost = document.createElement("div");
+    dollHost.className = "wardrobe-shop__preview";
+    const heading = document.createElement("h3");
+    heading.className = "wardrobe-shop__heading";
+    heading.textContent = headingText;
+    empty.append(dollHost, heading);
+    if (opts.onOpenAchievements) {
+      const earn = document.createElement("button");
+      earn.type = "button";
+      earn.className = "wardrobe-shop__action wardrobe-shop__action--earn";
+      earn.textContent = "Earn free styles";
+      earn.onclick = () => opts.onOpenAchievements?.();
+      empty.appendChild(earn);
+    }
+    layout.appendChild(empty);
+  }
+
+  function renderShaperLink(layout: HTMLElement): void {
+    if (!opts.onVisitCosmeticShop || !isShaperReachable()) return;
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "wardrobe-shop__shaper";
+    const label = document.createElement("span");
+    label.textContent = "Visit The Shaper";
+    link.appendChild(label);
+    link.insertAdjacentHTML(
+      "beforeend",
+      nimiqIconUseMarkup("nq-arrow-right-small", { width: 12, height: 12 })
+    );
+    link.onclick = () => opts.onVisitCosmeticShop?.();
+    layout.appendChild(link);
   }
 
   function renderShopTab(): void {
     clearBagHost();
-    body.replaceChildren();
     const layout = document.createElement("div");
     layout.className = "wardrobe-shop";
+    const open = isShopPubliclyOpen();
+    const featured = open ? featuredEntries() : [];
+    const selected =
+      featured.find((e) => e.cosmeticSku === selectedShopSku) ??
+      featured.find((e) => !e.owned) ??
+      featured[0];
 
-    const heading = document.createElement("h3");
-    heading.className = "wardrobe-shop__heading";
-    heading.textContent = "Shop";
-    layout.appendChild(heading);
-
-    if (!isShopPubliclyOpen()) {
-      disposePreviewCanvas();
-      const soon = document.createElement("p");
-      soon.className = "wardrobe-shop__coming-soon";
-      soon.textContent = SHOP_COMING_SOON_HEADING;
-      layout.appendChild(soon);
-      const detail = document.createElement("p");
-      detail.className = "wardrobe-shop__desc wardrobe-shop__desc--achievements";
-      detail.textContent = SHOP_COMING_SOON_BODY;
-      layout.appendChild(detail);
-      body.appendChild(layout);
-      return;
-    }
-
-    const intro = document.createElement("p");
-    intro.className = "wardrobe-shop__desc wardrobe-shop__desc--achievements";
-    intro.textContent = SHOP_ACHIEVEMENTS_ONLY_COPY;
-    layout.appendChild(intro);
-
-    const dollHost = document.createElement("div");
-    dollHost.className = "wardrobe-shop__preview";
-    layout.appendChild(dollHost);
-    renderDollPreview(dollHost, true);
-
-    const featured = data?.featured ?? [];
-    if (featured.length === 0) {
-      selectedShopSku = null;
+    if (selected) {
+      renderShopShelf(layout, featured);
     } else {
-      const featuredHeading = document.createElement("h4");
-      featuredHeading.className = "wardrobe-shop__subheading";
-      featuredHeading.textContent = "Featured today";
-      layout.appendChild(featuredHeading);
-      if (selectedShopSku && !featured.some((e) => e.cosmeticSku === selectedShopSku)) {
-        selectedShopSku = null;
-      }
-      const list = document.createElement("div");
-      list.className = "wardrobe-shop__list";
-      list.setAttribute("role", "list");
-      list.setAttribute("aria-label", "Featured cosmetics");
-      for (const entry of featured) list.appendChild(renderShopRow(entry));
-      layout.appendChild(list);
-      if (selectedShopSku) {
-        const sel = featured.find((e) => e.cosmeticSku === selectedShopSku);
-        if (sel && isPassiveSlotId(sel.slot)) {
-          setSlotPreview(sel.slot, sel.presetId);
-        }
-      }
+      revertAllPreview();
+      renderShopEmpty(layout, open ? "Nothing on sale today" : SHOP_COMING_SOON_HEADING);
     }
-
-    const shaper = document.createElement("div");
-    shaper.className = "wardrobe-shop__shaper";
-    const shaperCopy = document.createElement("p");
-    shaperCopy.className = "wardrobe-shop__desc";
-    shaperCopy.textContent =
-      "Want to try a look before you buy? Preview above, or visit The Shaper in-world.";
-    const goBtn = document.createElement("button");
-    goBtn.type = "button";
-    goBtn.className = "wardrobe-panel__btn wardrobe-panel__btn--ghost wardrobe-shop__go";
-    goBtn.textContent = "Go to The Shaper";
-    goBtn.onclick = () => opts.onVisitCosmeticShop?.();
-    shaper.append(shaperCopy, goBtn);
-    layout.appendChild(shaper);
-
-    body.appendChild(layout);
+    renderShaperLink(layout);
+    body.replaceChildren(layout);
+    renderDollPreview(layout.querySelector<HTMLElement>(".wardrobe-shop__preview")!, true);
+    if (!selected) return;
+    // A refresh can land after the profile closed; do not dress the in-world avatar then.
+    if (container.hidden) {
+      selectedShopSku = selected.cosmeticSku;
+      syncShopDetail();
+    } else {
+      selectShopEntry(selected);
+    }
   }
 
   function render(): void {
@@ -962,6 +1020,8 @@ export function mountWardrobePanel(
   }
 
   function setView(next: "wardrobe" | "shop"): void {
+    // Shop try-ons must not read as equipped items on the Wardrobe doll.
+    if (view === "shop" && next !== "shop") revertAllPreview();
     view = next;
     wardrobeTab.classList.toggle("is-active", next === "wardrobe");
     shopTab.classList.toggle("is-active", next === "shop");

@@ -63,3 +63,26 @@ test("keyVersion changes on key add/remove/clear, not on value-only updates", ()
   m.clear(); // already empty
   assert.equal(m.keyVersion, v3);
 });
+
+test("version changes on every write and is never the same for two maps", () => {
+  const seen = new Set<number>();
+  const fresh = (m: ChunkIndexedMap<number>) => {
+    assert.ok(!seen.has(m.version));
+    seen.add(m.version);
+  };
+  const m = new ChunkIndexedMap<number>();
+  fresh(m);
+  m.set("0,0", 1);
+  fresh(m);
+  m.set("0,0", 2); // value-only update
+  fresh(m);
+  m.delete("0,0");
+  fresh(m);
+  m.clear();
+  fresh(m);
+  fresh(new ChunkIndexedMap<number>());
+  fresh(new ChunkIndexedMap<number>([["0,0", 2]]));
+  const before = m.version;
+  m.delete("nope");
+  assert.equal(m.version, before);
+});

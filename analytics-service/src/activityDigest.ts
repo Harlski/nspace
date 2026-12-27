@@ -1,8 +1,9 @@
 import {
   ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS,
   ANALYTICS_EVENT_KINDS,
-  forEachRecentEvent,
+  forEachEventWithLookbackIndex,
   kindContributesToActivePlay,
+  type EventRecord,
 } from "./eventLogAnalytics.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -130,7 +131,9 @@ function claimIdOf(payload: Record<string, unknown> | undefined): string {
 }
 
 /**
- * One pass over the event log for the operator hourly digest.
+ * One pass over the event log for the operator hourly digest. Day-files that end more than
+ * one idle cap before the window come from the lookback index: a gap that starts there
+ * cannot reach the window, so only prior sign-ins and still-open sessions matter.
  *
  * Active time uses the same capped-gap rule as daily stats, clipped to the window,
  * including sessions still open at `windowEndMs`. NIM is gameplay credit
@@ -215,7 +218,8 @@ export async function getActivityDigest(
     }
   }
 
-  await forEachRecentEvent(scanDays, (rec) => {
+  const indexBeforeMs = windowStartMs - ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS;
+  const visit = (rec: EventRecord): void => {
     const key = rec.address ? addressKey(rec.address) : "";
     const payload = rec.payload;
 
@@ -290,7 +294,32 @@ export async function getActivityDigest(
     if (rec.kind === ANALYTICS_EVENT_KINDS.gameplayNimEarned) {
       noteClaim(key, claimIdOf(payload), lunaOf(payload), true);
     }
-  });
+  };
+
+  await forEachEventWithLookbackIndex(
+    scanDays,
+    indexBeforeMs,
+    (address) => {
+      const key = typeof address === "string" ? addressKey(address) : "";
+      if (key) seenBefore.add(key);
+    },
+    visit,
+    (carry) => {
+      for (const sessionId of carry.ended) sessions.delete(sessionId);
+      for (const { sessionId, roomId } of carry.rooms) {
+        const live = sessions.get(sessionId);
+        if (live) live.roomId = roomId;
+      }
+      for (const { sessionId, address, roomId } of carry.started) {
+        sessions.set(sessionId, {
+          address: addressKey(address),
+          lastTs: indexBeforeMs,
+          ended: false,
+          roomId,
+        });
+      }
+    }
+  );
 
   for (const live of sessions.values()) {
     if (live.ended) continue;

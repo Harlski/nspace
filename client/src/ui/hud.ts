@@ -46,7 +46,7 @@ import {
 import { GameCallCards, type GameCall, type GameCallHandler } from "./gameCallCards.js";
 import { ACTION_WHEEL_EMOTES } from "./emoteWheelEmotes.js";
 import { profileFlagChipLabels } from "./profileFlagChip.js";
-import { USERNAME_MAX_LEN } from "../auth/usernameConstants.js";
+import { cleanUsernameInput, USERNAME_MAX_LEN } from "../auth/usernameConstants.js";
 import { GATE_AUTH_MAX } from "../game/gateAuth.js";
 import { normalizeWalletKey, type FloorTile } from "../game/grid.js";
 import {
@@ -127,6 +127,7 @@ import {
 } from "./pseudoFullscreen.js";
 import { shouldUseMobileBrowserPlay } from "./mobileBrowserPlay.js";
 import type { OverlayBackStack } from "./overlayBackStack.js";
+import { runJobsWhenIdle } from "./idleJobs.js";
 import { createOnlinePlayersMenu } from "./onlinePlayersMenu.js";
 import type { OnlinePlayerWire } from "../net/ws.js";
 import {
@@ -517,6 +518,9 @@ export function createHud(
           action: "raise" | "cancel" | "join" | "leave" | "start"
         ) => void;
       };
+      /** Community games that can be started here. */
+      communityGames?: readonly { id: string; icon: string; title: string }[];
+      onStartGame?: (id: string) => void;
     },
     /** Snapped floor tile when opened; wheel closes after the player walks to another tile. */
     openedAtFloor?: FloorTile | null
@@ -552,6 +556,9 @@ export function createHud(
       onAcceptChallenge?: (address: string) => void;
       /** Join the room's open Tag Call. */
       onJoinMosquitoTag?: () => void;
+      /** Community games the picked player can be asked to. */
+      games?: readonly { id: string; icon: string; title: string }[];
+      onPlayGame?: (gameId: string, address: string) => void;
       /** Admin Freeze / Unfreeze (`freeze` true = apply). */
       onFreeze?: (address: string, freeze: boolean) => void;
     }
@@ -624,7 +631,7 @@ export function createHud(
   isWorldcupBallModeActive: () => boolean;
   onBuildToolSelect: (
     fn: (
-      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
     ) => void
   ) => void;
   deactivateTeleporterMode: () => void;
@@ -635,6 +642,7 @@ export function createHud(
   isAttentionMarkerModeActive: () => boolean;
   deactivateAttentionMarkerMode: () => void;
   isSaleDisplayModeActive: () => boolean;
+  isPatronsBoardModeActive: () => boolean;
   deactivateSaleDisplayMode: () => void;
   getAttentionMarkerHoverHeight: () => number;
   setAttentionMarkerHoverHeight: (h: number) => void;
@@ -722,9 +730,13 @@ export function createHud(
   onOnlineMenu: (handlers: {
     requestPlayers: () => void;
     goToPlayer: (address: string) => void;
+    openMembership: (usedUp: boolean) => void;
   }) => void;
   /** Fresh list for the Online menu; ignored while it is closed. */
-  setOnlinePlayers: (players: OnlinePlayerWire[]) => void;
+  setOnlinePlayers: (players: OnlinePlayerWire[], visitsLeft?: number) => void;
+  /** Player Menu: open the Membership window. */
+  onMembershipOpen: (fn: () => void) => void;
+  setMembershipVisible: (visible: boolean) => void;
   /** Guest-only: open the Get a Wallet prompt. */
   onGetWalletOpen: (fn: () => void) => void;
   /** Player Menu: end wallet session (clears cache in host). */
@@ -881,7 +893,12 @@ export function createHud(
             id: string;
             /** False for viewers who are not the placer and not admin (server enforces too). */
             canModify: boolean;
-            onEdit: () => void;
+            /** Instead of "Billboard". */
+            title?: string;
+            /** Left out when there is nothing to edit. */
+            onEdit?: () => void;
+            /** Shows the two turn buttons. */
+            onRotate?: (delta: -1 | 1) => void;
             onMove: () => void;
             onRemove: () => void;
             onClose: () => void;
@@ -1869,9 +1886,11 @@ export function createHud(
     e.stopPropagation();
     setNimTipVisible(!nimBalance.classList.contains("hud-nim-balance--show-tip"));
   });
+  let membershipOpenHandler: () => void = () => {};
   let onlineMenuHandlers = {
     requestPlayers: (): void => {},
     goToPlayer: (_address: string): void => {},
+    openMembership: (_usedUp: boolean): void => {},
   };
   const openOnlineMenu = (): void => {
     closeHudTooltips();
@@ -2265,6 +2284,15 @@ export function createHud(
       '<path d="M15 19 L33 18.4 M18 23 L28 22.6 M16 37 L30 37.6" stroke="#6e4a2a" stroke-width="1.6" stroke-linecap="round"/>' +
       '<rect x="31" y="18" width="3" height="3" fill="#2a2a2e"/>' +
       '<rect x="30" y="36" width="3" height="3" fill="#2a2a2e"/>' +
+    "</svg>"
+  )}`;
+  /** Build hotbar slot icon for the Patrons board: its rows of faces and names. */
+  const PATRONS_BOARD_SLOT_ICON_URL = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<rect x="9" y="7" width="46" height="50" rx="3" fill="#0b0d1c" stroke="#f6c445" stroke-width="3"/>' +
+      '<path d="M22 14.5h20" stroke="#f6c445" stroke-width="3" stroke-linecap="round"/>' +
+      '<path d="M30 26h17M30 37h12M30 48h15" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>' +
+      '<circle cx="20" cy="26" r="4.4" fill="#ff8ad4"/><circle cx="20" cy="37" r="4.4" fill="#5eead4"/><circle cx="20" cy="48" r="4.4" fill="#fde047"/>' +
     "</svg>"
   )}`;
   const voxelTextToolLabel = (): string => t("voxelText.title");
@@ -3145,6 +3173,12 @@ export function createHud(
   portalEnterBtn.className = "hud-portal-enter nq-button-pill light-blue";
   portalEnterBtn.textContent = "Enter";
   portalEnterBtn.hidden = true;
+  let portalEnterX = 0;
+  let portalEnterY = 0;
+  const placePortalEnterBtn = (): void => {
+    portalEnterBtn.style.left = `${portalEnterX}px`;
+    portalEnterBtn.style.top = `${portalEnterY}px`;
+  };
   const teleporterSetBtn = document.createElement("button");
   teleporterSetBtn.type = "button";
   teleporterSetBtn.className = "hud-teleporter-set nq-button-pill light-blue";
@@ -3278,6 +3312,14 @@ export function createHud(
     "aria-label",
     "Solid collision. Activate for walk-through."
   );
+  /** Billboards: the panel with Move in it is not on screen any more since the build hotbar. */
+  const buildDockMoveBtn = document.createElement("button");
+  buildDockMoveBtn.type = "button";
+  buildDockMoveBtn.className = "hud-build-bottom-dock__rotate";
+  buildDockMoveBtn.hidden = true;
+  buildDockMoveBtn.title = "Move";
+  buildDockMoveBtn.setAttribute("aria-label", "Move selected object");
+  buildDockMoveBtn.innerHTML = `<svg class="hud-build-bottom-dock__rotate-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v12M2 8h12M6 4l2-2 2 2M6 12l2 2 2-2M4 6 2 8l2 2M12 6l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const buildDockDeleteBtn = document.createElement("button");
   buildDockDeleteBtn.type = "button";
   buildDockDeleteBtn.className =
@@ -3306,6 +3348,7 @@ export function createHud(
     buildDockRotateCcw,
     buildDockRotateCw,
     buildDockGatePermissionsBtn,
+    buildDockMoveBtn,
     buildDockWalkThroughBtn,
     buildDockDeleteBtn,
     buildDockPrefabPlaceBtn,
@@ -3873,6 +3916,9 @@ export function createHud(
       action: "raise" | "cancel" | "join" | "leave" | "start"
     ) => void;
   } | null = null;
+  let actionWheelCommunityGames: readonly { id: string; icon: string; title: string }[] = [];
+  let actionWheelStartGame: ((id: string) => void) | null = null;
+  let actionWheelGamesPage = 0;
   let actionWheelDeployables: Array<{ sku: string; label: string; glyph: string }> = [];
   let actionWheelArmDeployHandler: ((sku: string) => void) | null = null;
   let deployableArmSku: string | null = null;
@@ -3941,6 +3987,8 @@ export function createHud(
     actionWheelGamesAvailable = false;
     actionWheelSoccerAvailable = false;
     actionWheelMosquitoTag = null;
+    actionWheelCommunityGames = [];
+    actionWheelStartGame = null;
     actionWheelOpenedFloor = null;
     unbindActionWheelOutside();
   }
@@ -3949,6 +3997,7 @@ export function createHud(
     actionWheelNav.push(actionWheelLevel);
     actionWheelLevel = level;
     if (level === "emotes") actionWheelEmotePage = 0;
+    if (level === "games" || level === "oneVone") actionWheelGamesPage = 0;
     renderActionWheel();
   }
   /** Step back to the parent level (or root if the breadcrumb is empty). */
@@ -4017,6 +4066,33 @@ export function createHud(
         closeActionWheel();
       },
     };
+  }
+  const communityGameSlices = (): ActionWheelSlice[] =>
+    actionWheelCommunityGames.map((g) => ({
+      glyph: g.icon,
+      label: g.title,
+      ariaLabel: g.title,
+      activate: () => {
+        actionWheelStartGame?.(g.id);
+        closeActionWheel();
+      },
+    }));
+  /** Five fit on the wheel. With more, the last place leads to the rest. */
+  function gamesWheelPage(items: ActionWheelSlice[]): ActionWheelSlice[] {
+    if (items.length <= 5) return items;
+    const pages = emotePageCount(items.length, 4);
+    return [
+      ...emotePageSlice(items, actionWheelGamesPage, 4),
+      {
+        glyph: "…",
+        label: t("games.more"),
+        ariaLabel: t("games.more"),
+        activate: () => {
+          actionWheelGamesPage = nextPage(actionWheelGamesPage, pages);
+          renderActionWheel();
+        },
+      },
+    ];
   }
   function buildActionWheelSlices(): ActionWheelSlice[] {
     // Six fixed Sectors. Slot 0 is the bottom Nav Sector (Close at root, Back in a
@@ -4160,7 +4236,8 @@ export function createHud(
       if (tag?.available) {
         items.push(mosquitoTagGamesSlice(tag));
       }
-      return fillHexSlots(back, placeSlices(items));
+      items.push(...communityGameSlices());
+      return fillHexSlots(back, placeSlices(gamesWheelPage(items)));
     }
     if (actionWheelLevel === "mosquitoTag") {
       const tag = actionWheelMosquitoTag;
@@ -4215,7 +4292,7 @@ export function createHud(
         ariaLabel: "Soccer 1v1",
         activate: () => pushActionWheelLevel("soccer1v1"),
       };
-      return fillHexSlots(back, placeSlices([soccer]));
+      return fillHexSlots(back, placeSlices(gamesWheelPage([soccer, ...communityGameSlices()])));
     }
     // Soccer 1v1 leaf: raise a Challenge in this room, or open your Play Space.
     if (actionWheelLevel === "soccer1v1") {
@@ -4554,6 +4631,8 @@ export function createHud(
   let otherPlayerAcceptChallengeHandler: ((address: string) => void) | null =
     null;
   let otherPlayerJoinTagHandler: (() => void) | null = null;
+  let otherPlayerGames: readonly { id: string; icon: string; title: string }[] = [];
+  let otherPlayerPlayGameHandler: ((gameId: string, address: string) => void) | null = null;
   let otherPlayerFreezeHandler:
     | ((address: string, freeze: boolean) => void)
     | null = null;
@@ -4677,7 +4756,7 @@ export function createHud(
   oppUsernameInput.setAttribute("aria-label", "Username");
   oppUsernameInput.hidden = true;
   oppUsernameInput.addEventListener("input", () => {
-    const t = oppUsernameInput.value.replace(/[^a-zA-Z0-9]/g, "");
+    const t = cleanUsernameInput(oppUsernameInput.value);
     if (t !== oppUsernameInput.value) oppUsernameInput.value = t;
   });
   const oppUsernameCommitBtn = document.createElement("button");
@@ -5896,6 +5975,7 @@ export function createHud(
       viewerIsGameAdmin,
       targetIsGameAdmin: t.targetIsGameAdmin,
       targetFrozen: t.targetFrozen,
+      games: otherPlayerGames,
     });
   }
 
@@ -5931,6 +6011,10 @@ export function createHud(
       case "joinMosquitoTag":
         closeOtherPlayerContextMenu();
         otherPlayerJoinTagHandler?.();
+        break;
+      case "playGame":
+        closeOtherPlayerContextMenu();
+        if (addr && row.gameId) otherPlayerPlayGameHandler?.(row.gameId, addr);
         break;
       case "freeze": {
         const freeze = !t.targetFrozen;
@@ -6355,6 +6439,7 @@ export function createHud(
         closeOtherPlayerProfile();
         cosmeticHandlers.onVisitCosmeticShop?.();
       },
+      onOpenAchievements: () => setProfileTab("achievements"),
     });
     selfWardrobeMount = { address: openFor, ...mounted };
     wireSelfWardrobeHandlers(selfWardrobeMount);
@@ -7647,6 +7732,7 @@ export function createHud(
             <option value="unlock-pad">Unlock Pad</option>
             <option value="attention-marker">Attention Marker</option>
             <option value="sale-display">Sale Display</option>
+            <option value="patrons-board">Patrons board</option>
             <option value="prefab">Prefab</option>
           </select>
         </div>
@@ -7892,6 +7978,8 @@ export function createHud(
   const PRESENCE_FEED_DWELL_MS = 4000;
   const PRESENCE_FEED_FADE_MS = 400;
   const presenceFeedTimers = new Set<ReturnType<typeof setTimeout>>();
+  /** Kept: every `import()` makes the bundler's loader search the page, even for a loaded module. */
+  let presenceIdenticons: Promise<typeof import("../game/identiconTexture.js")> | null = null;
 
   function presenceCompactAddress(address: string): string {
     const normalized = address.replace(/\s+/g, "");
@@ -7930,7 +8018,8 @@ export function createHud(
     identicon.dataset.address = info.address;
     void (async () => {
       try {
-        const { identiconDataUrl } = await import("../game/identiconTexture.js");
+        presenceIdenticons ??= import("../game/identiconTexture.js");
+        const { identiconDataUrl } = await presenceIdenticons;
         const url = await identiconDataUrl(info.address);
         if (identicon.dataset.address === info.address) identicon.src = url;
       } catch {
@@ -8331,6 +8420,7 @@ export function createHud(
     ) {
       return true;
     }
+    if (objectPanel && billboardSelectionRotateHandler) return true;
     if (
       objectPanel &&
       panelRampCb?.checked &&
@@ -8362,6 +8452,7 @@ export function createHud(
       (selection || rotate || prefabTouchPlace);
     buildDockRotateScope.hidden = !showScope;
     buildDockDeleteBtn.hidden = !selection;
+    buildDockMoveBtn.hidden = !selection || !billboardSelectionMoveHandler;
     const walkThrough = buildDockPassableToggleApplicable();
     buildDockWalkThroughBtn.hidden = !walkThrough;
     if (walkThrough) {
@@ -8408,6 +8499,10 @@ export function createHud(
       prefabPlaceRotateHandler
     ) {
       prefabPlaceRotateHandler(delta);
+      return true;
+    }
+    if (objectPanel && billboardSelectionRotateHandler) {
+      billboardSelectionRotateHandler(delta);
       return true;
     }
     if (
@@ -8458,6 +8553,7 @@ export function createHud(
           | "unlock-pad"
           | "attention-marker"
           | "sale-display"
+          | "patrons-board"
           | "prefab"
       ) => void)
     | null = null;
@@ -8674,6 +8770,8 @@ export function createHud(
   let attentionMarkerModeActive = false;
   /** Sale Display tool: admin-only unbound pedestal place. */
   let saleDisplayModeActive = false;
+  /** Patrons board tool (admin-only). */
+  let patronsBoardModeActive = false;
   let attentionMarkerHoverHeight = 1;
   let attentionMarkerHoverHeightHandler: ((h: number) => void) | null = null;
   let attentionMarkerSizePercent = 100;
@@ -8737,11 +8835,11 @@ export function createHud(
   };
   const BUILD_DOCK_TOOLS: Record<
     BuildDockCategoryId,
-    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab">
+    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab">
   > = {
     terrain: ["block"],
     buildings: ["teleporter", "gate", "unlock-pad", "attention-marker"],
-    props: ["signpost", "voxel-text", "billboard", "sale-display"],
+    props: ["signpost", "voxel-text", "billboard", "sale-display", "patrons-board"],
     prefab: [],
   };
   let buildDockCategory: BuildDockCategoryId = "terrain";
@@ -8891,6 +8989,7 @@ export function createHud(
       | "unlock-pad"
       | "attention-marker"
           | "sale-display"
+      | "patrons-board"
       | "prefab";
     if (
       tools.length > 0 &&
@@ -9050,6 +9149,8 @@ export function createHud(
   let objectSelectionDismissHandler: (() => void) | null = null;
   let objectSelectionDeleteHandler: (() => void) | null = null;
   let billboardSelectionEditHandler: (() => void) | null = null;
+  let billboardSelectionMoveHandler: (() => void) | null = null;
+  let billboardSelectionRotateHandler: ((delta: -1 | 1) => void) | null = null;
 
   function isBuildObjectSelectionActive(): boolean {
     return objectPanel !== null;
@@ -9131,7 +9232,7 @@ export function createHud(
     buildBottomDockDeselectBtn.title = selectionActive
       ? "Deselect"
       : "Close build";
-    /* Hotbar: Deselect lives on the selection toolbar; otherwise it is the bar's close (touch only via CSS). */
+    /* Hotbar: Deselect lives on the selection toolbar; otherwise it is the bar's close. */
     const mountTarget = selectionActive ? bhbPill : buildBottomDockPanel;
     if (buildBottomDockDeselectBtn.parentElement !== mountTarget) {
       mountTarget.appendChild(buildBottomDockDeselectBtn);
@@ -9230,6 +9331,10 @@ export function createHud(
   };
   buildDockDeleteBtn.addEventListener("pointerdown", onBuildDockDeletePointer);
   buildDockDeleteBtn.addEventListener("click", onBuildDockDeletePointer);
+  buildDockMoveBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    billboardSelectionMoveHandler?.();
+  });
   const onBuildDockPrefabPlacePointer = (e: Event): void => {
     e.preventDefault();
     e.stopPropagation();
@@ -9363,6 +9468,7 @@ export function createHud(
     | "unlock-pad"
     | "attention-marker"
     | "sale-display"
+    | "patrons-board"
     | "prefab";
   let buildRooms: { label: string; open: () => void } | null = null;
   let bhbOptionsOpen = false;
@@ -9600,6 +9706,8 @@ export function createHud(
           img.src = SIGNPOST_SLOT_ICON_URL;
         } else if (r.tool === "voxel-text") {
           img.src = VOXEL_TEXT_SLOT_ICON_URL;
+        } else if (r.tool === "patrons-board") {
+          img.src = PATRONS_BOARD_SLOT_ICON_URL;
         } else if (g && r.tool === "block" && r.shape) {
           const u = g.getTerrainDockShapeThumbnailDataUrls([r.shape]).get(r.shape);
           if (u) img.src = u;
@@ -10126,7 +10234,7 @@ export function createHud(
   }
 
   function toolLabelDock(
-    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
   ): string {
     if (t === "block") return "Cube";
     if (t === "signpost") return "Signpost";
@@ -10136,6 +10244,7 @@ export function createHud(
     if (t === "unlock-pad") return "Unlock Pad";
     if (t === "attention-marker") return "Attention Marker";
     if (t === "sale-display") return "Sale Display";
+    if (t === "patrons-board") return "Patrons board";
     if (t === "prefab") return "Prefab";
     return "Billboard";
   }
@@ -10159,6 +10268,7 @@ export function createHud(
       | "unlock-pad"
       | "attention-marker"
           | "sale-display"
+      | "patrons-board"
       | "prefab";
     if (tool === "block" && buildDockCategory !== "prefab") {
       return dockTerrainShapeLabel(dockTerrainShapeActiveIdResolved());
@@ -10172,7 +10282,7 @@ export function createHud(
   }
 
   function categoryForToolDock(
-    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
   ): BuildDockCategoryId {
     if (tool === "prefab") return "prefab";
     for (const c of BUILD_DOCK_CATEGORY_ORDER) {
@@ -10769,7 +10879,8 @@ export function createHud(
         tid === "billboard" ||
         tid === "unlock-pad" ||
         tid === "attention-marker" ||
-        tid === "sale-display"
+        tid === "sale-display" ||
+        tid === "patrons-board"
       ) {
         return admin;
       }
@@ -10785,6 +10896,7 @@ export function createHud(
       | "unlock-pad"
       | "attention-marker"
           | "sale-display"
+      | "patrons-board"
       | "prefab";
     const terrainBlockOnly =
       buildDockCategory === "terrain" &&
@@ -10860,7 +10972,8 @@ export function createHud(
         buildBottomDockTools.appendChild(card);
       }
       const gTerrain = inspectorPreviewGameRef;
-      if (gTerrain && terrainThumbRows.length > 0) {
+      /* Opening the dock builds this strip again, so a hidden one needs no thumbnails. */
+      if (gTerrain && terrainThumbRows.length > 0 && !buildBottomDock.hidden) {
         const passTerrain = dockThumbGlBindGen;
         const shapeIds = DOCK_TERRAIN_SHAPE_ORDER;
         terrainShapeThumbTimeout = window.setTimeout(() => {
@@ -10917,6 +11030,7 @@ export function createHud(
         tid === "billboard" ||
         tid === "signpost" ||
         tid === "voxel-text" ||
+        tid === "patrons-board" ||
         tid === "attention-marker";
       if (isDockPreviewTool) {
         const wrap = document.createElement("span");
@@ -11027,6 +11141,7 @@ export function createHud(
         tid !== "billboard" &&
         tid !== "signpost" &&
         tid !== "voxel-text" &&
+        tid !== "patrons-board" &&
         tid !== "attention-marker"
       ) {
         continue;
@@ -11042,7 +11157,9 @@ export function createHud(
         img.src = SIGNPOST_SLOT_ICON_URL;
       } else if (img && tid === "voxel-text") {
         img.src = VOXEL_TEXT_SLOT_ICON_URL;
-      } else if (img && tid !== "signpost" && tid !== "voxel-text") {
+      } else if (img && tid === "patrons-board") {
+        img.src = PATRONS_BOARD_SLOT_ICON_URL;
+      } else if (img && tid !== "signpost" && tid !== "voxel-text" && tid !== "patrons-board") {
         thumbRows.push({ tid, img });
       }
     }
@@ -11081,6 +11198,7 @@ export function createHud(
       | "unlock-pad"
       | "attention-marker"
           | "sale-display"
+      | "patrons-board"
       | "prefab";
     const homeCategory = categoryForToolDock(tool);
     buildDockCategory =
@@ -11525,6 +11643,7 @@ export function createHud(
   const onlineMenu = createOnlinePlayersMenu(ui, {
     requestPlayers: () => onlineMenuHandlers.requestPlayers(),
     goToPlayer: (address) => onlineMenuHandlers.goToPlayer(address),
+    openMembership: (usedUp) => onlineMenuHandlers.openMembership(usedUp),
     loadIdenticon: (img, address) => void loadCtxIdenticon(img, address),
     onOpenChange: (open) => {
       if (open) windowOpened("online", () => onlineMenu.close());
@@ -11969,7 +12088,7 @@ export function createHud(
   }
 
   function buildDockBillboardSelectionEditActive(): boolean {
-    if (!isBuildObjectSelectionActive()) return false;
+    if (!isBuildObjectSelectionActive() || !billboardSelectionEditHandler) return false;
     if (
       !objectPanelContextPopover.classList.contains(
         "build-object-panel-context--billboard"
@@ -12192,7 +12311,7 @@ export function createHud(
   let signpostPlaceHandler: ((x: number, z: number, message: string) => void) | null = null;
 
   function activateBuildTool(
-    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
   ): void {
     const toolChanging = tileInspectorToolSelect.value !== tool;
     if (toolChanging && isBuildObjectSelectionActive()) {
@@ -12208,6 +12327,7 @@ export function createHud(
     unlockPadModeActive = tool === "unlock-pad";
     attentionMarkerModeActive = tool === "attention-marker";
     saleDisplayModeActive = tool === "sale-display";
+    patronsBoardModeActive = tool === "patrons-board";
     billboardModeActive = tool === "billboard";
     prefabToolActive = tool === "prefab";
     if (tool === "teleporter") {
@@ -12235,6 +12355,7 @@ export function createHud(
           unlockPadModeActive ||
           attentionMarkerModeActive ||
           saleDisplayModeActive ||
+          patronsBoardModeActive ||
           billboardModeActive ||
           prefabToolActive
       );
@@ -12792,6 +12913,7 @@ export function createHud(
     if (billboardPanelImagesEl) billboardPanelImagesEl.hidden = !img;
     if (billboardPanelCampaignEl) billboardPanelCampaignEl.hidden = !campaign;
     if (billboardPanelOtherEl) billboardPanelOtherEl.hidden = img || campaign;
+    syncBillboardPreviewFromRotation();
   }
 
   let chartPreviewBusy = false;
@@ -12852,6 +12974,8 @@ export function createHud(
 
   function syncBillboardPreviewFromRotation(): void {
     if (!billboardPreviewImg) return;
+    // Advert art is up to 2 MB: only fetch it while the Images panel is on screen.
+    if (billboardOverlay.hidden || billboardSourceTab !== "images") return;
     const id = billboardRotationAdvertIds[0] ?? defaultBillboardAdvertId();
     const a = BILLBOARD_ADVERTS_CATALOG.find((x) => x.id === id);
     billboardPreviewImg.src = a?.slides[0] ?? "";
@@ -13973,6 +14097,9 @@ export function createHud(
       case "rooms":
         roomsOpenHandler();
         break;
+      case "membership":
+        membershipOpenHandler();
+        break;
       case "forum":
         forumPanel.open();
         break;
@@ -14372,6 +14499,7 @@ export function createHud(
       | "unlock-pad"
       | "attention-marker"
           | "sale-display"
+      | "patrons-board"
       | "prefab" =
       raw === "signpost" || raw === "voxel-text"
         ? raw
@@ -14385,6 +14513,8 @@ export function createHud(
                 ? "attention-marker"
                 : raw === "sale-display"
                   ? "sale-display"
+                  : raw === "patrons-board"
+                    ? "patrons-board"
             : raw === "billboard"
               ? "billboard"
               : raw === "prefab"
@@ -16914,6 +17044,8 @@ export function createHud(
     panelUnlockPadProofModeSelect = null;
     panelUnlockPadApplyBtn = null;
     billboardSelectionEditHandler = null;
+    billboardSelectionMoveHandler = null;
+    billboardSelectionRotateHandler = null;
     syncBuildDockContextParams();
     panelContextHeightRow = null;
     panelAdvancedToggle = null;
@@ -16951,9 +17083,11 @@ export function createHud(
       game.bindInspectorTilePreviewCanvas("placement", placementCanvas);
       syncPlacementInspectorPreviewGame();
       syncBuildDockToolStrip();
-      queueMicrotask(() => {
-        inspectorPreviewGameRef?.prewarmDockStripThumbnails();
-      });
+      /* Spread out: baked together they hold up entering the first room. */
+      runJobsWhenIdle(
+        game.dockStripThumbnailJobs(),
+        () => inspectorPreviewGameRef === game
+      );
     } else if (prev) {
       prev.bindInspectorTilePreviewCanvas("placement", null);
       prev.bindInspectorTilePreviewCanvas("selection", null);
@@ -17374,14 +17508,18 @@ export function createHud(
       if (!actionWheel.hidden) renderActionWheel();
     },
     setPortalEnterVisible(visible: boolean) {
+      if (visible) placePortalEnterBtn();
       portalEnterBtn.hidden = !visible;
     },
     setPortalEnterScreenPosition(x: number, y: number) {
-      portalEnterBtn.style.left = `${x}px`;
-      portalEnterBtn.style.top = `${y}px`;
+      portalEnterX = x;
+      portalEnterY = y;
+      // It follows the player on every frame; while hidden, only remember where it goes.
+      if (!portalEnterBtn.hidden) placePortalEnterBtn();
     },
     setPortalEnterLabel(text: string) {
-      portalEnterBtn.textContent = text;
+      // Called every frame: writing even the same text makes the browser restyle the page.
+      if (portalEnterBtn.textContent !== text) portalEnterBtn.textContent = text;
     },
     setGameCalls(calls: readonly GameCall[]) {
       gameCallCards.sync(calls);
@@ -17390,7 +17528,8 @@ export function createHud(
       gameCallCards.onAction(fn);
     },
     setTeleporterSetVisible(visible: boolean) {
-      teleporterSetBtn.hidden = !visible;
+      // Called every frame, see setPortalEnterLabel.
+      if (teleporterSetBtn.hidden === visible) teleporterSetBtn.hidden = !visible;
     },
     setTeleporterSetScreenPosition(x: number, y: number) {
       teleporterSetBtn.style.left = `${x}px`;
@@ -17440,6 +17579,8 @@ export function createHud(
           ) => void;
         };
         onArmDeployable?: (cosmeticSku: string) => void;
+        communityGames?: readonly { id: string; icon: string; title: string }[];
+        onStartGame?: (id: string) => void;
       },
       openedAtFloor: FloorTile | null = null
     ) {
@@ -17461,6 +17602,8 @@ export function createHud(
       actionWheelIsGuest = handlers.isGuest ?? false;
       actionWheelSoccerAvailable = handlers.soccerAvailable ?? false;
       actionWheelMosquitoTag = handlers.mosquitoTag ?? null;
+      actionWheelCommunityGames = handlers.communityGames ?? [];
+      actionWheelStartGame = handlers.onStartGame ?? null;
       if (handlers.gamesAvailable !== undefined) {
         actionWheelGamesAvailable = handlers.gamesAvailable;
       } else {
@@ -17529,6 +17672,8 @@ export function createHud(
         onEmote?: () => void;
         onAcceptChallenge?: (address: string) => void;
         onJoinMosquitoTag?: () => void;
+        games?: readonly { id: string; icon: string; title: string }[];
+        onPlayGame?: (gameId: string, address: string) => void;
         onFreeze?: (address: string, freeze: boolean) => void;
       }
     ) {
@@ -17538,6 +17683,8 @@ export function createHud(
       if (targets.length === 0) return;
       otherPlayerAcceptChallengeHandler = menuOpts?.onAcceptChallenge ?? null;
       otherPlayerJoinTagHandler = menuOpts?.onJoinMosquitoTag ?? null;
+      otherPlayerGames = menuOpts?.games ?? [];
+      otherPlayerPlayGameHandler = menuOpts?.onPlayGame ?? null;
       otherPlayerFreezeHandler = menuOpts?.onFreeze ?? null;
       const emoteBlock =
         menuOpts?.emoteRowFirst && typeof menuOpts.onEmote === "function"
@@ -17719,8 +17866,14 @@ export function createHud(
     onOnlineMenu(handlers) {
       onlineMenuHandlers = handlers;
     },
-    setOnlinePlayers(players) {
-      onlineMenu.setPlayers(players);
+    setOnlinePlayers(players, visitsLeft) {
+      onlineMenu.setPlayers(players, visitsLeft);
+    },
+    onMembershipOpen(fn) {
+      membershipOpenHandler = fn;
+    },
+    setMembershipVisible(visible) {
+      playerMenu.setMembershipVisible(visible);
     },
     onGetWalletOpen(fn: () => void) {
       getWalletOpenHandler = fn;
@@ -18104,7 +18257,9 @@ export function createHud(
       if ("billboardSelection" in opts) {
         const bs = opts.billboardSelection;
         panelOnPropsChange = null;
-        billboardSelectionEditHandler = bs.canModify ? () => bs.onEdit() : null;
+        billboardSelectionEditHandler = (bs.canModify && bs.onEdit) || null;
+        billboardSelectionMoveHandler = bs.canModify ? bs.onMove : null;
+        billboardSelectionRotateHandler = (bs.canModify && bs.onRotate) || null;
         objectPanel = document.createElement("div");
         objectPanel.className =
           "build-object-panel build-object-panel--teleporter";
@@ -18128,15 +18283,15 @@ export function createHud(
           <div class="build-object-panel-context__inner">
             <div class="build-object-panel-context__height-row">
               <div class="build-object-panel-context__height-main">
-                <span class="build-object-panel-context__title-text">Billboard</span>
+                <span class="build-object-panel-context__title-text">${bs.title ?? "Billboard"}</span>
                 <span class="build-object-panel-context__tp-coords">(${opts.x}, ${opts.z})</span>
               </div>
               <button type="button" class="build-object-panel__dismiss build-object-panel-context__dismiss build-object-panel-context__dismiss--inline" aria-label="Close billboard menu">${dismissMarkup}</button>
             </div>
-            <div class="build-object-panel-context__advanced build-object-panel-context__advanced--row">
+${bs.onEdit ? `            <div class="build-object-panel-context__advanced build-object-panel-context__advanced--row">
               <button type="button" class="build-object-panel__btn build-object-panel-context__edit-billboard nq-button-pill light-blue">Edit</button>
               <button type="button" class="build-object-panel__advanced-toggle build-block-bar__advanced-toggle tile-inspector__advanced-link" hidden disabled aria-hidden="true">Advanced…</button>
-            </div>
+            </div>` : ""}
             <div class="build-object-panel-context__actions">
               <button type="button" class="build-object-panel__btn build-object-panel__move nq-button-pill light-blue">Move</button>
               <button type="button" class="build-object-panel__btn build-object-panel__remove nq-button-pill">Delete</button>
@@ -18146,7 +18301,7 @@ export function createHud(
           <div class="build-object-panel-context__inner">
             <div class="build-object-panel-context__height-row">
               <div class="build-object-panel-context__height-main">
-                <span class="build-object-panel-context__title-text">Billboard (${opts.x}, ${opts.z})</span>
+                <span class="build-object-panel-context__title-text">${bs.title ?? "Billboard"} (${opts.x}, ${opts.z})</span>
               </div>
               <button type="button" class="build-object-panel__dismiss build-object-panel-context__dismiss build-object-panel-context__dismiss--inline" aria-label="Close">${dismissMarkup}</button>
             </div>
@@ -18155,7 +18310,7 @@ export function createHud(
         if (bs.canModify) {
           objectPanelContextPopover
             .querySelector(".build-object-panel-context__edit-billboard")
-            ?.addEventListener("click", () => bs.onEdit());
+            ?.addEventListener("click", () => bs.onEdit?.());
           objectPanelContextPopover
             .querySelector(".build-object-panel__move")
             ?.addEventListener("click", () => bs.onMove());
@@ -18260,6 +18415,8 @@ export function createHud(
         const am = opts.attentionMarkerSelection;
         panelOnPropsChange = null;
         billboardSelectionEditHandler = null;
+        billboardSelectionMoveHandler = null;
+        billboardSelectionRotateHandler = null;
         panelObjectEditAttentionMarker = true;
         attentionMarkerHoverHeight = Math.max(
           0,
@@ -18332,6 +18489,8 @@ export function createHud(
         return;
       }
       billboardSelectionEditHandler = null;
+      billboardSelectionMoveHandler = null;
+      billboardSelectionRotateHandler = null;
       objectPanelContextPopover.classList.remove(
         "build-object-panel-context--billboard"
       );
@@ -19061,6 +19220,9 @@ export function createHud(
       saleDisplayModeActive = false;
       activateBuildTool("block");
     },
+    isPatronsBoardModeActive(): boolean {
+      return patronsBoardModeActive;
+    },
     getAttentionMarkerHoverHeight(): number {
       return attentionMarkerHoverHeight;
     },
@@ -19199,7 +19361,7 @@ export function createHud(
     },
     onBuildToolSelect(
       fn: (
-        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "prefab"
+        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
       ) => void
     ) {
       buildToolChangeHandler = fn;
@@ -19292,6 +19454,7 @@ export function createHud(
       if (billboardSourceTab === "other") void refreshBillboardChartPreview();
       emitBillboardDraftFromForm();
       billboardOverlay.hidden = false;
+      syncBillboardPreviewFromRotation();
     },
     promptBillboardEdit(
       id: string,
@@ -19347,6 +19510,7 @@ export function createHud(
       }
       emitBillboardDraftFromForm();
       billboardOverlay.hidden = false;
+      syncBillboardPreviewFromRotation();
     },
     applyBillboardModalDraft(draft: {
       orientation: "horizontal" | "vertical";
@@ -19665,19 +19829,20 @@ export function createHud(
       const room = Number.isFinite(roomCount as number)
         ? Math.max(0, Math.floor(roomCount as number))
         : count;
-      if (countEl) {
+      const label =
+        room === count
+          ? `${count} players online`
+          : `${room} in this room, ${count} players online total`;
+      // Called for every movement update; the label holds both numbers.
+      const changed = playerCount.getAttribute("aria-label") !== label;
+      if (countEl && changed) {
         if (room === count) {
           countEl.textContent = String(count);
         } else {
           countEl.innerHTML = `<span class="hud-player-count__room-num">${room}</span><span class="hud-player-count__total-wrap" aria-hidden="true"><span class="hud-player-count__total-sep">/</span><span class="hud-player-count__total-num">${count}</span></span>`;
         }
       }
-      playerCount.setAttribute(
-        "aria-label",
-        room === count
-          ? `${count} players online`
-          : `${room} in this room, ${count} players online total`
-      );
+      if (changed) playerCount.setAttribute("aria-label", label);
       repositionOpenHudStatTips();
     },
     showPresenceEvent(

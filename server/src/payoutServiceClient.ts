@@ -437,14 +437,23 @@ export type PayoutSentHistoryRow = {
   bulkTotalLuna?: string;
 };
 
-function parseSentHistoryRows(json: unknown): PayoutSentHistoryRow[] | null {
+export type PayoutSentHistoryPage = {
+  rows: PayoutSentHistoryRow[];
+  /** Size and newest `sentAt` of the page as sent, including rows left out of `rows`. */
+  rowCount: number;
+  lastSentAt: number;
+};
+
+function parseSentHistoryPage(json: unknown): PayoutSentHistoryPage | null {
   if (!json || typeof json !== "object") return null;
   const rows = (json as Record<string, unknown>).rows;
   if (!Array.isArray(rows)) return null;
   const out: PayoutSentHistoryRow[] = [];
+  let lastSentAt = 0;
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const o = row as Record<string, unknown>;
+    if (typeof o.sentAt === "number") lastSentAt = Math.max(lastSentAt, Math.floor(o.sentAt));
     if (
       typeof o.sentAt !== "number" ||
       typeof o.enqueuedAt !== "number" ||
@@ -476,14 +485,14 @@ function parseSentHistoryRows(json: unknown): PayoutSentHistoryRow[] | null {
         typeof o.bulkTotalLuna === "string" ? o.bulkTotalLuna : undefined,
     });
   }
-  return out;
+  return { rows: out, rowCount: rows.length, lastSentAt };
 }
 
 export async function fetchSentHistoryFromService(opts?: {
   sinceMs?: number;
   limit?: number;
 }): Promise<
-  ServiceResult<PayoutSentHistoryRow[]>
+  ServiceResult<PayoutSentHistoryPage>
 > {
   const sinceMs = Math.max(0, Math.floor(opts?.sinceMs ?? 0));
   const limit = Math.min(5000, Math.max(1, Math.floor(opts?.limit ?? 500)));
@@ -494,7 +503,7 @@ export async function fetchSentHistoryFromService(opts?: {
   const r = await payoutFetch(`/v1/sent-history?${params.toString()}`, {
     method: "GET",
   });
-  return parseServiceJson(r, parseSentHistoryRows);
+  return parseServiceJson(r, parseSentHistoryPage);
 }
 
 export type WalletEarningsFromService = {
@@ -583,4 +592,11 @@ export async function fetchWalletEarningsFromService(
   const params = new URLSearchParams({ wallet });
   const r = await payoutFetch(`/v1/wallet/earnings?${params.toString()}`, { method: "GET" });
   return parseServiceJson(r, parseWalletEarnings);
+}
+
+/** The wallet payouts are sent from, or null when the service cannot say. */
+export async function getPayoutWalletAddress(timeoutMs = 3000): Promise<string | null> {
+  const r = await payoutFetch("/v1/wallet", { method: "GET" }, { timeoutMs });
+  const address = (r.json as { address?: unknown } | null)?.address;
+  return r.ok && typeof address === "string" && address ? address : null;
 }

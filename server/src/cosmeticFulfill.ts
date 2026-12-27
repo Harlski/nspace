@@ -273,7 +273,7 @@ export type CosmeticUnlockPayInfo = {
   expiresAt: string;
 };
 
-function maskWallet(w: string): string {
+export function maskWallet(w: string): string {
   const groups = normalizeWallet(w).match(/.{1,4}/g) ?? [];
   if (groups.length <= 3) return groups.join(" ");
   return `${groups.slice(0, 2).join(" ")} … ${groups[groups.length - 1]}`;

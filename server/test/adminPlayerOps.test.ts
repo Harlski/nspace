@@ -81,7 +81,7 @@ test("lookup + tutorial reset clears steps so Pay needs lesson again", async () 
 
   assert.equal(computeNeedsTutorial(true, W2), false);
 
-  const view = lookupAdminPlayer(W2);
+  const view = await lookupAdminPlayer(W2);
   assert.equal(view.ok, true);
   if (view.ok) {
     assert.equal(view.player.tutorial.steps.mine, true);
@@ -92,7 +92,7 @@ test("lookup + tutorial reset clears steps so Pay needs lesson again", async () 
     assert.equal(view.player.moderation.miningNote, "farm");
   }
 
-  const reset = adminResetPlayerTutorial(W2);
+  const reset = await adminResetPlayerTutorial(W2);
   assert.equal(reset.ok, true);
   assert.equal(computeNeedsTutorial(true, W2), true);
   if (reset.ok) {
@@ -131,7 +131,7 @@ test("adminResetPlayerTutorial resolves by username", async () => {
   assert.equal(trySetPlayerUsername(W3, "ResetMe").ok, true);
   completeTutorial(W3, 9_000);
 
-  const out = adminResetPlayerTutorial("ResetMe");
+  const out = await adminResetPlayerTutorial("ResetMe");
   assert.equal(out.ok, true);
   if (out.ok) {
     assert.equal(out.wallet, W3);

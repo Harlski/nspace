@@ -32,10 +32,21 @@ export class PlacedObjectMap<V extends IndexedPlacedProps> extends Map<string, V
   private readonly keysByChunk = new Map<string, Set<string>>();
   private readonly teleporterKeysByTile = new Map<string, Set<string>>();
   private readonly saleDisplayKeySet = new Set<string>();
+  private edits = 0;
+
+  /**
+   * Changes on every set / delete / clear, so results worked out from the blocks can be
+   * kept until a block really changes. Stored block data must be replaced through `set`,
+   * never edited in place.
+   */
+  get revision(): number {
+    return this.edits;
+  }
 
   override set(k: string, v: V): this {
     const prev = super.get(k);
     if (prev !== undefined) this.unindex(k, prev);
+    this.edits++;
     super.set(k, v);
     this.index(k, v);
     return this;
@@ -45,11 +56,13 @@ export class PlacedObjectMap<V extends IndexedPlacedProps> extends Map<string, V
     const prev = super.get(k);
     if (prev === undefined) return super.delete(k);
     this.unindex(k, prev);
+    this.edits++;
     return super.delete(k);
   }
 
   override clear(): void {
     super.clear();
+    this.edits++;
     this.keysByChunk.clear();
     this.teleporterKeysByTile.clear();
     this.saleDisplayKeySet.clear();

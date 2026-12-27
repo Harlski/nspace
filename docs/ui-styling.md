@@ -41,6 +41,7 @@ For **new** in-game buttons, inputs, notices, and similar controls, treat the **
 
 - **Backdrop:** Dimmed `rgba(0,0,0,0.55)` with light blur; dismiss on backdrop tap when appropriate.
 - **Z-index:** Reserve high bands consistently (e.g. brand links `10001`, ephemeral context `10002`) and document jumps in this file when adding new layers.
+- **Wilds veil:** `2147483647`, the highest there is. It closes over everything on the way into and out of the Overspace and takes the taps while it is closed ([client/src/wilds/veil.ts](../client/src/wilds/veil.ts)). The Overspace's own card (`39`) and phone sheet (`40`) are inside `.hud`, so dialogs open over them.
 - **Focus:** Move focus into dialogs on open; **Escape** closes one layer at a time (deepest first).
 
 ## Buttons and controls

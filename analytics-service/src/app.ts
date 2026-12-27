@@ -5,6 +5,9 @@ import { bearerApiAuth } from "./auth.js";
 import { loadConfig, type AnalyticsServiceConfig } from "./config.js";
 import { getActivityDigest } from "./activityDigest.js";
 import { getPlayerActivity } from "./playerActivity.js";
+import { runInfo } from "./runInfo.js";
+import { warmReplayIndex } from "./replay/replayIndex.js";
+import { replayRouter } from "./replay/routes.js";
 import { getPlayerLifespan, getStatsV2, isUtcDayString, warmStatsV2 } from "./statsV2.js";
 import {
   getDailyStatsAggregate,
@@ -38,10 +41,12 @@ export function createAnalyticsApp(opts: CreateAnalyticsAppOptions = {}) {
   app.use(express.json({ limit: "16kb" }));
 
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "nspace-analytics" });
+    res.json({ ok: true, service: "nspace-analytics", ...runInfo() });
   });
 
   const auth = bearerApiAuth(cfg);
+
+  app.use("/v1/replay", auth, replayRouter());
 
   app.get("/v1/overview", auth, async (req, res) => {
     const maxDays = Math.min(30, Math.max(1, Number(req.query.days) || 7));
@@ -191,7 +196,12 @@ export function startAnalyticsService(
       .then((r) => {
         if (r) console.log(`[analytics-service] stats 2.0 warm: ${r.files} day-files in ${r.ms}ms`);
       })
-      .catch((err) => console.error("[analytics-service] stats 2.0 warm failed", err));
+      .catch((err) => console.error("[analytics-service] stats 2.0 warm failed", err))
+      .then(() => warmReplayIndex())
+      .then((r) => {
+        if (r) console.log(`[analytics-service] replay index warm: ${r.files} day-files in ${r.ms}ms`);
+      })
+      .catch((err) => console.error("[analytics-service] replay index warm failed", err));
   });
   return { server, cfg };
 }

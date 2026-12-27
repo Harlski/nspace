@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkStoreFile } from "./storeGuard.js";
 import { getAdminRuntimeSettings } from "./adminRuntimeSettingsStore.js";
 import { isAdmin } from "./config.js";
 import { isMiningBanned, setMiningBanned } from "./moderationStore.js";
@@ -137,6 +138,7 @@ function readStore(): StoreFile {
       grants: j.grants && typeof j.grants === "object" ? j.grants : {},
     };
   } catch {
+    checkStoreFile(file);
     return emptyStore();
   }
 }

@@ -26,6 +26,7 @@ You are working on **Nimiq Space**, an open multiplayer isometric social space f
 | [docs/deploy-github-docker.md](docs/deploy-github-docker.md) | GitHub Actions → VPS Docker |
 | [docs/docker-deployment.md](docs/docker-deployment.md) | Compose-focused deployment |
 | [docs/localization.md](docs/localization.md) | i18n status (`@nspace/i18n`; Player Menu Language; broader UI migration ongoing) |
+| [docs/addons/for-agents.md](docs/addons/for-agents.md) | **Making a community game** in `addons/` — the task, the contract, how to test. Public at `/docs` |
 | [docs/integrations.md](docs/integrations.md) | Integration Events from Nimiq Live / Resident: signed `/api/integrations/v1/*`, event catalogue, Header Announcements |
 | [docs/nim-payout-tracing.md](docs/nim-payout-tracing.md) | On-chain payout trace logging (`NIM_PAYOUT_TX_TRACE`) |
 | [docs/brainstorm/README.md](docs/brainstorm/README.md) | **Non-normative** ideas, future phases, archived plans — do not treat as current behavior |
@@ -34,12 +35,13 @@ You are working on **Nimiq Space**, an open multiplayer isometric social space f
 ## Golden code paths
 
 - **Room authority, tick, WS message handling:** [server/src/rooms.ts](server/src/rooms.ts)
-- **HTTP server, auth routes, replay routes, static client:** [server/src/index.ts](server/src/index.ts)
+- **HTTP server, auth routes, static client:** [server/src/index.ts](server/src/index.ts)
 - **Client WS types and commands:** [client/src/net/ws.ts](client/src/net/ws.ts)
 - **API base URL resolution (split hosting):** [client/src/net/apiBase.ts](client/src/net/apiBase.ts)
 - **Wallet login:** [client/src/auth/nimiq.ts](client/src/auth/nimiq.ts), [server/src/auth.ts](server/src/auth.ts)
 - **Admin allowlist:** [server/src/config.ts](server/src/config.ts)
-- **Event / replay logging:** [server/src/eventLog.ts](server/src/eventLog.ts) (writes + replay); overview/daily-stats scans: [analytics-service/src/eventLogAnalytics.ts](analytics-service/src/eventLogAnalytics.ts)
+- **Event / replay logging:** [server/src/eventLog.ts](server/src/eventLog.ts) (writes), [server/src/replayCapture.ts](server/src/replayCapture.ts) (what session replay needs); overview/daily-stats scans: [analytics-service/src/eventLogAnalytics.ts](analytics-service/src/eventLogAnalytics.ts)
+- **Session replay:** [analytics-service/src/replay/](analytics-service/src/replay/) (reads the log), [server/src/adminReplayRoutes.ts](server/src/adminReplayRoutes.ts) (admin routes), [client/src/replay/](client/src/replay/) (viewer) — [docs/adr/0031-session-replay.md](docs/adr/0031-session-replay.md)
 - **Analytics sidecar:** [analytics-service/src/index.ts](analytics-service/src/index.ts) — compose service `analytics` ([docker-compose.yml](docker-compose.yml)); game is a thin HTTP proxy ([server/src/analyticsServiceClient.ts](server/src/analyticsServiceClient.ts))
 - **Payment intents (optional sidecar):** [payment-intent-service/src/index.ts](payment-intent-service/src/index.ts) — quotes, SQLite ledger, Nimiq `getTransaction` verification; compose profile `payment` ([docker-compose.yml](docker-compose.yml)).
 

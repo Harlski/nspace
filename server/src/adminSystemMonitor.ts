@@ -3,6 +3,8 @@
  * and a small ring buffer of lines (WS metrics + periodic samples).
  */
 
+import { damagedStoreCopies } from "./storeGuard.js";
+import { observeWork } from "./addons/host.js";
 import {
   cpuRecordingState,
   noteStall,
@@ -183,6 +185,7 @@ type WorldSaveSample = {
 const worldSaves: WorldSaveSample[] = [];
 export function recordWorldSave(sample: WorldSaveSample): void {
   pushSeries(worldSaves, sample, 300);
+  if (sample.ok) observeWork(`store write: world (${sample.mode})`, (sample.serializeMs ?? 0) + (sample.diskMs ?? 0));
   if (!sample.ok) appendAdminSystemLog("error", "[world] save failed, retry scheduled");
 }
 
@@ -221,6 +224,7 @@ export function appendAdminSystemLog(level: AdminSystemLogLevel, msg: string): v
 /** Time synchronous work only. Never include player data in operation labels. */
 export function reportSlowWork(operation: string, started: number): void {
   const elapsed = performance.now() - started;
+  observeWork(operation, elapsed);
   if (!(STALL_LOG_MS > 0 && elapsed >= STALL_NOTE_MS)) return;
   reportStall(elapsed, `[slow-work] ${operation} ${elapsed.toFixed(1)} ms ending at ${new Date().toISOString()}`);
 }
@@ -273,6 +277,8 @@ export function getAdminSystemSnapshot(): {
   stallProfiles: ReturnType<typeof recentStallProfiles>;
   cpuRecording: CpuRecordingState;
   worldSaves: WorldSaveSample[];
+  /** Kept copies of data files that could not be read. */
+  damagedFiles: string[];
   logs: AdminSystemLogLine[];
 } {
   const mu = process.memoryUsage();
@@ -293,6 +299,7 @@ export function getAdminSystemSnapshot(): {
     stallProfiles: recentStallProfiles(),
     cpuRecording: cpuRecordingState(),
     worldSaves: [...worldSaves],
+    damagedFiles: damagedStoreCopies(),
     logs: [...logRing],
   };
 }

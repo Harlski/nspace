@@ -116,6 +116,7 @@ Full setup, controls, Docker: **[docs/getting-started.md](docs/getting-started.m
 |------|------|
 | `client/` | Vite · TypeScript · Three.js |
 | `server/` | Express · WebSocket · room authority |
+| `addons/` | Community games. [Make one](docs/addons/making-a-game.md) |
 | `docs/` | Architecture, deploy, process |
 
 Start at **[docs/README.md](docs/README.md)**. Contributing: **[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)** · agent map: **[AGENTS.md](AGENTS.md)**.

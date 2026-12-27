@@ -12,6 +12,8 @@ export type LandHudView = {
   zone: { mine: boolean } | null;
   ownsLand: boolean;
   selling: boolean;
+  /** goldRoom: players can gift one. */
+  goldGifts: boolean;
   /** Your zones, while the list is open. */
   places: LandPlace[] | null;
   /** Visitors to your zones, while that list is open. */
@@ -80,6 +82,7 @@ export type LandHudActions = {
   closeVisitors(): void;
   restrict(address: string, state: LandVisitorWire["state"]): void;
   toPath(): void;
+  giftGold(): void;
 };
 
 const STYLE_ID = "land-hud-style";
@@ -139,7 +142,7 @@ const CSS = `
 .land-btn.main{background:linear-gradient(135deg,#265DD7,#0582CA)}
 .land-btn.go{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348;font-weight:800}
 .land-panel{pointer-events:auto;position:absolute;left:50%;bottom:calc(var(--land-bottom,10px) + 8px);transform:translateX(-50%);width:min(360px,calc(100% - 20px));padding:14px;border-radius:16px;background:rgba(31,35,72,.96);box-shadow:0 8px 24px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:10px}
-.land-panel[hidden],.land-acts[hidden]{display:none}
+.land-panel[hidden],.land-panel:empty,.land-acts[hidden]{display:none}
 .land-row{display:flex;align-items:center;gap:8px}
 .land-row>.land-btn{flex:1;min-width:0;padding:0 8px;background:rgba(255,255,255,.12)}
 .land-row>.land-btn.on{background:#fff;color:#1F2348}
@@ -498,6 +501,7 @@ export class LandHud {
       out.push(this.button(t("land.toPath"), this.a.toPath));
     }
     if (v.ownsLand) out.push(this.button(t("land.myLand"), this.a.showPlaces));
+    if (v.goldGifts) out.push(this.button(t(v.zone ? "gold.giftHere" : "gold.gift"), this.a.giftGold));
     if (v.selling) out.push(this.button(t("land.buy"), this.a.buy, v.ownsLand ? "" : "main"));
     return out;
   }

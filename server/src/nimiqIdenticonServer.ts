@@ -37,6 +37,7 @@ if (typeof globalThis.DOMParser === "undefined") {
 
 type IdenticonsStatic = {
   toDataUrl: (address: string) => Promise<string>;
+  _getRandomId?: () => number;
 };
 
 function resolveIdenticons(): {
@@ -77,6 +78,13 @@ function resolveIdenticons(): {
 }
 
 const { IdenticonsClass, IdenticonsAssets } = resolveIdenticons();
+
+/**
+ * The library puts a random number in each drawing's clip path id, for pages that inline several
+ * SVGs. Ours are data URLs, so a fixed number is safe: a wallet gives the same bytes after a
+ * restart, and so do the ETags of responses that contain it.
+ */
+IdenticonsClass._getRandomId = () => 0;
 
 type IdenticonsGlobal = typeof globalThis & { IdenticonsAssets?: string };
 const identiconsGlobal = globalThis as IdenticonsGlobal;

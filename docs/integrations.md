@@ -23,7 +23,7 @@ Server env:
 |----------|---------|
 | `NSPACE_INTEGRATION_KEYS` | Comma-separated `keyId:secret:scope\|scope`. Key id: lowercase letters, digits, `_` or `-` (max 32). Secret: at least 32 characters. Empty: every integration route returns **404** `not_configured`. Entries with a bad id or short secret are ignored and logged at startup. |
 
-Example: `NSPACE_INTEGRATION_KEYS=nimiqlive:<openssl rand -hex 32>:events.banner`
+Example: `NSPACE_INTEGRATION_KEYS=nimiqlive:<openssl rand -hex 32>:events.banner|events.gold-sub|gold-room.read`
 
 Give each Integration its own key, with only the scopes it needs. Rotate by adding a second key id, switching the Integration over, then removing the old entry.
 
@@ -67,6 +67,41 @@ Banner text is Integration-authored copy, like admin news lines, so it is exempt
 - Live: WebSocket `{ type: "headerAnnouncement", id, text, durationMs }` to every connected client in every room.
 - Late joiners: `GET /api/header-marquee` includes `announcements: [{ id, text, remainingMs }]` (at most 5, still running).
 - [client/src/ui/headerMarquee.ts](../client/src/ui/headerMarquee.ts) shows one at a time in the marquee slot, in gold, then resumes the streak / news rotation. The mobile play host has no header marquee, so it shows nothing there.
+
+### `gold-sub`
+
+Somebody subscribed on Twitch. Scope `events.gold-sub`. Field: `name`, the Twitch name for the banner.
+
+The Space that the Resident owns on land turns gold for 5 minutes, one minute later (the one called Stream Room, or else its largest; without a usable one, the public middle of the first land room): 10 blocks every 30 seconds. An admin sets the switch, the dollars per sub and the daily limit on `/admin/land`; the caller has no say in it. Gifts that were paid for go first.
+
+The name also shows in a card over the Resident's head, in whatever room it is: for a minute after the sub (also when the daily limit is reached), and for as long as the gold room of that sub is on. The Resident is the first wallet in `GOLD_ROOM_EXCLUDED_WALLETS`.
+
+| Answer | Meaning |
+|---|---|
+| `200` `{ ok, id, startsInMs, duplicate? }` | It will happen. `startsInMs` is a guess while others are waiting |
+| `409` `off` | Switched off, or gold rooms or land are closed |
+| `409` `daily_limit` | Today's dollars (UTC) are used up |
+| `503` `no_price` | No NIM price right now; try again |
+
+The `idempotencyKey` is kept in the database, so a repeat never counts twice, also after a restart.
+
+## `GET /api/integrations/v1/gold-room`
+
+Scope `gold-room.read`. Where the gold room is, for processes that are not in the game, such as the stream overlay. (The Resident hears it on its game connection.) Signed like any request, with an empty body. Ask every few seconds; nothing is pushed.
+
+Response `200`: `{ now: null }`, or `now` with:
+
+| Field | Meaning |
+|-------|---------|
+| `phase` | `soon` (on its way: go there now) or `gold` |
+| `msLeft` | time left of this phase |
+| `roomId`, `zoneId`, `spaceName`, `ownerName`, `roomName` | the space; `zoneId` 0 is the public middle of the room |
+| `parts` | its tiles, as rectangles `{ minX, minZ, maxX, maxZ }` |
+| `door` | tile on the path in front of it |
+| `by` | who gifted it |
+| `lit`, `nextWaveMs`, `perBlockLuna`, `leftLuna`, `players` | blocks to mine now, time to the next ones, what a block pays, what is left, players inside |
+
+While gold rooms are admin only, `now` is `null`.
 
 ## Adding an event type
 

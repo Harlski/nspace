@@ -5,6 +5,7 @@ import { t } from "@nspace/i18n";
 export type OtherPlayerMenuPanelId =
   | "root"
   | "actions"
+  | "play"
   | "more"
   | "administrative";
 
@@ -12,6 +13,8 @@ export type OtherPlayerMenuRowId =
   | "view"
   | "accept1v1"
   | "joinMosquitoTag"
+  | "play"
+  | "playGame"
   | "viewProfile"
   | "whisper"
   | "more"
@@ -25,6 +28,8 @@ export type OtherPlayerMenuRow = {
   drillTo?: OtherPlayerMenuPanelId;
   disabled?: boolean;
   showIdenticon?: boolean;
+  /** Community game of a `playGame` row. */
+  gameId?: string;
 };
 
 export type OtherPlayerMenuPanel = {
@@ -45,6 +50,8 @@ export type OtherPlayerMenuModelInput = {
   viewerIsGameAdmin: boolean;
   targetIsGameAdmin: boolean;
   targetFrozen: boolean;
+  /** Community games this player can be asked to. */
+  games?: readonly { id: string; icon: string; title: string }[];
 };
 
 export function buildOtherPlayerMenuModel(
@@ -109,8 +116,19 @@ export function buildOtherPlayerMenuModel(
     });
   }
 
+  const games = input.games ?? [];
+  if (games.length > 0) rootRows.push({ id: "play", label: t("games.play"), kind: "drill", drillTo: "play" });
+
   return {
     panels: {
+      play:
+        games.length > 0
+          ? {
+              id: "play",
+              title: t("games.play"),
+              rows: games.map((g) => ({ id: "playGame", label: `${g.icon} ${g.title}`, kind: "action", gameId: g.id })),
+            }
+          : undefined,
       root: { id: "root", rows: rootRows },
       actions: { id: "actions", title: name, rows: actionRows },
       more:

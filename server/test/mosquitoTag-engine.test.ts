@@ -29,7 +29,7 @@ function seqRng(values: number[]): () => number {
   return () => (i < values.length ? values[i++]! : 0);
 }
 
-const WALKABLE: TagVec[] = [
+const WALKABLE = (): TagVec[] => [
   { x: 0, z: 0 },
   { x: 1, z: 0 },
   { x: 2, z: 0 },
@@ -172,6 +172,27 @@ test("countdown end assigns a Holder from rng and spawns Boost Pads", () => {
   assert.equal(s.holderId, "c");
   assert.equal(s.boostPads.length, 6);
   assert.equal(s.roundEndsAtMs, 1_000 + CFG.countdownMs + CFG.roundMs);
+});
+
+test("walkable tiles are asked for only on the tick that starts the round", () => {
+  let asked = 0;
+  const start = 1_000 + CFG.countdownMs;
+  let s = drive([{ type: "raise", playerId: "a" }]);
+  const tick = (nowMs: number): number => {
+    const before = asked;
+    const walkable = (): TagVec[] => (asked++, WALKABLE());
+    s = reduceTag(s, { type: "tick", nowMs, poses: {}, walkable, rng: () => 0 }, CFG);
+    return asked - before;
+  };
+  assert.equal(tick(900), 0, "waiting for players");
+  s = reduceTag(s, { type: "join", playerId: "b" }, CFG);
+  s = reduceTag(s, { type: "start", playerId: "a", nowMs: 1_000 }, CFG);
+  assert.equal(tick(start - 1), 0, "countdown");
+  assert.equal(tick(start), 1, "round starts");
+  assert.equal(s.boostPads.length, CFG.boostPadCount);
+  assert.equal(tick(start + 50), 0, "playing");
+  assert.equal(tick(start + CFG.roundMs), 0, "round ends");
+  assert.equal(tick(start + CFG.roundMs + 50), 0, "result");
 });
 
 test("passing requires Chebyshev distance 1 or less on snapped tiles", () => {

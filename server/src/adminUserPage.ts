@@ -332,6 +332,7 @@ function adminPlayerScript(): string {
     return "<div class='ap-hero-actions'>" +
       "<button type='button' class='ps-btn ps-btn--sm' id='apCopyWallet'>Copy wallet</button>" +
       (stats ? "<a class='ps-btn ps-btn--sm' href='#psShare'>Share card</a>" : "") +
+      "<a class='ps-btn ps-btn--sm' href='/admin/replay?player=" + encodeURIComponent(player.wallet) + "'>Watch visits</a>" +
       "<a class='ps-btn ps-btn--sm' href='#apChat'>Chat</a>" +
       "<a class='ps-btn ps-btn--sm' href='#apMod'>Moderate</a>" +
       "</div>";

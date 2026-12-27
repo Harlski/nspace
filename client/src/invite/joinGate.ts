@@ -7,7 +7,7 @@ import {
   isTokenExpired,
 } from "../auth/session.js";
 import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
-import { identiconDataUrl } from "../game/identiconTexture.js";
+import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import { nimiqLogosHexOutlineMonoPlusMarkup } from "../ui/nimiqIcons.js";
 import {
   joinInviteAsWallet,

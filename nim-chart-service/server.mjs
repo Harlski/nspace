@@ -111,7 +111,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (path === "/health") {
-    sendJson(res, 200, { ok: true, coinId: COIN_ID }, baseH);
+    sendJson(res, 200, { ok: true, coinId: COIN_ID, uptimeSec: Math.floor(process.uptime()) }, baseH);
     return;
   }
 
