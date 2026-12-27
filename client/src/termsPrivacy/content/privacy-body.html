@@ -1,113 +1,185 @@
 <div class="terms-privacy-doc-note">
   <p>
-    This policy describes what we collect, why we use it, how long we keep it, whom we disclose it to, and what
-    rights you may exercise. Nimiq Space is primarily an online game/service; usage data is gathered to operate,
-    secure, monetise ethically (if configured), troubleshoot, roadmap, optimise performance, fairness, payouts,
-    replays/moderations, infra capacity planning -
-    <strong>overall to improve and maintain the game service</strong>.
-    Contact details appear at the bottom of this page.
+    This policy explains what we collect when you use Nimiq Space, why, who can see it, and what you can ask us to do.
+    The short version: we use your wallet address instead of your name, we record what happens in the game, staff can read
+    chat and whispers, and we don't sell your data.
   </p>
 </div>
 
-<h2 id="privacy-controller">Operator &amp; contact</h2>
+<h2 id="privacy-controller">Who we are</h2>
 <p>
-  Nimiq Space is operated as a community multiplayer service for the Nimiq ecosystem. For access, rectification,
-  erasure, portability, objections, supervisory complaints, or any other privacy-related request, email
-  <a href="mailto:nimiqspace@gmail.com">nimiqspace@gmail.com</a>. We route requests to the responsible operator and
-  respond within reasonable timelines, subject to technical limits (for example, immutable on-chain references
-  cannot be erased from the chain itself).
+  Nimiq Space is operated by Harlski, a sole trader in Australia, ABN 44 928 267 702. For anything about your data,
+  write to <a href="mailto:nimiqspace@gmail.com">nimiqspace@gmail.com</a>.
 </p>
 
-<h2 id="privacy-categories">Data we process</h2>
-<p>Depending on configuration, categories may include:</p>
+<h2 id="privacy-categories">What we collect</h2>
 <ul>
   <li>
-    <strong>Wallet addresses / public keys.</strong> Used as pseudonymous identifiers and for authentication /
-    payouts.
+    <strong>Your wallet address.</strong> It identifies you in the game. We never receive your keys, recovery words or
+    wallet password.
   </li>
   <li>
-    <strong>Gameplay &amp; session analytics.</strong> Connection times, movements, placements, removals, chats,
-    room IDs, durations, payouts, leaderboard-like streak aggregates, anomaly flags - written to rotating event /
-    telemetry files on operators’ servers unless disabled.
+    <strong>Your profile.</strong> Your username, the country flag you choose, level, achievements, items and settings
+    such as your outfit.
   </li>
   <li>
-    <strong>Profiles &amp; in-world artefacts.</strong> Optional display nicknames/status lines, billboard content,
-    block placements attributable to wallets in persisted world snapshots.
+    <strong>What you do in the game.</strong> When you sign in and leave, rooms you visit, where you walk and click, what
+    you build, mine and earn, and whether you use a phone, a computer or Nimiq Pay.
+  </li>
+  <li><strong>What you write.</strong> Room chat, whispers, forum posts, signs, feedback and reports.</li>
+  <li><strong>What you upload,</strong> such as images for adverts.</li>
+  <li>
+    <strong>Payments.</strong> What you bought, the amount, the wallet that paid and the blockchain transaction. We don't
+    receive card or bank details.
   </li>
   <li>
-    <strong>Operational &amp; security logs.</strong> HTTP paths, IPs, UA strings, JWT validation failures, anomaly
-    triage artefacts, infra metrics, IDS hits, webhook traces, uptime monitors, SMTP relay logs - proportionate
-    retention enforced by playbook.
+    <strong>Technical data.</strong> Your IP address and browser type, which every website receives when you connect.
+  </li>
+  <li><strong>Your acceptance</strong> of the Terms and this policy, with version and time.</li>
+</ul>
+<p>If you join as a guest, we use a temporary guest ID and the nickname you chose instead of a wallet address.</p>
+
+<h2 id="privacy-chat">Chat and whispers</h2>
+<p>
+  <strong>Whispers are hidden from other players, but not from us.</strong> We store room chat and whispers, and
+  authorised staff can read them to handle reports, keep players safe and enforce the rules. Don't share anything in chat
+  or whispers that you want to keep secret, and never your recovery words.
+</p>
+
+<h2 id="privacy-replay">Replays and heatmaps</h2>
+<p>
+  Staff can play back a visit in the game to find bugs, see where players get stuck and look into cheating. A replay shows
+  movement, clicks, building, mining and room chat, not the text of whispers. It is made from the game's own records. We
+  don't record your screen, camera or microphone. We also combine visits into maps of where players walk and click.
+</p>
+
+<h2 id="privacy-mining">Fair mining checks</h2>
+<p>
+  To stop one person from mining with many wallets, we store the IP address together with the wallet when mining starts,
+  and compare entries from the last 24 hours. If something looks unusual, we ask you to solve a Cloudflare check, and
+  Cloudflare receives your IP address for it. Staff can also limit mining for a wallet. If a check or limit is wrong,
+  write to us and a person will look at it.
+</p>
+
+<h2 id="privacy-purposes">Why we use it</h2>
+<ul>
+  <li><strong>To run the game</strong> and give you what you bought or earned. This is needed for our agreement with you.</li>
+  <li>
+    <strong>To keep it safe and fair, fix problems and improve it.</strong> This is our legitimate interest, balanced
+    against yours.
+  </li>
+  <li><strong>To follow the law,</strong> for example for tax records or a lawful request.</li>
+</ul>
+<p>We don't sell your data, and we don't use it for adverts aimed at you personally.</p>
+
+<h2 id="privacy-public">What others can see</h2>
+<ul>
+  <li>
+    <strong>Players and visitors</strong> can see your username, wallet address, profile, avatar and level, whether you
+    are online, your public rooms, land and builds, your room chat and forum posts, and your place on leaderboards.
+  </li>
+  <li><strong>Patrons</strong> are listed by name and wallet on the public Patrons board.</li>
+  <li><strong>Gold rooms</strong> show the name you entered when you gifted one.</li>
+  <li>
+    <strong>Twitch.</strong> If you subscribe to the NimiqLIVE channel, your Twitch name may be shown in the game.
   </li>
   <li>
-    <strong>Standalone analytics / payouts / admin SPA beacons.</strong> Page-load counters may record anonymous /
-    authorised wallet ids per operator allowlists - see codebase &amp; checklist for specifics.
+    <strong>Streams.</strong> Public rooms may be shown on live streams, including the players and chat in them.
   </li>
   <li>
-    <strong>Recorded acknowledgements.</strong> Wallet id + accepted published document version + timestamp showing
-    Terms and Privacy Policy were presented and acknowledged when the service requires it.
+    <strong>The Nimiq blockchain</strong> is public. Anyone can see payments to and from your wallet. Nobody can delete
+    them, including us.
   </li>
 </ul>
 
-<h2 id="privacy-purposes">Purposes &amp; bases</h2>
+<h2 id="privacy-sharing">Services that receive data</h2>
+<table>
+  <thead>
+    <tr><th>Service</th><th>What for</th><th>What it receives</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Linode (Akamai)</td><td>Runs the game and stores its data</td><td>All game data</td></tr>
+    <tr><td>Vercel</td><td>Delivers the website</td><td>IP address, browser type, pages</td></tr>
+    <tr><td>Cloudflare</td><td>Protects the site, mining check</td><td>IP address, browser type, traffic</td></tr>
+    <tr><td>Google Fonts</td><td>Lettering on the site</td><td>IP address, browser type</td></tr>
+    <tr>
+      <td>Telegram</td>
+      <td>Messages to our team in a private group</td>
+      <td>Feedback and reports with wallet and chat excerpts, new usernames with wallet, player activity and earnings</td>
+    </tr>
+    <tr><td>Nimiq</td><td>Wallet sign-in and payments</td><td>What you approve in your wallet</td></tr>
+  </tbody>
+</table>
+<p>
+  We may also share data when the law requires it, to protect someone from harm, or with a new operator if Nimiq Space
+  changes hands. A new operator would have to follow this policy. We plan to move Nimiq Space to a company, Indiependy Pty
+  Ltd, once it is registered. Your data would then move to that company, and we will tell you at least 14 days before.
+</p>
+
+<h2 id="privacy-transfers">Where it is stored</h2>
+<p>
+  Our operator is in Australia and the game server is in the United States. The services above may also use other
+  countries. Privacy laws there can differ from those where you live.
+</p>
+
+<h2 id="privacy-retention">How long we keep it</h2>
 <ul>
+  <li><strong>Profile, items, rooms, land and forum posts:</strong> while Nimiq Space runs, unless you ask us to delete them.</li>
+  <li><strong>Mining checks with IP address:</strong> about 24 hours in the game's records.</li>
   <li>
-    Providing gameplay, syncing world state with authority, administering rewards or payments when enabled -
-    contractual necessity.
+    <strong>Game records, chat and whispers:</strong> as long as we need them for safety, support and statistics. There is
+    no fixed end date yet. You can ask us to delete yours.
   </li>
+  <li><strong>Payments:</strong> as long as tax and accounting law requires.</li>
   <li>
-    Security, moderation, cheating detection, infra reliability, orders from competent authorities, analytics to
-    improve fairness &amp; uptime - legitimate interests proportionately balanced against fundamental rights unless
-    explicit permission is required in your region.
+    <strong>Backups:</strong> deleted data can stay in older backups for a while. We don't use it for anything else.
   </li>
 </ul>
 
-<h2 id="privacy-sharing">Recipients</h2>
+<h2 id="privacy-archive">World history</h2>
 <p>
-  Hosting providers, Nimiq tooling (wallet / indexer / RPC gateways), SMTP/DMARC watchers, alerting vendors, payment
-  processors backing optional payout pathways, subpoena responders, auditors under NDA - processors bound by
-  SCCs/subprocessor lists where applicable. You can ask for an up-to-date summary of subprocessors-or a fuller list-from
-  <a href="mailto:nimiqspace@gmail.com">nimiqspace@gmail.com</a>.
+  We may keep a permanent history of the world, such as blocks, floors, rooms and drawings, to show how Nimiq Space grew.
+  Before anything goes into it, we remove wallet addresses, names, chat and IP addresses. If a build itself shows personal
+  data, such as a name on a sign, tell us and we will take it out.
 </p>
 
-<h2 id="privacy-retention">Retention</h2>
+<h2 id="privacy-rights">Your choices and rights</h2>
 <p>
-  Operational logs honour rolling windows (often days/weeks/months configurable). Event/session archives purge per
-  operator policy and disk budgets. Backups may temporarily retain erased personal data encrypted until rotations
-  complete. Acknowledgement rows persist until a deletion request is processed or a mandatory preservation period
-  ends.
+  You can ask us for a copy of your data, to correct it, to delete it, or to stop using it in a certain way. Write to
+  <a href="mailto:nimiqspace@gmail.com">nimiqspace@gmail.com</a>. We will ask you to sign a message with your wallet to
+  show it is yours, and aim to answer within 30 days.
+</p>
+<p>
+  We may have to keep some data, for example for tax, an open report or a ban. If we can't do what you ask, we tell you
+  why.
+</p>
+<p>
+  If you are not happy with our answer, you can complain to the
+  <a href="https://www.oaic.gov.au/" target="_blank" rel="noopener noreferrer">Office of the Australian Information
+  Commissioner</a> or the privacy authority where you live.
 </p>
 
-<h2 id="privacy-rights">Your rights</h2>
+<h2 id="privacy-children">Age</h2>
 <p>
-  Depending on jurisdiction you may ask for access, rectification of profile fields server-side editors allow,
-  erasure where rules permit (some blockchain-linked pseudonyms cannot mutate chain history itself), portability of
-  machine-readable artefacts we control, or objection to certain processing - email
-  <a href="mailto:nimiqspace@gmail.com">nimiqspace@gmail.com</a>.
-  Complain to your supervisory authority after contacting us unless urgent authority investigations apply during active
-  abuse triage triggering temporary locks.
+  Nimiq Space is for people aged 16 and over. We don't knowingly collect data from anyone younger. If you think a child
+  under 16 is playing, tell us and we will delete their data and close their access.
 </p>
 
-<h2 id="privacy-transfers">International transfers</h2>
+<h2 id="privacy-cookies">Storage in your browser</h2>
 <p>
-  Servers may reside outside your country. Where EEA/UK/Brazil or similar regimes apply, document appropriate
-  transfer tools (for example SCCs, UK IDTA, or regional bridges) together with your advisers so processing stays
-  aligned with obligations in the regions you serve.
+  We keep some data in your browser: your sign-in, language, sound, camera and window settings, drafts, and which notices
+  you have seen. The game needs this to work and we don't use it to follow you to other sites. Signing out or clearing
+  the site's data in your browser removes your sign-in. Cloudflare may store its own data for its security checks.
 </p>
 
-<h2 id="privacy-children">Children</h2>
+<h2 id="privacy-security">Security</h2>
 <p>
-  Nimiq Space is not directed at young children. If you are below the age of majority where you live, use the
-  service only with a parent or guardian’s permission and oversight-especially where a cryptocurrency wallet or
-  on-chain assets are involved.
+  Connections to the game are encrypted, and only authorised staff can open the admin tools. No service is perfectly
+  secure. If a data breach is likely to cause you serious harm, we will tell you in the game or on the website.
 </p>
-
-<h2 id="privacy-cookies">Browser storage</h2>
-<p>Sessions/cache tokens/localStorage flags tied to JWT lifetimes aid convenience; revoke via logout/forgot-device.</p>
 
 <h2 id="privacy-changes">Changes</h2>
 <p>
-  Material updates bump the published document version; reconnecting wallets may prompt re-acknowledgement per server
-  configuration.
+  When we change this policy, we publish it here with a new version date and ask you to accept it the next time you sign
+  in with your wallet.
 </p>
-

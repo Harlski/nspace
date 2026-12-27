@@ -17757,6 +17757,21 @@ a.main-menu__version:focus-visible {
 }
 
 /* Doc footer: Terms / Privacy / Patch notes shells (matches main-menu link + mono meta tone). */
+.terms-privacy-doc-page__article-inner table {
+  display: block;
+  overflow-x: auto;
+  margin: 0 0 1rem;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+
+.terms-privacy-doc-page__article-inner :is(th, td) {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left;
+  vertical-align: top;
+}
+
 .patchnotes-page .terms-privacy-doc-page__site-footer {
   margin-top: 1rem;
   padding-top: 0.85rem;
