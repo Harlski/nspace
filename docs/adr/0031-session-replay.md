@@ -16,6 +16,8 @@ We want to watch how people play so we can see where the game gets in their way.
 
 **Watching.** `replay.html` draws the room with the game's own `Game` class, without a connection to the game server. What you see is the room as players see it, and there is no second renderer to keep up.
 
+**From one player to the next.** Anybody in the room can become the one who is watched, at the same moment and without loading the page again: click them and press **Watch**, or `W`. Their visit is fetched first and swapped in when it can be drawn, so the picture never goes blank. **Visits** lists the other visits of the same player. Each step is in the browser's history, so Back returns to the one before.
+
 ## Considered options
 
 - **Record the screen or the DOM (rrweb and the like).** Rejected: the game is a WebGL canvas, the recordings are large, and they capture far more about a person than we need.
@@ -25,7 +27,7 @@ We want to watch how people play so we can see where the game gets in their way.
 
 ## Consequences
 
-- Rooms are drawn **as they are now**. If a room was rebuilt since, a walk can pass through a wall. Layout snapshots per day would fix that and are not part of this.
+- Rooms are drawn **as they are now** where they were not recorded ([ADR 0032](0032-room-recording.md)). If a room was rebuilt since, a walk can pass through a wall.
 - Walks logged before this change have no route. They are drawn as a dashed best guess. Older visits also have no blocked clicks, arrivals or device type, so do not compare Snag counts across the change.
 - `session_start` keeps a coarse device type (`phone`, `tablet`, `desktop`). The User-Agent itself is not stored.
 - The log grows by roughly 60 bytes per walk.

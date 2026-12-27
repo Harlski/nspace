@@ -24,7 +24,7 @@ One folder, `addons/<id>/`: `addon.json` and a `frontend/` folder. It needs no b
 |------|---------------|---------------|
 | Front end | You | In a sandboxed frame without an origin, inside a panel that the game draws and labels with the addon's name |
 | Bridge | Platform | A message channel between the frame and the game client. The frame's only way in or out |
-| System functions | Platform | On the game server. First set: turn-based boards and sealed choices |
+| System functions | Platform | On the game server. So far: turn-based boards, sealed choices, and a piece that moves |
 | Invitation | Platform | Invite, accept, decline, watch, leave, rematch and the result, drawn by the game. The frame loads only after a player accepts or taps Watch |
 
 **Your front end is never trusted, because a player can change what their browser sends.** Each call arrives as the player whose browser sent it, and the server cannot tell the addon's own call from one made by hand. So:

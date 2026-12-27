@@ -3,9 +3,13 @@
  * avatars with the camera and lights of the game. Open `/rpsLab.html`.
  * `?a=rock&b=scissors` picks the choices (`none` for no choice), `&apart=<tiles>` the distance,
  * `&speed=0.3` slows it down, `&reduced=1` shows the reduced motion version.
+ * `?finish=crown` (or trophy, flags, rockets, balloons) shows the ending of other games instead, with
+ * `&winner=1` for the player on the right.
  * `&at=<ms>` freezes that moment, counted from the reveal (below 0: still choosing).
  */
 import * as THREE from "three";
+import { FINISH_MS, GameFinish } from "../communityGames/finish.js";
+import { FINISHES } from "../communityGames/types.js";
 import { RpsShowdown, rpsTimeline, type RpsSide } from "../rps/showdown.js";
 import type { RpsChoice } from "../rps/voxelModels.js";
 import { loadIdenticonTexture } from "../game/identiconTexture.js";
@@ -64,28 +68,42 @@ const avatars = ["NQ00 LAB0 PLAYER A", "NQ00 LAB0 PLAYER B"].map((address) => {
   return s;
 });
 
-const show = new RpsShowdown({
+const host = {
   parent: scene,
-  anchor: (side: RpsSide, out) => {
+  anchor: (side: RpsSide, out: THREE.Vector3): boolean => {
     out.copy(avatars[side]!.position);
     out.y += 1.15;
     return true;
   },
   cameraYaw: () => Math.PI / 4,
   reducedMotion,
-});
+};
+const show = new RpsShowdown(host);
+
+let finish = FINISHES.find((f) => f === q.get("finish"));
+let ending: GameFinish | null = null;
+function newEnding(): void {
+  ending?.dispose();
+  ending = finish ? new GameFinish({ ...host, colors: [0xf6ae2d, 0x38b6ff] }, finish, q.get("winner") === "1" ? 1 : 0, 0) : null;
+}
 
 let t0 = 0;
 let revealed = false;
 function restart(): void {
   show.nextRound();
   revealed = false;
+  newEnding();
   t0 = performance.now();
 }
 /** Draw one moment, `ms` after the reveal. */
 function draw(ms: number): boolean {
   const right = new THREE.Vector3(1, 0, -1).normalize();
   avatars.forEach((a, i) => a.position.copy(right).multiplyScalar(((i ? 1 : -1) * apart) / 2).setY(0.45));
+  if (ending) {
+    const more = ending.update(ms);
+    renderer.render(scene, camera);
+    return more;
+  }
   if (ms > -LEAD + 300) show.lock(0, -LEAD + 300);
   if (ms > -LEAD + 800) show.lock(1, -LEAD + 800);
   if (ms >= 0 && !revealed) {
@@ -105,7 +123,14 @@ const lab = {
     revealed = false;
     draw(ms);
   },
-  end: (): number => rpsTimeline(choices[0], choices[1], reducedMotion).end,
+  finish(ms: number, name: string): void {
+    if (finish !== name || !ending) {
+      finish = FINISHES.find((f) => f === name);
+      newEnding();
+    }
+    draw(ms);
+  },
+  end: (): number => finish ? FINISH_MS : rpsTimeline(choices[0], choices[1], reducedMotion).end,
   lead: LEAD,
 };
 Object.assign(window, { rpsLab: lab });
@@ -127,6 +152,17 @@ function buttons(): void {
       bar.append(b);
     }
     if (side === 0) bar.append(" against ");
+  }
+  for (const f of FINISHES) {
+    const b = document.createElement("button");
+    b.textContent = f;
+    b.className = finish === f ? "on" : "";
+    b.onclick = () => {
+      finish = finish === f ? undefined : f;
+      buttons();
+      restart();
+    };
+    bar.append(b);
   }
   const far = document.createElement("button");
   far.textContent = apart > 4 ? "stand close" : "stand far apart";

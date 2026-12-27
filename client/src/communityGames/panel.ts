@@ -55,11 +55,32 @@ export function statusText(s: GameState, secondsLeft: number): string {
   return "";
 }
 
+/**
+ * What stands between the two faces. A game with points shows them all the time, with the clock
+ * small beside the status line. Otherwise the clock is in the middle, and the games won once it is
+ * over. Above that is the round, or without rounds the games won from the second game on.
+ */
+export function middleText(s: GameState, secondsLeft: number): { over: string; big: string; small: string } {
+  const playing = s.phase === "playing";
+  const clock = playing && s.active.length > 0 ? String(Math.max(0, secondsLeft)) : "";
+  const score = (p: Record<Ref, number>): string => `${p.p1} – ${p.p2}`;
+  const { turn, rounds } = s.game ?? {};
+  const round = playing && typeof rounds === "number" && rounds > 1 ? t("games.round", { round: Number(turn), rounds }) : "";
+  if (s.scores) return { over: round, big: score(s.scores), small: clock };
+  if (s.phase === "result") return { over: "", big: score(s.wins), small: "" };
+  return { over: round || (playing && s.wins.p1 + s.wins.p2 > 0 ? score(s.wins) : ""), big: clock, small: "" };
+}
+
 export class GamePanel {
   readonly root = el("section", "game-panel");
-  private readonly seats = el("div", "game-panel__seats");
-  private readonly status = el("p", "game-panel__status");
-  private readonly clock = el("div", "game-panel__clock");
+  private readonly seats: Record<Ref, HTMLElement> = {
+    p1: el("div", "game-panel__seat game-panel__seat--p1"),
+    p2: el("div", "game-panel__seat game-panel__seat--p2"),
+  };
+  private readonly over = el("span", "game-panel__over");
+  private readonly big = el("strong", "game-panel__big");
+  private readonly status = el("span", "game-panel__status");
+  private readonly small = el("span", "game-panel__small");
   private readonly board = el("div", "game-panel__board");
   private readonly actions = el("div", "game-panel__actions");
   private frame: GameFrame | null = null;
@@ -85,7 +106,13 @@ export class GamePanel {
     close.setAttribute("aria-label", first.me ? t("games.leave") : t("games.stopWatching"));
     head.append(icon, el("h2", "game-panel__title", title), close);
     this.status.setAttribute("role", "status");
-    this.root.append(head, this.seats, this.clock, this.status, this.board, this.actions);
+    const line = el("p", "game-panel__line");
+    line.append(this.status, this.small);
+    const middle = el("div", "game-panel__middle");
+    middle.append(this.over, this.big, line);
+    const top = el("div", "game-panel__top");
+    top.append(this.seats.p1, middle, this.seats.p2);
+    this.root.append(head, top, this.board, this.actions);
     parent.append(this.root);
     limitFrames(host.frameOrigins);
     void this.open();
@@ -145,38 +172,39 @@ export class GamePanel {
     this.root.classList.toggle("game-panel--turn", s.me !== null && s.active.includes(s.me));
     this.drawSeats(s);
     this.drawActions(s);
-    // The bar runs down on its own, without a script.
-    const bar = el("i", "");
-    bar.style.animationDuration = `${s.msLeft}ms`;
-    this.clock.replaceChildren(...(s.phase === "playing" && s.active.length > 0 ? [bar] : []));
     this.tick();
     this.frame?.show(s);
   }
 
   private tick(): void {
-    const text = statusText(this.state, Math.ceil((this.endsAt - performance.now()) / 1000));
-    if (this.status.textContent !== text) this.status.textContent = text;
+    const left = Math.ceil((this.endsAt - performance.now()) / 1000);
+    const { over, big, small } = middleText(this.state, left);
+    const write = (e: HTMLElement, text: string): void => {
+      if (e.textContent !== text) e.textContent = text;
+    };
+    write(this.status, statusText(this.state, left));
+    write(this.over, over);
+    write(this.big, big);
+    write(this.small, small);
   }
 
   private drawSeats(s: GameState): void {
-    const points = s.scores ?? (s.wins.p1 + s.wins.p2 > 0 ? s.wins : null);
-    const sig = JSON.stringify([s.seats, points, s.active, s.result]);
+    // Whoever the game waits for, or who won, stands out. With nobody like that, both do.
+    const front = s.result ? s.result.winners : s.active;
+    for (const seat of s.seats) {
+      const e = this.seats[seat.ref];
+      e.classList.toggle("is-quiet", front.length > 0 && !front.includes(seat.ref));
+      e.classList.toggle("is-away", !seat.here);
+    }
+    const sig = JSON.stringify(s.seats.map((x) => [x.ref, x.address, x.name]));
     if (sig === this.drawn) return;
     this.drawn = sig;
-    this.seats.replaceChildren(
-      ...s.seats.map((seat) => {
-        const row = el("div", `game-panel__seat game-panel__seat--${seat.ref}`);
-        row.classList.toggle("is-active", s.active.includes(seat.ref));
-        row.classList.toggle("is-away", !seat.here);
-        row.classList.toggle("is-winner", s.result?.winners.includes(seat.ref) ?? false);
-        const pic = el("img", "");
-        pic.alt = "";
-        void this.host.picture(seat.address).then((url) => (pic.src = url));
-        row.append(pic, el("span", "game-panel__name", seat.name));
-        if (points) row.append(el("b", "", String(points[seat.ref])));
-        return row;
-      })
-    );
+    for (const seat of s.seats) {
+      const pic = el("img", "");
+      pic.alt = "";
+      void this.host.picture(seat.address).then((url) => (pic.src = url));
+      this.seats[seat.ref].replaceChildren(pic, el("span", "game-panel__name", seat.name));
+    }
   }
 
   private drawActions(s: GameState): void {

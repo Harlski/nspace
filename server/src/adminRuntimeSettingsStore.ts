@@ -60,7 +60,16 @@ export type AdminRuntimeSettings = {
   holidayMode: HolidayModeSetting;
   /** Day and night in the Hub and the Commons (`dayNight.ts`). */
   dayNightMode: DayNightModeSetting;
+  /** Room Recording: keep what every room is told, to look back on it (ADR 0032). */
+  roomRecordingEnabled: boolean;
+  /** Pointer Trail and Player View: where the mouse was and what was on screen. */
+  playTraceEnabled: boolean;
+  /** An AI service may read how people play when an admin asks it to (ADR 0033). */
+  aiReviewEnabled: boolean;
 };
+
+/** Plain switches that are off until an admin turns them on. */
+export const REPLAY_SWITCHES = ["roomRecordingEnabled", "playTraceEnabled", "aiReviewEnabled"] as const;
 
 /** `auto` follows the clock, `fast` is a one-minute day for testing, the rest stand still. */
 const DAY_NIGHT_MODES = ["auto", "fast", "day", "sunset", "night", "sunrise", "off"] as const;
@@ -105,6 +114,9 @@ const DEFAULTS: AdminRuntimeSettings = {
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
   dayNightMode: defaultDayNightMode(process.env.NODE_ENV),
+  roomRecordingEnabled: false,
+  playTraceEnabled: false,
+  aiReviewEnabled: false,
 };
 
 type StoreFile = { settings: AdminRuntimeSettings };
@@ -158,6 +170,7 @@ function readStore(): StoreFile {
       parseHolidayModeSetting((s as AdminRuntimeSettings).holidayMode) ?? DEFAULTS.holidayMode;
     merged.dayNightMode =
       parseDayNightModeSetting((s as AdminRuntimeSettings).dayNightMode) ?? DEFAULTS.dayNightMode;
+    for (const key of REPLAY_SWITCHES) merged[key] = (s as AdminRuntimeSettings)[key] === true;
     return { settings: merged };
   } catch {
     checkStoreFile(storeFilePath());
@@ -219,6 +232,18 @@ export function getDayNightModeSetting(): DayNightModeSetting {
   return hotSettings().dayNightMode;
 }
 
+export function isRoomRecordingEnabled(): boolean {
+  return hotSettings().roomRecordingEnabled;
+}
+
+export function isPlayTraceEnabled(): boolean {
+  return hotSettings().playTraceEnabled;
+}
+
+export function isAiReviewEnabled(): boolean {
+  return hotSettings().aiReviewEnabled;
+}
+
 export function getAdminRuntimeSettings(): AdminRuntimeSettings {
   return { ...readStore().settings };
 }
@@ -267,6 +292,7 @@ export function patchAdminRuntimeSettings(
   if (patch.dayNightMode !== undefined) {
     next.dayNightMode = parseDayNightModeSetting(patch.dayNightMode) ?? cur.dayNightMode;
   }
+  for (const key of REPLAY_SWITCHES) if (patch[key] !== undefined) next[key] = patch[key] === true;
   writeStore({ settings: next });
   if (patch.streamObserverAddresses !== undefined) {
     invalidateStreamObserverAllowlistCache();

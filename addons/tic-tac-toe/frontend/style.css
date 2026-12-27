@@ -33,9 +33,15 @@
 }
 @keyframes in {
   from {
-    opacity: 0;
     scale: 0.5;
   }
+}
+/* The oldest piece: it goes with the next one that is placed. Solid colors, because two
+   see-through bars would be brighter where they cross. */
+.leaving {
+  --faded: #1d2026;
+  --p1: color-mix(in srgb, #f6ae2d 32%, var(--faded));
+  --p2: color-mix(in srgb, #38b6ff 32%, var(--faded));
 }
 .line {
   background: var(--edge) !important;

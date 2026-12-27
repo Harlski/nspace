@@ -73,8 +73,7 @@ export function manifestProblems(value: unknown, folder: string): string[] {
       mode: (v) => (v === "hosted" ? '"hosted" is not available yet' : oneOf("1v1")(v)),
     })
   );
-  const parts = m.kind === "board" ? ["board", "turns"] : ["sealed"];
-  for (const k of Object.keys(rules)) if (!parts.includes(k)) out.push(`rules.${k} is not a known setting`);
+  for (const k of Object.keys(rules)) if (!kind.parts.includes(k)) out.push(`rules.${k} is not a known setting`);
   out.push(...kind.problems(rules));
   return out;
 }

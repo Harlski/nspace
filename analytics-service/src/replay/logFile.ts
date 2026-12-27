@@ -43,3 +43,37 @@ export async function readLines(
     await fh.close();
   }
 }
+
+const PROBE_BYTES = 16 * 1024;
+
+/** `ts` of the first complete line at or after `offset`, or null when there is none nearby. */
+async function timeNear(fh: fs.promises.FileHandle, offset: number, size: number): Promise<number | null> {
+  const buf = Buffer.allocUnsafe(Math.min(PROBE_BYTES, size - offset));
+  const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
+  const start = offset === 0 ? 0 : buf.indexOf(NEWLINE) + 1;
+  if (offset > 0 && start === 0) return null;
+  const hit = /^\{"ts":(\d+)/.exec(buf.toString("latin1", start, Math.min(bytesRead, start + 40)));
+  return hit ? Number(hit[1]) : null;
+}
+
+/**
+ * An offset whose lines are all from before `ts`, and close to it. Lines are appended as they
+ * happen, so their times go up through the file.
+ */
+export async function offsetBefore(filePath: string, size: number, ts: number): Promise<number> {
+  const fh = await fs.promises.open(filePath, "r");
+  try {
+    let lo = 0;
+    let hi = size;
+    while (hi - lo > PROBE_BYTES) {
+      const mid = Math.floor((lo + hi) / 2);
+      const at = await timeNear(fh, mid, size);
+      // No whole line in the probe: look earlier, which is always safe.
+      if (at === null || at >= ts) hi = mid;
+      else lo = mid;
+    }
+    return lo;
+  } finally {
+    await fh.close();
+  }
+}

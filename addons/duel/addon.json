@@ -1,0 +1,173 @@
+{
+  "id": "duel",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "⚔️",
+  "frontend": "frontend/index.html",
+  "kind": "sealed",
+  "capabilities": [
+    "session",
+    "sealed"
+  ],
+  "calls": [
+    "sealed.submit"
+  ],
+  "rules": {
+    "lobby": {
+      "mode": "1v1"
+    },
+    "sealed": {
+      "options": [
+        "charge",
+        "block",
+        "strike",
+        "smash"
+      ],
+      "rounds": 20,
+      "seconds": 15,
+      "revealSeconds": 3,
+      "show": "panel",
+      "score": {
+        "by": "beats",
+        "beats": {
+          "strike": [
+            "charge",
+            "smash"
+          ],
+          "smash": [
+            "charge",
+            "block"
+          ]
+        }
+      },
+      "hearts": {
+        "each": 3,
+        "takes": {
+          "smash": 2
+        }
+      },
+      "energy": {
+        "start": 1,
+        "most": 3,
+        "gives": {
+          "charge": 1
+        },
+        "costs": {
+          "strike": 1,
+          "smash": 2
+        }
+      }
+    }
+  },
+  "storage": "none",
+  "budgets": {
+    "callsPerSecond": 2,
+    "bundleKB": 30,
+    "memoryMB": 20
+  },
+  "strings": {
+    "en": {
+      "title": "Duel",
+      "charge": "Charge",
+      "block": "Block",
+      "strike": "Strike",
+      "smash": "Smash",
+      "charge-hint": "+1 energy",
+      "block-hint": "Stops a strike",
+      "strike-hint": "Takes 1 heart",
+      "smash-hint": "Takes 2, breaks a block",
+      "blocked": "The strike is blocked",
+      "faster": "A strike is faster than a smash",
+      "broken": "The smash breaks the block",
+      "hit": "{name} is hit",
+      "nobody": "Nobody is hit",
+      "slow": "{name} did not choose"
+    },
+    "es": {
+      "title": "Duelo",
+      "charge": "Cargar",
+      "block": "Bloquear",
+      "strike": "Golpe",
+      "smash": "Mazazo",
+      "charge-hint": "+1 de energía",
+      "block-hint": "Para un golpe",
+      "strike-hint": "Quita 1 corazón",
+      "smash-hint": "Quita 2, rompe el bloqueo",
+      "blocked": "El golpe queda bloqueado",
+      "faster": "El golpe es más rápido que el mazazo",
+      "broken": "El mazazo rompe el bloqueo",
+      "hit": "{name} recibe el golpe",
+      "nobody": "Nadie recibe daño",
+      "slow": "{name} no eligió"
+    },
+    "fil": {
+      "title": "Duwelo",
+      "charge": "Ipon",
+      "block": "Sangga",
+      "strike": "Hampas",
+      "smash": "Bagsak",
+      "charge-hint": "+1 enerhiya",
+      "block-hint": "Pigil sa hampas",
+      "strike-hint": "Bawas 1 puso",
+      "smash-hint": "Bawas 2, basag ang sangga",
+      "blocked": "Nasangga ang hampas",
+      "faster": "Mas mabilis ang hampas sa bagsak",
+      "broken": "Binasag ng bagsak ang sangga",
+      "hit": "Tinamaan si {name}",
+      "nobody": "Walang tinamaan",
+      "slow": "Hindi pumili si {name}"
+    },
+    "pt-BR": {
+      "title": "Duelo",
+      "charge": "Carregar",
+      "block": "Bloquear",
+      "strike": "Golpe",
+      "smash": "Marretada",
+      "charge-hint": "+1 de energia",
+      "block-hint": "Para um golpe",
+      "strike-hint": "Tira 1 coração",
+      "smash-hint": "Tira 2, quebra o bloqueio",
+      "blocked": "O golpe foi bloqueado",
+      "faster": "O golpe é mais rápido que a marretada",
+      "broken": "A marretada quebra o bloqueio",
+      "hit": "{name} foi atingido",
+      "nobody": "Ninguém foi atingido",
+      "slow": "{name} não escolheu"
+    },
+    "tr": {
+      "title": "Düello",
+      "charge": "Güç topla",
+      "block": "Blok",
+      "strike": "Vuruş",
+      "smash": "Balyoz",
+      "charge-hint": "+1 enerji",
+      "block-hint": "Vuruşu durdurur",
+      "strike-hint": "1 kalp alır",
+      "smash-hint": "2 alır, bloğu kırar",
+      "blocked": "Vuruş bloklandı",
+      "faster": "Vuruş balyozdan hızlı",
+      "broken": "Balyoz bloğu kırdı",
+      "hit": "{name} darbe aldı",
+      "nobody": "Kimse darbe almadı",
+      "slow": "{name} seçmedi"
+    },
+    "vi": {
+      "title": "Đấu tay đôi",
+      "charge": "Tích lực",
+      "block": "Đỡ",
+      "strike": "Chém",
+      "smash": "Nện búa",
+      "charge-hint": "+1 năng lượng",
+      "block-hint": "Chặn đòn chém",
+      "strike-hint": "Mất 1 tim",
+      "smash-hint": "Mất 2 tim, phá đòn đỡ",
+      "blocked": "Đòn chém bị chặn",
+      "faster": "Chém nhanh hơn nện búa",
+      "broken": "Búa phá đòn đỡ",
+      "hit": "{name} trúng đòn",
+      "nobody": "Không ai trúng đòn",
+      "slow": "{name} không chọn"
+    }
+  },
+  "dependencies": {}
+}

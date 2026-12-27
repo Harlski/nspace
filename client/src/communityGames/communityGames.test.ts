@@ -6,7 +6,7 @@ import { gameCallButtons, type GameCall } from "../ui/gameCallCards.js";
 import { buildOtherPlayerMenuModel } from "../ui/otherPlayerMenuModel.js";
 import { FRAME_THEME, frameState, readFrameMessage } from "./frame.js";
 import { BOX_OPENS_MS } from "./index.js";
-import { statusText } from "./panel.js";
+import { middleText, statusText } from "./panel.js";
 import { localized, type GameState } from "./types.js";
 
 const repo = (file: string): string => readFileSync(path.join(import.meta.dirname, "../../..", file), "utf8");
@@ -75,6 +75,23 @@ it("says how the game stands", () => {
   expect(over({ winners: [], why: "full" })).toBe("Draw");
   expect(over({ winners: ["p1"], why: "line" }, { rematch: ["p2"] })).toBe("Bo wants a rematch");
   expect(over({ winners: ["p1"], why: "line" }, { me: null })).toBe("Ann wins");
+});
+
+it("shows the clock between the players, the score when there is one, and the round", () => {
+  const none = { p1: 0, p2: 0 };
+  expect(middleText(state(), 9)).toEqual({ over: "", big: "9", small: "" });
+  expect(middleText(state(), -1).big).toBe("0");
+  expect(middleText(state({ phase: "starting", active: [] }), 2)).toEqual({ over: "", big: "", small: "" });
+  expect(middleText(state({ phase: "result", active: [], wins: { p1: 1, p2: 0 } }), 0)).toEqual({ over: "", big: "1 – 0", small: "" });
+  // A second game keeps the count in view.
+  expect(middleText(state({ wins: { p1: 1, p2: 0 } }), 9)).toEqual({ over: "1 – 0", big: "9", small: "" });
+  const rounds = (over: Partial<GameState>) => state({ scores: { p1: 2, p2: 1 }, game: { turn: 4, rounds: 5 }, ...over });
+  expect(middleText(rounds({ active: ["p1", "p2"] }), 8)).toEqual({ over: "Round 4 of 5", big: "2 – 1", small: "8" });
+  // Both choices are shown: no clock, but the round and the score stay.
+  expect(middleText(rounds({ active: [], wins: none }), 3)).toEqual({ over: "Round 4 of 5", big: "2 – 1", small: "" });
+  expect(middleText(rounds({ phase: "result", active: [] }), 0)).toEqual({ over: "", big: "2 – 1", small: "" });
+  // Rounds without points, as in a game with hearts: the clock is in the middle.
+  expect(middleText(rounds({ scores: null, active: ["p1", "p2"], wins: { p1: 1, p2: 0 } }), 8)).toEqual({ over: "Round 4 of 5", big: "8", small: "" });
 });
 
 it("offers the right buttons on each card", () => {

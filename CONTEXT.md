@@ -1169,9 +1169,9 @@ and the admin dossier, and fails those reads if this service is down; play conti
 _Avoid_: analytics worker, stats service, log service, event log service.
 
 **Session Replay**:
-Playing back one **Visit** in the real room, rebuilt from the Event Log. For system admins, to
-learn where the game gets in the way. Not a recording of the screen, and never shows private
-messages.
+Playing back one **Visit** in the real room: as it was, from a **Room Recording**, or rebuilt from
+the Event Log where there is none. For system admins, to learn where the game gets in the way. Not
+a recording of the screen, and never shows private messages.
 _Avoid_: session recording, spectate, timelapse (that is Pixel).
 
 **Visit**:
@@ -1190,6 +1190,75 @@ _Avoid_: signal, error, frustration event, rage click.
 How much happened on each tile of a room over a date range or in one Visit, by one measure at a
 time: walked, stood, clicked, blocked, mined, mining that came to nothing, or built.
 _Avoid_: density map, activity map.
+
+**Subject**:
+The player whose Visit is being played back. The replay follows them; everyone else is
+**Co-presence**.
+_Avoid_: target, suspect, main player.
+
+**Co-presence**:
+The other players who were in the Subject's Room at the same moment, shown in the replay or
+hidden at will.
+_Avoid_: ghosts, bots, extras, Bystander (that is Mosquito Tag).
+
+**Room Recording**:
+The full, ordered record of what the server told a Room, starting from a Keyframe. It holds
+everything players there could see, whoever caused it. A **Session Replay** follows one player
+through it; a Room Recording belongs to the Room.
+_Avoid_: world replay, screen recording, video, timelapse, Event Log (that is per player).
+
+**Keyframe**:
+The complete state of a Room at one moment, from which a Room Recording can start playing.
+_Avoid_: snapshot (used for previews), backup, save.
+
+**Spent** (block):
+A gold block whose NIM was taken and has not come back yet. It becomes mineable again by itself.
+In a Gold Room it stays Spent until that Gold Room ends.
+_Avoid_: dead, empty, depleted, inactive, on cooldown.
+
+**Pointer Trail**:
+Where a player's mouse moved and rested over the Room. Desktop only: a finger leaves no trail
+between taps, so on phones the **Player View** takes its place.
+_Avoid_: mouse tracking, cursor recording, screen recording, hover log.
+
+**Player View**:
+Which part of the Room a player had on screen: where it was centred, how far it was zoomed, and
+which way it was turned.
+_Avoid_: camera (that is the viewer's own in a replay), viewport, POV.
+
+**Stretch**:
+A run of the same kind of play in a Visit, such as mining or building, told as one line
+instead of a line per action.
+_Avoid_: phase, activity (ambiguous with the Hourly Activity Digest), scene.
+
+**Deed**:
+Something a player did besides walking, building and mining: a goal, a monster beaten, something
+gathered, an achievement. Read from what the game tells players anyway and kept in the Event Log.
+_Avoid_: action (any line in the log), event, stat, achievement (that is one kind of Deed).
+
+**Automation Signal**:
+One measured trait of how somebody plays that is rare in people and common in programs. Never
+proof by itself.
+_Avoid_: bot flag, cadence flag, cheat score, verdict.
+
+**Automation Review**:
+The case for one wallet: its Automation Signals, with links to the moments behind them, for an
+admin to judge. It cannot restrict anybody; an admin can open a **Mining Challenge** from it.
+_Avoid_: bot detection, auto-ban, bot check.
+
+**Moment**:
+A short span of a Room Recording marked as worth showing, by a person or a rule.
+_Avoid_: highlight, event (that is a line in the Event Log), Snag (that is about trouble).
+
+**Clip**:
+A video made from one Moment, with its own camera. It shows only what happened, in the order it
+happened.
+_Avoid_: short (a YouTube format), render, episode.
+
+**Hand-off**:
+What an AI service gets about play: records with numbers (P1, P2) for players, made on our server.
+A wallet is never in it, and neither are the name and messages of a player who opted out.
+_Avoid_: prompt, export, anonymised data (how somebody played is still in it).
 
 ## Integrations
 

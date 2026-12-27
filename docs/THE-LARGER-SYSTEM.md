@@ -306,20 +306,44 @@ scans (the admin dossier last-visit read) move off the game.
 
 ### How people play is learned from what the server decided
 
-**Today:** Session replay rebuilds a visit from the Event Log: accepted walks with their route,
-arrivals, clicks that led nowhere, and what was done. There is no screen or input recording, and no
-per-tick position log. Only system admins can open it, and private messages are never part of it.
+**Today:** Session replay follows a visit through the Event Log: accepted walks with their route,
+arrivals, clicks that led nowhere, refusals, and what was done. When **Room Recording** is on, the
+room around it is drawn from the messages the server sent to that room, so blocks, players and chat
+are as they were. When **play traces** are on, desktop clients also report where the mouse was over
+the room, and every client which part of the room was on screen, coarsely and for 30 days only.
+Both are off by default. There is no picture of the screen, no keyboard input and no per-tick
+position log. Only system admins can open it, and private messages are never part of it.
 A **Snag** marks where the game may have been in the way (a click with no way to it, repeated
 clicks, mining left unfinished, a block with no NIM left). See
-[adr/0031-session-replay.md](adr/0031-session-replay.md).
+[adr/0031-session-replay.md](adr/0031-session-replay.md) and
+[adr/0032-room-recording.md](adr/0032-room-recording.md).
 
 **Direction:** When a new feature can refuse or ignore what a player tried to do, log that attempt
 as well as the successes; a refusal nobody can see looks like a player who lost interest. Log the
 decision once, not a stream of frames. Treat a Snag as a place to look, not a verdict about the
 player or the feature. Anything that shows one person's play stays admin-only.
 
+A room message that every player in the room gets is recorded by itself. A feature that puts things
+into a room also says how they stand (`recordingAlso` in `server/src/rooms.ts`), or a recording that
+starts later does not have them. Do not put something private into a room message. Every kind of record has
+an end date in one place (`server/src/replay/retention.ts`), and the Privacy Policy states it.
+
 Update this subsection if layouts are kept per day, if replay gains a store of its own, or if any of
 it is shown to players.
+
+### What a player keeps back never leaves the server
+
+**Today:** Admins can ask an AI service about visits and mining. Players find their choices under
+Privacy in the Player Menu: AI may see their name and messages until they say no, and videos may
+show them only once they say yes. What a player keeps back is removed before anything is sent or
+drawn. Wallet addresses, whispers and IP addresses are never sent. See
+[adr/0033-ai-gets-play-without-the-player.md](adr/0033-ai-gets-play-without-the-player.md).
+
+**Direction:** Data for an outside service goes through one door that refuses what nobody checked
+(`server/src/ai/handoff.ts`). Take things out before the hand-off; never send them with a request to
+ignore them. An AI may point something out, but only a person decides anything about a player.
+Policy first, then the switch: a new use of player data is described in the Privacy Policy, and that
+version is live, before the feature is turned on.
 
 ### Operator Telegram presence is an hourly digest
 
@@ -467,4 +491,5 @@ _Use brief dated entries if you want a paper trail without bloating the sections
 - **2026-12-27** - Session replay is rebuilt from the Event Log by the Analytics Service, for system admins only, and the log now keeps clicks that led nowhere. See [reasons/reason_640271.md](reasons/reason_640271.md).
 - **2026-12-26** — Production deploys build and copy `data/` before the stop; only the final sync, the switch and the start are offline. A failed start goes back to the previous version without restoring `data/`. See [reasons/reason_604817.md](reasons/reason_604817.md).
 - **2026-12-27** — Principles: community games are a front end on platform-owned rules with named settings, and quick 1v1 games stay in the world, many per room. Built the same day: `addons/`, `server/src/communityGames/`, `client/src/communityGames/`. See [reasons/reason_641870.md](reasons/reason_641870.md).
+- **2026-12-27** — Principles: rooms are recorded from what the server told them, with an end date for each kind of record, and what a player keeps back is removed before an AI service gets anything. See [reasons/reason_728415.md](reasons/reason_728415.md).
 - **2026-12-27** — Principle: the platform for community games grows by proposals, and our own games use nothing special. See [reasons/reason_305816.md](reasons/reason_305816.md).

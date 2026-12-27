@@ -11,7 +11,7 @@
 import * as THREE from "three";
 import type { Game } from "../game/Game.js";
 import type { GameSound } from "../sound/index.js";
-import { AvatarFx, LUNGE_IMPACT_MS, PULSE_CHARGE_MS } from "./avatarFx.js";
+import { AvatarFx } from "./avatarFx.js";
 import { DamageNumbers, type NumberTone } from "./damageNumbers.js";
 import { GatherFx, type GatherState } from "./gatherFx.js";
 import { itemIconNode } from "./itemIcons.js";
@@ -26,6 +26,7 @@ import { takeSpot } from "./overspace/spot.js";
 import { setSystemBar } from "./overspace/systemBar.js";
 import { PlayerFx } from "./playerFx.js";
 import { WildsScene } from "./scene.js";
+import { playSwing, PROC_TONE, type Swing } from "./swing.js";
 import { Veil } from "./veil.js";
 import {
   WILDS_ROOM_ID,
@@ -34,7 +35,6 @@ import {
   type BagWire,
   type GateWire,
   type Inventory,
-  type HitProc,
   type RankedOutcomeWire,
   type SelfWire,
   type TileRect,
@@ -95,20 +95,6 @@ const VERB_ACTION: Record<string, string> = {
 };
 type Target = { kind: "node" | "enemy" | "gate" | "bag" | "waystone" | "campstone"; id: string };
 
-/** Floating damage number per proc: prefix and colour (own hits; others' are dimmer). */
-/** Number colour for your own hits, by proc. */
-const PROC_TONE: Record<HitProc, NumberTone> = {
-  crit: "crit",
-  storm: "storm",
-  burn: "burn",
-  cleave: "cleave",
-  echo: "deal",
-  thorns: "thorns",
-};
-
-/** Hex Pulse flight time from the identicon to the enemy. */
-const PULSE_TRAVEL_MS = 150;
-
 export class WildsController {
   private readonly scene = new WildsScene();
   private readonly numbers = new DamageNumbers();
@@ -123,7 +109,7 @@ export class WildsController {
   private readonly avatarFx: AvatarFx;
   private readonly gather: GatherFx;
   /** Per attacker: when the blow of their latest swing lands, and where it came from. */
-  private readonly swingImpact = new Map<string, { at: number; x: number; z: number; heavy: boolean }>();
+  private readonly swingImpact = new Map<string, Swing>();
   private readonly hud: WildsHud;
   private active = false;
   private content: Promise<void> = Promise.resolve();
@@ -982,34 +968,11 @@ export class WildsController {
     }
   }
 
-  /**
-   * Attack animation for any player's swing: a lean lunge next to the enemy, or a Hex Pulse
-   * (swell, then a gold hexagon flies over) when the swing comes from further away.
-   */
   private playSwing(address: string, enemyId: string, now: number): void {
-    const game = this.o.game;
-    const a = game.getAvatarWorldPosition(address);
-    const e = this.scene.enemyWorldPos(enemyId);
-    if (!a || !e) return;
-    const from = new THREE.Vector3(a.x, a.y, a.z);
-    const gap = Math.max(Math.abs(Math.round(e.x) - Math.round(a.x)), Math.abs(Math.round(e.z) - Math.round(a.z)));
-    let impact = LUNGE_IMPACT_MS;
-    if (gap > 1) {
-      const d = game.avatarIdenticonDiameter();
-      this.avatarFx.play(address, "pulse", now, from, e);
-      this.scene.hexPulse(
-        new THREE.Vector3(a.x, a.y + d * 0.55, a.z),
-        new THREE.Vector3(e.x, this.scene.enemyTopY(enemyId) * 0.55, e.z),
-        now,
-        PULSE_CHARGE_MS,
-        PULSE_TRAVEL_MS
-      );
-      impact = PULSE_CHARGE_MS + PULSE_TRAVEL_MS;
-    } else {
-      this.avatarFx.play(address, "lunge", now, from, e);
-    }
-    this.swingImpact.set(address, { at: now + impact, x: a.x, z: a.z, heavy: gap > 1 });
-    game.requestRenderFor(800);
+    const swing = playSwing(this.o.game, this.scene, this.avatarFx, address, enemyId, now);
+    if (!swing) return;
+    this.swingImpact.set(address, swing);
+    this.o.game.requestRenderFor(800);
   }
 
   /** Your own gather cycle, for the tool / rod / pips (null when not gathering). */

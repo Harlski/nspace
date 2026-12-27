@@ -8,6 +8,7 @@
  *  - `repeat`: clicked the same tile three times or more in quick succession
  *  - `mine_left`: started mining a block and never got it
  *  - `mine_empty`: clicked a block with no NIM left in it (newer logs only)
+ *  - `refused`: the server said no, with its reason (newer logs only)
  */
 import {
   ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS,
@@ -15,6 +16,7 @@ import {
   type EventRecord,
 } from "../eventLogAnalytics.js";
 import { isBuildKind } from "../statsV2.js";
+import { deedWords } from "./deedWords.js";
 import type { HeatMap } from "./heat.js";
 import { isPitchRoom, Motion, num, tilesOf, type Stand, type Walk } from "./motion.js";
 
@@ -29,12 +31,15 @@ export type MarkKind =
   | "mine"
   | "mine_left"
   | "mine_empty"
+  | "refused"
   | "build"
   | "chat"
   | "whisper"
   | "arrive"
   | "gate"
   | "earn"
+  /** Something in a game or in the Wilds: `text` says what. */
+  | "play"
   | "other";
 
 export type Mark = {
@@ -45,9 +50,10 @@ export type Mark = {
   z?: number;
   /** How many clicks a snag stands for, when more than one. */
   n?: number;
-  /** Chat line. Whispers never carry their text here. */
+  y?: number;
+  /** Chat line, why something was refused, or what was done (`deedWords`). Whispers never carry their text here. */
   text?: string;
-  /** Raw event kind for `build` and `other`. */
+  /** Raw event kind for `build`, `play` and `other`, what was asked for with `refused`. */
   kind?: string;
   luna?: string;
   fromRoomId?: string;
@@ -76,6 +82,7 @@ export type SessionRow = {
   mined: number;
   mineLeft: number;
   mineEmpty: number;
+  refused: number;
   built: number;
   chats: number;
   snags: number;
@@ -131,6 +138,7 @@ export class SessionScan {
   private mined = 0;
   private mineLeft = 0;
   private mineEmpty = 0;
+  private refused = 0;
   private built = 0;
   private chats = 0;
   private lastSnagAt = -Infinity;
@@ -224,11 +232,26 @@ export class SessionScan {
         this.out.heat?.point(rec.roomId, "mine_miss", x, z, this.address, n);
         return;
       }
+      case "refused": {
+        const n = 1 + (num(p.skipped) ?? 0);
+        this.refused += n;
+        this.lastSnagAt = ts;
+        this.mark({
+          t: ts,
+          k: "refused",
+          roomId: rec.roomId,
+          ...at(x, z),
+          ...(typeof p.why === "string" ? { text: p.why } : {}),
+          ...(typeof p.what === "string" ? { kind: p.what } : {}),
+          ...(n > 1 ? { n } : {}),
+        });
+        return;
+      }
       case ANALYTICS_EVENT_KINDS.beginBlockClaim:
         this.leaveMining();
         this.mineStarts += 1;
         this.mining = { claimId: String(p.claimId ?? ""), at: ts, roomId: rec.roomId, x, z };
-        this.mark({ t: ts, k: "mine_start", roomId: rec.roomId, ...at(x, z) });
+        this.mark({ t: ts, k: "mine_start", roomId: rec.roomId, ...at(x, z), ...level(p.y) });
         return;
       case ANALYTICS_EVENT_KINDS.claimBlock:
         if (this.mining?.claimId === String(p.claimId ?? "")) this.mining = null;
@@ -238,6 +261,7 @@ export class SessionScan {
           k: "mine",
           roomId: rec.roomId,
           ...at(x, z),
+          ...level(p.y),
           ...(typeof p.amountLuna === "string" ? { luna: p.amountLuna } : {}),
         });
         if (x !== null && z !== null) this.out.heat?.point(rec.roomId, "mine", x, z, this.address);
@@ -282,12 +306,13 @@ export class SessionScan {
       if (bx !== null && bz !== null) this.out.heat?.point(rec.roomId, "build", bx, bz, this.address);
       return;
     }
-    this.mark({ t: ts, k: "other", kind: rec.kind, roomId: rec.roomId, ...at(bx, bz) });
+    const deed = deedWords(rec.kind, p);
+    this.mark({ t: ts, k: deed?.play ? "play" : "other", kind: rec.kind, roomId: rec.roomId, ...at(bx, bz), ...(deed ? { text: deed.text } : {}) });
   }
 
   /** Call once after the last record when the walks and marks are wanted for playback. */
-  finish(): void {
-    if (this.endedAt === null) this.motion.finish(this.lastAt);
+  finish(at = this.lastAt): void {
+    if (this.endedAt === null) this.motion.finish(Math.max(at, this.lastAt));
   }
 
   row(): SessionRow {
@@ -310,9 +335,10 @@ export class SessionScan {
       mined: this.mined,
       mineLeft: this.mineLeft,
       mineEmpty: this.mineEmpty,
+      refused: this.refused,
       built: this.built,
       chats: this.chats,
-      snags: this.blocked + this.repeats + this.mineLeft + this.mineEmpty,
+      snags: this.blocked + this.repeats + this.mineLeft + this.mineEmpty + this.refused,
       lastSnagAt: this.lastSnagAt === -Infinity ? null : this.lastSnagAt,
     };
   }
@@ -361,4 +387,10 @@ export class SessionScan {
 
 function at(x: number | null, z: number | null): { x?: number; z?: number } {
   return x !== null && z !== null ? { x, z } : {};
+}
+
+/** Height in the stack, left out on the floor. */
+function level(y: unknown): { y?: number } {
+  const n = num(y);
+  return n ? { y: n } : {};
 }

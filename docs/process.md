@@ -103,6 +103,13 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `PUBLIC_BASE_URL` | server | Origin for Play Space `/join/{slug}` and **QR Pay login** `/auth/qr/{ticket}` links. Prod default `https://nimiq.space`. Dev unset → LAN IPv4 + `DEV_CLIENT_PORT`. |
 | `DEV_CLIENT_PORT` | server | Vite port used when auto-building share/QR URLs in development (default `5173`) |
 | `EVENT_LOG_DIR` | server | Directory for append-only JSONL replay logs (`events-*.jsonl`); default `server/data/events` |
+| `PLAYER_CHOICES_STORE_FILE` | server | Optional JSON path for what players chose under Player Menu **Privacy** (default `server/data/player-choices.json`) |
+| `REPLAY_REVIEW_STORE_FILE` | server | Optional JSON path for Automation Review limits and decisions and for saved replay filters (default `server/data/replay-review.json`) |
+| `REPLAY_MOMENTS_STORE_FILE` | server | Optional JSON path for the list of Moments (default `server/data/replay-moments.json`; their recordings are in `EVENT_LOG_DIR/moments/`) |
+| `ADMIN_RUNTIME_SETTINGS_FILE` | server | Optional JSON path for what is set on `/admin/settings` (default `server/data/admin-runtime-settings.json`); tests set it so they never touch real settings |
+| `ANTHROPIC_API_KEY` | server | Optional. Key for the AI service that admins can ask about visits. Without it, or with **AI review** off on `/admin/settings`, nothing is sent |
+| `AI_REVIEW_MODEL` | server | Optional. Model for those questions (default `claude-opus-5-5`) |
+| `AI_REVIEW_MAX_PER_DAY` | server | Optional. Questions per UTC day over all admins (default **200**; `0` = none). Starts again after a restart |
 | `ANALYTICS_OVERVIEW_CACHE_TTL_MS` | analytics-service | In-memory TTL for overview snapshots (default **120000** = 2 min). Set **`0`** to disable. Concurrent identical requests share one in-flight build. |
 | `ANALYTICS_OVERVIEW_CLOSED_WINDOW_TTL_MS` | analytics-service | TTL for overview snapshots whose window ended before today UTC (default **21600000** = 6 h; never shorter than the live TTL). Older day-files feed first-time detection from an in-memory per-file index (rebuilt when a file changes, warmed at startup), so only the window's own files are read per request. |
 | `ANALYTICS_FIRST_TIME_LOOKBACK_DAYS` | analytics-service | Extra calendar days of Event Logs scanned **before** the selected `/analytics` window so **first-time** / **Pay returning** can see prior `session_start`s. Default: `DAILY_STATS_LOOKBACK_DAYS` if set, else **400**. |
@@ -186,12 +193,31 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 
 **Builder allowlist**: per-room `builderAddresses` (compact NQ keys, max 50) is stored in `rooms.json` **v7** for dynamic rooms ([server/src/roomRegistry.ts](../server/src/roomRegistry.ts)) and in `builtin-room-names.json` **v4** for built-in rooms ([server/src/builtinRoomNames.ts](../server/src/builtinRoomNames.ts)), including **Tutorial Room** / **Tutorial Staging**. `canEditRoomContent()` ([server/src/rooms.ts](../server/src/rooms.ts)) grants build/edit to wallets on that list. For built-ins the allowlist matches admin capability per room: it unlocks restricted rooms (e.g. Chamber) for listed wallets, while Hub stays open to everyone and Canvas/Pixel remain locked for all. Tutorial rooms also honor `TUTORIAL_BUILDER_ALLOWLIST` (env) as an additional shared allowlist. The flag takes effect immediately server-side; an in-room player's build toolbar appears the next time they (re)enter the room (capability flags ship in `welcome`).
 
-**Session replay** (system admins; [adr/0031-session-replay.md](adr/0031-session-replay.md)): **`/admin/replay`** lists visits and rooms, **`/replay.html`** plays one visit (`?session=…&day=YYYY-MM-DD&t=<seconds>`) or shows a room's heatmap (`?room=…&from=…&to=…`). The game server proxies these to the Analytics Service (`/v1/replay/*`) and adds display names; without that service they answer `503`.
+**Session replay** (system admins; [adr/0031-session-replay.md](adr/0031-session-replay.md), [adr/0032-room-recording.md](adr/0032-room-recording.md)): **`/admin/replay`** lists visits and rooms, new players, Automation Review and Moments. **`/replay.html`** plays one visit (`?session=…&day=YYYY-MM-DD&t=<seconds>`), the visit of a player at some moment (`?player=…&at=<ms>`), a time in a recorded room (`?watch=<room>&t0=<ms>&t1=<ms>`), a Moment (`?moment=<id>`), or shows a room's heatmap (`?room=…&from=…&to=…`). The game server proxies these to the Analytics Service (`/v1/replay/*`) and adds display names; without that service they answer `503`.
 
-- `GET /api/admin/replay/sessions?from&to` — visits, up to 92 days. A visit joins a player's sessions that are less than 30 seconds apart (doors, reloads); `sessionId` is the first one. Optional `player` (username or wallet), `room`, `device`, `snag` (`any`, `blocked`, `repeat`, `mine_left`, `mine_empty`), `sort` (`recent`, `active`, `snags`), `minMs` (active time), `idle=1` (include visits with no actions), `offset`, `limit`.
+- `GET /api/admin/replay/sessions?from&to` — visits, up to 92 days. A visit joins a player's sessions that are less than 30 seconds apart (doors, reloads); `sessionId` is the first one. Optional `player` (username or wallet), `room`, `device`, `snag` (`any`, `blocked`, `repeat`, `mine_left`, `mine_empty`, `refused`), `sort` (`recent`, `active`, `snags`), `minMs` (active time), `idle=1` (include visits with no actions), `offset`, `limit`.
 - `GET /api/admin/replay/rooms?from&to` — rooms with activity in the range.
 - `GET /api/admin/replay/heat?room&from&to` — per tile: walked over, time stood, clicked, blocked clicks, mined, mining that came to nothing, built.
-- `GET /api/admin/replay/session/:id?day` — the visit that session is part of: who, which rooms, and the playback.
+- `GET /api/admin/replay/session/:id?day` — the visit that session is part of: who, which rooms, and the playback. `…/around`: everybody else in the rooms, and when gold blocks were Spent, worked out from the Event Log. `…/trace`: Pointer Trail and Player View.
+- `GET /api/admin/replay/find?player&at` — the visit of a player at a time in ms.
+- `GET /api/admin/replay/recordings?from&to`, `GET /api/admin/replay/recording?room&at` (or `&moment=<id>`) — what was recorded, and one stretch of it.
+- `GET /api/admin/replay/first-steps?from&to` — how the first ten minutes of new players went.
+- `GET /api/admin/replay/automation?from&to`, `PUT …/automation/limits`, `PUT …/automation/decision` — Automation Review. The limits are set there and kept in `data/`, never in the repository. Nothing here restricts a player.
+- `GET|POST /api/admin/replay/filters`, `DELETE …/filters/:id` — saved filters.
+- `GET|POST /api/admin/replay/moments`, `GET|PUT|DELETE …/moments/:id`, `GET /api/admin/replay/moment-ideas?from&to` — Moments, and times in the recordings that may be worth one.
+- `GET /api/admin/replay/ai` (is it ready), `POST …/ai/visit`, `…/ai/automation`, `…/ai/ask` — questions to the AI service ([adr/0033-ai-gets-play-without-the-player.md](adr/0033-ai-gets-play-without-the-player.md)).
+
+In the viewer: **Here now** lists who is in the room, and a click on somebody there or in the picture puts the camera on them. **Watch** (or `W`) goes on with their visit from the same moment. **Visits** lists the other visits of the player; `[` and `]` step through them. Other keys: space, arrows, `N`/`P` Snags, `F` follow, `O` everyone, `V` their view, `Q`/`E` turn, `T` top, `M` Moment, `+`/`-` speed.
+
+**A new kind of room, or a new thing in one.** Room messages are recorded without any code. Two things are left to do: add how it stands now to `recordingAlso` ([server/src/rooms.ts](../server/src/rooms.ts)), and draw it in a part of its own in [client/src/replay/rooms/](../client/src/replay/rooms/). Until then the viewer shows the room without it. If players see different things in the same room, look at [server/src/replay/wildsTold.ts](../server/src/replay/wildsTold.ts).
+
+**Something new players can do.** If the game already sends a message about it, read it in [server/src/replay/deeds.ts](../server/src/replay/deeds.ts) and give it words in [analytics-service/src/replay/deedWords.ts](../analytics-service/src/replay/deedWords.ts). The words go to the AI service as well, so they must not name another player. Kinds must not start with `place_`, `move_` or `set_`.
+
+Three switches on `/admin/settings` under **Replay**, all off by default: **Record rooms** (`roomRecordingEnabled`), **Record mouse and view** (`playTraceEnabled`) and **AI review** (`aiReviewEnabled`, also needs `ANTHROPIC_API_KEY`). The Privacy Policy that describes them has to be live before they are switched on. Files are below `EVENT_LOG_DIR`: `recordings/<day>/`, `trace/`, `history/`, `moments/<id>/`. Every six hours the server deletes traces after 30 days, turns recordings into `history/` without people after 90 days, and takes names out of Moments of that age.
+
+With `playTrace: true` in `welcome`, the client sends `{ type: "playTrace", p?, v?, a?, w?, q? }` every 5 seconds: mouse on the ground and view in tenths of a tile, tab in the background, names of opened windows (from the code, never text), and frame rate. The server checks and thins it ([server/src/replay/playTrace.ts](../server/src/replay/playTrace.ts)).
+
+`GET` / `PUT /api/player/choices` (signed-in wallet): `{ noAi, inVideos }`, both false until the player changes them under Player Menu **Privacy**. Guests always get `{ noAi: true, inVideos: false }`.
 
 In development, `npm run dev` starts the Analytics Service too. With `npm run dev:game` or another launcher, also run `npm run dev:analytics`, or the pages say the service is not running.
 
@@ -221,14 +247,14 @@ Quick 1v1 games made of a folder in `addons/`. Makers read [addons/making-a-game
 | Part | Where |
 |------|-------|
 | Invitations, seats, clocks, watching, rematches | [server/src/communityGames/engine.ts](../server/src/communityGames/engine.ts). Knows nothing about sockets; `rooms.ts` is its host. The lab runs the same file in the browser |
-| Rules of a kind of game | [server/src/communityGames/kinds/](../server/src/communityGames/kinds/): `board`, `sealed`. A new kind is one file there |
+| Rules of a kind of game | [server/src/communityGames/kinds/](../server/src/communityGames/kinds/): `board`, `sealed`, `move`. A new kind is one file there |
 | Checking `addon.json` | [server/src/communityGames/manifest.ts](../server/src/communityGames/manifest.ts), used by the server and by `npm run addon:check`. A broken addon is logged and left out |
 | Panel, frame and bridge | [client/src/communityGames/](../client/src/communityGames/) |
 | Files of the games and `space.js` | [addons/](../addons/), served at `/addons/<id>/<version>/` with the headers in `addons/sdk/frame-headers.json` |
 
-**Clients** send only `addonCall { gameId, seq, fn, turn, args }` (2 KB at most, 5 per second with bursts of 10). `fn` is `invite.open` / `ask` / `accept` / `decline` / `cancel`, `game.leave` / `rematch` / `watch` / `unwatch`, or a call of the kind (`board.place`, `sealed.submit`). Who asks comes from the connection. `turn` is the turn the player saw, so a late move cannot count for the next one.
+**Clients** send only `addonCall { gameId, seq, fn, turn, args }` (2 KB at most, 5 per second with bursts of 10). `fn` is `invite.open` / `ask` / `accept` / `decline` / `cancel`, `game.leave` / `rematch` / `watch` / `unwatch`, or a call of the kind (`board.place`, `sealed.submit`, `move.to`). Who asks comes from the connection. `turn` is the turn the player saw, so a late move cannot count for the next one.
 
-**The server** answers with `addonResult`, and sends `addonState` (the whole state with a rising `rev`, to players and watchers), `addonGone`, `addonRoom` (games in the room), `addonShow` (what Space draws over the players) and `addonList` (after a switch). `welcome.addons` holds list, games, shows and the player's own game. Personal invitations and secret choices reach nobody they are not for.
+**The server** answers with `addonResult`, and sends `addonState` (the whole state with a rising `rev`, to players and watchers), `addonGone`, `addonRoom` (games in the room), `addonShow` (what Space draws over the players: the rock paper scissors models, or `stage: "finish"` with one of the endings in `kinds/types.ts` and who won) and `addonList` (after a switch). `welcome.addons` holds list, games, shows and the player's own game. Personal invitations and secret choices reach nobody they are not for.
 
 **Limits** are in `GAMES_LIMITS` in the engine: an invitation lasts 60 s, a lost connection keeps its seat for 20 s, the same player can be asked again 5 minutes after they declined, 50 watchers for each game.
 

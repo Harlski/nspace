@@ -14,12 +14,13 @@ Play it yourself before you send it in. You answer for what your agent wrote.
 
 You make one folder, `addons/<id>/`, in the repository `https://github.com/Harlski/nspace`. It is the front end of a 1v1 game that runs in a closed frame. **The server owns the board, turns, clock, score and winner. Your code draws the state it is given and asks for moves.** Everything else (invitations, names, whose turn, countdown, result, rematch, leaving) is drawn around your frame.
 
-**First decide whether the game fits.** There are two kinds:
+**First decide whether the game fits.** There are three kinds:
 
-- `board`: two players take turns placing one piece each on a grid of 3 to 15 by 3 to 15. A line of 3 to 6 wins, in any direction. Pieces never move, turn over or disappear. Placement is on any empty square, or dropping down a column.
-- `sealed`: both choose one of 2 to 6 options in secret, over 1 to 20 rounds. A table says which option beats which.
+- `board`: two players take turns placing one piece each on a grid of 3 to 15 by 3 to 15. A line of 3 to 6 wins, in any direction. Pieces never move or turn over. Placement is on any empty square, or dropping down a column. With `keep`, each player has only their newest pieces on the board, and the oldest goes when they place one more.
+- `sealed`: both choose one of 2 to 6 options in secret, over 1 to 20 rounds. A table says which option beats which. With `hearts`, losing a round costs hearts and the first without any loses; with `energy`, options cost or give energy.
+- `move`: each player has one piece on a grid of 4 to 10 by 4 to 10 and moves it in a line on their turn. The square it leaves is gone. Whoever cannot move loses.
 
-If the game needs anything else (moving pieces, dice, cards, quizzes, more than two players, saved data, network), **stop and tell the person**. Offer the nearest game that fits, or a [proposal](proposing-a-change.md). Do not imitate the missing rule in the front end: the two players would see different games, and it is refused in review.
+If the game needs anything else (several pieces each, capturing, dice, cards, quizzes, more than two players, saved data, network), **stop and tell the person**. Offer the nearest game that fits, or a [proposal](proposing-a-change.md). Do not imitate the missing rule in the front end: the two players would see different games, and it is refused in review.
 
 ## Steps
 
@@ -31,9 +32,9 @@ npm run addon:check -- my-game      # repeat until it says ok
 BROWSER=none npm run addon:dev -- my-game    # lab; keeps running, prints its address
 ```
 
-1. Read `addons/tic-tac-toe/` (kind `board`) or `addons/rock-paper-scissors/` (kind `sealed`) in full. Copy their way of doing things.
+1. Read `addons/tic-tac-toe/` (kind `board`) `addons/rock-paper-scissors/` or `addons/duel/` (kind `sealed`), or `addons/falling-floor/` (kind `move`) in full. Copy their way of doing things.
 2. Fill in `addon.json`. Every field and value: [Make a game](making-a-game.md#addonjson).
-3. Write `frontend/`. For a board, `grid()` from `space.js` does the work, and most games need only a stylesheet.
+3. Write `frontend/`. For the kinds `board` and `move`, `grid()` from `space.js` does the work, and most games need only a stylesheet.
 4. Check, play it in the lab, look at it, fix, repeat.
 5. Tell the person what you made, how to play it in the lab, and what you did not test. Wait for their yes before a pull request.
 
@@ -49,6 +50,7 @@ space.start({
 });
 await space.call("board.place", { x: 2, y: 0 });   // with "drop": { x: 2 }
 await space.call("sealed.submit", { option: 1 });  // place in options, from 0
+await space.call("move.to", { x: 2, y: 0 });       // one of `game.moves`
 ```
 
 ```ts
@@ -60,9 +62,9 @@ type State = {
   msLeft: number;
   scores: Record<Ref, number> | null;
   // No winners is a draw
-  result: { winners: Ref[]; why: "line" | "full" | "score" | "timeout" | "left" } | null;
+  result: { winners: Ref[]; why: "line" | "full" | "stuck" | "score" | "timeout" | "left" } | null;
   you: { choice: string | null } | null;     // sealed only
-  game: Board | Sealed | null;          // null until the game starts
+  game: Board | Sealed | Move | null;          // null until the game starts
 };
 type Board = {
   turn: number;
@@ -72,6 +74,7 @@ type Board = {
   place: "any-empty" | "drop";
   cells: string;                        // "../12": rows from the top, "." empty, "1" p1, "2" p2
   last: { x: number; y: number } | null;
+  leaving: { x: number; y: number } | null;   // with `keep`: goes with the next move. Show it
   line: { x: number; y: number }[] | null;
 };
 type Sealed = {
@@ -82,6 +85,18 @@ type Sealed = {
   chosen: Ref[];                        // who has chosen, not what
   choices: Record<Ref, string | null> | null;   // null until "reveal"
   roundWinner: Ref | null;
+  hearts: { each: number; left: Record<Ref, number> } | null;       // null without the setting
+  energy: { most: number; left: Record<Ref, number>; costs: Record<string, number> } | null;
+};
+type Move = {
+  turn: number;
+  next: Ref | null;
+  width: number;
+  height: number;
+  cells: string;                        // as in Board, and "#" is gone
+  from: { x: number; y: number } | null;       // the newest move, and the square that went
+  last: { x: number; y: number } | null;
+  moves: { x: number; y: number }[];    // where `next` can go. Never work this out yourself
 };
 ```
 

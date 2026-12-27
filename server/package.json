@@ -13,9 +13,10 @@
     "bench:server": "tsx scripts/benchmark-server.ts"
   },
   "dependencies": {
-    "@nspace/i18n": "*",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@nimiq/core": "2.20.0",
     "@nimiq/identicons": "^1.6.2",
+    "@nspace/i18n": "*",
     "bad-words": "^4.0.0",
     "better-sqlite3": "^12.11.1",
     "cors": "^2.8.5",

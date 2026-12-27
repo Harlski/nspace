@@ -1,10 +1,12 @@
 /** Two players take turns placing pieces; a line of one player's pieces wins. */
-import { fieldProblems, oneOf, other, whole, wholeArgs, type GameKind, type MoveRefusal, type Outcome, type Ref, type Round } from "./types.js";
+import { fieldProblems, oneOf, other, turnsProblems, whole, wholeArgs, type GameKind, type MoveRefusal, type Outcome, type Ref, type Round, type Turns } from "./types.js";
 
 type BoardRules = {
-  board: { width: number; height: number; place: "any-empty" | "drop"; win: { line: number }; full: "draw" };
-  turns: { first: "random" | "inviter"; seconds: number; timeout: "forfeit" };
+  board: { width: number; height: number; place: "any-empty" | "drop"; win: { line: number }; full: "draw"; keep?: number };
+  turns: Turns;
 };
+
+type Square = { x: number; y: number };
 
 const PIECE: Record<Ref, string> = { p1: "1", p2: "2" };
 const DIRECTIONS = [[1, 0], [0, 1], [1, 1], [1, -1]] as const;
@@ -13,8 +15,10 @@ class BoardRound implements Round {
   outcome: Outcome | null = null;
   private readonly cells: string[];
   private turn = 0;
-  private last: { x: number; y: number } | null = null;
-  private line: { x: number; y: number }[] | null = null;
+  private last: Square | null = null;
+  private line: Square[] | null = null;
+  /** Each player's pieces on the board, oldest first. */
+  private readonly placed: Record<Ref, Square[]> = { p1: [], p2: [] };
   private turnEnds: number;
 
   constructor(
@@ -46,15 +50,28 @@ class BoardRound implements Round {
       x = a.x!;
       y = a.y!;
     }
+    // The oldest goes before the line is looked for, so it never counts for one.
+    const gone = this.leaving();
+    if (gone) {
+      this.placed[ref].shift();
+      this.cells[gone.y * width + gone.x] = ".";
+    }
     this.cells[y * width + x] = PIECE[ref];
     this.last = { x, y };
+    this.placed[ref].push(this.last);
     this.turn++;
     this.line = this.lineThrough(x, y, win.line);
     if (this.line) this.outcome = { winners: [ref], why: "line" };
-    else if (this.turn === this.cells.length) this.outcome = { winners: [], why: "full" };
+    else if (!this.cells.includes(".")) this.outcome = { winners: [], why: "full" };
     this.next = other(ref);
     this.turnEnds = now + this.rules.turns.seconds * 1000;
     return null;
+  }
+
+  /** The piece that the next move takes off the board, with `keep`. */
+  private leaving(): Square | null {
+    const mine = this.placed[this.next];
+    return !this.outcome && mine.length === this.rules.board.keep ? mine[0]! : null;
   }
 
   private at(x: number, y: number): string {
@@ -63,7 +80,7 @@ class BoardRound implements Round {
   }
 
   /** Only a line through the new piece can be new. */
-  private lineThrough(x: number, y: number, need: number): { x: number; y: number }[] | null {
+  private lineThrough(x: number, y: number, need: number): Square[] | null {
     const piece = this.at(x, y);
     for (const [dx, dy] of DIRECTIONS) {
       const line = [{ x, y }];
@@ -89,7 +106,17 @@ class BoardRound implements Round {
   view(): Record<string, unknown> {
     const { width, height, place } = this.rules.board;
     const rows = Array.from({ length: height }, (_, y) => this.cells.slice(y * width, (y + 1) * width).join(""));
-    return { turn: this.turn, next: this.outcome ? null : this.next, width, height, place, cells: rows.join("/"), last: this.last, line: this.line };
+    return {
+      turn: this.turn,
+      next: this.outcome ? null : this.next,
+      width,
+      height,
+      place,
+      cells: rows.join("/"),
+      last: this.last,
+      leaving: this.leaving(),
+      line: this.line,
+    };
   }
   you(): null {
     return null;
@@ -103,29 +130,37 @@ class BoardRound implements Round {
   show(): null {
     return null;
   }
+  ownFinish(): boolean {
+    return false;
+  }
 }
 
 export const boardKind: GameKind = {
   capability: "board",
   calls: ["board.place"],
+  parts: ["board", "turns"],
   problems(rules) {
     const out = [
-      ...fieldProblems("rules.board", rules.board, {
-        width: whole(3, 15),
-        height: whole(3, 15),
-        place: oneOf("any-empty", "drop"),
-        win: (v) => fieldProblems("win", v, { line: whole(3, 6) })[0]?.replace(/^win/, "") ?? null,
-        full: oneOf("draw"),
-      }),
-      ...fieldProblems("rules.turns", rules.turns, {
-        first: oneOf("random", "inviter"),
-        seconds: whole(10, 120),
-        timeout: oneOf("forfeit"),
-      }),
+      ...fieldProblems(
+        "rules.board",
+        rules.board,
+        {
+          width: whole(3, 15),
+          height: whole(3, 15),
+          place: oneOf("any-empty", "drop"),
+          win: (v) => fieldProblems("win", v, { line: whole(3, 6) })[0]?.replace(/^win/, "") ?? null,
+          full: oneOf("draw"),
+        },
+        { keep: whole(3, 20) }
+      ),
+      ...turnsProblems(rules.turns),
     ];
     if (out.length === 0) {
-      const { width, height, win } = (rules as BoardRules).board;
+      const { width, height, place, win, keep } = (rules as BoardRules).board;
       if (win.line > Math.max(width, height)) out.push("rules.board.win.line is longer than the board");
+      if (keep !== undefined && keep < win.line) out.push("rules.board.keep is too small for a line");
+      // Taking a piece out of a column would leave a hole under the others.
+      if (keep !== undefined && place === "drop") out.push('rules.board.keep needs place "any-empty"');
     }
     return out;
   },

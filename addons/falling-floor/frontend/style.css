@@ -1,0 +1,66 @@
+/* The space between the squares belongs to them, so that a finger always hits one. */
+.grid {
+  gap: 0;
+  max-width: 300px;
+}
+.grid button {
+  border: 2px solid transparent;
+  border-radius: 9px;
+  background: #3a4258 padding-box;
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.22);
+}
+/* The floor that fell away. The newest one falls while you look. */
+.grid .gone {
+  background: rgba(0, 0, 0, 0.3) padding-box;
+  box-shadow: none;
+}
+.from::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: #3a4258;
+  animation: drop 0.5s 0.12s ease-in both;
+}
+@keyframes drop {
+  to {
+    transform: translateY(30%) scale(0.3) rotate(12deg);
+    opacity: 0;
+  }
+}
+/* First player: a hexagon. Second player: a ring. */
+.p1::before,
+.p2::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+}
+.p1::before {
+  background: var(--p1);
+  clip-path: polygon(28% 16%, 72% 16%, 92% 50%, 72% 84%, 28% 84%, 8% 50%);
+}
+.p2::before {
+  background: radial-gradient(circle closest-side, transparent 38%, var(--p2) 40% 78%, transparent 80%);
+}
+.last::before {
+  animation: slide 0.22s ease-out;
+}
+@keyframes slide {
+  from {
+    transform: translate(calc(var(--dx) * (100% + 4px)), calc(var(--dy) * (100% + 4px)));
+  }
+}
+/* Where you can go. */
+.can::before {
+  content: "";
+  position: absolute;
+  inset: 38%;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+}
+@media (hover: hover) {
+  .grid .can:hover {
+    background: #56607c padding-box;
+  }
+}

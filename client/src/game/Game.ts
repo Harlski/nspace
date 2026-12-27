@@ -1758,6 +1758,8 @@ export type SceneView = {
   y: number;
   z: number;
   yaw: number;
+  /** How steeply it looks down, in radians. The usual game angle when left out. */
+  tilt?: number;
   left: number;
   right: number;
   top: number;
@@ -2051,6 +2053,7 @@ export class Game {
   /** Room features (e.g. Wilds) may consume a primary tap before it becomes a walk. */
   private worldContextInterceptor: ((clientX: number, clientY: number) => boolean) | null = null;
   private hideSelfNameTag = false;
+  private playersWithoutNameTag: ReadonlySet<string> = new Set();
   private buildTileRule: BuildTileRule | null = null;
   private worldTapInterceptor: ((clientX: number, clientY: number) => boolean) | null =
     null;
@@ -3426,6 +3429,13 @@ export class Game {
     this.hideSelfNameTag = on;
     this.refreshAllNameLabelScales();
     this.requestRender(80);
+  }
+
+  /** Session Replay: other players whose name tag stays off, by address. */
+  setPlayersWithoutNameTag(addresses: ReadonlySet<string>): void {
+    this.playersWithoutNameTag = addresses;
+    this.refreshAllNameLabelScales();
+    this.requestRender();
   }
 
   /** Limits where this room can be built on (Land zones). Covers blocks, floor and stamps. */
@@ -5596,7 +5606,11 @@ export class Game {
     const tw = nameSprite.userData.nameLabelTexW as number | undefined;
     const th = nameSprite.userData.nameLabelTexH as number | undefined;
     if (!tw || !th) return;
-    if (this.streamPresentationActive || (this.hideSelfNameTag && g === this.selfMesh)) {
+    if (
+      this.streamPresentationActive ||
+      (this.hideSelfNameTag && g === this.selfMesh) ||
+      this.playersWithoutNameTag.has(String(g.userData.address ?? ""))
+    ) {
       nameSprite.visible = false;
       return;
     }
@@ -17719,12 +17733,13 @@ export class Game {
     return g;
   }
 
-  resize(): void {
+  /** `dots`: picture dots for each CSS pixel, where the screen should not decide (a Clip). */
+  resize(dots?: number): void {
     const w = this.canvasHost.clientWidth;
     const h = this.canvasHost.clientHeight;
     this.hostSize = { w, h };
     const renderScale = readWebglRenderScale();
-    const dpr = Math.min(window.devicePixelRatio, 2) * renderScale;
+    const dpr = dots ?? Math.min(window.devicePixelRatio, 2) * renderScale;
     if (this.streamPresentationActive) {
       this.applyStreamRenderSize(w, h);
       this.fogOfWar.setSize(w, h, 1);
@@ -19548,6 +19563,14 @@ export class Game {
           isoCameraDistance(this.cameraOffsetBase.length(), -this.camera.bottom)
         )
         .applyAxisAngle(this.worldUp, this.cameraOrbitYawRad);
+      const tilt = this.previewView?.tilt;
+      if (tilt !== undefined) {
+        // Far enough out that low angles do not cut off the floor in front.
+        const far = Math.max(v.length(), (-this.camera.bottom + 14) / Math.tan(tilt));
+        const flat = Math.hypot(v.x, v.z);
+        const across = (far * Math.cos(tilt)) / flat;
+        v.set(v.x * across, far * Math.sin(tilt), v.z * across);
+      }
       this.camera.position.set(
         this.cameraLookAt.x + v.x + this.cameraLookAhead.x,
         this.cameraLookAt.y + v.y + this.cameraLookAhead.y,
@@ -19971,6 +19994,39 @@ export class Game {
       "spring"
     );
     this.requestRender(250);
+  }
+
+  /**
+   * Session Replay: everybody exactly there, without the smoothing live play needs. Who is in
+   * the room and how they look comes from {@link syncState}.
+   */
+  poseOthers(poses: readonly { address: string; x: number; y: number; z: number }[]): void {
+    for (const p of poses) {
+      const g = this.others.get(p.address);
+      if (!g || (g.position.x === p.x && g.position.y === p.y && g.position.z === p.z)) continue;
+      this.targetPos.get(p.address)?.set(p.x, p.y, p.z);
+      g.position.set(p.x, p.y, p.z);
+      this.requestRender();
+    }
+  }
+
+  /** Session Replay: what is being said, by how long ago it was said. Replaces what was there. */
+  setChatBubbles(said: readonly { address: string; text: string; ageMs: number }[]): void {
+    const now = performance.now();
+    const kept = new Set<string>();
+    for (const { address, text, ageMs } of said) {
+      const g = this.others.get(address);
+      if (!g) continue;
+      kept.add(address);
+      if (this.chatBubbleByAddress.get(address)?.sprite.userData["said"] !== text) {
+        this.showChatBubble(address, text);
+        const sprite = this.chatBubbleByAddress.get(address)?.sprite;
+        if (sprite) sprite.userData["said"] = text;
+      }
+      const entry = this.chatBubbleByAddress.get(address);
+      if (entry) entry.startedAt = now - ageMs;
+    }
+    for (const address of [...this.chatBubbleByAddress.keys()]) if (!kept.has(address)) this.removeChatBubbleEntry(address);
   }
 
   private removeChatBubbleEntry(addr: string): void {

@@ -14,7 +14,9 @@ import { utcDay } from "../statsV2.js";
 import { HeatMap, mergeRoomHeat, type RoomHeat } from "./heat.js";
 import { readLines } from "./logFile.js";
 import type { Walk } from "./motion.js";
+import { PlayFacts, type SessionFacts } from "./playFacts.js";
 import { isPlayerEvent, SessionScan, type Mark, type SessionRow } from "./sessionScan.js";
+import { stretchesOf, type Stretch } from "./stretches.js";
 
 const DAY_MS = 86_400_000;
 /** Closed days kept in memory. Older ones are read again when asked for. */
@@ -38,7 +40,7 @@ type Slice = { row: SessionRow; first: number; end: number };
 
 type LiveSlice = { scan: SessionScan; first: number; end: number };
 
-type DayIndex = {
+export type DayIndex = {
   day: string;
   file: string;
   size: number;
@@ -48,11 +50,13 @@ type DayIndex = {
   slice(sessionId: string): Slice | null;
   roomIds(): Iterable<string>;
   roomHeat(roomId: string): RoomHeat | null;
+  facts: ReadonlyMap<string, SessionFacts>;
 };
 
 class DayBuilder {
   readonly live = new Map<string, LiveSlice>();
   readonly heat = new HeatMap();
+  readonly facts = new PlayFacts();
   offset = 0;
 
   async readTo(file: string, size: number): Promise<void> {
@@ -71,6 +75,7 @@ class DayBuilder {
       }
       s.end = offset + line.length + 1;
       s.scan.push(rec);
+      this.facts.push(rec);
     });
   }
 }
@@ -79,7 +84,7 @@ function toSlice(s: LiveSlice): Slice {
   return { row: s.scan.row(), first: s.first, end: s.end };
 }
 
-function fileDay(file: string): string {
+export function fileDay(file: string): string {
   return path.basename(file).slice("events-".length, "events-".length + 10);
 }
 
@@ -100,6 +105,7 @@ function openDay(file: string, b: DayBuilder, st: fs.Stats): DayIndex {
     },
     roomIds: () => b.heat.roomIds(),
     roomHeat: (roomId) => b.heat.roomHeat(roomId),
+    facts: b.facts.sessions,
   };
 }
 
@@ -119,6 +125,7 @@ function closedDay(file: string, b: DayBuilder, st: fs.Stats): DayIndex {
     slice: (id) => slices.get(id) ?? null,
     roomIds: () => heat.keys(),
     roomHeat: (roomId) => heat.get(roomId) ?? null,
+    facts: b.facts.sessions,
   };
 }
 
@@ -186,7 +193,7 @@ function filesBetween(from: string, to: string): string[] {
   });
 }
 
-async function daysBetween(from: string, to: string): Promise<DayIndex[]> {
+export async function daysBetween(from: string, to: string): Promise<DayIndex[]> {
   const out: DayIndex[] = [];
   // One at a time: a cold month read all at once would hold every day's raw state in memory.
   for (const f of filesBetween(from, to)) {
@@ -228,6 +235,7 @@ function joinRows(a: SessionRow, b: SessionRow): SessionRow {
     mined: sum("mined"),
     mineLeft: sum("mineLeft"),
     mineEmpty: sum("mineEmpty"),
+    refused: sum("refused"),
     built: sum("built"),
     chats: sum("chats"),
     snags: sum("snags"),
@@ -247,7 +255,7 @@ export type VisitRow = Omit<SessionRow, "lastSnagAt"> & {
 type SessionPart = { sessionId: string; day: string };
 
 /** Sessions of one player that follow each other closely, oldest first. */
-class Visit {
+export class Visit {
   readonly parts: SessionPart[];
   constructor(private sum: SessionRow, readonly day: string) {
     this.parts = [{ sessionId: sum.sessionId, day }];
@@ -284,7 +292,7 @@ export const SESSION_SORTS = ["recent", "active", "snags"] as const;
 export type SessionSort = (typeof SESSION_SORTS)[number];
 
 /** Which snag to look for; `any` counts all of them. */
-export const SNAG_FILTERS = ["any", "blocked", "repeat", "mine_left", "mine_empty"] as const;
+export const SNAG_FILTERS = ["any", "blocked", "repeat", "mine_left", "mine_empty", "refused"] as const;
 export type SnagFilter = (typeof SNAG_FILTERS)[number];
 
 function snagCount(r: VisitRow, which: SnagFilter): number {
@@ -292,6 +300,7 @@ function snagCount(r: VisitRow, which: SnagFilter): number {
   if (which === "repeat") return r.repeats;
   if (which === "mine_left") return r.mineLeft;
   if (which === "mine_empty") return r.mineEmpty;
+  if (which === "refused") return r.refused;
   return r.snags;
 }
 
@@ -340,6 +349,7 @@ export type SessionList = {
     repeats: number;
     mineLeft: number;
     mineEmpty: number;
+    refused: number;
   };
 };
 
@@ -348,7 +358,7 @@ function didAnything(r: VisitRow): boolean {
 }
 
 /** Visits with any part in the range, of everyone or of one player (a {@link walletKey}). */
-async function visitsBetween(from: string, to: string, player?: string | null): Promise<Visit[]> {
+export async function visitsBetween(from: string, to: string, player?: string | null): Promise<Visit[]> {
   const sessions = new Map<string, { row: SessionRow; day: string }>();
   for (const { day, slices } of await daysBetween(from, to)) {
     for (const { row } of slices()) {
@@ -402,8 +412,21 @@ export async function listReplaySessions(q: SessionQuery): Promise<SessionList> 
       repeats: count((r) => r.repeats),
       mineLeft: count((r) => r.mineLeft),
       mineEmpty: count((r) => r.mineEmpty),
+      refused: count((r) => r.refused),
     },
   };
+}
+
+/** Signing in is logged a moment before or after what somebody remembers as "then". */
+const FIND_SLACK_MS = 60_000;
+
+/** The visit of a player that was going on at `at`, or the last one that began before it. */
+export async function findVisitAt(address: string, at: number): Promise<{ sessionId: string; day: string } | null> {
+  const visits = await visitsBetween(utcDay(at - 86_400_000), utcDay(at + FIND_SLACK_MS), walletKey(address));
+  const visit = visits.filter((v) => v.startedAt <= at + FIND_SLACK_MS).pop();
+  if (!visit) return null;
+  const { sessionId, day } = visit.row();
+  return { sessionId, day };
 }
 
 export type ReplayRoomRow = {
@@ -484,6 +507,8 @@ export type SessionReplay = {
   rooms: { roomId: string; t0: number; t1: number }[];
   walks: Walk[];
   marks: Mark[];
+  /** The visit in a few lines. */
+  stretches: Stretch[];
   heat: Record<string, HeatWire>;
   /** True when a very long visit was cut off. */
   truncated: boolean;
@@ -494,7 +519,7 @@ function daysApart(a: string, b: string): number {
 }
 
 /** Every part of a session, oldest first. */
-async function findSlices(sessionId: string, dayHint?: string): Promise<{ file: string; day: string; slice: Slice }[]> {
+export async function findSlices(sessionId: string, dayHint?: string): Promise<{ file: string; day: string; slice: Slice }[]> {
   const files = listAllEventFiles();
   const at = async (i: number) => {
     const file = files[i];
@@ -528,7 +553,7 @@ async function findSlices(sessionId: string, dayHint?: string): Promise<{ file: 
 }
 
 /** The visit a session belongs to, with the sessions before and after it. */
-async function findVisit(sessionId: string, dayHint?: string): Promise<Visit | null> {
+export async function findVisit(sessionId: string, dayHint?: string): Promise<Visit | null> {
   const own = await findSlices(sessionId, dayHint);
   if (own.length === 0) return null;
   const player = walletKey(own[0]!.slice.row.address);
@@ -618,6 +643,7 @@ export async function getSessionReplay(sessionId: string, dayHint?: string): Pro
     rooms,
     walks,
     marks,
+    stretches: stretchesOf(rooms, walks, marks),
     heat: Object.fromEntries([...heat.compactAll()].map(([id, h]) => [id, heatWire(h)])),
     truncated,
   };

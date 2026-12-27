@@ -4,7 +4,7 @@
  * {@link GamesHost}. Who asks always comes from the connection, never from the message.
  */
 import type { Addon } from "./manifest.js";
-import { other, type MoveRefusal, type Outcome, type Ref, type Round, type WorldShow } from "./kinds/types.js";
+import { FINISHES, other, type Finish, type FinishShow, type MoveRefusal, type Outcome, type Ref, type Round, type WorldShow } from "./kinds/types.js";
 
 export const GAMES_LIMITS = {
   inviteMs: 60_000,
@@ -18,6 +18,8 @@ export const GAMES_LIMITS = {
   callsPerSecond: 5,
   callBurst: 10,
   watchers: 50,
+  /** How long somebody who arrives late still gets to see who won. */
+  finishMs: 5000,
 } as const;
 
 export type Refusal = MoveRefusal | "off" | "busy" | "not-here" | "asked-recently" | "rate" | "undeclared";
@@ -56,7 +58,7 @@ export type GameStateMsg = {
   rematch: Ref[];
 };
 
-export type GameShow = { gameId: string; players: [string, string]; show: WorldShow | null };
+export type GameShow = { gameId: string; players: [string, string]; show: WorldShow | FinishShow | null };
 
 export type GamesMsg =
   | GameStateMsg
@@ -102,6 +104,9 @@ type Game = {
   first: Ref;
   watchers: Set<string>;
   result: Outcome | null;
+  /** The ending over the players' heads. Kept for a rematch, which gets another one. */
+  finish: Finish | null;
+  endedAt: number;
   wins: Record<Ref, number>;
   rematch: Set<Ref>;
   rev: number;
@@ -163,6 +168,18 @@ export class CommunityGames {
       }),
       mine: this.gameOf(address)?.id ?? null,
     };
+  }
+
+  /** For a Room Recording: the games going on in a room, as the messages that say so. */
+  recording(roomId: string): Extract<GamesMsg, { type: "addonRoom" | "addonShow" }>[] {
+    const here = this.inRoom(roomId);
+    return [
+      ...(here.length > 0 ? [{ type: "addonRoom" as const, roomId, games: here.flatMap((g) => this.roomGame(g) ?? []) }] : []),
+      ...here.flatMap((g) => {
+        const show = this.showOf(g);
+        return show?.show ? [{ type: "addonShow" as const, roomId, ...show }] : [];
+      }),
+    ];
   }
 
   /** Give a player who came back their seat and the state of their game. */
@@ -343,6 +360,8 @@ export class CommunityGames {
       first: "p1",
       watchers: new Set(),
       result: null,
+      finish: null,
+      endedAt: 0,
       wins: { p1: 0, p2: 0 },
       rematch: new Set(),
       rev: 0,
@@ -429,6 +448,9 @@ export class CommunityGames {
       const now = this.host.now();
       g.phase = "result";
       g.result = outcome;
+      g.endedAt = now;
+      const others = FINISHES.filter((f) => f !== g.finish);
+      g.finish = others[Math.floor(this.host.random() * others.length)]!;
       g.until = now + GAMES_LIMITS.resultMs;
       for (const w of outcome.winners) g.wins[w]++;
       this.count(g.addon.id).finished++;
@@ -476,7 +498,8 @@ export class CommunityGames {
       if (this.watching.get(a) === g.id) this.watching.delete(a);
       this.host.send(a, { type: "addonGone", gameId: g.id, why });
     }
-    if (g.round?.show(this.host.now())) this.host.broadcast(g.roomId, { type: "addonShow", roomId: g.roomId, gameId: g.id, players: this.pair(g), show: null });
+    // An ending plays on.
+    if (g.phase === "playing" && g.round?.show(this.host.now())) this.host.broadcast(g.roomId, { type: "addonShow", roomId: g.roomId, gameId: g.id, players: this.pair(g), show: null });
     this.publishRoom(g.roomId);
   }
 
@@ -525,7 +548,15 @@ export class CommunityGames {
 
   private showOf(g: Game): GameShow | null {
     if (!g.round || g.seats.length < 2) return null;
-    return { gameId: g.id, players: this.pair(g), show: g.phase === "playing" ? g.round.show(this.host.now()) : null };
+    return { gameId: g.id, players: this.pair(g), show: g.phase === "playing" ? g.round.show(this.host.now()) : this.finishOf(g) };
+  }
+
+  /** Nobody won a draw, and a game may have shown it in its own way. */
+  private finishOf(g: Game): FinishShow | null {
+    const winner = g.result?.winners[0];
+    const msAgo = this.host.now() - g.endedAt;
+    if (!winner || !g.finish || g.round?.ownFinish() || msAgo >= GAMES_LIMITS.finishMs) return null;
+    return { stage: "finish", finish: g.finish, winner: winner === "p1" ? 0 : 1, msAgo };
   }
 
   private publishRoom(roomId: string): void {

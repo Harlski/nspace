@@ -84,8 +84,9 @@ function sendHeight() {
 }
 
 /**
- * A board for games of the kind "board". Draws `state.game.cells` as buttons with the classes
- * `p1`, `p2`, `last` and `line`, and asks for the move when one is pressed.
+ * A board for games of the kinds "board" and "move". Draws `state.game.cells` as buttons with the
+ * classes `p1`, `p2`, `last`, `leaving` and `line`, for "move" also `gone`, `from` and `can` (where
+ * this player can go), and asks for the move when one is pressed.
  */
 export function grid(root) {
   let cells = [];
@@ -95,7 +96,9 @@ export function grid(root) {
     if (asking || !space.myTurn) return;
     asking = true;
     root.classList.add("asking");
-    await space.call("board.place", space.state.game.place === "drop" ? { x } : { x, y });
+    const { moves, place } = space.state.game;
+    if (moves) await space.call("move.to", { x, y });
+    else await space.call("board.place", place === "drop" ? { x } : { x, y });
     asking = false;
     root.classList.remove("asking");
   };
@@ -128,9 +131,19 @@ export function grid(root) {
         const x = i % g.width;
         const y = Math.floor(i / g.width);
         const ref = { 1: "p1", 2: "p2" }[rows[y][x]];
-        const free = !ref && (g.place !== "drop" || rows[0][x] === ".");
-        b.className = [ref, g.last && on([g.last], x, y) && "last", on(g.line, x, y) && "line"].filter(Boolean).join(" ");
-        b.disabled = !space.myTurn || (g.place === "drop" ? rows[0][x] !== "." : !free);
+        const can = g.moves ? on(g.moves, x, y) : g.place === "drop" ? rows[0][x] === "." : !ref;
+        b.className = [
+          ref,
+          g.last && on([g.last], x, y) && "last",
+          g.leaving && on([g.leaving], x, y) && "leaving",
+          g.from && on([g.from], x, y) && "from",
+          rows[y][x] === "#" && "gone",
+          g.moves && can && space.myTurn && "can",
+          on(g.line, x, y) && "line",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        b.disabled = !space.myTurn || !can;
         b.setAttribute("aria-label", `${x + 1}, ${y + 1}${ref ? `: ${space.name(ref)}` : ""}`);
       });
       root.classList.toggle("mine", space.myTurn);

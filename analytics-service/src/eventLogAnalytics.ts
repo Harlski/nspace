@@ -480,6 +480,16 @@ async function getLookbackFileSummary(filePath: string): Promise<LookbackFileSum
   return pending;
 }
 
+/** Every address that signed in on a UTC day before `day`. */
+export async function addressesSeenBefore(day: string): Promise<Set<string>> {
+  const seen = new Set<string>();
+  for (const file of listEventFiles(Number.MAX_SAFE_INTEGER)) {
+    if (eventFileDayKey(file) >= day) break;
+    for (const a of (await getLookbackFileSummary(file))?.sessionStartAddresses ?? []) seen.add(a);
+  }
+  return seen;
+}
+
 /** Test helper: drop the per-file lookback index. */
 export function clearLookbackFileSummaryCache(): void {
   lookbackSummaryCache.clear();

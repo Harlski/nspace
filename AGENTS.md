@@ -42,6 +42,8 @@ You are working on **Nimiq Space**, an open multiplayer isometric social space f
 - **Admin allowlist:** [server/src/config.ts](server/src/config.ts)
 - **Event / replay logging:** [server/src/eventLog.ts](server/src/eventLog.ts) (writes), [server/src/replayCapture.ts](server/src/replayCapture.ts) (what session replay needs); overview/daily-stats scans: [analytics-service/src/eventLogAnalytics.ts](analytics-service/src/eventLogAnalytics.ts)
 - **Session replay:** [analytics-service/src/replay/](analytics-service/src/replay/) (reads the log), [server/src/adminReplayRoutes.ts](server/src/adminReplayRoutes.ts) (admin routes), [client/src/replay/](client/src/replay/) (viewer) — [docs/adr/0031-session-replay.md](docs/adr/0031-session-replay.md)
+- **Room Recording, play traces, Moments, retention:** [server/src/replay/](server/src/replay/) — [docs/adr/0032-room-recording.md](docs/adr/0032-room-recording.md)
+- **AI hand-off** (the only way play data reaches an AI service): [server/src/ai/](server/src/ai/), player choices: [server/src/playerChoices.ts](server/src/playerChoices.ts) — [docs/adr/0033-ai-gets-play-without-the-player.md](docs/adr/0033-ai-gets-play-without-the-player.md)
 - **Analytics sidecar:** [analytics-service/src/index.ts](analytics-service/src/index.ts) — compose service `analytics` ([docker-compose.yml](docker-compose.yml)); game is a thin HTTP proxy ([server/src/analyticsServiceClient.ts](server/src/analyticsServiceClient.ts))
 - **Payment intents (optional sidecar):** [payment-intent-service/src/index.ts](payment-intent-service/src/index.ts) — quotes, SQLite ledger, Nimiq `getTransaction` verification; compose profile `payment` ([docker-compose.yml](docker-compose.yml)).
 

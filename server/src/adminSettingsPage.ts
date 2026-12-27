@@ -49,6 +49,11 @@ export function adminSettingsPageHtml(): string {
         { key: "shopEnabled", label: "Shop", hint: "Off: shows Coming soon", env: "shopEnvEnabled", envName: "SHOP_ENABLED" },
         { key: "shaperMode", label: "The Shaper", hint: "Everyone also needs the Shop on", options: MODES, read: readMode("shaperModeEffective"), envDefault: "SHAPER_ENABLED" },
         { key: "membershipMode", label: "Membership", hint: "Sold for real NIM. On: 3 rooms and 3 visits a day without one", options: MODES, read: function (j) { return j.membershipMode || "off"; } }
+      ]],
+      ["Replay", [
+        { key: "roomRecordingEnabled", label: "Record rooms", hint: "Everything a room is told, for <a href='/admin/replay'>Session replay</a>. Kept 90 days" },
+        { key: "playTraceEnabled", label: "Record mouse and view", hint: "Mouse on desktop, size and zoom of the view on all devices. Kept 30 days" },
+        { key: "aiReviewEnabled", label: "AI review", hint: "Sends what admins ask about to Anthropic. Players can keep their name and messages out", env: "aiKeyConfigured", envName: "ANTHROPIC_API_KEY", locked: "Needs a key" }
       ]]
     ];
     /** Changes that move players or open real-money sales ask first. */
@@ -59,6 +64,9 @@ export function adminSettingsPageHtml(): string {
       "shaperMode:admin": "Limit The Shaper to admins? Players inside are moved out.",
       "shaperMode:off": "Close The Shaper? Everyone inside is moved out.",
       "publicRoomsHallEnabled:false": "Close the Public Rooms hall? Everyone inside is moved to the Commons.",
+      "roomRecordingEnabled:true": "Record all rooms from now on? The Privacy Policy that says so has to be live.",
+      "playTraceEnabled:true": "Record the mouse and view of players from now on? The Privacy Policy that says so has to be live.",
+      "aiReviewEnabled:true": "Let admins send play data to Anthropic? The Privacy Policy that says so has to be live.",
       "membershipMode:on": "Open membership to everyone? Players can pay with real NIM, and those without one get 3 rooms and 3 visits a day. Rooms they already have stay.",
       "membershipMode:off": "Close membership? Nobody can buy one. Members keep what they paid for.",
       "shopEnabled:false": "Close the Shop? Players in The Shaper are moved out."
@@ -90,7 +98,7 @@ export function adminSettingsPageHtml(): string {
       var locked = s.env && state[s.env] === false;
       var id = "adm-" + s.key;
       var tag = locked
-        ? "<span class='adm-tag' title='" + s.envName + " in the deploy env'>Locked by env</span>"
+        ? "<span class='adm-tag' title='" + s.envName + " in the deploy env'>" + (s.locked || "Locked by env") + "</span>"
         : s.envDefault && !state[s.key] ? "<span class='adm-tag' title='" + s.envDefault + " in the deploy env'>From env</span>" : "";
       var control;
       if (s.options) {
@@ -118,7 +126,7 @@ export function adminSettingsPageHtml(): string {
         (state.streamObserverEnvConfigured ? "<span class='adm-tag' title='STREAM_OBSERVER_ADDRESSES in the deploy env'>Plus env</span>" : "") +
         "<small>Can watch with ?stream=1, comma-separated</small></div>" +
         "<button type='button' class='adm-btn' id='save-stream'>Save</button>" +
-        "<textarea class='adm-text' id='stream-wallets' aria-labelledby='adm-stream' rows='2' placeholder='NQ…'>" + esc(state.streamObserverAddresses) + "</textarea></div></section></div><div>" + cards[1] + cards[2] + "</div></div>";
+        "<textarea class='adm-text' id='stream-wallets' aria-labelledby='adm-stream' rows='2' placeholder='NQ…'>" + esc(state.streamObserverAddresses) + "</textarea></div></section></div><div>" + cards[1] + cards[2] + cards[3] + "</div></div>";
       if (draft !== null) document.getElementById("stream-wallets").value = draft;
       if (focus) { var el = panel.querySelector(focus); if (el) el.focus(); }
     }

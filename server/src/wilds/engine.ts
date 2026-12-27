@@ -347,6 +347,9 @@ export type WaystoneWire = {
   /** Attuned this run (or free). */
   unlocked: boolean;
 };
+/** For recordings, where any player may be the one looking. */
+export type RecordedBag = BagWire & { owner: string };
+
 export type ZoneWire = {
   index: number;
   total: number;
@@ -1768,7 +1771,8 @@ export class WildsEngine {
     }
   }
 
-  private bagsFor(address: string): BagWire[] {
+  /** `address`: whose own bags to mark; null marks none. */
+  private bagsFor(address: string | null): BagWire[] {
     const now = this.host.now();
     return [...this.bags.values()].map((b) => ({
       id: b.id,
@@ -2446,28 +2450,7 @@ export class WildsEngine {
       building: this.buildingEnabled,
       nodes: [...this.nodes.values()].map((n) => this.nodeWire(n)),
       enemies: [...this.enemies.values()].map((e) => this.enemyWire(e, now)),
-      zone: {
-        index: this.zone.index,
-        total: WILDS_ZONE_COUNT,
-        name: this.zone.name,
-        blurb: this.zone.blurb,
-        bounds: { ...this.zone.bounds },
-        safe: { ...this.zone.safe },
-        walls: this.zone.walls.map((w) => ({ ...w })),
-        waystone: {
-          id: this.zone.waystone.id,
-          name: this.zone.waystone.name,
-          x: this.zone.waystone.x,
-          z: this.zone.waystone.z,
-          toName: zoneByIndex(this.zone.index + 1)?.name ?? null,
-          cost: { ...(this.zone.waystone.cost ?? {}) },
-          unlocked:
-            inventoryCount(this.zone.waystone.cost ?? {}) === 0 ||
-            p.prof.run.unlocked.includes(waystoneUnlockId(this.zone.index)) ||
-            this.world.freePassage(address),
-        },
-        campStone: { ...WILDS_CAMP_STONE },
-      },
+      zone: this.zoneWire(address),
       gates: this.gatesFor(address),
       bags: this.bagsFor(address),
       ownedBlocks: this.ownedBlocks(address),
@@ -2475,8 +2458,8 @@ export class WildsEngine {
     };
   }
 
-  private gatesFor(address: string): GateWire[] {
-    const run = this.world.profile(address).run;
+  /** `address`: as this player finds them; null for one who opened none. */
+  private gatesFor(address: string | null): GateWire[] {
     return [...this.gates.values()].map((g) => ({
       id: g.id,
       kind: g.kind,
@@ -2486,9 +2469,68 @@ export class WildsEngine {
       toX: g.toX,
       toZ: g.toZ,
       cost: g.cost,
-      unlocked:
-        g.kind === "return" || run.unlocked.includes(g.unlockId) || this.world.freePassage(address),
+      unlocked: g.kind === "return" || (address !== null && this.passes(address, g.unlockId)),
     }));
+  }
+
+  private passes(address: string, unlockId: string): boolean {
+    return this.world.profile(address).run.unlocked.includes(unlockId) || this.world.freePassage(address);
+  }
+
+  private zoneWire(address: string | null): ZoneWire {
+    const { waystone } = this.zone;
+    return {
+      index: this.zone.index,
+      total: WILDS_ZONE_COUNT,
+      name: this.zone.name,
+      blurb: this.zone.blurb,
+      bounds: { ...this.zone.bounds },
+      safe: { ...this.zone.safe },
+      walls: this.zone.walls.map((w) => ({ ...w })),
+      waystone: {
+        id: waystone.id,
+        name: waystone.name,
+        x: waystone.x,
+        z: waystone.z,
+        toName: zoneByIndex(this.zone.index + 1)?.name ?? null,
+        cost: { ...(waystone.cost ?? {}) },
+        unlocked: inventoryCount(waystone.cost ?? {}) === 0 || (address !== null && this.passes(address, waystoneUnlockId(this.zone.index))),
+      },
+      campStone: { ...WILDS_CAMP_STONE },
+    };
+  }
+
+  recordedBags(): RecordedBag[] {
+    return this.bagsFor(null).map((b) => ({ ...b, owner: this.bags.get(b.id)!.owner }));
+  }
+
+  /** For a Room Recording: the zone as it is now, for everybody and nobody in particular. */
+  recording(): {
+    zone: ZoneWire;
+    /** Pictures of what can be picked up. */
+    items: typeof ITEMS;
+    nodes: NodeWire[];
+    enemies: EnemyWire[];
+    gates: GateWire[];
+    bags: RecordedBag[];
+    players: Array<{ address: string; open: string[]; self: SelfWire }>;
+  } {
+    const now = this.host.now();
+    return {
+      zone: this.zoneWire(null),
+      items: ITEMS,
+      nodes: [...this.nodes.values()].map((n) => this.nodeWire(n)),
+      enemies: [...this.enemies.values()].map((e) => this.enemyWire(e, now)),
+      gates: this.gatesFor(null),
+      bags: this.recordedBags(),
+      players: [...this.players]
+        .filter(([, p]) => p.present)
+        .map(([address, p]) => ({
+          address,
+          open: this.gatesFor(address).filter((g) => g.unlocked).map((g) => g.id),
+          self: this.selfWire(address, p),
+        })),
+    };
   }
 
   private ensurePlayer(address: string): PlayerRec {

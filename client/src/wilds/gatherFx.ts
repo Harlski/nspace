@@ -12,7 +12,7 @@ import * as THREE from "three";
 export type GatherState = {
   nodeId: string;
   verb: string;
-  /** performance.now() when the current cycle started. */
+  /** When the current cycle started, on the clock of `update`. */
   startedAt: number;
   durationMs: number;
   node: { x: number; z: number; top: number; kind: string };
@@ -151,6 +151,7 @@ export class GatherFx {
   private pipsOn = -1;
   private visibleSince = 0;
   private lastState: GatherState | null = null;
+  private now = 0;
   private readonly v = new THREE.Vector3();
   private readonly bobAt = new THREE.Vector3();
 
@@ -204,6 +205,7 @@ export class GatherFx {
   /** Call every frame with the current gather state (or null when not gathering). */
   update(now: number, s: GatherState | null): void {
     this.lastState = s;
+    this.now = now;
     this.updateParticles(now);
     if (!s) {
       this.hide();
@@ -408,7 +410,7 @@ export class GatherFx {
   private projectBang(): void {
     const b = this.bang;
     if (!b) return;
-    if (performance.now() - b.born > 650) {
+    if (this.now - b.born > 650) {
       b.el.remove();
       this.bang = null;
       return;

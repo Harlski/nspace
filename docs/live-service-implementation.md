@@ -40,7 +40,8 @@ Each client build has an id, made from its content in [`client/vite.buildId.ts`]
 ## Replay and telemetry
 
 - **JSONL** append-only logs under `EVENT_LOG_DIR` (default `server/data/events`).
-- **Session replay** is for system admins: `/admin/replay` (server page), `/replay.html` (built with the client, so it is served by the SPA host) and `/api/admin/replay/*` in [`server/src/adminReplayRoutes.ts`](../server/src/adminReplayRoutes.ts). The **Analytics Service** reads the logs and keeps a per-day index in memory; there is no new volume, port or variable. Routes and parameters: [process.md](process.md).
+- **Session replay** is for system admins: `/admin/replay` (server page), `/replay.html` (built with the client, so it is served by the SPA host) and `/api/admin/replay/*` in [`server/src/adminReplayRoutes.ts`](../server/src/adminReplayRoutes.ts). The **Analytics Service** reads the logs and keeps a per-day index in memory; there is no new volume or port. Routes and parameters: [process.md](process.md).
+- **Room Recording, mouse and view, AI review** are off until switched on under **Replay** in `/admin/settings`. Recordings go below `EVENT_LOG_DIR`, so `data/` and every deploy's copy of it grow; recording stops by itself when less than 2 GB of disk is free. AI review also needs `ANTHROPIC_API_KEY` in the host `.env`; the game server then calls `api.anthropic.com`. Have the Privacy Policy that describes them live first.
 
 ## Deploy automation
 

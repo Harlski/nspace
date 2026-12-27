@@ -16,6 +16,7 @@ export type WindowId =
   | "patrons"
   | "sound"
   | "language"
+  | "privacy"
   | "private-messages";
 
 type OpenWindow = { id: WindowId; close: () => void };

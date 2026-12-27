@@ -17,6 +17,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Forum",
       "Sound",
       "Language",
+      "Privacy",
       "Return to Hub",
       "Logout",
     ]);
@@ -49,6 +50,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Forum",
       "Sound",
       "Language",
+      "Privacy",
       "Logout",
     ]);
   });
@@ -64,6 +66,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Forum",
       "Sound",
       "Language",
+      "Privacy",
       "Return to Hub",
       "Logout",
     ]);
@@ -89,6 +92,7 @@ describe("playerMenuItemLabelsForMode", () => {
       "Forum",
       "Sound",
       "Language",
+      "Privacy",
       "Logout",
     ]);
   });
@@ -115,7 +119,7 @@ describe("createPlayerMenu in the Bottom Bar", () => {
     menu.setDensity("full");
     menu.open();
     expect(inBar()).toEqual(["rooms", "bag", "wardrobe", "shop", "achievements"]);
-    expect(listed()).toEqual(["sound", "language", "return-to-hub", "logout"]);
+    expect(listed()).toEqual(["sound", "language", "privacy", "return-to-hub", "logout"]);
     // Every row has a drawn icon (Language has its flag).
     expect(menu.root.innerHTML).not.toContain("undefined");
     cleanup();
@@ -134,6 +138,7 @@ describe("createPlayerMenu in the Bottom Bar", () => {
       "forum",
       "sound",
       "language",
+      "privacy",
       "return-to-hub",
       "logout",
     ]);

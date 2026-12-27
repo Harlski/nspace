@@ -7,10 +7,12 @@ import {
 import { adminPlayerLinkClientJs, adminPlayerLinkCss } from "./adminPlayerLinkSnippet.js";
 import { adminUiClientJs, adminUiCss } from "./adminUi.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
+import { replayTabsClientJs, replayTabsCss, replayTabsHtml } from "./replay/pageTabs.js";
 
 /**
- * HTML shell for `/admin/replay`: find a visit to watch, or a room to see the heatmap of. Both
- * open in `/replay.html` (client). The filters are in the URL, so Back returns to the same list.
+ * HTML shell for `/admin/replay`: find a visit to watch, a room to see the heatmap of, new
+ * players, unusual miners and Moments. They open in `/replay.html` (client). The filters are in
+ * the URL, so Back returns to the same list. The tabs after Heatmaps are in `replay/pageTabs.ts`.
  */
 export function adminReplayPageHtml(): string {
   return `<!DOCTYPE html>
@@ -36,6 +38,8 @@ export function adminReplayPageHtml(): string {
     .rp-watch { color: var(--ms-link, #79b8ff); font-weight: 600; text-decoration: none; }
     .rp-busy { opacity: 0.5; pointer-events: none; }
     .rp-note { margin: 0 0 1rem; }
+    .rp-note a { color: #7ab8ff; }
+    ${replayTabsCss()}
   </style>
 </head>
 <body class="ms-site ms-site--wide">
@@ -45,7 +49,7 @@ export function adminReplayPageHtml(): string {
   <div id="page" hidden>
     <div class="adm-bar">
       <div class="adm-seg" id="view">
-        <button type="button" data-view="visits">Visits</button><button type="button" data-view="rooms">Heatmaps</button>
+        <button type="button" data-view="visits">Visits</button><button type="button" data-view="rooms">Heatmaps</button><button type="button" data-view="first">New players</button><button type="button" data-view="auto">Automation</button><button type="button" data-view="moments">Moments</button>
       </div>
       <div class="adm-seg" id="preset">
         <button type="button" data-days="1">Today</button><button type="button" data-days="7">7 days</button><button type="button" data-days="30">30 days</button><button type="button" data-days="90">90 days</button>
@@ -59,13 +63,14 @@ export function adminReplayPageHtml(): string {
         <option value="">All devices</option><option value="phone">Phone</option><option value="tablet">Tablet</option><option value="desktop">Desktop</option>
       </select>
       <select class="adm-input" id="snag" aria-label="Snags">
-        <option value="">With or without snags</option><option value="any">Any snag</option><option value="blocked">Blocked clicks</option><option value="repeat">Repeated clicks</option><option value="mine_left">Unfinished mining</option><option value="mine_empty">Clicked empty blocks</option>
+        <option value="">With or without snags</option><option value="any">Any snag</option><option value="blocked">Blocked clicks</option><option value="repeat">Repeated clicks</option><option value="mine_left">Unfinished mining</option><option value="mine_empty">Clicked empty blocks</option><option value="refused">Refused by the game</option>
       </select>
       <select class="adm-input" id="sort" aria-label="Sort by">
         <option value="recent">Newest first</option><option value="snags">Most snags</option><option value="active">Longest played</option>
       </select>
-      <label class="rp-check"><input type="checkbox" id="idle"/>Include visits with no actions</label>
+      <label class="rp-check" id="idleBox"><input type="checkbox" id="idle"/>Include visits with no actions</label>
     </div>
+    ${replayTabsHtml()}
     <div class="adm-stats" id="stats"></div>
     <section class="adm-card" id="list"></section>
     <p class="adm-hint rp-note" id="note"></p>
@@ -77,6 +82,9 @@ export function adminReplayPageHtml(): string {
   var PER_PAGE = 25;
   var DAY = 86400000;
   var FIELDS = ["player", "room", "device", "snag", "sort"];
+  var VIEWS = ["visits", "rooms", "first", "auto", "moments"];
+  /** Which filters each view uses. */
+  var USES = { visits: FIELDS.concat("idleBox"), first: ["device"] };
   var state;
   /** Only the latest request may draw. */
   var turn = 0;
@@ -96,7 +104,8 @@ export function adminReplayPageHtml(): string {
   function readUrl() {
     var q = new URLSearchParams(location.search);
     var s = {
-      view: q.get("view") === "rooms" ? "rooms" : "visits",
+      view: VIEWS.indexOf(q.get("view")) > 0 ? q.get("view") : "visits",
+      stop: ["arrive", "walk", "mine", "nim"].indexOf(q.get("stop")) >= 0 ? q.get("stop") : "",
       from: isDay(q.get("from")) ? q.get("from") : utcDay(Date.now() - 6 * DAY),
       to: isDay(q.get("to")) ? q.get("to") : utcDay(Date.now()),
       idle: q.get("idle") === "1",
@@ -113,6 +122,7 @@ export function adminReplayPageHtml(): string {
     q.set("to", state.to);
     FIELDS.forEach(function (f) { if (state[f] && !(f === "sort" && state[f] === "recent")) q.set(f, state[f]); });
     if (state.idle) q.set("idle", "1");
+    if (state.stop) q.set("stop", state.stop);
     if (state.page) q.set("page", state.page);
     history.replaceState(null, "", "?" + q);
   }
@@ -126,7 +136,13 @@ export function adminReplayPageHtml(): string {
     $("from").value = state.from;
     $("to").value = state.to;
     $("from").max = $("to").max = utcDay(Date.now());
-    $("filters").hidden = $("stats").hidden = state.view !== "visits";
+    var used = USES[state.view] || [];
+    $("filters").hidden = !used.length;
+    FIELDS.concat("idleBox").forEach(function (f) { $(f).hidden = used.indexOf(f) < 0; });
+    $("stats").hidden = state.view !== "visits";
+    if (answerFor !== askedFor()) { $("answer").hidden = true; answerFor = ""; }
+    void loadAi();
+    void drawSaved();
     FIELDS.forEach(function (f) { if (f !== "room") $(f).value = state[f]; });
     $("idle").checked = state.idle;
   }
@@ -174,6 +190,7 @@ export function adminReplayPageHtml(): string {
     if (s.repeats) out += "<span class='adm-badge adm-badge--amber'>" + num(s.repeats) + " repeated</span>";
     if (s.mineLeft) out += "<span class='adm-badge'>" + num(s.mineLeft) + " unfinished</span>";
     if (s.mineEmpty) out += "<span class='adm-badge'>" + num(s.mineEmpty) + " empty</span>";
+    if (s.refused) out += "<span class='adm-badge'>" + num(s.refused) + " refused</span>";
     if (s.leftAfterSnag) out += "<span class='adm-badge adm-badge--amber' title='Signed out within 20 seconds of a snag'>left right after</span>";
     return out ? "<div class='rp-snags'>" + out + "</div>" : "<span class='adm-dim'>-</span>";
   }
@@ -219,7 +236,7 @@ export function adminReplayPageHtml(): string {
       ? "<div class='adm-scroll'><table class='adm-table'><thead><tr><th>Player</th><th>Started</th><th class='rp-num'>Active</th><th class='adm-hide-sm'>Rooms</th><th class='adm-hide-sm'>Did</th><th class='adm-hide-sm'>Device</th><th>Snags</th><th></th></tr></thead><tbody>" +
         b.sessions.map(function (s) { return visitRow(s, b.roomNames); }).join("") + "</tbody></table></div>" + admPager(state.page, Math.ceil(b.total / PER_PAGE))
       : "<p class='adm-empty'>No visits match</p>";
-    $("note").textContent = "Snags are moments where the game may have been in the way: a click with no way to get there, the same tile clicked three times or more in a row, mining that was started and not finished, or a click on a block with no NIM left. Blocked clicks, clicks on empty blocks, routes and device type are only in visits recorded since this page was added.";
+    $("note").textContent = "Snags are moments where the game may have been in the way: a click with no way to get there, the same tile clicked three times or more in a row, mining that was started and not finished, a click on a block with no NIM left, or something the game refused. Older visits do not have all of these.";
     admLoadIdenticons($("list"));
   }
   function heatHref(id, name) { return "/replay.html?" + new URLSearchParams({ room: id, name: name, from: state.from, to: state.to }); }
@@ -246,7 +263,7 @@ export function adminReplayPageHtml(): string {
     $("page").hidden = false;
     $("list").classList.add("rp-busy");
     if (!$("list").innerHTML) $("list").innerHTML = "<p class='adm-empty'>Reading the logs…</p>";
-    await (state.view === "rooms" ? showRooms(mine) : showVisits(mine));
+    await ({ visits: showVisits, rooms: showRooms, first: showFirst, auto: showAuto, moments: showMoments })[state.view](mine);
     if (mine === turn) $("list").classList.remove("rp-busy");
   }
   function change(patch) {
@@ -287,8 +304,9 @@ export function adminReplayPageHtml(): string {
     var b = e.target.closest("[data-page]");
     var tr = e.target.closest("tr[data-href]");
     if (b) { state.page = Number(b.dataset.page); void show(); }
-    else if (tr && !e.target.closest("a")) location.href = tr.dataset.href;
+    else if (tr && tr.dataset.href !== "#" && !e.target.closest("a, button")) location.href = tr.dataset.href;
   });
+  ${replayTabsClientJs()}
   state = readUrl();
   if (readAuthToken()) void show(); else $("gate").innerHTML = admGate(0);
 })();

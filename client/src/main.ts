@@ -131,6 +131,7 @@ import {
   sendChatTyping,
   sendViewInterest,
   sendClientPing,
+  sendPlayTrace,
   sendNimSendIntent,
   sendBeginBlockClaim,
   sendMiningChallengeVerify,
@@ -221,10 +222,12 @@ import { installAdminOverlay } from "./ui/adminOverlay.js";
 import { createSaleDisplayPanels } from "./ui/saleDisplayPanels.js";
 import { mountDayNight } from "./dayNight/index.js";
 import { setSoundFeedbackHost } from "./sound/feedbackApi.js";
+import { setPrivacyToken } from "./ui/privacyModal.js";
 import { mountGameSound } from "./sound/index.js";
 import { topWindow, windowClosed, windowOpened } from "./ui/oneWindow.js";
 import { mountHolidayDressing } from "./holiday/index.js";
 import { mountMiningFx } from "./miningFx/index.js";
+import { PlayTrace } from "./playTrace.js";
 import { isMineTier, MINE_LOOKS, type MineTier } from "./miningFx/tiers.js";
 import { createVoxelTextEditor } from "./voxelText/editor.js";
 import type { SaleDisplayEditHandlers } from "./ui/saleDisplayPanels.js";
@@ -1021,6 +1024,12 @@ export function startGame(
   });
 
   const game = new Game(canvasHost);
+  const playTrace = new PlayTrace({
+    game,
+    room: game.renderer.domElement,
+    send: (batch) => ws && sendPlayTrace(ws, batch),
+    ping: sendPerfPingOnce,
+  });
   const holiday = mountHolidayDressing(game);
   const dayNight = mountDayNight(game);
   const miningFx = mountMiningFx(game);
@@ -1030,6 +1039,7 @@ export function startGame(
     token: () => ((selfAddress || address).startsWith("guest:") ? "" : token),
     preview: sound.preview,
   });
+  setPrivacyToken(() => token);
   /** Burst and payout text for a block this player mined. */
   const showOwnMine = (
     tier: MineTier,
@@ -3771,6 +3781,7 @@ export function startGame(
     membership.dispose();
     dayNight.destroy();
     setSoundFeedbackHost(null);
+    setPrivacyToken(null);
     sound.destroy();
     miningFx.destroy();
     saleDisplayPanels.destroy();
@@ -6355,6 +6366,7 @@ export function startGame(
         const rttMs = performance.now() - t0;
         hud.setPerfHudLatencyMs(rttMs);
         hud.pushLatencySample(rttMs);
+        playTrace.noteRtt(rttMs);
       }
       return;
     }
@@ -6462,6 +6474,7 @@ export function startGame(
     }
     if (msg.type === "welcome") {
       clearWelcomeDeadlineTimer();
+      playTrace.setOn(msg.playTrace === true && !streamMode);
       pendingFollow = false;
       const arrival = ++arrivalSeq;
       if (!streamMode && !msg.self.address.startsWith("guest:")) membership.start();

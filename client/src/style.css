@@ -1959,6 +1959,41 @@ html.nspace-pseudo-fs #app {
   background: rgba(56, 189, 248, 0.18);
 }
 
+.privacy-modal__help,
+.privacy-modal__status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #a9b4c6;
+}
+
+.privacy-modal__help {
+  margin-top: 2px;
+  padding-left: 30px;
+}
+
+.privacy-modal .sound-modal__switch {
+  flex: 0 0 auto;
+}
+
+.privacy-modal .sound-modal__switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.privacy-modal__status {
+  margin-bottom: 12px;
+  color: #fcd34d;
+}
+
+.privacy-modal__policy {
+  display: inline-block;
+  padding: 6px 0;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: #7dd3fc;
+}
+
 /* Feedback: the list scrolls, the title and the buttons stay. */
 .sound-modal__dialog--feedback {
   display: flex;
@@ -7907,8 +7942,6 @@ button.hud-brand:focus-visible {
   animation: game-panel-in 0.18s ease-out;
 }
 .game-panel__head,
-.game-panel__seats,
-.game-panel__seat,
 .game-panel__actions {
   display: flex;
   align-items: center;
@@ -7942,20 +7975,27 @@ button.hud-brand:focus-visible {
 .game-panel__close:hover {
   background: rgba(255, 255, 255, 0.1);
 }
-.game-panel__seats {
-  margin-top: 8px;
+/* Face to face: the players on both sides, clock or score between them. */
+.game-panel__top {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 4px;
+  min-height: 66px;
+  margin: 8px 0 10px;
 }
 .game-panel__seat {
-  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
   min-width: 0;
-  gap: 6px;
-  padding: 4px 8px 4px 4px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 -2px 0 var(--seat);
-  font-size: 12px;
-  font-weight: 600;
-  opacity: 0.6;
+  /* The color of the player's pieces. */
+  color: var(--seat);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+  transition: opacity 0.15s;
 }
 .game-panel__seat--p1 {
   --seat: #f6ae2d;
@@ -7963,55 +8003,73 @@ button.hud-brand:focus-visible {
 .game-panel__seat--p2 {
   --seat: #38b6ff;
 }
-.game-panel__seat.is-active,
-.game-panel__seat.is-winner {
-  opacity: 1;
-  box-shadow: inset 0 0 0 2px var(--seat);
+.game-panel__seat.is-quiet {
+  opacity: 0.6;
+}
+.game-panel__seat img {
+  width: 44px;
+  height: 44px;
 }
 .game-panel__seat.is-away img {
   opacity: 0.35;
 }
-.game-panel__seat img {
-  flex: none;
-  width: 22px;
-  height: 22px;
-}
 .game-panel__name {
-  flex: 1;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.game-panel__seat b {
+.game-panel__middle {
+  min-width: 0;
+  text-align: center;
+}
+.game-panel__over {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: rgba(226, 232, 240, 0.75);
   font-variant-numeric: tabular-nums;
 }
-.game-panel__clock {
-  height: 3px;
-  margin-top: 8px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
+.game-panel__over:empty {
+  display: none;
 }
-.game-panel__clock i {
+/* Room for a long name in the line below, so that the board stays where it is. */
+.game-panel__top:has(.game-panel__over:not(:empty)) {
+  min-height: 76px;
+}
+.game-panel__big {
   display: block;
-  height: 100%;
-  background: #21bca5;
-  transform-origin: 0 50%;
-  animation: game-panel-clock linear forwards;
-}
-.game-panel__status {
-  min-height: 18px;
-  margin: 6px 0;
-  text-align: center;
-  font-size: 13px;
+  font-size: 24px;
   font-weight: 700;
-  line-height: 18px;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.game-panel__big:empty {
+  display: none;
+}
+.game-panel__line {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
   color: rgba(226, 232, 240, 0.75);
   overflow-wrap: anywhere;
 }
-.game-panel--turn .game-panel__status,
-.game-panel[data-phase="result"] .game-panel__status {
+/* A long name must not push the board down. */
+.game-panel__line:has(.game-panel__small:empty) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.game-panel--turn .game-panel__line,
+.game-panel[data-phase="result"] .game-panel__line {
   color: #fff;
+}
+.game-panel__small:not(:empty) {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
 }
 .game-panel__frame {
   display: block;
@@ -8072,11 +8130,6 @@ button.hud-brand:focus-visible {
     scale: 0.96;
   }
 }
-@keyframes game-panel-clock {
-  to {
-    transform: scaleX(0);
-  }
-}
 @media (max-width: 699px) {
   .game-panel {
     right: 50%;
@@ -8088,6 +8141,9 @@ button.hud-brand:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .game-panel {
     animation: none;
+  }
+  .game-panel__seat {
+    transition: none;
   }
 }
 

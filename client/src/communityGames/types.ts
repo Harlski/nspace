@@ -18,7 +18,7 @@ export type GameState = {
   scores: Record<Ref, number> | null;
   game: Record<string, unknown> | null;
   you: Record<string, unknown> | null;
-  result: { winners: Ref[]; why: "line" | "full" | "score" | "timeout" | "left" } | null;
+  result: { winners: Ref[]; why: "line" | "full" | "stuck" | "score" | "timeout" | "left" } | null;
   wins: Record<Ref, number>;
   rematch: Ref[];
 };
@@ -28,7 +28,11 @@ export type RoomGame = { gameId: string; addonId: string; phase: GamePhase; play
 export type WorldShow =
   | { stage: "choose"; locked: [boolean, boolean] }
   | { stage: "reveal"; choices: [string | null, string | null]; msAgo: number };
-export type GameShow = { gameId: string; players: [string, string]; show: WorldShow | null };
+/** The endings that `finish.ts` draws. The server picks one. */
+export const FINISHES = ["crown", "trophy", "flags", "rockets", "balloons"] as const;
+export type Finish = (typeof FINISHES)[number];
+export type FinishShow = { stage: "finish"; finish: Finish; winner: 0 | 1; msAgo: number };
+export type GameShow = { gameId: string; players: [string, string]; show: WorldShow | FinishShow | null };
 export type GamesWelcome = { list: AddonListEntry[]; games: RoomGame[]; shows: GameShow[]; mine: string | null };
 
 export type GamesMsg =

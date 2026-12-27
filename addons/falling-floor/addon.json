@@ -1,0 +1,60 @@
+{
+  "id": "falling-floor",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "🧱",
+  "frontend": "frontend/index.html",
+  "kind": "move",
+  "capabilities": [
+    "session",
+    "move"
+  ],
+  "calls": [
+    "move.to"
+  ],
+  "rules": {
+    "lobby": {
+      "mode": "1v1"
+    },
+    "move": {
+      "width": 6,
+      "height": 6,
+      "directions": "all",
+      "reach": 5,
+      "behind": "gone",
+      "win": "last-to-move"
+    },
+    "turns": {
+      "first": "random",
+      "seconds": 20,
+      "timeout": "forfeit"
+    }
+  },
+  "storage": "none",
+  "budgets": {
+    "callsPerSecond": 2,
+    "bundleKB": 20,
+    "memoryMB": 20
+  },
+  "strings": {
+    "en": {
+      "title": "Falling floor"
+    },
+    "es": {
+      "title": "Suelo que se cae"
+    },
+    "fil": {
+      "title": "Gumuguhong sahig"
+    },
+    "pt-BR": {
+      "title": "Chão que cai"
+    },
+    "tr": {
+      "title": "Düşen zemin"
+    },
+    "vi": {
+      "title": "Sàn sụp"
+    }
+  },
+  "dependencies": {}
+}

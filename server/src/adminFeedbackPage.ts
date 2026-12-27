@@ -41,6 +41,7 @@ export function adminFeedbackPageHtml(): string {
     .fb-msg { margin: 0 0 0.6rem; padding: 0.55rem 0.75rem; border-radius: 10px; background: #0b1119; font-size: 0.86rem; font-weight: 400; }
     .fb-msg--admin { margin-left: 2rem; background: #12283f; }
     .fb-msg__meta { margin-bottom: 0.2rem; font-size: 0.74rem; color: #8b9cb3; }
+    .fb-msg__meta a[href^="/replay"] { color: #7ab8ff; }
     .fb-msg__body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; color: #d8e2f0; }
     .fb-quote { margin: 0.7rem 0 0; padding: 0.5rem 0.7rem; border-radius: 8px; background: #2a2010; font-size: 0.84rem; font-weight: 400; color: #f5e6c8; white-space: pre-wrap; overflow-wrap: anywhere; }
     .fb-history { max-height: 14rem; overflow: auto; margin-top: 0.7rem; font-size: 0.78rem; font-weight: 400; color: #b8c5d9; }
@@ -136,6 +137,7 @@ export function adminFeedbackPageHtml(): string {
       msgs.map(function (m) {
         return "<div class='fb-msg" + (m.isAdmin ? " fb-msg--admin" : "") + "'><div class='fb-msg__meta'>" +
           (m.isAdmin ? "Admin" : link(m.authorWallet, m.authorUsername, m.authorDisplayName)) + " · " + admDate(m.createdAtMs) +
+          (m.isAdmin || !m.createdAtMs ? "" : " · <a href='/replay.html?" + esc(new URLSearchParams({ player: m.authorWallet, at: m.createdAtMs })) + "'>Watch what happened</a>") +
           "</div><div class='fb-msg__body'>" + esc(m.body) + "</div></div>";
       }).join("") +
       "<textarea class='adm-text' id='reply' rows='4' maxlength='700' placeholder='Reply' aria-label='Reply'></textarea>" +

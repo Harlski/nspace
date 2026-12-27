@@ -1,0 +1,148 @@
+img {
+  display: block;
+}
+#arena {
+  display: grid;
+  grid-template-columns: 1fr 52px 52px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.side {
+  display: grid;
+  gap: 5px;
+}
+.side > div {
+  display: flex;
+  gap: 1px;
+}
+.side.p2 > div {
+  flex-direction: row-reverse;
+}
+.side img {
+  width: 20px;
+  height: 20px;
+  transition: opacity 0.3s, transform 0.3s;
+}
+.side .off {
+  opacity: 0.16;
+  filter: grayscale(1);
+  transform: scale(0.8);
+}
+/* What a player chose. Closed until both have. */
+.hand {
+  display: grid;
+  place-items: center;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.hand img {
+  width: 38px;
+  height: 38px;
+}
+.hand.ready {
+  background: var(--edge);
+}
+.hand.ready:empty::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--p1);
+}
+.hand.ready.p2:empty::before {
+  background: var(--p2);
+}
+/* Both icons face the middle. */
+.hand.p2 img {
+  scale: -1 1;
+}
+.won img {
+  animation: hit 0.45s ease-in both;
+}
+.lost img {
+  animation: hurt 0.5s 0.3s both;
+}
+.even img {
+  animation: meet 0.45s ease-out both;
+}
+@keyframes hit {
+  35% {
+    transform: translateX(-10px);
+  }
+  70% {
+    transform: translateX(34px);
+  }
+}
+@keyframes hurt {
+  25% {
+    transform: translateX(-9px) rotate(-14deg);
+  }
+  50% {
+    transform: translateX(6px) rotate(8deg);
+  }
+  to {
+    transform: scale(0.85);
+    opacity: 0.35;
+  }
+}
+@keyframes meet {
+  50% {
+    transform: translateX(8px);
+  }
+}
+#line {
+  min-height: 1.35em;
+  margin: 5px 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--muted);
+}
+#options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 2px;
+}
+#options button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+}
+#options button > img {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+#options strong {
+  line-height: 1.2;
+  display: flex;
+  align-items: center;
+}
+#options strong img {
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+}
+#options small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--muted);
+}
+#options button:not(:disabled):hover {
+  background: var(--edge);
+}
+#options button:disabled:not([aria-pressed="true"]) {
+  opacity: 0.4;
+}
+#options [aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.24);
+}

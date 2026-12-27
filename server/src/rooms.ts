@@ -733,6 +733,13 @@ import {
   type BlockedClickState,
   type SessionDevice,
 } from "./replayCapture.js";
+import { TraceWriter, type TraceThrottle } from "./replay/playTrace.js";
+import { deedOf, roomDeedsOf, type Deed, wildsKill } from "./replay/deeds.js";
+import { noteRefusal, refusalOf, type Refusal, type RefusalThrottle } from "./replay/refusals.js";
+import { standOf, WildsTold } from "./replay/wildsTold.js";
+import { isDiskLow } from "./replay/retention.js";
+import { RoomRecorder, type Keyframe, type Msg as RecordedMsg } from "./replay/roomRecorder.js";
+import { isPlayTraceEnabled, isRoomRecordingEnabled } from "./adminRuntimeSettingsStore.js";
 import {
   BLOCK_COLOR_BILLBOARD_SLAB_RGB,
   BLOCK_COLOR_EXIT_PORTAL_RGB,
@@ -1289,6 +1296,21 @@ function colorRgbFromWire(msg: {
 
 export type ExtraFloorTile = { x: number; z: number; colorRgb?: number };
 
+/**
+ * Room Recording: every room somebody is in, when an admin has switched it on. Made
+ * before anything else here, because rooms are already told things while this file loads.
+ */
+export const roomRecorder = new RoomRecorder({
+  enabled: () => isRoomRecordingEnabled() && !isDiskLow(),
+  occupied: function* () {
+    for (const roomId of rooms.keys()) if (hasPlayer(roomId)) yield roomId;
+  },
+  keyframe: recordingKeyframe,
+});
+
+/** Pointer Trails of players, when an admin has switched them on. */
+export const traceWriter = new TraceWriter();
+
 interface ClientConn {
   ws: WebSocket;
   /** Which game window this is; null from a client that does not say. See `claimAccountForWindow`. */
@@ -1367,6 +1389,10 @@ interface ClientConn {
   movementWatchThrottle: MovementWatchClickThrottleState;
   /** Thins out Event Log lines for the same unreachable tile clicked repeatedly. */
   blockedClickLog: BlockedClickState;
+  /** Event Log: the last time the server said no to this player. */
+  refusalLog: RefusalThrottle;
+  /** Pointer Trail: when the last batch was taken. */
+  traceThrottle: TraceThrottle;
   /** Admin Invisibility: omitted from non-admin presence while set. */
   adminInvisible?: boolean;
   /** Admin Freeze: locomotion lock until Unfreeze / leave / disconnect. */
@@ -1912,6 +1938,8 @@ type OutMsg =
       allowNoWalkFloorPaint?: boolean;
       /** Recent room chat (non-bubble); same order as live `chat` messages. */
       chatBacklog: ChatBacklogLine[];
+      /** Send the Pointer Trail and Player View (`playTrace`). Omitted while that is off. */
+      playTrace?: true;
       // worldcup: current balls in this room (seasonal soccer)
       balls?: WorldcupBallWire[];
       /** worldcup: this player's chosen country (null until picked). */
@@ -3375,6 +3403,7 @@ function broadcastAttentionMarkers(roomId: string): void {
 function broadcastSaleDisplays(roomId: string): void {
   const id = normalizeRoomId(roomId);
   const room = roomOf(id);
+  roomRecorder.message(id, { type: "saleDisplays", roomId: id, saleDisplays: listSaleDisplaysWire(id, { isAdmin: false }) } satisfies OutMsg);
   for (const [, c] of room) {
     if (c.ws.readyState !== 1) continue;
     wsSafeSend(c.ws, {
@@ -3661,9 +3690,11 @@ function randomClaimRewardLuna(): bigint {
   return BigInt(luna);
 }
 
+const DEFAULT_CLAIM_COOLDOWN_MS = 60_000;
+
 function claimableCooldownMs(props: PlacedProps): number {
   const c = props.cooldownMs;
-  return typeof c === "number" && c > 0 ? c : 60000;
+  return typeof c === "number" && c > 0 ? c : DEFAULT_CLAIM_COOLDOWN_MS;
 }
 
 /**
@@ -3781,6 +3812,8 @@ function finalizeClaimableBlockReward(
     amountLuna: earn.payLuna.toString(),
     proposedAmountLuna: proposedLuna.toString(),
     allowanceBound: earn.allowanceBound,
+    // Only when it is not the usual minute: replay shows the block Spent for this long.
+    ...(cooldown !== DEFAULT_CLAIM_COOLDOWN_MS ? { cooldownMs: cooldown } : {}),
   });
   return {
     rewardLuna: earn.payLuna,
@@ -4818,7 +4851,10 @@ function commitMosquitoTag(
   const result = applyMosquitoTagEvent(roomId, event);
   applyMosquitoTagMovementEffects(roomId, result.prev, result.next, nowMs);
   applyMosquitoTagProgress(result.prev, result.next, nowMs);
-  if (result.prev !== result.next) broadcastMosquitoTag(roomId);
+  if (result.prev !== result.next) {
+    broadcastMosquitoTag(roomId);
+    if ("playerId" in event) logDeed({ address: event.playerId, kind: `mosquito_tag_${event.type}`, payload: {} });
+  }
   return result;
 }
 
@@ -5573,7 +5609,101 @@ function filterPresenceOutMsgForViewer(
   return msg;
 }
 
+function hasPlayer(roomId: string): boolean {
+  for (const c of rooms.get(roomId)?.values() ?? []) if (!c.streamObserver) return true;
+  return false;
+}
+
+/** The whole room as it is now, with everybody in it. */
+function recordingKeyframe(roomId: string): Keyframe {
+  const now = Date.now();
+  ensureShaperAtelierLayout(roomId);
+  const layout = {
+    // Rooms made for one match, party or zone are in no list, but have the same parts.
+    ...(getRoomLayoutSnapshot(roomId) ?? {
+      roomId,
+      roomBounds: getRoomBaseBounds(roomId),
+      doors: getDoorsForRoom(roomId).map((d) => ({ ...d, targetRoomId: normalizeRoomId(d.targetRoomId) })),
+      placeRadiusBlocks: PLACE_RADIUS_BLOCKS,
+      spatial: false,
+      obstacles: obstaclesToList(roomId),
+      signboards: getSignboardsForRoom(roomId),
+      attentionMarkers: listRoomAttentionMarkers(roomId),
+      billboards: getBillboardsForRoom(roomId).map(billboardToWire),
+      voxelTexts: getVoxelTextsForRoom(roomId),
+    }),
+    // Players in a big room get its floor bit by bit; a recording needs all of it.
+    extraFloorTiles: extraFloorToList(roomId),
+    baseFloorColorTiles: baseFloorColorToList(roomId),
+    removedBaseFloorTiles: removedBaseFloorToList(roomId),
+    noWalkFloorTiles: listRoomNoWalkFloor(roomId),
+  };
+  const moveOrders = [...roomOf(roomId).values()]
+    .filter((c) => !c.streamObserver)
+    .flatMap((c) =>
+      buildInFlightMoveOrder({
+        address: c.address,
+        pathMove: c.pathMove,
+        pathQueueLength: c.pathQueue.length,
+        walkId: c.walkId,
+        serverNowMs: now,
+      }) ?? []
+    );
+  return {
+    layout: { ...layout, holiday: holidayStateForRoom(roomId), dayNight: dayNightStateForRoom(roomId) },
+    players: snapshotPlayers(roomId),
+    moveOrders,
+    also: recordingAlso(roomId, now),
+  };
+}
+
+/**
+ * What a player who came in now would find besides the room and the people: the things a kind of
+ * room has of its own. Something new in a room that is not part of its layout belongs here too, or a
+ * recording that starts later does not have it.
+ */
+function recordingAlso(roomId: string, now: number): RecordedMsg[] {
+  const out: RecordedMsg[] = [];
+  if (WORLDCUP_ENABLED) {
+    if (worldcupRoomHasBalls(roomId)) out.push({ type: "ballState", roomId, balls: worldcupBallsToWire(roomId) });
+    if (worldcupIsFieldLikeRoom(roomId)) {
+      out.push({ type: "goalieState", roomId, goalies: worldcupGoalieWireSnapshot(roomId, WORLDCUP_FIELD_GOALS) });
+    }
+    if (roomId === WORLDCUP_FIELD_ROOM_ID) out.push(worldcupLeaderboardForRecording(roomId));
+    const match = worldcupMatches.get(roomId);
+    if (match) out.push(worldcupMatchStateMsg(match, now));
+    for (const p of worldcupPortalsForRoom(roomId)) out.push({ type: "matchPortalSpawn", roomId, ...p });
+  }
+  const { mosquitoTag } = mosquitoTagWelcomeExtras(roomId);
+  if (mosquitoTag) out.push({ type: "mosquitoTag", roomId, ...mosquitoTag });
+  if (roomId === CANVAS_ROOM_ID) {
+    const { minX, maxX, minZ, maxZ } = getRoomBaseBounds(roomId);
+    out.push({ type: "canvasClaims", claims: getClaimsInBounds(minX, maxX, minZ, maxZ) });
+    if (canvasTimerActive) out.push({ type: "canvasTimer", timeRemaining: Math.max(0, canvasTimerEndTime - now) });
+  }
+  const { cosmeticGallery } = cosmeticGalleryWelcomeExtras(roomId, dailyShaperDealFeatured());
+  if (cosmeticGallery) out.push({ type: "cosmeticGallery", cosmeticGallery });
+  const saleDisplays = listSaleDisplaysWire(roomId, { isAdmin: false });
+  if (saleDisplays.length > 0) out.push({ type: "saleDisplays", roomId, saleDisplays });
+  out.push(...communityGames.recording(roomId));
+  const land = landWorlds.get(roomId);
+  if (land) out.push({ type: "landZones", zones: land.recording() });
+  const gold = goldRooms?.recording();
+  if (gold?.roomId === roomId) out.push({ type: "goldRoom", now: gold });
+  const wilds = wildsEngineFor(roomId)?.recording();
+  if (wilds) {
+    const { players, ...zone } = wilds;
+    out.push({ type: "wildsZone", ...zone });
+    for (const p of players) {
+      out.push({ type: "wildsGates", address: p.address, open: p.open }, { type: "wildsSelf", address: p.address, self: standOf(p.self) });
+    }
+  }
+  return out;
+}
+
 function broadcast(roomId: string, msg: OutMsg, except?: string): void {
+  roomRecorder.message(roomId, msg);
+  for (const deed of roomDeedsOf(msg)) logDeed(deed);
   if (msg.type === "chat" && !msg.bubbleOnly) {
     appendChatBacklogLine(roomId, {
       from: msg.from,
@@ -5808,9 +5938,9 @@ export function syncHolidayState(): void {
   if (sig === lastHolidaySent) return;
   lastHolidaySent = sig;
   for (const roomId of HOLIDAY_ROOM_IDS) {
-    for (const c of rooms.get(roomId)?.values() ?? []) {
-      wsSafeSend(c.ws, { type: "holidayState", holiday } satisfies OutMsg);
-    }
+    const msg: OutMsg = { type: "holidayState", holiday };
+    roomRecorder.message(roomId, msg);
+    for (const c of rooms.get(roomId)?.values() ?? []) wsSafeSend(c.ws, msg);
   }
 }
 
@@ -5864,9 +5994,9 @@ function tickSeasonalPresence(now: number): void {
 export function syncDayNightState(): void {
   const dayNight = currentDayNightState();
   for (const roomId of DAY_NIGHT_ROOM_IDS) {
-    for (const c of rooms.get(roomId)?.values() ?? []) {
-      wsSafeSend(c.ws, { type: "dayNightState", dayNight } satisfies OutMsg);
-    }
+    const msg: OutMsg = { type: "dayNightState", dayNight };
+    roomRecorder.message(roomId, msg);
+    for (const c of rooms.get(roomId)?.values() ?? []) wsSafeSend(c.ws, msg);
   }
 }
 
@@ -8064,6 +8194,7 @@ function handleCanvasPortalEntry(conn: ClientConn, room: Map<string, ClientConn>
     displayName,
     timestamp: Date.now(),
   });
+  logDeed({ address: conn.address, kind: "maze_finished", payload: { position } });
   const roundStartedAt = canvasTimerEndTime - CANVAS_TIMER_DURATION_MS;
   if (canvasTimerActive && Number.isFinite(roundStartedAt) && roundStartedAt > 0) {
     const elapsedMs = Math.max(1, Date.now() - roundStartedAt);
@@ -8153,8 +8284,36 @@ function handleCanvasPortalEntry(conn: ClientConn, room: Map<string, ClientConn>
   }, 1500);
 }
 
+/** Whose socket it is, for what is only known by the answer that is sent. */
+const connOfSocket = new WeakMap<WebSocket, ClientConn>();
+
+/** Event Log: the server told this player no. */
+function logRefusal(ws: WebSocket, refusal: Refusal): void {
+  const conn = connOfSocket.get(ws);
+  const roomId = conn && findPlayerRoom(conn.address);
+  if (!conn || !roomId || conn.streamObserver) return;
+  const { log, skipped } = noteRefusal(conn.refusalLog, refusal, Date.now());
+  if (!log) return;
+  logGameplayEvent(conn.sessionId, conn.address, roomId, REPLAY_EVENT_KINDS.refused, {
+    ...refusal,
+    ...(skipped > 0 ? { skipped } : {}),
+  });
+}
+
+/** Event Log: something a player did, wherever they are now. */
+function logDeed({ address, kind, payload }: Deed): void {
+  const c = findConnByWallet(address);
+  const roomId = c && findPlayerRoom(c.address);
+  if (c && roomId && !c.streamObserver) logGameplayEvent(c.sessionId, c.address, roomId, kind, payload);
+}
+
 function wsSafeSend(ws: WebSocket, msg: OutMsg): void {
   if (ws.readyState !== 1) return;
+  const refusal = refusalOf(msg);
+  if (refusal) logRefusal(ws, refusal);
+  const to = connOfSocket.get(ws)?.address;
+  const deed = to && deedOf(msg, to);
+  if (deed) logDeed(deed);
   sendPayload(ws, msg.type, JSON.stringify(msg));
 }
 
@@ -8731,6 +8890,21 @@ if (wildsOverspace) seedOverspaceLayout();
 function wildsHostFor(zone: WildsZoneDef): WildsHost {
   const roomId = zone.roomId;
   const connOf = (address: string): ClientConn | undefined => roomOf(roomId).get(address);
+  const told = new WildsTold();
+  let bagsSaid = "";
+  const record = (address: string, msg: WildsOutMsg): void => {
+    if (!roomRecorder.isRecording(roomId)) return;
+    if (msg.type === "wildsBags") {
+      // Said to each player in turn; once is enough.
+      const bags = wildsWorldInst?.engine(roomId)?.recordedBags() ?? [];
+      const sig = bags.map((b) => `${b.id}:${b.count}`).join();
+      if (sig !== bagsSaid) roomRecorder.message(roomId, { type: "wildsBags", bags });
+      bagsSaid = sig;
+      return;
+    }
+    const line = told.take(address, msg, Date.now());
+    if (line) roomRecorder.message(roomId, line);
+  };
   return {
     now: () => Date.now(),
     rng: Math.random,
@@ -8755,6 +8929,7 @@ function wildsHostFor(zone: WildsZoneDef): WildsHost {
     send: (address, msg) => {
       const c = connOf(address);
       if (c) wsSafeSend(c.ws, msg);
+      record(address, msg);
     },
     broadcast: (msg) => broadcast(roomId, msg),
     walkTo: (address, x, z) => {
@@ -8837,7 +9012,11 @@ function wildsWorld(): WildsWorld | null {
       const c = findConnByWallet(address);
       if (c) wsSafeSend(c.ws, msg);
     },
-    progress: (address, ev) => recordWildsProgress(address, ev, achievementUnlockHandlerForAddress(address)),
+    progress: (address, ev) => {
+      if (ev.type === "kill") logDeed(wildsKill(address, ev));
+      else if (ev.type === "barrier") logDeed({ address, kind: "wilds_gate_opened", payload: {} });
+      recordWildsProgress(address, ev, achievementUnlockHandlerForAddress(address));
+    },
   });
   return wildsWorldInst;
 }
@@ -9202,6 +9381,7 @@ const landHostFor = (landRoomId: string): LandHost => ({
   mayExposeRoom: (roomId) => listRoomDefinitions().some((d) => d.id === normalizeRoomId(roomId) && d.isPublic),
   displayName: (owner) => getEffectivePlayerDisplayName(owner),
   viewers: () => [...roomOf(landRoomId).keys()],
+  record: (msg) => roomRecorder.message(landRoomId, msg),
   send: (address, msg) => {
     const room = roomOf(landRoomId);
     // Zones and orders name their owner in compact form.
@@ -9251,6 +9431,9 @@ const landHostFor = (landRoomId: string): LandHost => ({
 function goldConns(): ClientConn[] {
   return [...rooms.values()].flatMap((room) => [...room.values()]);
 }
+
+/** The room whose recording was last told about gold. */
+let goldRecordedIn = "";
 
 const goldHost: GoldHost = {
   open: () => landMode() !== "off",
@@ -9314,6 +9497,12 @@ const goldHost: GoldHost = {
   isAdmin,
   mayEnter: (address) => canEnterLand(address),
   everyone: () => goldConns().map((c) => c.address),
+  record: (now) => {
+    // Where it was hears that it is over.
+    if (goldRecordedIn && goldRecordedIn !== now?.roomId) roomRecorder.message(goldRecordedIn, { type: "goldRoom" });
+    goldRecordedIn = now?.roomId ?? "";
+    if (now) roomRecorder.message(now.roomId, { type: "goldRoom", now });
+  },
   send: (address, msg) => {
     for (const c of goldConns()) if (c.address === address) wsSafeSend(c.ws, msg satisfies OutMsg);
   },
@@ -9539,6 +9728,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
         },
         address
       );
+      roomRecorder.occupancyChanged(currentRoomId, hasPlayer(currentRoomId));
     }
   }
 
@@ -9567,6 +9757,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   }
   syncWanderers(targetRoomId, Date.now());
   targetRoom.set(address, conn);
+  roomRecorder.occupancyChanged(targetRoomId, hasPlayer(targetRoomId));
   
   // Send welcome message for new room
   const welcomeStarted = performance.now();
@@ -9657,6 +9848,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
         isAdmin: isAdmin(address),
       }),
       ...miningClaimWelcomeExtras(address),
+      ...(isPlayTraceEnabled() ? { playTrace: true as const } : {}),
       chatBacklog,
       // worldcup: include any balls in this room
       balls:
@@ -10161,9 +10353,13 @@ function broadcastWorldcupMatchState(
     return;
   }
   m.lastBroadcastMs = now;
+  broadcast(m.pitchRoomId, worldcupMatchStateMsg(m, now));
+}
+
+function worldcupMatchStateMsg(m: WorldcupMatchRuntime, now: number): Extract<OutMsg, { type: "matchState" }> {
   const kickoffRemainingMs =
     m.kickoffUntilMs > now ? Math.max(0, m.kickoffUntilMs - now) : 0;
-  broadcast(m.pitchRoomId, {
+  return {
     type: "matchState",
     roomId: m.pitchRoomId,
     matchId: m.id,
@@ -10176,7 +10372,7 @@ function broadcastWorldcupMatchState(
     bAddress: m.b,
     aCountry: worldcupGetPlayerCountry(m.a),
     bCountry: worldcupGetPlayerCountry(m.b),
-  });
+  };
 }
 
 function worldcupSideForWallet(
@@ -10416,6 +10612,8 @@ function worldcupHandleMatchGoal(
     country: worldcupGetPlayerCountry(side === "a" ? m.a : m.b),
     kickoffMs,
   });
+  const [scored, against] = side === "a" ? [m.state.scoreA, m.state.scoreB] : [m.state.scoreB, m.state.scoreA];
+  logDeed({ address: side === "a" ? m.a : m.b, kind: "match_goal", payload: { scored, against } });
   if (matchEnded) worldcupOnMatchEnded(m, now);
 }
 
@@ -11102,6 +11300,16 @@ function directInviteOnDisconnect(conn: ClientConn): void {
   directInviteMaybeTeardown(slug);
 }
 
+/** worldcup: what the crowd and the scoreboard show, without the one player it is sent to. */
+function worldcupLeaderboardForRecording(roomId: string): RecordedMsg {
+  return {
+    type: "worldcupLeaderboard",
+    roomId,
+    topCountries: worldcupGetTopCountries(8),
+    prevWinnerCountry: worldcupGetPreviousDayWinner()?.country ?? null,
+  };
+}
+
 // worldcup: at UTC midnight the daily tally resets - push the cleared scoreboard and the
 // new champion flag to everyone on the pitch so the crowd starts celebrating yesterday's
 // winner. Cheap to call every tick; only does work at the day boundary.
@@ -11112,6 +11320,7 @@ function worldcupCheckDailyReset(nowMs: number): void {
   const prevWinnerCountry = worldcupGetPreviousDayWinner()?.country ?? null;
   for (const [roomId, room] of rooms) {
     if (normalizeRoomId(roomId) !== WORLDCUP_FIELD_ROOM_ID) continue;
+    roomRecorder.message(roomId, worldcupLeaderboardForRecording(roomId));
     for (const c of room.values()) {
       if (c.ws.readyState !== 1) continue;
       wsSafeSend(c.ws, {
@@ -11127,6 +11336,7 @@ function worldcupCheckDailyReset(nowMs: number): void {
 }
 
 export function startRoomTick(): void {
+  roomRecorder.start();
   loadCanvasClaims();
   loadSignboards();
   loadBillboards();
@@ -11877,6 +12087,8 @@ export function addClient(
     subscribedChunks: new Set<string>(),
     movementWatchThrottle: { lastMarkerKey: null, lastMarkerAtMs: 0 },
     blockedClickLog: { key: "", at: 0, skipped: 0 },
+    refusalLog: { key: "", at: 0, skipped: 0 },
+    traceThrottle: { at: 0 },
     mosquitoTagStungUntilMs: 0,
     ...(streamObserver ? { streamObserver: true } : {}),
     ...(sessionFlags?.nimiqPay ? { sessionNimiqPay: true } : {}),
@@ -11888,6 +12100,8 @@ export function addClient(
 
   syncWanderers(roomId, Date.now());
   room.set(address, conn);
+  connOfSocket.set(ws, conn);
+  roomRecorder.occupancyChanged(roomId, hasPlayer(roomId));
   console.log(
     `[rooms] connect ${address.slice(0, 12)}… room=${roomId} name="${displayName}"${streamObserver ? " streamObserver" : ""}`
   );
@@ -12007,6 +12221,7 @@ export function addClient(
         isAdmin: isAdmin(address),
       }),
       ...miningClaimWelcomeExtras(address),
+      ...(isPlayTraceEnabled() ? { playTrace: true as const } : {}),
       chatBacklog,
       // worldcup: include any balls in this room
       balls:
@@ -12091,6 +12306,13 @@ export function addClient(
       if (Number.isFinite(id)) {
         wsSafeSend(ws, { type: "clientPong", id } satisfies OutMsg);
       }
+      return;
+    }
+
+    if (msg.type === "playTrace") {
+      const currentRoomIdEarly = findPlayerRoom(address);
+      if (!currentRoomIdEarly || conn.streamObserver || !isPlayTraceEnabled()) return;
+      traceWriter.add(conn.traceThrottle, conn.sessionId, currentRoomIdEarly, msg);
       return;
     }
 
@@ -18200,6 +18422,7 @@ export function addClient(
         });
         broadcastOnlineCount();
       }
+      roomRecorder.occupancyChanged(playerCurrentRoom, hasPlayer(playerCurrentRoom));
       if (room.size === 0) clearWanderers(playerCurrentRoom);
     }
     // directInvite: detach from any Play Space (after the room delete above, so the empty

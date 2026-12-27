@@ -2,15 +2,15 @@
  * Community games in the client: which games can be started here, the invitations over players, the
  * panel of the game this player is in or watches, and what Space draws over the heads of players.
  */
-import * as THREE from "three";
 import { getSharedTranslator, t } from "@nspace/i18n";
 import type { Game } from "../game/Game.js";
 import { identiconDataUrl } from "../game/identiconTexture.js";
 import type { RpsCue, RpsShowdown } from "../rps/showdown.js";
 import type { RpsChoice } from "../rps/voxelModels.js";
 import type { GameCall, GameCallAction } from "../ui/gameCallCards.js";
+import type { GameFinish } from "./finish.js";
 import { GamePanel } from "./panel.js";
-import { localized, type AddonCall, type AddonListEntry, type GameShow, type GamesMsg, type GamesWelcome, type GameState, type RoomGame } from "./types.js";
+import { FINISHES, localized, type AddonCall, type AddonListEntry, type FinishShow, type GameShow, type GamesMsg, type GamesWelcome, type GameState, type RoomGame } from "./types.js";
 
 export type { GamesMsg, GamesWelcome } from "./types.js";
 
@@ -24,8 +24,6 @@ const REFUSED: Readonly<Record<string, string>> = {
 };
 const getLocale = (): string => getSharedTranslator().getLocale();
 const ANSWER_MS = 8000;
-/** Middle of the models above an avatar, in world units. */
-const SHOW_ABOVE = 0.7;
 
 /** `OPEN_AT` of `rps/showdown.ts`, which is loaded only when somebody plays. Tested to be equal. */
 export const BOX_OPENS_MS = 900;
@@ -54,6 +52,9 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
   let seq = 0;
   const answers = new Map<number, (reason: string | null) => void>();
   const shows = new Map<string, Shown>();
+  const finishes = new Map<string, { view: GameFinish; off: () => void }>();
+  /** The newest ending of each game that is still loading. */
+  const finishing = new Map<string, FinishShow>();
 
   const entry = (id: string): AddonListEntry | undefined => list.find((a) => a.id === id);
   const title = (id: string): string => localized(entry(id)?.titles ?? {}, getLocale()) ?? id;
@@ -147,30 +148,41 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
 
   // ---- over the heads of players ----------------------------------------------------------------
 
+  /** Who won. It plays to its end on its own, also when the players have left the game. */
+  async function finish(msg: GameShow, show: FinishShow): Promise<void> {
+    const start = performance.now() - show.msAgo;
+    if (!FINISHES.includes(show.finish)) return;
+    finishing.set(msg.gameId, show);
+    const { mountFinish } = await import("./mountFinish.js");
+    // A rematch, or another room, in the meantime.
+    if (finishing.get(msg.gameId) !== show) return;
+    dropFinish(msg.gameId);
+    finishes.set(msg.gameId, mountFinish(o.game, msg.players, show, start, () => performance.now(), () => dropFinish(msg.gameId)));
+    o.game.requestRenderFor(6000);
+  }
+
+  function dropFinish(gameId: string): void {
+    finishing.delete(gameId);
+    const f = finishes.get(gameId);
+    if (!f) return;
+    f.off();
+    f.view.dispose();
+    finishes.delete(gameId);
+    o.game.requestRenderFor(100);
+  }
+
   async function show(msg: GameShow): Promise<void> {
     const now = performance.now();
-    if (!msg.show) return dropShow(msg.gameId);
-    const { RpsShowdown } = await import("../rps/showdown.js");
+    if (!msg.show || msg.show.stage === "finish") dropShow(msg.gameId);
+    if (msg.show?.stage === "finish") return finish(msg, msg.show);
+    dropFinish(msg.gameId);
+    if (!msg.show) return;
+    const { mountShowdown } = await import("../rps/mount.js");
     let s = shows.get(msg.gameId);
     if (!s) {
-      const world = o.game.overlayView();
-      const view = new RpsShowdown({
-        parent: world.scene,
-        anchor: (side, out) => {
-          const p = o.game.getAvatarWorldPosition(msg.players[side]);
-          if (!p) return false;
-          out.set(p.x, p.y + o.game.avatarIdenticonDiameter() + SHOW_ABOVE, p.z);
-          return true;
-        },
-        cameraYaw: () => {
-          const d = world.camera.getWorldDirection(new THREE.Vector3());
-          return Math.atan2(-d.x, -d.z);
-        },
-        // Only for the two who play and those who watch.
-        onCue: (cue) => state?.gameId === msg.gameId && o.sound.rps(cue),
-        reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
-      });
-      s = { players: msg.players, view, revealed: false, off: o.game.addFrameHook((_dt, at) => view.update(at), { afterCamera: true }) };
+      // Heard only by the two who play and those who watch.
+      const cue = (c: RpsCue): void => void (state?.gameId === msg.gameId && o.sound.rps(c));
+      s = { players: msg.players, revealed: false, ...mountShowdown(o.game, msg.players, () => performance.now(), cue) };
       shows.set(msg.gameId, s);
     }
     if (msg.show.stage === "choose") {
@@ -194,10 +206,15 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     o.game.requestRenderFor(100);
   }
 
+  function dropAll(): void {
+    for (const id of [...shows.keys()]) dropShow(id);
+    for (const id of [...finishing.keys(), ...finishes.keys()]) dropFinish(id);
+  }
+
   return {
     /** A new room, or the same one after a lost connection. */
     welcome(w: GamesWelcome | undefined): void {
-      for (const id of [...shows.keys()]) dropShow(id);
+      dropAll();
       list = w?.list ?? [];
       games = w?.games ?? [];
       for (const s of w?.shows ?? []) void show(s);
@@ -259,7 +276,7 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
 
     dispose(): void {
       closePanel();
-      for (const id of [...shows.keys()]) dropShow(id);
+      dropAll();
     },
   };
 }

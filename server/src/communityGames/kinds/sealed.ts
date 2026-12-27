@@ -9,6 +9,10 @@ type SealedRules = {
     revealSeconds: number;
     show: "panel" | "rock-paper-scissors";
     score: { by: "beats"; beats: Record<string, string[]> };
+    /** Losing a round costs hearts, and the first without any loses the game. */
+    hearts?: { each: number; takes?: Record<string, number> };
+    /** What a player needs to have for some of the options, and what others give. */
+    energy?: { start: number; most: number; gives: Record<string, number>; costs: Record<string, number> };
   };
 };
 
@@ -27,6 +31,8 @@ class SealedRound implements Round {
   private revealedAt = 0;
   private readonly choice: Record<Ref, number | null> = { p1: null, p2: null };
   private readonly score: Record<Ref, number> = { p1: 0, p2: 0 };
+  private readonly hearts: Record<Ref, number> | null;
+  private readonly energy: Record<Ref, number> | null;
   private roundWinner: Ref | null = null;
   private idle = 0;
 
@@ -35,6 +41,9 @@ class SealedRound implements Round {
     now: number
   ) {
     this.ends = now + rules.seconds * 1000;
+    const both = (n: number): Record<Ref, number> => ({ p1: n, p2: n });
+    this.hearts = rules.hearts ? both(rules.hearts.each) : null;
+    this.energy = rules.energy ? both(rules.energy.start) : null;
   }
 
   move(ref: Ref, _fn: string, args: unknown, turn: unknown, now: number): MoveRefusal | null {
@@ -42,9 +51,14 @@ class SealedRound implements Round {
     const a = wholeArgs(args, { option: this.rules.options.length });
     if (!a) return "not-allowed";
     if (this.choice[ref] !== null) return "already";
+    if (this.energy && this.energy[ref] < this.costs(this.rules.options[a.option!]!)) return "not-allowed";
     this.choice[ref] = a.option!;
     if (REFS.every((r) => this.choice[r] !== null)) this.reveal(now);
     return null;
+  }
+
+  private costs(option: string): number {
+    return this.rules.energy?.costs[option] ?? 0;
   }
 
   private name(ref: Ref): string | null {
@@ -64,7 +78,19 @@ class SealedRound implements Round {
     this.revealedAt = now;
     this.ends = now + this.rules.revealSeconds * 1000;
     this.roundWinner = REFS.find((r) => this.beats(r)) ?? null;
-    if (this.roundWinner) this.score[this.roundWinner]++;
+    if (this.roundWinner) {
+      this.score[this.roundWinner]++;
+      const loser = other(this.roundWinner);
+      if (this.hearts) this.hearts[loser] = Math.max(0, this.hearts[loser] - (this.rules.hearts!.takes?.[this.name(this.roundWinner)!] ?? 1));
+    }
+    // Only now, because a change while the other still chooses would give the choice away.
+    if (this.energy) {
+      const { most, gives } = this.rules.energy!;
+      for (const r of REFS) {
+        const option = this.name(r);
+        if (option !== null) this.energy[r] = Math.min(most, this.energy[r] - this.costs(option) + (gives[option] ?? 0));
+      }
+    }
     this.idle = REFS.every((r) => this.choice[r] === null) ? this.idle + 1 : 0;
   }
 
@@ -75,11 +101,13 @@ class SealedRound implements Round {
   expire(now: number): void {
     if (this.outcome) return;
     if (this.stage === "choose") return this.reveal(now);
-    const lead = Math.abs(this.score.p1 - this.score.p2);
+    const points = this.hearts ?? this.score;
+    const lead = Math.abs(points.p1 - points.p2);
     const left = this.rules.rounds - this.round;
-    // Nobody can catch up any more, or nobody is playing.
-    if (left === 0 || lead > left || this.idle >= IDLE_ROUNDS) {
-      const winners: Ref[] = lead === 0 ? [] : [this.score.p1 > this.score.p2 ? "p1" : "p2"];
+    // Somebody has no hearts left, or cannot catch up any more.
+    const settled = this.hearts ? REFS.some((r) => points[r] === 0) : lead > left;
+    if (left === 0 || settled || this.idle >= IDLE_ROUNDS) {
+      const winners: Ref[] = lead === 0 ? [] : [points.p1 > points.p2 ? "p1" : "p2"];
       this.outcome = { winners, why: this.idle >= IDLE_ROUNDS ? "timeout" : "score" };
       return;
     }
@@ -104,6 +132,8 @@ class SealedRound implements Round {
       chosen: REFS.filter((r) => this.choice[r] !== null),
       choices: open ? { p1: this.name("p1"), p2: this.name("p2") } : null,
       roundWinner: open ? this.roundWinner : null,
+      hearts: this.hearts && { each: this.rules.hearts!.each, left: { ...this.hearts } },
+      energy: this.energy && { most: this.rules.energy!.most, left: { ...this.energy }, costs: this.rules.energy!.costs },
     };
   }
 
@@ -115,8 +145,9 @@ class SealedRound implements Round {
     return this.outcome || this.stage !== "choose" ? [] : REFS.filter((r) => this.choice[r] === null);
   }
 
-  scores(): Record<Ref, number> {
-    return { ...this.score };
+  /** With hearts there are no points: the hearts say how it stands. */
+  scores(): Record<Ref, number> | null {
+    return this.hearts ? null : { ...this.score };
   }
 
   show(now: number): WorldShow | null {
@@ -125,14 +156,27 @@ class SealedRound implements Round {
       ? { stage: "choose", locked: [this.choice.p1 !== null, this.choice.p2 !== null] }
       : { stage: "reveal", choices: [this.name("p1"), this.name("p2")], msAgo: now - this.revealedAt };
   }
+
+  /** The last round over the heads settles it. Not when somebody left, or nobody chose. */
+  ownFinish(): boolean {
+    return this.rules.show !== "panel" && this.outcome?.why === "score";
+  }
 }
 
 const isNames = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string" && /^[a-z][a-z0-9-]{0,23}$/.test(x)) && new Set(v).size === v.length;
 
+/** `{ "option": number }`, for the settings that differ by option. */
+const amounts = (max: number) => (v: unknown): string | null => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return "must list options with a number";
+  const wrong = Object.values(v).map(whole(1, max)).find((p) => p !== null);
+  return wrong ? `has a number that ${wrong}` : null;
+};
+
 export const sealedKind: GameKind = {
   capability: "sealed",
   calls: ["sealed.submit"],
+  parts: ["sealed"],
   problems(rules) {
     const out = fieldProblems("rules.sealed", rules.sealed, {
       options: (v) => (isNames(v) && v.length >= 2 && v.length <= 6 ? null : "must be 2 to 6 different names in lowercase letters"),
@@ -148,6 +192,10 @@ export const sealedKind: GameKind = {
           beats: (b) => (b && typeof b === "object" && !Array.isArray(b) && Object.values(b).every(isNames) ? null : "must list what each option beats"),
         })[0]?.replace(/^score/, "") ?? null;
       },
+    }, {
+      hearts: (v) => fieldProblems("hearts", v, { each: whole(1, 9) }, { takes: amounts(9) })[0]?.replace(/^hearts/, "") ?? null,
+      energy: (v) =>
+        fieldProblems("energy", v, { start: whole(0, 9), most: whole(1, 9), gives: amounts(9), costs: amounts(9) })[0]?.replace(/^energy/, "") ?? null,
     });
     if (out.length > 0) return out;
     const s = (rules as SealedRules).sealed;
@@ -158,6 +206,15 @@ export const sealedKind: GameKind = {
       for (const loser of losers) {
         if (loser === winner || s.score.beats[loser]?.includes(winner)) out.push(`rules.sealed.score.beats: "${winner}" and "${loser}" cannot both win`);
       }
+    }
+    const { hearts, energy } = s;
+    for (const [where, list] of [["hearts.takes", hearts?.takes], ["energy.gives", energy?.gives], ["energy.costs", energy?.costs]] as const) {
+      for (const name of Object.keys(list ?? {})) if (!s.options.includes(name)) out.push(`rules.sealed.${where} names "${name}", which is not an option`);
+    }
+    if (energy) {
+      if (energy.start > energy.most) out.push("rules.sealed.energy.start is more than energy.most");
+      if (Object.values(energy.costs).some((n) => n > energy.most)) out.push("rules.sealed.energy.costs has an option that nobody can ever pay for");
+      if (s.options.every((o) => energy.costs[o])) out.push("rules.sealed.energy.costs must leave one option free, for a player who has none left");
     }
     if (s.show === "rock-paper-scissors") {
       if ([...s.options].sort().join() !== RPS.join()) out.push('rules.sealed.show "rock-paper-scissors" needs exactly the options rock, paper and scissors');

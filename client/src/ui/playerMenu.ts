@@ -7,6 +7,7 @@ import {
 import { createFlagImg } from "./flags.js";
 import { hudBarIcon } from "./hudBarIcons.js";
 import { createLanguageModal } from "./languageModal.js";
+import { createPrivacyModal } from "./privacyModal.js";
 import { onFeedbackHint, showFeedbackHint } from "../sound/feedbackApi.js";
 import { createSoundModal } from "../sound/soundModal.js";
 
@@ -27,7 +28,8 @@ export type PlayerMenuItemId =
   | "get-wallet"
   | "leave"
   | "sound"
-  | "language";
+  | "language"
+  | "privacy";
 
 export type PlayerMenuConfirmKind = "logout" | "leave";
 
@@ -81,6 +83,7 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "forum", labelKey: "forum.title" },
   { id: "sound", labelKey: "sound.title" },
   { id: "language", labelKey: "playerMenu.language" },
+  { id: "privacy", labelKey: "privacy.title" },
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "logout", labelKey: "playerMenu.logout", destructive: true },
 ];
@@ -239,6 +242,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
 
   const languageModal = createLanguageModal(parent);
   const soundModal = createSoundModal(parent);
+  const privacyModal = createPrivacyModal(parent);
 
   let density: PlayerMenuDensity = "compact";
   let guestMode = false;
@@ -389,6 +393,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
         closeMenu();
         if (item.id === "sound") {
           soundModal.open();
+          return;
+        }
+        if (item.id === "privacy") {
+          privacyModal.open();
           return;
         }
         actionHandler(item.id);

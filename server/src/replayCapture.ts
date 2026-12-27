@@ -20,6 +20,8 @@ export const REPLAY_EVENT_KINDS = {
   empty: "mine_empty",
   /** A walk the player did not click for: through a gate, to a Wilds target, a speed change. */
   auto: "walk_auto",
+  /** The server said no: what the player asked for and why not (`replay/refusals.ts`). */
+  refused: "refused",
 } as const;
 
 function round2(n: number): number {

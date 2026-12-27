@@ -10,6 +10,7 @@
  * frames sees the same thing as everybody else.
  */
 import * as THREE from "three";
+import { Actor, clamp01, createLook, DEBRIS_MS, DROP, dummy, FAR, lerp, pop, smooth, span, tint, UNIT } from "./voxelActor.js";
 import { noise, RPS_MODELS, type RpsChoice, type Voxel } from "./voxelModels.js";
 
 export type RpsSide = 0 | 1;
@@ -39,13 +40,6 @@ export function rpsWinner(a: RpsChoice | null, b: RpsChoice | null): RpsSide | n
   return BEATS[a] === b ? 0 : 1;
 }
 
-/** World size of one voxel. Models are about a tile wide. */
-const UNIT = 0.075;
-/** From the middle of a model down to the floor, in voxels. */
-const DROP = 1.55 / UNIT;
-/** Players further apart than this (world units): the winner jumps most of the way. */
-const FAR = 6;
-const GRAVITY = 130;
 
 const SHAKE_MS = 300;
 /** The boxes open. Showing the choices anywhere else before this would give them away. */
@@ -57,7 +51,6 @@ const SNIPS = 3;
 const CUT_MS = 780;
 const CRUSHED_AT = 3250;
 const BACK_AT = 3550;
-const DEBRIS_MS = 1000;
 /** The box is gone soon, so that it never hides what was in it. */
 const BOX_GONE_MS = 480;
 const EXTRAS = 42;
@@ -82,91 +75,6 @@ export function rpsTimeline(a: RpsChoice | null, b: RpsChoice | null, reducedMot
         ? [[REACH_AT, "wrap"]]
         : Array.from({ length: SNIPS }, (_, i) => [REACH_AT + ((i + 0.5) * CUT_MS) / SNIPS, "snip"] as const);
   return { cheerAt: 3950, outAt: 4650, end: 4950, cues: [...start, ...act, [3950, "win"]] };
-}
-
-const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-const span = (t: number, from: number, to: number): number => clamp01((t - from) / (to - from));
-const smooth = (k: number): number => k * k * (3 - 2 * k);
-const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
-/** Grows past full size, then settles. */
-const pop = (k: number): number => (k >= 1 ? 1 : 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2);
-
-type Material = { material: THREE.MeshStandardMaterial; geometry: THREE.BoxGeometry };
-
-function createLook(): Material {
-  const material = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0 });
-  // Lit like the room, but never so dark that a choice is hard to read.
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <emissivemap_fragment>",
-      "totalEmissiveRadiance = diffuseColor.rgb * 0.5;"
-    );
-  };
-  material.customProgramCacheKey = () => "rps-voxel";
-  return { material, geometry: new THREE.BoxGeometry(1, 1, 1) };
-}
-
-const color = new THREE.Color();
-const dummy = new THREE.Object3D();
-
-/** One voxel model drawn as instances of a cube. */
-class Actor {
-  readonly mesh: THREE.InstancedMesh;
-  private atRest = false;
-
-  constructor(
-    readonly voxels: readonly Voxel[],
-    look: Material
-  ) {
-    this.mesh = new THREE.InstancedMesh(look.geometry, look.material, voxels.length);
-    this.mesh.frustumCulled = false;
-    this.mesh.raycast = () => {};
-    this.mesh.visible = false;
-    voxels.forEach((v, i) => this.mesh.setColorAt(i, color.setHex(v.color)));
-    this.rest();
-  }
-
-  /** Every voxel in its place. Costs nothing while nothing moved. */
-  rest(): void {
-    if (this.atRest) return;
-    this.each((v) => dummy.position.set(v.x, v.y, v.z));
-    this.atRest = true;
-  }
-
-  /** Place every voxel: `place` sets `dummy`, which starts at the origin, unturned, full size. */
-  each(place: (v: Voxel, i: number) => void): void {
-    this.voxels.forEach((v, i) => {
-      dummy.position.set(0, 0, 0);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(1);
-      place(v, i);
-      dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, dummy.matrix);
-    });
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.atRest = false;
-  }
-
-  /** Fly apart: `sec` since it broke, `push` gives each voxel its speed. */
-  shatter(
-    sec: number,
-    floor: number,
-    push: (v: Voxel, i: number) => readonly [number, number, number],
-    goneMs = DEBRIS_MS
-  ): void {
-    const size = 1 - span(sec * 1000, goneMs * 0.4, goneMs);
-    this.each((v, i) => {
-      const [vx, vy, vz] = push(v, i);
-      dummy.position.set(v.x + vx * sec, Math.max(floor, v.y + vy * sec - 0.5 * GRAVITY * sec * sec), v.z + vz * sec);
-      dummy.rotation.set(vz * sec * 0.3, vx * sec * 0.2, -vx * sec * 0.3);
-      dummy.scale.setScalar(Math.max(1e-4, size));
-    });
-  }
-
-  dispose(): void {
-    this.mesh.removeFromParent();
-    this.mesh.dispose();
-  }
 }
 
 /** Where one model is: offsets in voxels, seen from the camera (x right, y up, z closer). */
@@ -593,7 +501,7 @@ export class RpsShowdown {
     at: { x: number; y: number; z: number }
   ): void {
     if (ms < 0 || ms >= DEBRIS_MS) return;
-    this.extras.voxels.forEach((_, i) => this.extras.mesh.setColorAt(i, color.setHex(colors[i % colors.length]!)));
+    this.extras.voxels.forEach((_, i) => this.extras.mesh.setColorAt(i, tint.setHex(colors[i % colors.length]!)));
     this.extras.mesh.instanceColor!.needsUpdate = true;
     this.extras.shatter(ms / 1000, -DROP - at.y, (_, i) => {
       const a = noise(i + 100) * Math.PI * 2;

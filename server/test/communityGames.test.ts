@@ -14,6 +14,7 @@ const boardRules = (w = 3, h = 3, line = 3, place = "any-empty") => ({
   board: { width: w, height: h, place, win: { line }, full: "draw" },
   turns: { first: "inviter", seconds: 30, timeout: "forfeit" },
 });
+const withKeep = (keep: number, r = boardRules()) => ({ ...r, board: { ...r.board, keep } });
 const rpsRules = {
   sealed: {
     options: ["rock", "paper", "scissors"],
@@ -24,10 +25,30 @@ const rpsRules = {
     score: { by: "beats", beats: { rock: ["scissors"], paper: ["rock"], scissors: ["paper"] } },
   },
 };
+const duelRules = {
+  sealed: {
+    options: ["charge", "block", "strike", "smash"],
+    rounds: 6,
+    seconds: 10,
+    revealSeconds: 3,
+    show: "panel",
+    score: { by: "beats", beats: { strike: ["charge", "smash"], smash: ["charge", "block"] } },
+    hearts: { each: 3, takes: { smash: 2 } },
+    energy: { start: 1, most: 3, gives: { charge: 1 }, costs: { strike: 1, smash: 2 } },
+  },
+};
+const moveRules = (over = {}) => ({
+  move: { width: 4, height: 4, directions: "all", reach: 3, behind: "gone", win: "last-to-move", ...over },
+  turns: { first: "inviter", seconds: 30, timeout: "forfeit" },
+});
 const ADDONS = new Map<string, Addon>([
   ["ttt", { ...base, id: "ttt", kind: "board", calls: ["board.place"], rules: boardRules(), game: GAME_KINDS.board! }],
+  ["ttt3", { ...base, id: "ttt3", kind: "board", calls: ["board.place"], rules: withKeep(3), game: GAME_KINDS.board! }],
   ["four", { ...base, id: "four", kind: "board", calls: ["board.place"], rules: boardRules(7, 6, 4, "drop"), game: GAME_KINDS.board! }],
   ["rps", { ...base, id: "rps", kind: "sealed", calls: ["sealed.submit"], rules: rpsRules, game: GAME_KINDS.sealed! }],
+  ["duel", { ...base, id: "duel", kind: "sealed", calls: ["sealed.submit"], rules: duelRules, game: GAME_KINDS.sealed! }],
+  ["floor", { ...base, id: "floor", kind: "move", calls: ["move.to"], rules: moveRules(), game: GAME_KINDS.move! }],
+  ["steps", { ...base, id: "steps", kind: "move", calls: ["move.to"], rules: moveRules({ directions: "straight", reach: 1 }), game: GAME_KINDS.move! }],
 ]);
 
 function world(people = ["A", "B", "C", "D"]) {
@@ -102,6 +123,44 @@ test("a full board is a draw", () => {
   assert.deepEqual(w.state("A").result, { winners: [], why: "full" });
 });
 
+test("keep: the oldest piece goes, does not count for a line, and there is no draw", () => {
+  const w = world();
+  w.play("A", "B", "ttt3");
+  const move = (who: string, x: number, y: number) => w.call(who, "board.place", { x, y });
+  const board = () => w.state("A").game!;
+  // A: top left, top middle, bottom left. B: middle left, middle, bottom right.
+  for (const [who, x, y] of [["A", 0, 0], ["B", 0, 1], ["A", 1, 0], ["B", 1, 1], ["A", 0, 2]] as const) {
+    assert.equal(move(who, x, y), "ok");
+    assert.equal(board().leaving, null, "nobody whose turn it is has three yet");
+  }
+  assert.equal(move("B", 2, 2), "ok");
+  assert.equal(board().cells, "11./22./1.2");
+  assert.deepEqual(board().leaving, { x: 0, y: 0 });
+  assert.equal(move("A", 0, 0), "not-allowed", "its square is free only afterwards");
+  // This would finish the top row, but the first piece of it goes.
+  assert.equal(move("A", 2, 0), "ok");
+  assert.equal(board().cells, ".11/22./1.2");
+  assert.equal(w.state("A").result, null);
+  assert.deepEqual(board().leaving, { x: 0, y: 1 }, "now the oldest of the other player");
+  assert.equal(move("B", 0, 0), "ok");
+  assert.equal(board().cells, "211/.2./1.2");
+  // The first player to have a line of the three that stay wins, after any number of turns.
+  assert.deepEqual(w.state("A").result, { winners: ["p2"], why: "line" });
+  assert.equal(board().leaving, null);
+
+  // Squares that never make a line. Without `keep`, the ninth turn is a draw.
+  const long = world();
+  long.play("A", "B", "ttt3");
+  const squares = { A: [[0, 0], [1, 0], [0, 1], [2, 2]], B: [[1, 1], [2, 1], [0, 2], [1, 2]] } as const;
+  for (let i = 0; i < 30; i++) {
+    const who = i % 2 ? "B" : "A";
+    const [x, y] = squares[who][(i >> 1) % 4]!;
+    assert.equal(long.call(who, "board.place", { x, y }), "ok", `turn ${i + 1}`);
+    assert.equal(long.state("A").result, null, `turn ${i + 1}`);
+  }
+  assert.equal((long.state("A").game!.cells as string).replace(/[^12]/g, "").length, 6);
+});
+
 test("four in a row: pieces fall, a full column is refused, all four directions win", () => {
   for (const [moves, name] of [
     [[0, 6, 1, 6, 2, 6, 3], "across"],
@@ -118,6 +177,53 @@ test("four in a row: pieces fall, a full column is refused, all four directions 
   w.play("A", "B", "four");
   for (let i = 0; i < 6; i++) assert.equal(w.call(i % 2 ? "B" : "A", "board.place", { x: 0 }), "ok");
   assert.equal(w.call("A", "board.place", { x: 0 }), "not-allowed");
+});
+
+test("who won is shown over the heads: the same for all, another one for a rematch, none for a draw", () => {
+  const w = world();
+  const win = (first: string, second: string) => {
+    for (const [who, x, y] of [[first, 0, 0], [second, 0, 1], [first, 1, 0], [second, 1, 1], [first, 2, 0]] as const) {
+      assert.equal(w.call(who, "board.place", { x, y }), "ok");
+    }
+  };
+  w.play("A", "B", "ttt");
+  win("A", "B");
+  const shown = (who: string) => w.to(who, "addonShow").at(-1)!;
+  const first = shown("D").show as { stage: string; finish: string; winner: number; msAgo: number };
+  assert.deepEqual({ ...first, finish: "" }, { stage: "finish", finish: "", winner: 0, msAgo: 0 });
+  assert.deepEqual(shown("A"), shown("D"), "a bystander sees the same");
+  // Somebody comes in while it plays, and somebody else too late.
+  w.pass(2_000);
+  assert.deepEqual(w.games.arrive("C", "hub").shows.map((s) => s.show), [{ ...first, msAgo: 2_000 }]);
+  w.pass(GAMES_LIMITS.finishMs);
+  assert.deepEqual(w.games.arrive("C", "hub").shows, []);
+
+  w.call("A", "game.rematch");
+  w.call("B", "game.rematch");
+  assert.equal(shown("D").show, null, "a rematch ends it");
+  win("B", "A");
+  const second = shown("D").show as typeof first;
+  assert.equal(second.winner, 1);
+  assert.notEqual(second.finish, first.finish);
+  const count = w.to("D", "addonShow").length;
+  w.call("A", "game.leave");
+  w.call("B", "game.leave");
+  assert.equal(w.to("D", "addonShow").length, count, "it plays on when both have left");
+
+  const draw = world();
+  draw.play("A", "B", "ttt");
+  [[0, 0], [1, 0], [2, 0], [1, 1], [0, 1], [2, 1], [1, 2], [0, 2], [2, 2]].forEach(([x, y], i) => draw.call(i % 2 ? "B" : "A", "board.place", { x, y }));
+  assert.equal(draw.state("A").result!.why, "full");
+  assert.equal(draw.to("D", "addonShow").length, 0);
+});
+
+test("a game with its own show tells who won itself, unless somebody left", () => {
+  const w = world();
+  w.play("A", "B", "rps");
+  w.call("A", "sealed.submit", { option: 0 });
+  w.call("A", "game.leave");
+  const show = w.to("D", "addonShow").at(-1)!.show!;
+  assert.ok(show.stage === "finish" && show.winner === 1);
 });
 
 test("forged moves change nothing", () => {
@@ -166,6 +272,105 @@ test("a choice stays secret until both chose", () => {
   assert.deepEqual(w.state("B").scores, { p1: 1, p2: 0 });
   const show = w.to("D", "addonShow").at(-1)!;
   assert.deepEqual(show.show, { stage: "reveal", choices: ["paper", "rock"], msAgo: 0 });
+});
+
+const [CHARGE, BLOCK, STRIKE, SMASH] = [0, 1, 2, 3];
+
+test("hearts and energy: what a round costs, and the first without hearts loses", () => {
+  const w = world();
+  w.play("A", "B", "duel");
+  const round = (a: number, b: number) => {
+    assert.equal(w.call("A", "sealed.submit", { option: a }), "ok");
+    assert.equal(w.call("B", "sealed.submit", { option: b }), "ok");
+    const { hearts, energy, roundWinner } = w.state("B").game as any;
+    w.pass(3_000);
+    return [hearts.left.p1, hearts.left.p2, energy.left.p1, energy.left.p2, roundWinner];
+  };
+  assert.equal(w.call("A", "sealed.submit", { option: SMASH }), "not-allowed", "one energy does not pay for it");
+  assert.deepEqual(w.state("A").you, { choice: null });
+  assert.equal(w.state("A").scores, null, "the hearts say how it stands");
+  assert.deepEqual(round(STRIKE, CHARGE), [3, 2, 0, 2, "p1"]);
+  assert.equal(w.call("A", "sealed.submit", { option: STRIKE }), "not-allowed", "nothing left");
+  assert.deepEqual(round(CHARGE, STRIKE), [2, 2, 1, 1, "p2"]);
+  assert.deepEqual(round(BLOCK, STRIKE), [2, 2, 1, 0, null]);
+  assert.deepEqual(round(CHARGE, BLOCK), [2, 2, 2, 0, null]);
+  assert.equal(w.state("A").phase, "playing");
+  assert.deepEqual(round(SMASH, BLOCK), [2, 0, 0, 0, "p1"], "takes two, and energy is paid");
+  assert.deepEqual(w.state("A").result, { winners: ["p1"], why: "score" });
+  assert.equal(w.to("D", "addonShow").at(-1)!.show!.stage, "finish");
+});
+
+test("hearts: whoever does not choose is hit, energy has a limit, and the last round counts hearts", () => {
+  const w = world();
+  w.play("A", "B", "duel");
+  for (let i = 0; i < 2; i++) {
+    w.call("A", "sealed.submit", { option: CHARGE });
+    w.pass(13_250);
+  }
+  let g = w.state("A").game as any;
+  assert.deepEqual([g.hearts.left, g.energy.left], [{ p1: 3, p2: 1 }, { p1: 3, p2: 1 }]);
+  const both = (a: number, b: number) => {
+    w.call("A", "sealed.submit", { option: a });
+    w.call("B", "sealed.submit", { option: b });
+    w.pass(3_000);
+  };
+  both(CHARGE, BLOCK);
+  g = w.state("A").game;
+  assert.equal(g.energy.left.p1, 3, "never more than the most");
+  // Far behind in hearts is not lost yet: only the last round ends it.
+  both(BLOCK, BLOCK);
+  both(BLOCK, BLOCK);
+  assert.equal(w.state("A").phase, "playing");
+  both(BLOCK, BLOCK);
+  assert.deepEqual(w.state("A").result, { winners: ["p1"], why: "score" });
+});
+
+test("energy does not give a choice away", () => {
+  const w = world();
+  w.play("A", "B", "duel");
+  const before = JSON.stringify((w.state("B").game as any).energy);
+  w.call("A", "sealed.submit", { option: STRIKE });
+  const seen = w.state("B");
+  assert.equal(JSON.stringify((seen.game as any).energy), before);
+  assert.deepEqual([seen.game!.chosen, seen.game!.choices, seen.you], [["p1"], null, { choice: null }]);
+});
+
+test("a piece slides until something is in the way, and the square it left is gone", () => {
+  const w = world();
+  w.play("A", "B", "floor");
+  const g = () => w.state("A").game as any;
+  assert.equal(g().cells, "..2./..../..../.1..");
+  const sorted = () => g().moves.map((m: { x: number; y: number }) => `${m.x}${m.y}`).sort().join(" ");
+  assert.equal(sorted(), "02 10 11 12 03 22 23 31 33".split(" ").sort().join(" "));
+  for (const args of [{ x: 1, y: 3 }, { x: 2, y: 0 }, { x: 0, y: 0 }, { x: 4, y: 3 }, { x: 1 }, null]) assert.equal(w.call("A", "move.to", args), "not-allowed", JSON.stringify(args));
+  assert.equal(w.call("B", "move.to", { x: 2, y: 1 }), "not-your-turn");
+  assert.equal(w.call("A", "move.to", { x: 1, y: 1 }), "ok");
+  assert.equal(g().cells, "..2./.1../..../.#..");
+  assert.deepEqual([g().from, g().last, g().next], [{ x: 1, y: 3 }, { x: 1, y: 1 }, "p2"]);
+  assert.ok(!sorted().includes("02"), "not over the other piece");
+  assert.equal(w.call("B", "move.to", { x: 2, y: 3 }), "ok");
+  assert.ok(!sorted().split(" ").includes("20") && !sorted().split(" ").includes("13"), "not onto or over a gone square");
+});
+
+test("whoever cannot move loses, always before the squares run out", () => {
+  for (const [id, seed] of ["floor", "steps"].flatMap((id) => Array.from({ length: 25 }, (_, i) => [id, i] as const))) {
+    const w = world();
+    w.play("A", "B", id);
+    let r = seed + 1;
+    let turns = 0;
+    let mover = "";
+    while (w.state("A").phase === "playing") {
+      const g = w.state("A").game as any;
+      assert.ok(g.moves.length > 0, "a turn always has a move");
+      const m = g.moves[(r = (r * 48271) % 2147483647) % g.moves.length];
+      mover = g.next;
+      assert.equal(w.call(mover === "p1" ? "A" : "B", "move.to", m), "ok");
+      assert.ok(++turns <= 14, "16 squares, two of them taken");
+      assert.equal((w.state("A").game!.cells as string).replace(/[^#]/g, "").length, turns);
+    }
+    assert.deepEqual(w.state("A").result, { winners: [mover], why: "stuck" });
+    assert.deepEqual(w.state("A").game!.moves, []);
+  }
 });
 
 test("rock paper scissors ends when the lead is safe, and after two idle rounds", () => {
@@ -298,7 +503,7 @@ test("many games at once stay apart, and the switch ends them", () => {
   w.games.switched(["hub"]);
   assert.equal(w.games.running().length, 0);
   assert.equal(w.to("P7", "addonGone").at(-1)!.why, "stopped");
-  assert.deepEqual(w.to("P7", "addonList").at(-1)!.addons.map((a) => a.id), ["ttt", "four"]);
+  assert.deepEqual(w.to("P7", "addonList").at(-1)!.addons.map((a) => a.id), ["ttt", "ttt3", "four", "duel", "floor", "steps"]);
 });
 
 test("too many calls are refused", () => {
@@ -330,11 +535,12 @@ test("a broken game ends alone", (t) => {
 const good = () => ({
   id: "my-game", version: "1.0.0", apiVersion: "1", icon: "🔴", frontend: "frontend/index.html", kind: "board",
   capabilities: ["session", "board"], calls: ["board.place"], rules: { lobby: { mode: "1v1" }, ...boardRules() },
-  storage: "none", budgets: { callsPerSecond: 2, bundleKB: 60, memoryMB: 20 }, strings, dependencies: {},
+  storage: "none", budgets: { callsPerSecond: 2, bundleKB: 60, memoryMB: 20 }, strings: structuredClone(strings), dependencies: {},
 });
 
 test("addon.json: a good one passes, each mistake is named", () => {
   assert.deepEqual(manifestProblems(good(), "my-game"), []);
+  assert.deepEqual(manifestProblems({ ...good(), rules: { ...good().rules, ...withKeep(3) } }, "my-game"), []);
   const cases: [string, (m: any) => void, RegExp][] = [
     ["other folder", (m) => (m.id = "other"), /id must equal the folder/],
     ["unknown field", (m) => (m.admin = true), /admin is not a known/],
@@ -342,6 +548,9 @@ test("addon.json: a good one passes, each mistake is named", () => {
     ["other capability", (m) => m.capabilities.push("chat"), /capabilities/],
     ["other call", (m) => m.calls.push("score.set"), /calls/],
     ["impossible line", (m) => (m.rules.board.win.line = 5), /longer than the board/],
+    ["keep less than a line", (m) => (m.rules.board.keep = 3, m.rules.board.win.line = 4, m.rules.board.width = 4), /keep is too small/],
+    ["keep nothing", (m) => (m.rules.board.keep = null), /keep must be a whole number/],
+    ["keep in columns", (m) => (m.rules = { ...m.rules, ...withKeep(4, boardRules(7, 6, 4, "drop")) }), /keep needs place/],
     ["huge board", (m) => (m.rules.board.width = 999), /3 to 15/],
     ["hosted", (m) => (m.rules.lobby.mode = "hosted"), /not available yet/],
     ["extra rule", (m) => (m.rules.onWin = "x"), /onWin/],
@@ -357,11 +566,37 @@ test("addon.json: a good one passes, each mistake is named", () => {
   for (const junk of [null, [], "x", 3]) assert.ok(manifestProblems(junk, "my-game").length > 0);
 });
 
+test("addon.json: mistakes in hearts, energy and move are named", () => {
+  const sealed = () => ({ ...good(), kind: "sealed", capabilities: ["session", "sealed"], calls: ["sealed.submit"], rules: { lobby: { mode: "1v1" }, ...structuredClone(duelRules) } }) as any;
+  const move = () => ({ ...good(), kind: "move", capabilities: ["session", "move"], calls: ["move.to"], rules: { lobby: { mode: "1v1" }, ...moveRules() } }) as any;
+  assert.deepEqual(manifestProblems(sealed(), "my-game"), []);
+  assert.deepEqual(manifestProblems(move(), "my-game"), []);
+  const cases: [() => any, (rules: any) => void, RegExp][] = [
+    [sealed, (r) => (r.sealed.hearts.each = 0), /hearts.each must be a whole/],
+    [sealed, (r) => (r.sealed.hearts.takes = { nope: 1 }), /takes names "nope"/],
+    [sealed, (r) => (r.sealed.hearts.takes.smash = -1), /takes has a number/],
+    [sealed, (r) => (r.sealed.energy.costs.smash = 4), /nobody can ever pay/],
+    [sealed, (r) => (r.sealed.energy.start = 5), /start is more/],
+    [sealed, (r) => (r.sealed.energy.costs = { charge: 1, block: 1, strike: 1, smash: 1 }), /one option free/],
+    [sealed, (r) => (r.sealed.energy.gives = null), /gives must list/],
+    [sealed, (r) => (r.turns = {}), /turns is not a known/],
+    [move, (r) => (r.move.width = 3), /4 to 10/],
+    [move, (r) => (r.move.behind = "stays"), /behind must be/],
+    [move, (r) => (r.move.win = "score"), /win must be/],
+    [move, (r) => (r.turns.seconds = 1), /10 to 120/],
+  ];
+  for (const [make, spoil, expected] of cases) {
+    const m = make();
+    spoil(m.rules);
+    assert.match(manifestProblems(m, "my-game").join("\n"), expected);
+  }
+});
+
 test("the addons in this repository are all fine", () => {
   const problems: string[] = [];
   const found = loadAddons(ADDONS_DIR, (l) => problems.push(l));
   assert.deepEqual(problems, []);
-  for (const id of ["four-in-a-row", "tic-tac-toe", "rock-paper-scissors"]) assert.ok(found.has(id), id);
+  for (const id of ["four-in-a-row", "tic-tac-toe", "rock-paper-scissors", "duel", "falling-floor"]) assert.ok(found.has(id), id);
 });
 
 test("switches: off by default, kept in the file, and off when the file is broken", (t) => {

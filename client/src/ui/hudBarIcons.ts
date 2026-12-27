@@ -16,6 +16,7 @@ const ICONS = {
   "return-to-hub": '<path d="m4 11 8-7 8 7v9h-5v-6H9v6H4v-9Z"/>',
   "get-wallet": '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4V7Zm0 0 11-3v3"/><path d="M16 13.5h.01"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>',
+  privacy: '<path d="M12 3 5 6v5.5c0 4.3 2.9 7.8 7 9.5 4.1-1.7 7-5.2 7-9.5V6l-7-3Z"/><path d="m9 12 2.2 2.2L15.2 10"/>',
   logout: '<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>',
   leave: '<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>',
 } as const;

@@ -12,6 +12,10 @@
     <div id="app" class="rp">
       <header class="rp-top">
         <a class="rp-back" id="back" href="/admin/replay">← All visits</a>
+        <span class="rp-turn">
+          <button type="button" id="older" title="Their visit before this one ([)" aria-label="Their visit before this one" hidden>‹</button>
+          <button type="button" id="newer" title="Their visit after this one (])" aria-label="Their visit after this one" hidden>›</button>
+        </span>
         <div class="rp-who" id="who"></div>
         <div class="rp-spacer"></div>
         <label class="rp-field">Heatmap
@@ -24,20 +28,26 @@
       <main class="rp-stage" id="stage">
         <div class="rp-canvas" id="canvas"></div>
         <div class="rp-input" id="input"></div>
-        <div class="rp-bubble" id="bubble" hidden></div>
         <div class="rp-tip" id="tip" hidden></div>
         <div class="rp-now" id="now" hidden></div>
+        <div class="rp-board" id="board" hidden></div>
         <div class="rp-legend" id="legend" hidden></div>
         <div class="rp-view">
+          <button type="button" id="jump" class="rp-go" title="Go on with their visit from this moment (W)" hidden>Watch</button>
+          <button type="button" id="everyone" aria-pressed="true" title="Show the other players (O). Click one to follow them, click again to watch their visit.">Everyone</button>
+          <button type="button" id="theirs" aria-pressed="false" title="See the part of the room they had on screen (V)" hidden>Their view</button>
           <button type="button" id="follow" aria-pressed="true" title="Keep the player in the middle (F)">Follow</button>
+          <button type="button" id="top" aria-pressed="false" title="Look straight down (T). Drag with the right button to turn and tilt.">Top</button>
           <button type="button" id="turnLeft" title="Turn left (Q)" aria-label="Turn left">↺</button>
           <button type="button" id="turnRight" title="Turn right (E)" aria-label="Turn right">↻</button>
         </div>
+        <div class="rp-hint-line" id="hint" role="status" hidden></div>
         <div class="rp-status" id="status" role="status">Loading…</div>
       </main>
       <aside class="rp-side" id="side" hidden>
         <div class="rp-tabs" id="groups"></div>
         <ol class="rp-events" id="events"></ol>
+        <section class="rp-panel" id="panel"></section>
       </aside>
       <footer class="rp-bottom" id="bottom" hidden>
         <div class="rp-controls">
@@ -48,6 +58,9 @@
           <div class="rp-spacer"></div>
           <button type="button" id="prevSnag" title="Previous snag (P)">‹ Snag</button>
           <button type="button" id="nextSnag" title="Next snag (N)">Snag ›</button>
+          <button type="button" id="askAi" title="Let the AI sum up this visit" hidden>Ask the AI</button>
+          <button type="button" id="mark" title="Keep this part, for a Clip or to show somebody (M)">Mark this moment</button>
+          <button type="button" id="clip" title="Make an upright video of it" hidden>Make a Clip</button>
           <button type="button" id="copy" title="Copy a link to this moment">Copy link</button>
         </div>
         <div class="rp-timeline" id="timeline"></div>

@@ -187,6 +187,8 @@ export type LandHost = {
   /** Wallets on the map right now. */
   viewers(): string[];
   send(address: string, msg: LandOutMsg): void;
+  /** Said to everybody in the room; for its Room Recording. */
+  record?(msg: LandOutMsg): void;
   /** Lines this player had not been shown before, for the moderation log. */
   chatShown(address: string, lines: LandChatLine[]): void;
   isAdmin(address: string): boolean;
@@ -1040,7 +1042,13 @@ export class LandWorld {
 
   private announce(zone: LandZone, replaces: number[] = []): void {
     const msg: LandOutMsg = { type: "landZone", zone: this.wire(zone), ...(replaces.length > 0 ? { replaces } : {}) };
+    this.host.record?.(msg);
     for (const v of this.host.viewers()) this.host.send(v, msg);
+  }
+
+  /** For a Room Recording: every zone as it is now. */
+  recording(): LandZoneWire[] {
+    return [...this.zones.values()].map((z) => this.wire(z));
   }
 
   // ------------------------------------------------------------------ changing the map

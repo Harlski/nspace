@@ -175,6 +175,8 @@ export type GoldAdminView = {
   blocked: Array<{ roomId: string; zoneId: number }>;
 };
 
+export type GoldRecorded = Pick<GoldNowWire, "phase" | "roomId" | "zoneId" | "parts" | "msLeft" | "totalMs">;
+
 export type GoldHost = {
   /** False while land is closed: gold waits. */
   open(): boolean;
@@ -196,6 +198,8 @@ export type GoldHost = {
   mayEnter(address: string): boolean;
   everyone(): string[];
   send(address: string, msg: GoldOutMsg): void;
+  /** The gold room changed; for the Room Recording of where it is. */
+  record?(now: GoldRecorded | null): void;
   /** To the path beside a Space, or the public middle for zone 0. */
   bring(address: string, roomId: string, zoneId: number): void;
   /** What the payout wallet holds beyond the payouts already waiting. Throws when nobody can say. */
@@ -458,9 +462,21 @@ export class GoldRooms {
   }
 
   private nowWire(address: string): GoldNowWire | null {
+    return this.maySee(address) ? this.nowFor(address) : null;
+  }
+
+  /** For a Room Recording: where gold is now or soon. Who gave it stays out. */
+  recording(): GoldRecorded | null {
+    const now = this.nowFor("");
+    if (!now) return null;
+    const { phase, roomId, zoneId, parts, msLeft, totalMs } = now;
+    return { phase, roomId, zoneId, parts, msLeft, totalMs };
+  }
+
+  private nowFor(address: string): GoldNowWire | null {
     const g = this.current;
     const p = this.place;
-    if (!g || !p || !this.maySee(address)) return null;
+    if (!g || !p) return null;
     const total = g.minutes * 60_000;
     const next = g.state === "gold" && g.msLeft > waveMsOf(g) ? g.msLeft - (total - (this.wave + 1) * waveMsOf(g)) : 0;
     return {
@@ -498,6 +514,7 @@ export class GoldRooms {
 
   private tellAll(): void {
     this.dirty = false;
+    this.host.record?.(this.recording());
     for (const a of this.host.everyone()) this.tellNow(a);
   }
 

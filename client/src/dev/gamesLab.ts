@@ -4,6 +4,7 @@
  * account needed. `npm run addon:dev -- <id>` opens it as `/gamesLab.html?game=<id>`.
  */
 import "../style.css";
+import "@nspace/i18n/all";
 import { getSharedTranslator, SUPPORTED_LOCALES, type SupportedLocale } from "@nspace/i18n";
 import { CommunityGames, type GamesMsg } from "../../../server/src/communityGames/engine.js";
 import { GAME_KINDS } from "../../../server/src/communityGames/kinds/index.js";

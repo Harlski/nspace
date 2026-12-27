@@ -29,10 +29,13 @@ A game is a small folder of web files: a page, a script, a stylesheet and a list
 |-----------|-------|
 | Put pieces on a board and get some in a row, on any board from 3 × 3 to 15 × 15 | Yes |
 | Pieces that fall to the bottom of a column | Yes |
+| Only your newest pieces stay, and the oldest one goes | Yes |
 | Both choose in secret, then see who wins, over several rounds | Yes |
+| Hearts and energy: choices that hurt, and choices that you save up for | Yes |
+| One piece each that moves, on a floor that falls away behind it | Yes |
 | Your own look, pictures and animation | Yes |
 | Other players watch | Yes |
-| Moving or capturing pieces: chess, checkers | Not yet |
+| Many pieces that move, or capturing pieces: chess, checkers | Not yet |
 | Dice, cards and other chance | Not yet |
 | Quizzes | Not yet |
 | More than two players | Not yet |

@@ -115,6 +115,8 @@ import {
   startRoomTick,
   syncPlayerProfileDisplayNameForWallet,
   walletHasOpenChallenge,
+  roomRecorder,
+  traceWriter,
 } from "./rooms.js";
 import { startGameWsMetricsFlushTimer } from "./gameWsMetrics.js";
 import { flushPersistWorldStateSync } from "./worldPersistence.js";
@@ -224,6 +226,12 @@ import { adminSystemPageHtml } from "./adminSystemPage.js";
 import { adminSettingsPageHtml } from "./adminSettingsPage.js";
 import { adminLandPageHtml } from "./adminLandPage.js";
 import { registerAdminReplayRoutes } from "./adminReplayRoutes.js";
+import { registerAiRoutes } from "./ai/aiRoutes.js";
+import { isAiKeyConfigured } from "./ai/claude.js";
+import { playerChoices, setPlayerChoices } from "./playerChoices.js";
+import { registerMomentRoutes } from "./replay/momentRoutes.js";
+import { startRetention } from "./replay/retention.js";
+import { registerReviewRoutes } from "./replay/reviewRoutes.js";
 import { deviceFromUserAgent } from "./replayCapture.js";
 import { reportBotScript } from "./roomBots.js";
 import { LAND_ROOM_ID, changePricing, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
@@ -434,6 +442,7 @@ import {
   type LandModeSetting,
   type ShaperModeSetting,
   getMembershipModeSetting,
+  REPLAY_SWITCHES,
 } from "./adminRuntimeSettingsStore.js";
 import {
   canEnterShaper,
@@ -3073,6 +3082,7 @@ app.get("/api/admin/settings", requireSystemAdminWallet, (_req, res) => {
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
     tutorialEnvEnabled: isTutorialEnvEnabled(),
     shopEnvEnabled: isShopEnvEnabled(),
+    aiKeyConfigured: isAiKeyConfigured(),
   });
 });
 
@@ -3091,7 +3101,13 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
     dayNightMode?: DayNightModeSetting;
+    roomRecordingEnabled?: boolean;
+    playTraceEnabled?: boolean;
+    aiReviewEnabled?: boolean;
   } = {};
+  for (const key of REPLAY_SWITCHES) {
+    if (body && Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key] === true;
+  }
   if (
     body &&
     Object.prototype.hasOwnProperty.call(body, "playerUsernameSelfServiceEnabled")
@@ -3192,6 +3208,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
     tutorialEnvEnabled: isTutorialEnvEnabled(),
     shopEnvEnabled: isShopEnvEnabled(),
+    aiKeyConfigured: isAiKeyConfigured(),
   });
 });
 
@@ -4681,10 +4698,31 @@ if (NODE_ENV !== "production") {
   console.log(`QR Pay login links: ${PUBLIC_BASE_URL}/auth/qr/{ticket}`);
 }
 
-registerAdminReplayRoutes(app, {
+const replayRouteDeps = {
   requireSystemAdminWallet,
   roomNames: adminRoomNames,
   connectedSessionIds,
+  actor: (req: Request): string => normalizeWalletId(jwtAddressFromReq(req) ?? ""),
+};
+registerAdminReplayRoutes(app, replayRouteDeps);
+registerReviewRoutes(app, replayRouteDeps);
+registerMomentRoutes(app, replayRouteDeps);
+registerAiRoutes(app, replayRouteDeps);
+startRetention((address) => playerChoices(address).inVideos);
+
+/** What a player lets us do with their name and messages. */
+app.get("/api/player/choices", requireJwt, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(playerChoices(jwtAddressFromReq(req) ?? "guest:"));
+});
+
+app.put("/api/player/choices", requireJwt, (req, res) => {
+  const { noAi, inVideos } = (req.body ?? {}) as { noAi?: unknown; inVideos?: unknown };
+  const change = {
+    ...(typeof noAi === "boolean" ? { noAi } : {}),
+    ...(typeof inVideos === "boolean" ? { inVideos } : {}),
+  };
+  res.json(setPlayerChoices(jwtAddressFromReq(req) ?? "guest:", change));
 });
 
 registerQrPayLoginRoutes(app, {
@@ -5003,6 +5041,8 @@ function shutdown(signal: string): void {
   flushPersistWorldStateSync();
   flushPendingProgress();
   flushEventLogSync();
+  roomRecorder.flushSync();
+  traceWriter.flushSync();
   flushCanvasClaimsSync();
   flushSignboardsSync();
   flushDesignsSync();

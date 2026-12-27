@@ -5,6 +5,7 @@ import type { HolidayState } from "../holiday/theme.js";
 import type { LandServerMsg } from "../land/types.js";
 import type { GoldServerMsg } from "../goldRoom/types.js";
 import type { WildsServerMsg } from "../wilds/types.js";
+import type { PlayTraceBatch } from "../playTrace.js";
 import type { PlayerState } from "../types.js";
 import type { CosmeticGalleryWire } from "../cosmetics/galleryTypes.js";
 import type { SaleDisplayWire } from "../cosmetics/saleDisplayTypes.js";
@@ -278,6 +279,8 @@ export type ServerMessage =
       type: "welcome";
       /** land: players can own land in this room. */
       land?: true;
+      /** The server wants the Pointer Trail and Player View (`playTrace`). */
+      playTrace?: true;
       self: PlayerState;
       others: PlayerState[];
       moveOrders?: Array<{
@@ -1965,6 +1968,12 @@ export function sendViewInterest(
       ...(opts?.retainLoaded ? { retainLoaded: true } : {}),
     })
   );
+}
+
+/** Pointer Trail and Player View, only after a `welcome` with `playTrace`. */
+export function sendPlayTrace(ws: WebSocket, batch: PlayTraceBatch): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "playTrace", ...batch }));
 }
 
 /** Lightweight RTT probe; server replies with `{ type: "clientPong", id }`. */
