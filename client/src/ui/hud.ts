@@ -180,6 +180,7 @@ import { createTelescopeControl } from "./telescopeControl.js";
 import { createAchievementPanel } from "../achievements/panel.js";
 import { localizedAchievementTitle } from "../achievements/localized.js";
 import { t } from "@nspace/i18n";
+import type { WorldFeatures, WorldPanel } from "../connected/shared.js";
 import type { WardrobeResponse } from "../cosmetics/api.js";
 import { bindCopyToClipboardControl } from "../util/copyText.js";
 import { hudBarIcon } from "./hudBarIcons.js";
@@ -719,6 +720,9 @@ export function createHud(
   onReturnToLobby: (fn: () => void) => void;
   /** Open the large Rooms browser (list / join / create). */
   onRoomsOpen: (fn: () => void) => void;
+  setFriendRequests(count: number): void;
+  setWorldFeatures(features: WorldFeatures): void;
+  onWorldPanel: (fn: (id: WorldPanel, player?: string) => void) => void;
   /** Guest toolbar: hide Rooms, show Get a Wallet instead. */
   setGuestToolbarMode: (isGuest: boolean) => void;
   /** Session token for the forum button and panel; "" (guests) hides them. */
@@ -762,6 +766,7 @@ export function createHud(
     noWalk: boolean;
     joinSpawn: boolean;
     roomSettings: boolean;
+    courses: boolean;
   }) => void;
   setRoomEditCaps: (caps: {
     allowPlaceBlocks: boolean;
@@ -1890,6 +1895,8 @@ export function createHud(
     e.stopPropagation();
     setNimTipVisible(!nimBalance.classList.contains("hud-nim-balance--show-tip"));
   });
+  let worldFeatures: WorldFeatures = { friends: false, homes: false, courses: false };
+  let worldPanelHandler: (id: WorldPanel, player?: string) => void = () => {};
   let membershipOpenHandler: () => void = () => {};
   let onlineMenuHandlers = {
     requestPlayers: (): void => {},
@@ -3635,6 +3642,7 @@ export function createHud(
   let roomPermNoWalk = true;
   let roomPermJoinSpawn = true;
   let roomPermRoomSettings = true;
+  let roomPermCourses = false;
   function applyRoomEditCaps(): void {
     const objectsOk = roomAllowPlaceBlocks;
     const showRail = objectsOk || roomAllowExtraFloor;
@@ -5992,6 +6000,7 @@ export function createHud(
       targetIsGameAdmin: t.targetIsGameAdmin,
       targetFrozen: t.targetFrozen,
       games: otherPlayerGames,
+      ...(!buildQuickGuestMode && !t.address.startsWith("guest:") && !t.address.includes("FAKENPC") && { social: worldFeatures }),
     });
   }
 
@@ -6015,6 +6024,11 @@ export function createHud(
           });
           void showPlayerProfileView(addr, disp, "other");
         }
+        break;
+      case "friends":
+      case "homes":
+        closeOtherPlayerContextMenu();
+        if (addr) worldPanelHandler(row.id, addr);
         break;
       case "whisper":
         closeOtherPlayerContextMenu();
@@ -8921,6 +8935,16 @@ export function createHud(
   bhbCatCaret.setAttribute("aria-hidden", "true");
   bhbCatCaret.innerHTML = `<svg viewBox="0 0 10 10" width="9" height="9"><path d="M2 6.5 5 3.5 8 6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   bhbCatBtn.append(bhbCatIcon, bhbCatLabel, bhbCatCaret);
+  const bhbExperienceBtn = document.createElement("button");
+  bhbExperienceBtn.type = "button";
+  bhbExperienceBtn.className = "bhb-cat";
+  bhbExperienceBtn.hidden = true;
+  const bhbExperienceIcon = document.createElement("span");
+  bhbExperienceIcon.className = "bhb-cat-icon";
+  bhbExperienceIcon.append(hudBarIcon("courses"));
+  const bhbExperienceLabel = document.createElement("span");
+  bhbExperienceBtn.append(bhbExperienceIcon, bhbExperienceLabel);
+  bhbExperienceBtn.addEventListener("click", () => worldPanelHandler("courses"));
   const bhbCatMenu = document.createElement("div");
   bhbCatMenu.className = "bhb-menu";
   bhbCatMenu.hidden = true;
@@ -9470,6 +9494,7 @@ export function createHud(
 
   buildBottomDockPanel.append(
     bhbCatBtn,
+    bhbExperienceBtn,
     bhbSepA,
     buildBottomDockRowA,
     bhbRecent,
@@ -9562,8 +9587,11 @@ export function createHud(
   }
 
   function appendBuildRoomsItem(group: HTMLElement): void {
-    if (!buildRooms) return;
-    const { label, open } = buildRooms;
+    if (buildRooms) appendBhbAction(group, buildRooms.label, buildRooms.open);
+  }
+
+  /** An entry of the category menu that opens something else instead of tools in the bar. */
+  function appendBhbAction(group: HTMLElement, label: string, open: () => void): void {
     const item = document.createElement("button");
     item.type = "button";
     item.className = "bhb-menu-item";
@@ -9616,6 +9644,9 @@ export function createHud(
       group.appendChild(item);
     }
     if (lastKind === "objects") appendBuildRoomsItem(group);
+    if (roomPermCourses && bhbCatMenu.lastElementChild) {
+      appendBhbAction(bhbCatMenu.lastElementChild as HTMLElement, t("courses.edit.menu"), () => worldPanelHandler("courses"));
+    }
   }
 
   function setBhbCatMenuOpen(open: boolean): void {
@@ -11662,6 +11693,8 @@ export function createHud(
     );
     if (roomSettingsVisible) {
       buildBottomDockContext.hidden = false;
+      // The floor tab hides it.
+      buildDockContextMods.hidden = false;
       buildDockContextColor.hidden = true;
       buildDockContextTop.hidden = true;
       if (tileInspectorRoot) tileInspectorRoot.hidden = true;
@@ -14151,6 +14184,11 @@ export function createHud(
         break;
       case "rooms":
         roomsOpenHandler();
+        break;
+      case "friends":
+      case "homes":
+      case "courses":
+        worldPanelHandler(id);
         break;
       case "membership":
         membershipOpenHandler();
@@ -17919,6 +17957,14 @@ export function createHud(
     onReturnToLobby(fn: () => void) {
       lobbyHandler = fn;
     },
+    setFriendRequests: playerMenu.setFriendRequests,
+    setWorldFeatures(features) {
+      worldFeatures = features;
+      playerMenu.setWorldFeatures(features);
+    },
+    onWorldPanel(fn) {
+      worldPanelHandler = fn;
+    },
     onRoomsOpen(fn: () => void) {
       roomsOpenHandler = fn;
     },
@@ -17966,6 +18012,10 @@ export function createHud(
       playModeHandler = fn;
     },
     setRoomBuildPerms(perms) {
+      roomPermCourses = perms.courses;
+      bhbExperienceBtn.hidden = !perms.courses;
+      bhbExperienceLabel.textContent = t("courses.edit.menu");
+      bhbExperienceBtn.title = t("courses.edit.menuAbout");
       const changed =
         roomPermNoWalk !== perms.noWalk ||
         roomPermJoinSpawn !== perms.joinSpawn ||

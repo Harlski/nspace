@@ -357,7 +357,8 @@ html.nspace-mobile-landscape .player-menu__trigger {
   display: none;
 }
 
-/* Something new in the Forum while its button is tucked into the drawer. */
+/* Friend requests always live in the drawer. Forum has its own badge on wider screens. */
+.player-menu--requests .player-menu__trigger-row::after,
 .player-menu--compact.player-menu--unread .player-menu__trigger-row::after {
   content: "";
   position: absolute;

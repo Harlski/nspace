@@ -64,3 +64,17 @@ test("the payload drops far tiles of a capped room and default obstacle fields",
   ]);
   assert.deepEqual(out.extraFloorTiles, [{ x: 9, z: 0 }]);
 });
+
+test("previews draw the portal and gate without their destination or access list", () => {
+  const teleporter = { targetRoomId: "private", targetRoomDisplayName: "Cabin", targetX: 3, targetZ: 4 };
+  const gate = { adminAddress: "owner", authorizedAddresses: ["friend"], exitX: 1, exitZ: 1 };
+  const layout = buildRoomPreviewLayout({
+    roomBounds: bounds,
+    obstacles: [{ x: 0, z: 0, teleporter }, { x: 1, z: 0, gate }],
+    extraFloorTiles: [],
+  });
+  assert.doesNotMatch(JSON.stringify(layout), /private|Cabin|owner|friend/);
+  assert.deepEqual(layout.obstacles[0], { x: 0, z: 0, teleporter: { targetRoomId: "", targetX: 0, targetZ: 0 } });
+  assert.equal(teleporter.targetRoomId, "private");
+  assert.deepEqual(gate.authorizedAddresses, ["friend"]);
+});

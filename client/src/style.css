@@ -24212,6 +24212,40 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   border: 1px solid var(--hud-build-chrome-border);
 }
 
+.bhb-context .hud-build-bottom-dock__room-setting,
+.bhb-context .hud-build-bottom-dock__room-deployables {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  margin: 0;
+  padding: 2px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hud-build-chrome-text);
+}
+
+.bhb-context .hud-build-bottom-dock__room-deployables {
+  cursor: pointer;
+}
+
+.bhb-context .hud-build-bottom-dock__room-deployables[hidden],
+.hud-build-bottom-dock__context--room-settings .tile-inspector {
+  display: none;
+}
+
+.bhb-context .hud-build-bottom-dock__room-deployables input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.bhb-context .hud-build-bottom-dock__room-setting-label {
+  flex: 1;
+  font-size: inherit;
+}
+
 /* DOM order is [−][+][value]; show it as [−][value][+]. */
 .bhb-context .tile-inspector__param-stepper > .tile-inspector__param-step-value {
   order: 1;

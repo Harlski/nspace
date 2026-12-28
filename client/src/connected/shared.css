@@ -1,0 +1,84 @@
+/* Shared controls for in-world windows. Keep layout up to the individual windows. */
+.cw-dialog {
+  position: relative;
+  box-sizing: border-box;
+  width: min(480px, 100%);
+  max-height: min(100%, calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border: 1px solid rgba(112, 135, 171, .38);
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(22, 32, 51, .98), rgba(12, 17, 29, .98));
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .48);
+  color: #f1f5ff;
+  font: 14px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: auto;
+}
+.cw-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid #40506b;
+  border-radius: 20px;
+  color: #eaf1ff;
+  background: #243049;
+  font: 600 13px/1.3 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cw-btn--primary {
+  color: #291d04;
+  background: linear-gradient(115deg, #ffdc69, #f6ae2d);
+  border-color: #ffd367;
+}
+.cw-btn--danger {
+  color: #ffbbc2;
+  background: #432635;
+  border-color: #774052;
+}
+.cw-muted { color: #aabbd2; }
+.cw-btn[hidden] { display: none; }
+.cw-btn:disabled { cursor: default; opacity: .5; }
+.cw-btn:hover:enabled { filter: brightness(1.12); }
+.cw-btn:focus-visible, .cw-dialog :focus-visible { outline: 2px solid #75d7fc; outline-offset: 2px; }
+@media (pointer: coarse) {
+  .cw-btn { min-height: 44px; }
+  .cw-dialog :is(textarea, input, select) { font-size: 16px; }
+}
+
+/* A knock and a party invitation can arrive together. Keep both actions reachable. */
+.cw-notices {
+  position: absolute;
+  z-index: 10060;
+  top: calc(var(--hud-below-top-wrap, 52px) + 8px);
+  left: max(env(safe-area-inset-left, 0px), 12px);
+  width: min(340px, calc(100% - 24px));
+  max-height: min(50dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: none;
+  scrollbar-width: thin;
+}
+.cw-notices:has(.cwf-prompt, .cwh-card) { pointer-events: auto; }
+.cw-notices :is(.cwf-prompts, .cwh-cards):not(:empty) {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .cw-notices {
+    top: auto;
+    bottom: calc(var(--hud-bar-height, 64px) + env(safe-area-inset-bottom, 0px) + 8px);
+  }
+}
+
+/* The same room can be both a home and a course. Give the run priority. */
+.cwh-bar:not([hidden]) ~ .cwc .cwc-chip { top: calc(var(--hud-below-top-wrap, 52px) + 60px); }
+.cwh-bar:has(~ .cwc :is(.cwc-hud, .cwc-editor):not([hidden])) { display: none; }

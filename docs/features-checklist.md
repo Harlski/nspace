@@ -42,6 +42,15 @@ Inventory of major areas as implemented in the repo. Use checkboxes for tracking
 - [x] **`serverNotice` / `restart_pending`** — game-admin **`POST /api/admin/announce-restart`** (`etaSeconds` 5–7200, optional `message`) broadcasts a maintenance countdown on **all** game WebSockets, then exits via the normal shutdown path; optional **`POST /api/hooks/pre-deploy-restart`** (Bearer **`DEPLOY_RESTART_HOOK_SECRET`**, same body) for **GitHub Actions → VPS** deploy ([`.github/workflows/deploy-docker.yml`](../.github/workflows/deploy-docker.yml): 60s notice + wait before `docker compose stop`); client **HUD banner** + friendlier **disconnect** status line ([server/src/index.ts](../server/src/index.ts), [server/src/config.ts](../server/src/config.ts), [server/src/rooms.ts](../server/src/rooms.ts), [client/src/net/ws.ts](../client/src/net/ws.ts), [client/src/main.ts](../client/src/main.ts), [client/src/ui/hud.ts](../client/src/ui/hud.ts))
 - [x] **Integration Events / Header Announcements** — signed `POST /api/integrations/v1/events` (`NSPACE_INTEGRATION_KEYS`, HMAC, idempotency key, per-key rate limit); `banner` pushes WebSocket `headerAnnouncement` to all rooms and lists running ones in `GET /api/header-marquee` `announcements`; client header marquee shows each in gold, then resumes ([docs/integrations.md](integrations.md), [server/src/integrations/](../server/src/integrations/), [server/src/headerAnnouncements.ts](../server/src/headerAnnouncements.ts), [client/src/ui/headerMarquee.ts](../client/src/ui/headerMarquee.ts))
 
+## Friends and player creations
+
+- [x] The bundled privacy notice covers friend settings, home visits, guestbooks, room pictures, experience drafts and results. The server and client use the same version for sign-in acknowledgement.
+
+- [x] [Friends](friends.md) with mutual requests, favourites, availability, optional arrival alerts and voluntary party travel. The Online menu respects availability too.
+- [x] [My home](homes.md) with furnished layouts or an existing owned room, one extra room slot, visitor controls, guestbook, achievement and souvenir displays and a room picture.
+- [x] [Experiences](experiences.md) with a room editor, a guided tour and four examples, private test runs, publication, a list of what can be played in public rooms, multiplayer runs and best results. Players choose whether to join.
+- [x] Friends, homes and experiences each have a switch under **Admin → Settings → Together** (Off, Admins, Everyone). All three start off.
+
 ## Rooms and travel
 
 - [x] **One window per account** - signing in elsewhere sends the older window to the login screen (WebSocket close `4010`); automatic reconnects never take over, and a late attempt never replaces a newer one of the same window. `claimAccountForWindow` in [server/src/rooms.ts](../server/src/rooms.ts).

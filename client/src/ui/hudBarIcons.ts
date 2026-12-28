@@ -1,5 +1,8 @@
 /** Line icons for the Bottom Bar and its Player Menu (24px grid, drawn with currentColor). */
 const ICONS = {
+  friends: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 5 0 0 1 13 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14c2.3.7 3.5 2.5 3.5 5v1"/>',
+  homes: '<path d="m3 11 9-8 9 8M5 10v10h14V10M9 13l3-2 3 2v3l-3 2-3-2Z"/>',
+  courses: '<path d="M5 21V4l4-1 6 2 5-1v10l-5 1-6-2-4 1M5 9l4-1 6 2 5-1M10 4v9M15 6v8"/>',
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   wardrobe: '<path d="M8 4 3 7l2 4 2-1v10h10V10l2 1 2-4-5-3a4 4 0 0 1-8 0Z"/>',
   shop: '<path d="M5 8h14l1 12H4L5 8Z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',

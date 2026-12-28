@@ -1,4 +1,9 @@
 {
+  "world.friends": "Bạn bè",
+  "world.myHome": "Nhà của tôi",
+  "world.experiences": "Trải nghiệm",
+  "world.visitHome": "Ghé thăm nhà",
+  "world.changingRoom": "Hãy đợi đến khi bạn tới nơi.",
   "qrPayLogin.menuButton": "Sign in with QR",
   "qrPayLogin.title": "Scan to sign in",
   "qrPayLogin.desktopSubtitle": "Scan with your phone to sign in.",

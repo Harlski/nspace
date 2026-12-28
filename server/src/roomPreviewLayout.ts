@@ -90,7 +90,14 @@ function withoutDefaults<T extends object>(obstacle: T): Partial<T> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obstacle)) {
     if (v === undefined || OBSTACLE_DEFAULTS[k] === v) continue;
-    out[k] = v;
+    // The same preview can serve every viewer. A destination id may be a private room code.
+    if (k === "teleporter" && v && typeof v === "object" && "targetRoomId" in v) {
+      out[k] = { targetRoomId: "", targetX: 0, targetZ: 0 };
+    } else if (k === "gate" && v && typeof v === "object") {
+      out[k] = { ...v, adminAddress: "", authorizedAddresses: [] };
+    } else {
+      out[k] = v;
+    }
   }
   return out as Partial<T>;
 }

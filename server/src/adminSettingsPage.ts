@@ -40,6 +40,11 @@ export function adminSettingsPageHtml(): string {
         { key: "miningChallengeEnabled", label: "Mining Challenge", hint: "Captcha checks between players" },
         { key: "miningChallengeAdminSelfCheck", label: "Admin mining self-check", hint: "Try the captcha on yourself" }
       ]],
+      ["Together", [
+        { key: "friendsMode", label: "Friends", hint: "Friend list, requests and parties", options: MODES, read: readPlain("friendsMode") },
+        { key: "homesMode", label: "Homes", hint: "A home with a front door, one room extra per player", options: MODES, read: readPlain("homesMode") },
+        { key: "coursesMode", label: "Experiences", hint: "Games that players build in their own rooms", options: MODES, read: readPlain("coursesMode") }
+      ]],
       ["World", [
         { key: "landMode", label: "Land", hint: "Sold for real NIM · <a href='/admin/land'>Prices</a>", options: MODES, read: readMode("landModeEffective"), envDefault: "LAND_ENABLED" },
         { key: "publicRoomsHallEnabled", label: "Public Rooms hall", hint: "Walkable hall of player rooms" },
@@ -48,7 +53,7 @@ export function adminSettingsPageHtml(): string {
       ["Shop", [
         { key: "shopEnabled", label: "Shop", hint: "Off: shows Coming soon", env: "shopEnvEnabled", envName: "SHOP_ENABLED" },
         { key: "shaperMode", label: "The Shaper", hint: "Everyone also needs the Shop on", options: MODES, read: readMode("shaperModeEffective"), envDefault: "SHAPER_ENABLED" },
-        { key: "membershipMode", label: "Membership", hint: "Sold for real NIM. On: 3 rooms and 3 visits a day without one", options: MODES, read: function (j) { return j.membershipMode || "off"; } }
+        { key: "membershipMode", label: "Membership", hint: "Sold for real NIM. On: 3 rooms and 3 visits a day without one", options: MODES, read: readPlain("membershipMode") }
       ]],
       ["Replay", [
         { key: "roomRecordingEnabled", label: "Record rooms", hint: "Everything a room is told, for <a href='/admin/replay'>Session replay</a>. Kept 90 days" },
@@ -69,11 +74,20 @@ export function adminSettingsPageHtml(): string {
       "aiReviewEnabled:true": "Let admins send play data to Anthropic? The Privacy Policy that says so has to be live.",
       "membershipMode:on": "Open membership to everyone? Players can pay with real NIM, and those without one get 3 rooms and 3 visits a day. Rooms they already have stay.",
       "membershipMode:off": "Close membership? Nobody can buy one. Members keep what they paid for.",
+      "friendsMode:admin": "Limit friends to admins? Parties of other players end. Friend lists are kept.",
+      "friendsMode:off": "Close friends? Parties end. Friend lists are kept.",
+      "homesMode:admin": "Limit homes to admins? Private homes of other players stay shut, also for people with the code.",
+      "homesMode:off": "Close homes? Private homes stay shut, also for people with the code.",
+      "coursesMode:admin": "Limit experiences to admins? Other players who are playing one are taken out of it.",
+      "coursesMode:off": "Close experiences? Everyone who is playing one is taken out of it.",
       "shopEnabled:false": "Close the Shop? Players in The Shaper are moved out."
     };
     /** The server reports "public" for what the setting calls "on". */
     function readMode(key) {
       return function (j) { return j[key] === "public" ? "on" : String(j[key] || "off"); };
+    }
+    function readPlain(key) {
+      return function (j) { return j[key] || "off"; };
     }
     /** Saves one change; on failure the controls go back to what the server has. */
     async function save(body) {
@@ -121,12 +135,12 @@ export function adminSettingsPageHtml(): string {
       var cards = GROUPS.map(function (g) {
         return "<section class='adm-card'><h2>" + g[0] + "</h2>" + g[1].map(rowHtml).join("") + "</section>";
       });
-      panel.innerHTML = "<div class='adm-cols'><div>" + cards[0] +
+      panel.innerHTML = "<div class='adm-cols'><div>" + cards[0] + cards[1] +
         "<section class='adm-card'><h2>Streaming</h2><div class='adm-row'><div class='adm-label'><span id='adm-stream'>Stream wallets</span>" +
         (state.streamObserverEnvConfigured ? "<span class='adm-tag' title='STREAM_OBSERVER_ADDRESSES in the deploy env'>Plus env</span>" : "") +
         "<small>Can watch with ?stream=1, comma-separated</small></div>" +
         "<button type='button' class='adm-btn' id='save-stream'>Save</button>" +
-        "<textarea class='adm-text' id='stream-wallets' aria-labelledby='adm-stream' rows='2' placeholder='NQ…'>" + esc(state.streamObserverAddresses) + "</textarea></div></section></div><div>" + cards[1] + cards[2] + cards[3] + "</div></div>";
+        "<textarea class='adm-text' id='stream-wallets' aria-labelledby='adm-stream' rows='2' placeholder='NQ…'>" + esc(state.streamObserverAddresses) + "</textarea></div></section></div><div>" + cards[2] + cards[3] + cards[4] + "</div></div>";
       if (draft !== null) document.getElementById("stream-wallets").value = draft;
       if (focus) { var el = panel.querySelector(focus); if (el) el.focus(); }
     }
@@ -134,7 +148,9 @@ export function adminSettingsPageHtml(): string {
       var el = e.target;
       if (!el.name) return;
       var value = el.type === "checkbox" ? el.checked : el.value;
-      var question = CONFIRM[el.name + ":" + value];
+      // Going from off to admins takes nothing away from anybody.
+      var row = GROUPS.flatMap(function (g) { return g[1]; }).find(function (s) { return s.key === el.name; });
+      var question = value === "admin" && row.read(state) === "off" ? "" : CONFIRM[el.name + ":" + value];
       if (question && !confirm(question)) { render(); return; }
       var body = {};
       body[el.name] = value;

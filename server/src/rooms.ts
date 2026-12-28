@@ -13,6 +13,11 @@ import {
 import { isTelegramConfigured, sendTelegramPlainText } from "./telegramNotify.js";
 import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
 import { pickFollowLanding } from "./followLanding.js";
+import { featureOpen, featuresFor } from "./connected/access.js";
+import { areFriends, createFriendsService } from "./connected/friends.js";
+import { Homes, type HomesHost } from "./connected/homes.js";
+import { homeBlockProps, sceneBlock, type HomeBlock } from "./connected/homesLooks.js";
+import { Courses, COURSES_MESSAGE_MAX_BYTES } from "./connected/courses.js";
 import {
   isEarnedEntryRoom,
   listOnlinePlayersFor,
@@ -142,6 +147,7 @@ import {
   forceDynamicRoomPrivate,
   getDynamicRoomListingMeta,
   isPrivateDynamicRoom,
+  listRoomsOwnedBy,
   listDynamicRooms,
   runsDynamicRoom,
   type RoomBackgroundNeutral,
@@ -230,6 +236,7 @@ import {
   totalPointsForWallet,
   type AchievementUnlockWire,
   type MatchEndParticipantInput,
+  getPublicAchievementSummary,
 } from "./achievementStore.js";
 import { recordLoginStreakForWallet } from "./loginStreakStore.js";
 import {
@@ -243,7 +250,7 @@ import {
   isTakeALookEligibleProfileView,
 } from "./socialPlaySpaceAchievementEvaluator.js";
 import { achievementCelebrationCount } from "./achievementCelebration.js";
-import { dailyShaperDealFeatured, getPublicLoadoutForWallet } from "./cosmeticStore.js";
+import { dailyShaperDealFeatured, getCatalogEntry, getPublicLoadoutForWallet, listEntitlements } from "./cosmeticStore.js";
 import {
   COSMETIC_GALLERY_DEFAULT_SPAWN,
   COSMETIC_GALLERY_ROOM_ID,
@@ -2102,6 +2109,10 @@ type OutMsg =
   | { type: "onlineCount"; count: number }
   /** `visitsLeft`: trips left today without a membership; omitted when there is no limit. */
   | { type: "onlinePlayers"; players: OnlinePlayerWire[]; visitsLeft?: number }
+  | import("./connected/access.js").ConnectedFeaturesMessage
+  | import("./connected/friends.js").FriendsMessage
+  | import("./connected/homes.js").HomesMessage
+  | import("./connected/courses.js").CoursesMessage
   | { type: "membershipChanged"; level: MembershipLevel | null; paid: boolean }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
   | {
@@ -2714,6 +2725,8 @@ function onPlayerEnteredRoom(
   if (isWildsRoomId(roomId)) wildsEngineFor(roomId)?.onEnter(conn.player.address);
   if (isOverspaceRoomId(roomId)) wildsOverspace?.onConnect(conn.player.address);
   if (isLandRoomId(roomId)) landWorld(roomId)?.onEnter(conn.player.address);
+  homes.entered(conn.player.address, normalizeRoomId(roomId));
+  if (opts?.isRoomChange) friends.moved(conn.player.address);
   ensureAchievementRewardEntitlements(conn.player.address);
   const onUnlock = achievementUnlockHandler(conn.ws);
   try {
@@ -5051,6 +5064,7 @@ export const communityGames = createCommunityGames(
       const c = rooms.get(roomId)?.get(address);
       return (
         Boolean(c?.matchId || c?.pendingMatchId || c?.challengeOpen) ||
+        courses.isPlaying(address) ||
         (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(roomId), address))
       );
     },
@@ -5067,6 +5081,307 @@ export const communityGames = createCommunityGames(
   },
   (roomId) => mosquitoTagAllowedInRoom(roomId) && !isWildsRoomId(roomId) && !isOverspaceRoomId(roomId)
 );
+
+/** Half the side of a photo, in tiles. */
+const HOMES_PHOTO_REACH = 9;
+
+function homesBroadcastBlocks(roomId: string, keys: readonly string[], remove: string[]): void {
+  const add = keys.map((k) => obstacleTileFromPlaced(roomId, k)).filter((t): t is ObstacleTile => t !== null);
+  broadcast(roomId, { type: "obstaclesDelta", roomId, add, remove });
+  scheduleRoomSave(roomId, "design");
+}
+
+const homesHost: HomesHost = {
+  now: Date.now,
+  open: (address) => featureOpen("homes", address),
+  friendsOpen: (address) => featureOpen("friends", address),
+  isAdmin,
+  isMuted: isChannelMuted,
+  areFriends,
+  name: getEffectivePlayerDisplayName,
+  isOnline: (address) => {
+    const c = playingConn(address);
+    return c !== null && !c.adminInvisible;
+  },
+  takesVisitors: (address, visitor) =>
+    homesHost.isOnline(address) && friends.visitProblem(address, visitor) === null,
+  where: (address) => {
+    const c = playingConn(address);
+    const roomId = c && findPlayerRoom(c.address);
+    return c && roomId ? { roomId: normalizeRoomId(roomId), ...snapToTile(c.player.x, c.player.z) } : null;
+  },
+  peopleIn: (roomId) =>
+    [...(rooms.get(roomId)?.values() ?? [])]
+      .filter((c) => !c.streamObserver && !c.adminInvisible)
+      .map((c) => compactAddress(c.address)),
+  ownRooms: (address) =>
+    listRoomsOwnedBy(address).map(({ id, displayName, isPublic }) => ({ id, name: displayName, isPublic })),
+  room: (roomId) => {
+    const meta = getDynamicRoomListingMeta(roomId);
+    if (!meta?.ownerAddress || meta.isOfficial) return null;
+    const own = listRoomsOwnedBy(meta.ownerAddress).find((r) => r.id === normalizeRoomId(roomId));
+    return own ? { owner: compactAddress(meta.ownerAddress), name: own.displayName, isPublic: own.isPublic } : null;
+  },
+  isBuilder: isDynamicRoomBuilder,
+  roomLimit: (address) => roomLimitFor(address, MAX_OWNED_ROOMS_PER_PLAYER),
+  createHome: (address, name, plan) => {
+    const made = createRoomWithSize(plan.width, plan.depth, address, homesHost.roomLimit(address) + 1, name, false);
+    if (!made.ok) return made.full ? "full" : null;
+    const { id, bounds } = made;
+    const toRoom = (x: number, z: number) => ({ x: x + bounds.minX, z: z + bounds.minZ });
+    const placed = placedMap(id);
+    const colors = baseFloorColorMap(id);
+    for (const b of plan.blocks) placed.set(blockKey(b.x + bounds.minX, b.z + bounds.minZ, b.y), homeBlockProps(b));
+    for (const f of plan.floor) colors.set(tileKey(f.x + bounds.minX, f.z + bounds.minZ), f.color);
+    updateDynamicRoomMetadata(
+      id,
+      { joinSpawn: toRoom(plan.spawn.x, plan.spawn.z), backgroundHueDeg: plan.backgroundHue },
+      address,
+      false
+    );
+    scheduleRoomSave(id, "design");
+    broadcastRoomCatalogToAll();
+    const c = playingConn(address);
+    if (c) {
+      const onUnlock = achievementUnlockHandler(c.ws);
+      fireAchievementEvent(c.address, "create_room", onUnlock);
+      recordRoomCreatedForDeluxe(c.address, id, onUnlock);
+      evaluateOwnedRoomStateAchievements(c.address, onUnlock);
+    }
+    return { roomId: id, toRoom };
+  },
+  canBuild: (address) => {
+    const c = playingConn(address);
+    const roomId = c && findPlayerRoom(c.address);
+    return Boolean(c && roomId && !connBlocksWorldEdit(c) && canPlaceBlocksInRoom(roomId, c.address));
+  },
+  isFree: (roomId, x, z) => {
+    const spawn = resolveStandardJoinSpawn(roomId);
+    return (
+      isWalkableForRoom(roomId, x, z) &&
+      !(spawn.x === x && spawn.z === z) &&
+      [0, 1, 2].every((y) => !isOccupiedAtLevel(placedMap(roomId), x, z, y)) &&
+      ![...(rooms.get(roomId)?.values() ?? [])].some((c) => standsOrWalksTo(c, { x, z }))
+    );
+  },
+  hasWall: (roomId, x, z) =>
+    [0, 1].every((y) => {
+      const p = getPlacedAtLevel(placedMap(roomId), x, z, y)?.props;
+      return p !== undefined && !p.passable && !p.ramp && !p.half && !p.quarter;
+    }),
+  putBlocks: (_address, roomId, blocks) => {
+    const placed = placedMap(roomId);
+    const keys = blocks.map((b) => blockKey(b.x, b.z, b.y));
+    blocks.forEach((b, i) => placed.set(keys[i]!, homeBlockProps(b)));
+    homesBroadcastBlocks(roomId, keys, []);
+  },
+  takeBlocks: (_address, roomId, blocks) => {
+    const placed = placedMap(roomId);
+    const same = (b: HomeBlock): boolean => {
+      const now = placed.get(blockKey(b.x, b.z, b.y));
+      const put = homeBlockProps(b);
+      return (
+        now !== undefined &&
+        (["colorRgb", "half", "quarter", "hex", "pyramid", "sphere", "ramp", "locked"] as const).every(
+          (k) => Boolean(now[k]) === Boolean(put[k]) && (k !== "colorRgb" || now[k] === put[k])
+        ) &&
+        !now.teleporter && !now.gate && !now.unlockPad
+      );
+    };
+    const ours = blocks.filter(same);
+    const own = new Set(ours.map((b) => blockKey(b.x, b.z, b.y)));
+    // Whatever was built on top since then keeps what is under it.
+    const loose = ours.filter((b) =>
+      [1, 2].every((y) => y <= b.y || !isOccupiedAtLevel(placed, b.x, b.z, y) || own.has(blockKey(b.x, b.z, y)))
+    );
+    const keys = loose.map((b) => blockKey(b.x, b.z, b.y));
+    for (const k of keys) placed.delete(k);
+    if (keys.length > 0) homesBroadcastBlocks(roomId, [], keys);
+    return keys.length;
+  },
+  canPicture: (address, roomId) => onlineRoomAccess(roomId, address).roomName !== null,
+  picture: (address, at) => {
+    const place = onlineRoomAccess(at.roomId, address).roomName;
+    const floor = place === null ? null : getRoomFloorColorMapForThumbnail(at.roomId);
+    if (place === null || !floor) return null;
+    const minX = Math.max(floor.bounds.minX, at.x - HOMES_PHOTO_REACH);
+    const maxX = Math.min(floor.bounds.maxX, at.x + HOMES_PHOTO_REACH);
+    const minZ = Math.max(floor.bounds.minZ, at.z - HOMES_PHOTO_REACH);
+    const maxZ = Math.min(floor.bounds.maxZ, at.z + HOMES_PHOTO_REACH);
+    const placed = placedMap(at.roomId);
+    const scene = { w: maxX - minX + 1, d: maxZ - minZ + 1, floor: [] as number[], blocks: [] as number[][] };
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        scene.floor.push(floor.colorAt(x, z) ?? -1);
+        for (let y = 0; y <= STACK_MAX_LEVEL; y++) {
+          const p = getPlacedAtLevel(placed, x, z, y)?.props;
+          if (p && !p.saleDisplayId) scene.blocks.push(sceneBlock(x - minX, z - minZ, y, p, resolveBlockColorRgb(p)));
+        }
+      }
+    }
+    const y = Math.round((playingConn(address)?.player.y ?? 0) * 100) / 100;
+    return { place, scene: { ...scene, me: [at.x - minX, at.z - minZ, y] } };
+  },
+  trophies: (address, limit) =>
+    getPublicAchievementSummary(address, limit).recentHighlights.map((a) => ({
+      id: a.achievementId,
+      title: a.title,
+      points: a.points,
+    })),
+  items: (address) =>
+    listEntitlements(address).flatMap((e) => {
+      const name = getCatalogEntry(e.cosmeticSku)?.displayName;
+      return name ? [{ id: `item:${e.cosmeticSku}`, kind: "item" as const, name }] : [];
+    }),
+  bring: (address, roomId) => {
+    const c = playingConn(address);
+    const from = c && findPlayerRoom(c.address);
+    if (!c || !from || movementBlockedByFreeze(Boolean(c.frozen))) return "busy";
+    if (normalizeRoomId(from) === roomId) return null;
+    if (isTutorialRuntimeRoomId(from) || isTutorialStagingRoomId(from)) return "busy";
+    if (isWildsRoomId(from) && wildsEngineFor(from)?.inCombat(c.address)) return "busyFight";
+    if (c.matchId || c.pendingMatchId) return "busyMatch";
+    if (communityGames.isPlaying(c.address)) return "busy";
+    if (mosquitoTagBlocksRoomChange(from, c.address)) return "busyTag";
+    c.spectatingMatchId = null;
+    c.lastTeleporterOrigin = undefined;
+    const spawn = resolveStandardJoinSpawn(roomId);
+    teleportPlayer(c, roomId, spawn.x, spawn.z);
+    return null;
+  },
+  toHub: (address) => {
+    const c = playingConn(address);
+    if (!c) return;
+    c.lastTeleporterOrigin = undefined;
+    teleportPlayer(c, CHAMBER_ROOM_ID, CHAMBER_DEFAULT_SPAWN.x, CHAMBER_DEFAULT_SPAWN.z);
+  },
+  send: (address, msg) => {
+    const c = playingConn(address);
+    if (c) wsSafeSend(c.ws, msg);
+  },
+  log: (address, kind, payload) => {
+    const c = playingConn(address);
+    if (c) logGameplayEvent(c.sessionId, c.address, findPlayerRoom(c.address) ?? "", kind, payload);
+  },
+};
+
+/** Personal homes: the front door, guestbook and displays (`connected/homes.ts`). */
+const homes = new Homes(homesHost);
+
+/** The membership overview and room creation must agree about the extra home slot. */
+export function ownedRoomLimit(address: string): number {
+  return homesHost.roomLimit(address) + homes.extraRooms(address);
+}
+
+/** Gates and things to pay for count as open: what would be in reach if they were not there. */
+function withoutTolls(placed: ReadonlyMap<string, PlacedProps>): ReadonlyMap<string, PlacedProps> {
+  return {
+    has: (k: string) => placed.has(k),
+    get: (k: string) => {
+      const p = placed.get(k);
+      return p && (p.gate || p.unlockPad) ? { ...p, passable: true, gate: undefined, unlockPad: undefined } : p;
+    },
+  } as unknown as ReadonlyMap<string, PlacedProps>;
+}
+
+/** Whether a player could walk to a floor tile from where they stand. */
+function walkExists(
+  roomId: string,
+  address: string,
+  to: { x: number; z: number },
+  placed: ReadonlyMap<string, PlacedProps> = placedMap(roomId)
+): boolean {
+  const c = rooms.get(roomId)?.get(address);
+  if (!c) return false;
+  const mover: PathfindMoverContext = { address: compactAddress(address), nowMs: Date.now() };
+  const from = resolvePathfindStartNode(roomId, c.player, placedMap(roomId), mover);
+  return (
+    from !== null &&
+    pathfindTerrain(
+      from.x, from.z, from.layer, to.x, to.z, 0, placed, extraFloorMap(roomId), roomId,
+      baseRemovedReadonly(roomId), mover, noWalkReadonly(roomId)
+    ) !== null
+  );
+}
+
+/** Someone who can take part in what goes on in the room. */
+function courseConn(roomId: string, address: string): ClientConn | null {
+  const c = rooms.get(roomId)?.get(address);
+  return c && !c.streamObserver && !c.adminInvisible ? c : null;
+}
+
+/** Dice do not count: they roll onto any free tile by themselves, and players walk through them. */
+function nothingBuiltAt(roomId: string, x: number, z: number): boolean {
+  const there = getPlacedAtLevel(placedMap(roomId), x, z, 0);
+  return inTileBounds(x, z) && (!there || Boolean(there.props.die));
+}
+
+/** courses: experiences that owners build in their rooms (`connected/courses.ts`). */
+const courses = new Courses({
+  now: Date.now,
+  open: (address) => featureOpen("courses", address),
+  owner: (roomId) => (isPlayerCreatedRoom(roomId) && !isLandRoomId(roomId) ? getDynamicRoomOwnerAddress(roomId) : null),
+  isAdmin,
+  name: (address) => findConnByWallet(address)?.displayName || getEffectivePlayerDisplayName(compactAddress(address)),
+  doorOnly: (roomId) => homes.doorOnly(roomId),
+  publicRooms: () =>
+    new Map(
+      listRoomDefinitions()
+        .filter((d) => d.isPublic && isPlayerCreatedRoom(d.id) && !isLandRoomId(d.id))
+        .map((d) => [d.id, { name: d.displayName, people: countRealPlayersInRoom(d.id) }])
+    ),
+  people: (roomId) => [...(rooms.get(roomId)?.keys() ?? [])],
+  send: (address, msg) => {
+    const roomId = findPlayerRoom(address);
+    const c = roomId && rooms.get(roomId)?.get(address);
+    if (c) wsSafeSend(c.ws, msg);
+  },
+  tile: (roomId, address) => {
+    const c = courseConn(roomId, address);
+    return c && snapToTile(c.player.x, c.player.z);
+  },
+  usable: (roomId, x, z) => isWalkableForRoom(roomId, x, z) && nothingBuiltAt(roomId, x, z),
+  clear: nothingBuiltAt,
+  allowed: (roomId, address, x, z) =>
+    walkExists(roomId, address, { x, z }) || !walkExists(roomId, address, { x, z }, withoutTolls(placedMap(roomId))),
+  canWalk: (roomId, address, x, z) => walkExists(roomId, address, { x, z }),
+  put: (roomId, address, x, z) => {
+    const c = rooms.get(roomId)?.get(address);
+    if (!c) return;
+    const hadPathQueue = c.pathQueue.length > 0;
+    const far = Math.abs(c.player.x - x) + Math.abs(c.player.z - z) > 3;
+    c.player.x = x;
+    c.player.z = z;
+    c.player.y = waypointY(0, x, z, placedMap(roomId));
+    haltConnPath(c);
+    maybeBroadcastMoveAbort(roomId, address, c, { hadPathQueue, poseCorrection: true });
+    if (hadPathQueue) emitMovementWatchClear(roomId, address);
+    if (far) {
+      logArrival(roomId, c, null);
+      broadcastRoomStateFull(roomId);
+    } else pendingTickStateBroadcast.add(roomId);
+  },
+  carry: (roomId, address, x, z, tilesPerSec) => {
+    const c = rooms.get(roomId)?.get(address);
+    if (!c || c.frozen) return;
+    const now = Date.now();
+    copyAnalyticPoseOntoConn(c, now, roomId, placedMap(roomId));
+    c.pathQueue = [{ x, z, layer: 0 }];
+    beginConnPathMove(c, now, tilesPerSec);
+    logAutoWalk(roomId, c);
+    maybeBroadcastMoveOrder(roomId, address, c, now);
+  },
+  busy: (roomId, address) => {
+    const c = courseConn(roomId, address);
+    return (
+      !c ||
+      Boolean(c.frozen || c.matchId || c.pendingMatchId || c.challengeOpen) ||
+      communityGames.isPlaying(address) ||
+      (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(roomId), address))
+    );
+  },
+  clean: (text) => censorChat(text).censored,
+});
 
 export function liveRoomIds(): string[] {
   return [...rooms.keys()];
@@ -6547,6 +6862,57 @@ function onlineRoomAccess(
   return { roomName, canJoin: wallet && !isEarnedEntryRoom(roomId) };
 }
 
+/** friends: where this wallet plays, not where it watches a stream. */
+function playingConn(wallet: string): ClientConn | null {
+  for (const room of rooms.values()) {
+    for (const c of room.values()) {
+      if (!c.streamObserver && compactAddress(c.address) === wallet) return c;
+    }
+  }
+  return null;
+}
+
+/** friends: lists, requests and parties (`connected/friends.ts`). */
+const friends = createFriendsService({
+  open: (wallet) => featureOpen("friends", wallet),
+  online: listOnlineRealPlayers,
+  nameOf: getEffectivePlayerDisplayName,
+  publicRoomName(roomIdRaw, viewer) {
+    const roomId = normalizeRoomId(roomIdRaw);
+    const { roomName, canJoin } = onlineRoomAccess(roomId, viewer);
+    // The Online menu also opens private rooms to their owner and to admins. A party never does.
+    const isPublic =
+      roomId === CHAMBER_ROOM_ID ||
+      roomId === HUB_ROOM_ID ||
+      isWildsRoomId(roomId) ||
+      isCosmeticGalleryRoom(roomId) ||
+      listRoomDefinitions().find((d) => d.id === roomId)?.isPublic === true;
+    return canJoin && isPublic ? roomName : null;
+  },
+  connected: (wallet) => playingConn(wallet) !== null,
+  send(wallet, msg) {
+    const c = playingConn(wallet);
+    if (c) wsSafeSend(c.ws, msg);
+  },
+});
+setInterval(() => friends.sweep(), 5000).unref();
+
+/** A switch for friends, homes or experiences was changed: everybody here gets or loses them now. */
+export function connectedFeaturesChanged(): void {
+  courses.accessChanged();
+  homes.accessChanged();
+  friends.accessChanged();
+  for (const [roomId, room] of rooms) {
+    for (const c of [...room.values()]) {
+      if (c.streamObserver) continue;
+      wsSafeSend(c.ws, featuresFor(c.address));
+      homes.entered(c.address, normalizeRoomId(roomId));
+      if (!courses.isPlaying(c.address)) courses.arrive(c.address, roomId);
+      friends.refresh(c.address);
+    }
+  }
+}
+
 /** Next to `target`, or where visitors normally arrive if there is no way to walk there. */
 function followSpawn(
   roomId: string,
@@ -7045,6 +7411,9 @@ function setConnAdminInvisible(
   if (was === enabled) return;
   conn.adminInvisible = enabled;
   if (enabled) communityGames.depart(conn.address);
+  if (enabled) courses.depart(conn.address);
+  if (enabled) friends.disconnected(conn.address);
+  else friends.connected(conn.address);
   console.log(
     `[rooms] adminInvisible ${enabled ? "on" : "off"} ${conn.address.slice(0, 12)}… room=${roomId}`
   );
@@ -9967,6 +10336,11 @@ function recordLandProgress(owner: string, what: LandProgress): void {
 
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
   const address = conn.player.address;
+  // Every return path, including a match or Play Space ending, respects the current door.
+  if (!homes.mayEnter(normalizeRoomId(targetRoomId), address)) {
+    targetRoomId = CHAMBER_ROOM_ID;
+    ({ x, z } = CHAMBER_DEFAULT_SPAWN);
+  }
   // Backstop for every path in (doors, teleporters, return-to): The Shaper admits only
   // wallets `canEnterShaper` allows (players are kept out while it is admin-only or closed).
   if (
@@ -10064,7 +10438,10 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       const wasWatching = Boolean(conn.movementWatch);
       clearConnFrozenOnLeave(currentRoomId, conn);
       mosquitoTagOnPlayerLeave(currentRoomId, address);
-      if (currentRoomId !== targetRoomId) communityGames.depart(address);
+      if (currentRoomId !== targetRoomId) {
+        communityGames.depart(address);
+        courses.depart(address);
+      }
       if (isWildsRoomId(currentRoomId)) {
         wildsEngineFor(currentRoomId)?.onLeave(address);
         // Leaving the Wilds for any other room ends the run (abilities, barrier unlocks).
@@ -10230,6 +10607,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   observeWork("welcome", performance.now() - welcomeStarted);
   logChatBacklogDelivered(conn.sessionId, address, targetRoomId, chatBacklog);
   communityGames.resume(address);
+  courses.arrive(address, targetRoomId);
   worldcupSendGoalieStateToConn(conn, targetRoomId);
   if (conn.movementWatch) {
     broadcastMovementWatchActive(targetRoomId);
@@ -11835,6 +12213,7 @@ export function startRoomTick(): void {
         }
         if (c.pathQueue.length > 0) tickDieContact(roomId, c, placed, now);
         if (result.changed) changed = true;
+        courses.walked(c.address, result.arrivedTiles);
         if (result.arrivedTiles.length > 0) {
           queueDistinctTilesWalked(
             c.address,
@@ -12034,6 +12413,7 @@ export function startRoomTick(): void {
     }
     tickMosquitoTagRooms(now);
     communityGames.tick();
+    courses.tick(now);
     tickWildsRoom(now);
     for (const world of landWorlds.values()) world.tick(now);
     goldRooms?.tick(now);
@@ -12247,7 +12627,11 @@ export function addClient(
     wildsRedirect = true;
   }
 
-  const spawnHintForPlacement = wildsRedirect || roomRefused ? undefined : canvasGateRedirect
+  // homes: nobody but its people gets in by the address of a private home alone.
+  const homeRedirect = !homes.mayEnter(roomId, address);
+  if (homeRedirect) roomId = CHAMBER_ROOM_ID;
+
+  const spawnHintForPlacement = wildsRedirect || roomRefused || homeRedirect ? undefined : canvasGateRedirect
     ? { x: HUB_MAZE_EXIT_SPAWN.x, z: HUB_MAZE_EXIT_SPAWN.z }
     : spawnHint;
   
@@ -12627,6 +13011,8 @@ export function addClient(
   observeWork("welcome", performance.now() - welcomeStarted);
   logChatBacklogDelivered(conn.sessionId, address, roomId, chatBacklog);
   communityGames.resume(address);
+  if (!streamObserver) wsSafeSend(ws, featuresFor(address));
+  courses.arrive(address, roomId);
   worldcupSendGoalieStateToConn(conn, roomId);
   wsSafeSend(ws, buildMovementWatchActive(roomHasMovementWatchSubscribers(roomId)));
   sendRoomCatalog(ws, address);
@@ -12646,6 +13032,7 @@ export function addClient(
       address
     );
     broadcastOnlineCount();
+    friends.connected(address);
   }
 
   if (
@@ -12663,6 +13050,8 @@ export function addClient(
 
   // Says so when the Play Space they came for has closed.
   directInviteOnLobbyConnect(conn, roomRefused ? requestedRoomId : roomId, address);
+  // They came by the link of a private home, or a server restart ended their visit: show the front door.
+  if (homeRedirect && !streamObserver) homes.refused(requestedRoomId, address);
 
   /**
    * The last line may have gone out on a connection that was lost since. So the first one on this
@@ -12906,11 +13295,19 @@ export function addClient(
       const left = visitsLeft(address);
       wsSafeSend(ws, {
         type: "onlinePlayers",
-        players: listOnlinePlayersFor(address, currentRoomId, listOnlineRealPlayers(), (roomId) =>
-          onlineRoomAccess(roomId, address)
+        players: friends.screenOnline(
+          address,
+          listOnlinePlayersFor(address, currentRoomId, listOnlineRealPlayers(), (roomId) =>
+            onlineRoomAccess(roomId, address)
+          )
         ),
         ...(left === null ? {} : { visitsLeft: left }),
       } satisfies OutMsg);
+      return;
+    }
+
+    if (msg.type !== "friendsTravel" && String(msg.type).startsWith("friends")) {
+      if (!conn.streamObserver) friends.handle(address, msg);
       return;
     }
 
@@ -12993,7 +13390,7 @@ export function addClient(
         if (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(currentRoomId), address)) {
           return;
         }
-        if (communityGames.isPlaying(address)) return;
+        if (communityGames.isPlaying(address) || courses.isPlaying(address)) return;
         if (conn.challengeOpen) return;
         conn.challengeOpen = true;
         conn.challengeRaisedAtMs = Date.now();
@@ -13019,7 +13416,7 @@ export function addClient(
       if (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(currentRoomId), address)) {
         return;
       }
-      if (communityGames.isPlaying(address)) return;
+      if (communityGames.isPlaying(address) || courses.isPlaying(address)) return;
       const targetAddress = String(
         (msg as { targetAddress?: unknown }).targetAddress ?? ""
       ).trim();
@@ -13051,8 +13448,20 @@ export function addClient(
       wildsEngineFor(currentRoomId)?.handleMessage(address, msg);
       return;
     }
+    if (msg.type === "homes") {
+      if (!conn.streamObserver) homes.handle(address, msg);
+      return;
+    }
     if (msg.type === "addonCall") {
       if (rawInBytes <= ADDON_CALL_MAX_BYTES) communityGames.call(address, currentRoomId, msg);
+      return;
+    }
+    if (msg.type === "courses") {
+      // Delayed editor saves may arrive after travel. Never edit the next room with the previous draft.
+      if (msg.roomId !== undefined && msg.roomId !== currentRoomId) return;
+      if (rawInBytes <= COURSES_MESSAGE_MAX_BYTES && !conn.streamObserver && !conn.adminInvisible) {
+        courses.message(address, currentRoomId, msg);
+      }
       return;
     }
     if (msg.type === "mosquitoTag") {
@@ -13060,7 +13469,7 @@ export function addClient(
       if (connBlocksWorldEdit(conn)) return;
       if (conn.adminInvisible) return;
       if (conn.matchId || conn.pendingMatchId || conn.challengeOpen) return;
-      if (communityGames.isPlaying(address)) return;
+      if (communityGames.isPlaying(address) || courses.isPlaying(address)) return;
       if (!mosquitoTagAllowedInRoom(currentRoomId)) return;
       const action = String(
         (msg as { action?: unknown }).action ?? ""
@@ -13337,7 +13746,7 @@ export function addClient(
         widthTiles,
         heightTiles,
         address,
-        roomLimitFor(address, MAX_OWNED_ROOMS_PER_PLAYER),
+        ownedRoomLimit(address),
         displayName,
         isPublic
       );
@@ -13986,7 +14395,7 @@ export function addClient(
       return;
     }
 
-    if (msg.type === "joinRoom" || msg.type === "joinPlayer") {
+    if (msg.type === "joinRoom" || msg.type === "joinPlayer" || msg.type === "friendsTravel") {
       if (conn.streamObserver) return;
       // Online menu: go to where a player is now, under the menu's own rules.
       let followRoomId: string | null = null;
@@ -13996,11 +14405,13 @@ export function addClient(
         const target = wanted
           ? listOnlineRealPlayers().find((p) => compactAddress(p.address) === wanted)
           : undefined;
-        if (!target || !onlineRoomAccess(target.roomId, address).canJoin) {
+        // friends: they decide who may come to them.
+        const closed = target ? friends.visitProblem(target.address, address) : null;
+        if (!target || closed || !onlineRoomAccess(target.roomId, address).canJoin) {
           wsSafeSend(ws, {
             type: "joinRoomFailed",
             roomId: "",
-            reason: target ? "forbidden" : "not_found",
+            reason: target && closed !== "hidden" ? "forbidden" : "not_found",
           } satisfies OutMsg);
           return;
         }
@@ -14010,6 +14421,17 @@ export function addClient(
           wsSafeSend(ws, { type: "joinRoomFailed", roomId: "", reason: "visit_limit" } satisfies OutMsg);
           return;
         }
+      }
+      // friends: a party member said yes to going to their leader. Free, all other rules below apply.
+      if (msg.type === "friendsTravel") {
+        const leader = friends.travel(address, msg.place, msg.destination);
+        const leaderRoom = leader && findPlayerRoom(leader);
+        if (!leader || !leaderRoom) {
+          wsSafeSend(ws, { type: "joinRoomFailed", roomId: "", reason: "forbidden" } satisfies OutMsg);
+          return;
+        }
+        followRoomId = normalizeRoomId(leaderRoom);
+        followAddress = leader;
       }
       // Guests are confined to their Play Space; they cannot navigate to other rooms.
       if (address.startsWith("guest:")) {
@@ -14155,6 +14577,15 @@ export function addClient(
         } satisfies OutMsg);
         return;
       }
+      if (!homes.mayEnter(targetRoomId, address)) {
+        wsSafeSend(ws, {
+          type: "joinRoomFailed",
+          roomId: followRoomId ? "" : targetRoomId,
+          reason: "forbidden",
+        } satisfies OutMsg);
+        homes.refused(targetRoomId, address);
+        return;
+      }
       // Seed Play Space geometry before Join Spawn resolution. teleportPlayer also
       // calls this; doing it first avoids landing at lounge center (0,0) while the
       // template teleporter / Join Spawn is still unregistered.
@@ -14170,7 +14601,7 @@ export function addClient(
           )
         : resolveStandardJoinSpawn(targetRoomId);
       conn.lastTeleporterOrigin = undefined;
-      if (followRoomId) noteVisit(address);
+      if (msg.type === "joinPlayer") noteVisit(address);
       // worldcup: navigating to another room mid-Match forfeits to the opponent (same as
       // pressing Leave), then proceeds to the requested room - e.g. leaving a 1v1 to go
       // straight to the Free Play Field. A Spectator simply stops watching (`teleportPlayer`).
@@ -14220,7 +14651,7 @@ export function addClient(
       ) {
         return;
       }
-      if (!hasRoom(origin.roomId)) {
+      if (!hasRoom(origin.roomId) || !homes.mayEnter(normalizeRoomId(origin.roomId), address)) {
         if (normalizeRoomId(currentRoomId) !== CHAMBER_ROOM_ID) {
           teleportPlayer(
             conn,
@@ -14252,6 +14683,8 @@ export function addClient(
       if (movementBlockedByFreeze(Boolean(conn.frozen))) return;
       // wilds: stuck in the portal on the way out of the Overspace.
       if (wildsOverspace?.isLaunching(address)) return;
+      // courses: counting down, or being carried by a platform.
+      if (courses.holds(address)) return;
       // wilds: a manual walk cancels gathering / fighting / pending builds.
       wildsEngineFor(currentRoomId)?.onManualMove(address);
       // worldcup: during the post-goal kickoff freeze, both players are locked in place until
@@ -14377,23 +14810,30 @@ export function addClient(
       const nearest = msg.nearest === true;
       const goalLayer = nearest ? 0 : goalLayerEarly;
       const removed = baseRemovedReadonly(currentRoomId);
-      const noWalk = noWalkReadonly(currentRoomId);
+      const inCourse = courses.blocked(address);
+      const roomNoWalk = noWalkReadonly(currentRoomId);
+      const noWalk = inCourse ? new Set([...(roomNoWalk ?? []), ...inCourse.walls]) : roomNoWalk;
       const routeTo = (x: number, z: number) => {
-        const path = pathfindTerrain(
-          startNode.x,
-          startNode.z,
-          startNode.layer,
-          x,
-          z,
-          goalLayer,
-          placed,
-          extra,
-          currentRoomId,
-          removed,
-          moverCtx,
-          noWalk
-        );
-        return path && path.length > 0 ? path : null;
+        const find = (closed: ReadonlySet<string> | null) => {
+          const path = pathfindTerrain(
+            startNode.x,
+            startNode.z,
+            startNode.layer,
+            x,
+            z,
+            goalLayer,
+            placed,
+            extra,
+            currentRoomId,
+            removed,
+            moverCtx,
+            closed
+          );
+          return path && path.length > 0 ? path : null;
+        };
+        // Around the gates that are shut. With no way around, up to the gate, which then says that it is shut.
+        const shut = inCourse?.gates.filter((k) => k !== `${x},${z}`) ?? [];
+        return (shut.length ? find(new Set([...(noWalk ?? []), ...shut])) : null) ?? find(noWalk);
       };
       let full: ReturnType<typeof routeTo>;
       if (nearest) {
@@ -14422,7 +14862,7 @@ export function addClient(
       }
       if (!full || full.length === 0) {
         const prevWorld = { x: p.x, y: p.y, z: p.z };
-        const recovered = findRecoveryTerrainPath(
+        const recovered = inCourse ? null : findRecoveryTerrainPath(
           currentRoomId,
           p,
           dest,
@@ -14557,6 +14997,12 @@ export function addClient(
               text: "The room this teleporter leads to is gone.",
               at: Date.now(),
             } satisfies OutMsg);
+            return;
+          }
+          if (!homes.mayEnter(destinationRoomId, address)) {
+            // The id of a private room is its join code, so it is not named here.
+            wsSafeSend(ws, { type: "joinRoomFailed", roomId: "", reason: "forbidden" } satisfies OutMsg);
+            homes.refused(destinationRoomId, address);
             return;
           }
           if (destinationRoomId !== normalizeRoomId(currentRoomId)) {
@@ -18701,6 +19147,8 @@ export function addClient(
     // Find which room the player is currently in
     const playerCurrentRoom = findClientConnByWs(ws)?.roomId;
     if (playerCurrentRoom) {
+      // Before the place is remembered: a platform may have left them where there is no way back.
+      courses.disconnect(address);
       endSession(conn.sessionId, address, playerCurrentRoom, conn.sessionStartedAt);
       if (!conn.streamObserver) {
         setPlayerLastSession(compactAddress(address), {
@@ -18741,9 +19189,11 @@ export function addClient(
           ...(wasInvisible ? { adminInvisible: true } : {}),
         });
         broadcastOnlineCount();
+        friends.disconnected(address);
       }
       roomRecorder.occupancyChanged(playerCurrentRoom, hasPlayer(playerCurrentRoom));
       if (room.size === 0) clearWanderers(playerCurrentRoom);
+      if (!conn.streamObserver) homes.left(address);
     }
     // directInvite: detach from any Play Space (after the room delete above, so the empty
     // check sees this socket as gone) and tear the space down once it is empty.

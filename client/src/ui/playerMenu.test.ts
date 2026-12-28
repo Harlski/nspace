@@ -158,6 +158,37 @@ describe("createPlayerMenu in the Bottom Bar", () => {
     cleanup();
   });
 
+  it("lists friends, homes and experiences while they are open to this player", () => {
+    const { menu, listed, cleanup } = mount();
+    menu.setDensity("compact");
+    menu.open();
+    const world = () => listed().filter((id) => ["friends", "homes", "courses"].includes(id!));
+    expect(world()).toEqual([]);
+    menu.setWorldFeatures({ friends: true, homes: false, courses: true });
+    expect(world()).toEqual(["friends", "courses"]);
+    menu.setFriendRequests(1);
+    menu.setWorldFeatures({ friends: false, homes: true, courses: false });
+    expect(world()).toEqual(["homes"]);
+    expect(menu.root.classList.contains("player-menu--requests")).toBe(false);
+    cleanup();
+  });
+
+  it("shows a pending friend request count and clears it independently of Forum", () => {
+    const { menu, cleanup } = mount();
+    menu.setDensity("full");
+    menu.setWorldFeatures({ friends: true, homes: true, courses: true });
+    menu.setFriendRequests(2);
+    menu.open();
+    expect(menu.root.querySelector("[data-player-menu-item=friends]")?.textContent).toBe("Friends (2)");
+    expect(menu.root.classList.contains("player-menu--requests")).toBe(true);
+    menu.setForumUnread(true);
+    menu.setFriendRequests(0);
+    expect(menu.root.classList.contains("player-menu--requests")).toBe(false);
+    expect(menu.root.classList.contains("player-menu--unread")).toBe(true);
+    menu.close();
+    cleanup();
+  });
+
   it("runs the action of a bar button", () => {
     const { menu, cleanup } = mount();
     const seen: string[] = [];

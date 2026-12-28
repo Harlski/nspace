@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-28",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.16.0",
+      "line": ""
+    },
+    {
+      "file": "friends.webp",
+      "title": "Friends",
+      "line": "See who is around and start a party"
+    },
+    {
+      "file": "my-home.webp",
+      "title": "My home",
+      "line": "Furnished, with a guestbook"
+    },
+    {
+      "file": "experiences.webp",
+      "title": "Experiences",
+      "line": "Races, locked doors and treasure hunts"
+    },
+    {
+      "file": "room-settings.webp",
+      "title": "Room settings",
+      "line": "The buttons are back in the build bar"
+    },
+    {
+      "file": "switches.webp",
+      "title": "Three new switches",
+      "line": "Open each part when you are ready",
+      "in": "patchnotes"
+    }
+  ]
+}

@@ -16,6 +16,8 @@ export type OtherPlayerMenuRowId =
   | "play"
   | "playGame"
   | "viewProfile"
+  | "friends"
+  | "homes"
   | "whisper"
   | "more"
   | "administrative"
@@ -48,6 +50,8 @@ export type OtherPlayerMenuModelInput = {
   challengeOpen: boolean;
   tagCallOpen: boolean;
   viewerIsGameAdmin: boolean;
+  /** Asking to be friends, and going to their home. */
+  social?: { friends: boolean; homes: boolean };
   targetIsGameAdmin: boolean;
   targetFrozen: boolean;
   /** Community games this player can be asked to. */
@@ -83,6 +87,8 @@ export function buildOtherPlayerMenuModel(
     { id: "viewProfile", label: "View Profile", kind: "action" },
     { id: "whisper", label: "Whisper", kind: "action" },
   ];
+  if (input.social?.friends) actionRows.push({ id: "friends", label: t("world.friends"), kind: "action" });
+  if (input.social?.homes) actionRows.push({ id: "homes", label: t("world.visitHome"), kind: "action" });
   if (moreRows.length > 0) {
     actionRows.push({
       id: "more",

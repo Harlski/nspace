@@ -2191,6 +2191,7 @@ export class Game {
   private readonly removedBaseFloorKeys = new Set<string>();
   /** Soft-blocked floor tiles — mesh stays, walk rejects (ADR 0011). */
   private readonly noWalkFloorKeys = new Set<string>();
+  private runWalls: ReadonlySet<string> | null = null;
   /** Mining/claiming state for experimental claimable blocks */
   private miningState: {
     blockX: number;
@@ -12052,7 +12053,15 @@ export class Game {
 
   /** Trailing optional set for walk helpers; avoid allocating when empty. */
   private noWalkFloorArg(): ReadonlySet<string> | undefined {
+    if (this.runWalls) return new Set([...this.noWalkFloorKeys, ...this.runWalls]);
     return this.noWalkFloorKeys.size > 0 ? this.noWalkFloorKeys : undefined;
+  }
+
+  /** Walls of the experience this player is in, which nobody else walks into. Only for showing the way: the server decides. */
+  setRunWalls(keys: ReadonlySet<string> | null): void {
+    if (keys === this.runWalls) return;
+    this.runWalls = keys;
+    this.pathLineCache = null;
   }
 
   /** Tiles closed to building: the Hub safe zone, or wherever the room's own rule says no. */

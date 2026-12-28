@@ -462,6 +462,16 @@ test("leaving the room gives the game to the other, who can start another", () =
   assert.equal(w.call("B", "invite.ask", { addonId: "ttt", player: "C" }), "ok");
 });
 
+test("a rematch rechecks both seats when the first voter starts another activity", () => {
+  const w = world();
+  w.play("A", "B", "ttt");
+  w.pass(30_250);
+  assert.equal(w.call("A", "game.rematch"), "ok");
+  w.busy.add("A");
+  assert.equal(w.call("B", "game.rematch"), "busy");
+  assert.equal(w.state("B").phase, "result");
+});
+
 test("a rematch swaps who starts and keeps the count; one player alone does not start it", () => {
   const w = world();
   w.play("A", "B", "ttt");

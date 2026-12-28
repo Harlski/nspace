@@ -49,6 +49,25 @@ describe("buildOtherPlayerMenuModel", () => {
     ).toBe(false);
   });
 
+  it.each([
+    [{ friends: true, homes: true }, ["friends", "homes"]],
+    [{ friends: false, homes: true }, ["homes"]],
+    [{ friends: false, homes: false }, []],
+  ])("offers friendship and home visits while they are open: %o", (social, extra) => {
+    const view = buildOtherPlayerMenuModel({
+      username: "Visitor",
+      challengeOpen: false,
+      tagCallOpen: false,
+      viewerIsGameAdmin: false,
+      targetIsGameAdmin: false,
+      targetFrozen: false,
+      social,
+    });
+    expect(view.panels.actions?.rows.map((r) => r.id)).toEqual([
+      "viewProfile", "whisper", ...extra,
+    ]);
+  });
+
   it("admin viewer gets More → Administrative → Freeze/Unfreeze; admin targets disable Freeze", () => {
     const adminVsPlayer = buildOtherPlayerMenuModel({
       username: "Bob",

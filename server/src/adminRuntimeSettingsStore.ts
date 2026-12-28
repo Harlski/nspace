@@ -49,6 +49,10 @@ export type AdminRuntimeSettings = {
   landMode: LandModeSetting | null;
   /** Paid membership: `off`, `admin` (admins only, for testing) or `on`. Off until an admin opens it. */
   membershipMode: ShaperModeSetting;
+  /** Friends and parties, homes, and experiences (`connected/access.ts`). Off until an admin opens them. */
+  friendsMode: ShaperModeSetting;
+  homesMode: ShaperModeSetting;
+  coursesMode: ShaperModeSetting;
   /** Land: what rooms without a price of their own charge. Set in `/admin/land`. */
   landDefaults: LandPricing;
   /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
@@ -70,6 +74,9 @@ export type AdminRuntimeSettings = {
 
 /** Plain switches that are off until an admin turns them on. */
 export const REPLAY_SWITCHES = ["roomRecordingEnabled", "playTraceEnabled", "aiReviewEnabled"] as const;
+
+export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode"] as const;
+export type ConnectedModeKey = (typeof CONNECTED_MODES)[number];
 
 /** `auto` follows the clock, `fast` is a one-minute day for testing, the rest stand still. */
 const DAY_NIGHT_MODES = ["auto", "fast", "day", "sunset", "night", "sunrise", "off"] as const;
@@ -110,6 +117,9 @@ const DEFAULTS: AdminRuntimeSettings = {
   shaperMode: null,
   landMode: null,
   membershipMode: "off",
+  friendsMode: "off",
+  homesMode: "off",
+  coursesMode: "off",
   landDefaults: DEFAULT_LAND_PRICING,
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
@@ -163,6 +173,9 @@ function readStore(): StoreFile {
     merged.landMode = parseLandModeSetting((s as AdminRuntimeSettings).landMode);
     merged.membershipMode =
       parseShaperModeSetting((s as AdminRuntimeSettings).membershipMode) ?? DEFAULTS.membershipMode;
+    for (const key of CONNECTED_MODES) {
+      merged[key] = parseShaperModeSetting((s as AdminRuntimeSettings)[key]) ?? DEFAULTS[key];
+    }
     merged.landDefaults = { ...DEFAULT_LAND_PRICING, ...(s as Partial<AdminRuntimeSettings>).landDefaults };
     merged.publicRoomsHallEnabled =
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
@@ -214,6 +227,10 @@ export function getLandModeSetting(): LandModeSetting | null {
 
 export function getMembershipModeSetting(): ShaperModeSetting {
   return hotSettings().membershipMode;
+}
+
+export function getConnectedModeSetting(key: ConnectedModeKey): ShaperModeSetting {
+  return hotSettings()[key];
 }
 
 export function getLandDefaults(): LandPricing {
@@ -282,6 +299,9 @@ export function patchAdminRuntimeSettings(
   }
   if (patch.membershipMode !== undefined) {
     next.membershipMode = parseShaperModeSetting(patch.membershipMode) ?? cur.membershipMode;
+  }
+  for (const key of CONNECTED_MODES) {
+    if (patch[key] !== undefined) next[key] = parseShaperModeSetting(patch[key]) ?? cur[key];
   }
   if (patch.publicRoomsHallEnabled !== undefined) {
     next.publicRoomsHallEnabled = Boolean(patch.publicRoomsHallEnabled);

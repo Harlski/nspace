@@ -273,6 +273,10 @@ export type MosquitoTagWire = {
 };
 
 export type ServerMessage =
+  | ({ type: "connectedFeatures" } & import("../connected/shared.js").WorldFeatures)
+  | import("../connected/friends.js").FriendsMessage
+  | import("../connected/homes.js").HomesMessage
+  | import("../connected/courses.js").CoursesMessage
   // wilds: dev gathering / combat room messages (see client/src/wilds)
   | WildsServerMsg
   // land: shared map of player-owned zones (see client/src/land)

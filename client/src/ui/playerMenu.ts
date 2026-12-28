@@ -4,6 +4,7 @@ import {
   t,
   type SupportedLocale,
 } from "@nspace/i18n";
+import type { WorldFeatures, WorldPanel } from "../connected/shared.js";
 import { createFlagImg } from "./flags.js";
 import { hudBarIcon } from "./hudBarIcons.js";
 import { createLanguageModal } from "./languageModal.js";
@@ -12,6 +13,7 @@ import { onFeedbackHint, showFeedbackHint } from "../sound/feedbackApi.js";
 import { createSoundModal } from "../sound/soundModal.js";
 
 export type PlayerMenuItemId =
+  | WorldPanel
   | "profile"
   | "wardrobe"
   | "shop"
@@ -68,6 +70,8 @@ type ItemDef = {
   roomNav?: boolean;
   /** Hidden while membership is not on sale and this player has none. */
   membership?: boolean;
+  /** Hidden while it is closed to this player. */
+  world?: WorldPanel;
 };
 
 const FULL_PLAYER_ITEMS: ItemDef[] = [
@@ -79,6 +83,9 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "bag", labelKey: "playerMenu.bag" },
   { id: "achievements", labelKey: "playerMenu.achievements" },
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
+  { id: "friends", labelKey: "world.friends", world: "friends" },
+  { id: "homes", labelKey: "world.myHome", roomNav: true, world: "homes" },
+  { id: "courses", labelKey: "world.experiences", roomNav: true, world: "courses" },
   { id: "membership", labelKey: "playerMenu.membership", membership: true },
   { id: "forum", labelKey: "forum.title" },
   { id: "sound", labelKey: "sound.title" },
@@ -119,12 +126,14 @@ export type PlayerMenu = {
   /** Toggle Reset tutorial while in the Tutorial Room. */
   setResetTutorialVisible: (visible: boolean) => void;
   setMembershipVisible: (visible: boolean) => void;
+  setWorldFeatures: (features: WorldFeatures) => void;
   /** Display name shown in the pill left of the identicon (hidden when empty). */
   setName: (name: string) => void;
   /** Copy identicon src/hidden state from the top player bar image. */
   syncIdenticonFromBar: (barIdenticon: HTMLImageElement) => void;
   /** Dot on the Forum menu entry, and on the identicon while Forum is inside the drawer. */
   setForumUnread: (hasUnread: boolean) => void;
+  setFriendRequests: (count: number) => void;
   /** The window that is open; its button in the bar is marked. */
   setOpenWindow: (id: string | null) => void;
   onAction: (fn: (id: PlayerMenuItemId) => void) => void;
@@ -253,7 +262,9 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   let finishTutorialVisible = false;
   let resetTutorialVisible = false;
   let membershipVisible = false;
+  let world: WorldFeatures = { friends: false, homes: false, courses: false };
   let forumUnread = false;
+  let friendRequests = 0;
   let open = false;
   let confirmKind: PlayerMenuConfirmKind | null = null;
   let actionHandler: (id: PlayerMenuItemId) => void = () => {};
@@ -281,6 +292,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       if (item.finishTutorial && !finishTutorialVisible) return false;
       if (item.resetTutorial && !resetTutorialVisible) return false;
       if (item.membership && !membershipVisible) return false;
+      if (item.world && !world[item.world]) return false;
       return true;
     });
   }
@@ -346,6 +358,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     syncBar();
     const soundHint = !guestMode && showFeedbackHint();
     root.classList.toggle("player-menu--sound-hint", soundHint);
+    root.classList.toggle("player-menu--requests", !guestMode && friendRequests > 0);
     list.replaceChildren();
     for (const item of menuItems()) {
       const btn = document.createElement("button");
@@ -364,6 +377,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
             ? "playerMenu.returnToLastRoom"
             : item.labelKey
         );
+        if (item.id === "friends" && friendRequests > 0) label.textContent += ` (${friendRequests})`;
         btn.append(hudBarIcon(item.id), label);
       }
       if (item.destructive) {
@@ -678,6 +692,11 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       membershipVisible = visible;
       if (open && !confirmKind) renderList();
     },
+    setWorldFeatures(features: WorldFeatures) {
+      world = features;
+      if (!features.friends) friendRequests = 0;
+      renderList();
+    },
     setReturnToHubVisible(visible: boolean) {
       returnToHubVisible = visible;
       renderList();
@@ -717,6 +736,11 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
         triggerIdent.removeAttribute("src");
       }
     },
+    setFriendRequests(count: number) {
+      if (count === friendRequests) return;
+      friendRequests = count;
+      renderList();
+    },
     setForumUnread(hasUnread: boolean) {
       forumUnread = hasUnread;
       root.classList.toggle("player-menu--unread", hasUnread);
@@ -755,7 +779,7 @@ export function playerMenuItemLabelsForMode(
       if (item.shaperOnly && !inShaper) return false;
       if (item.finishTutorial && !finishTutorialVisible) return false;
       if (item.resetTutorial && !resetTutorialVisible) return false;
-      if (item.membership) return false;
+      if (item.membership || item.world) return false;
       return true;
     })
     .map((item) =>

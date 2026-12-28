@@ -6,6 +6,7 @@
  * Some belong together: a window opened `over` another keeps it open underneath, and closes with it.
  */
 export type WindowId =
+  | import("../connected/shared.js").WorldPanel
   | "profile"
   | "achievements"
   | "bag"

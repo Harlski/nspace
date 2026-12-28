@@ -8,7 +8,7 @@ import { formatLunaAsNimLabel } from "../advertiseConfig.js";
 import { getEffectivePlayerDisplayNames } from "../playerProfileStore.js";
 import { buildQrPayLoginDeepLink } from "../qrPayLogin.js";
 import { countRoomsOwnedBy } from "../roomRegistry.js";
-import { membershipOpenTo, roomLimitFor, visitsLeft } from "./access.js";
+import { membershipOpenTo, visitsLeft } from "./access.js";
 import {
   DEFAULT_CENTS,
   FREE_ROOMS,
@@ -27,7 +27,7 @@ import { freeItemsOf, membershipOf, patronWallets, walletKey } from "./store.js"
 const NUDGE_FROM_PLAYER_LEVEL = 2;
 const PATRONS_SHOWN = 500;
 
-function overview(wallet: string, roomsWhenOff: number): Record<string, unknown> {
+function overview(wallet: string, roomLimit: number): Record<string, unknown> {
   const open = membershipOpenTo(wallet);
   const now = membershipOf(wallet);
   const perDollar = lunaForCents(100);
@@ -40,7 +40,7 @@ function overview(wallet: string, roomsWhenOff: number): Record<string, unknown>
     endsAt: now?.endsAt ?? null,
     levelEndsAt: now?.levelEndsAt ?? null,
     visitsLeft: visitsLeft(wallet),
-    rooms: { owned: countRoomsOwnedBy(walletKey(wallet)), limit: roomLimitFor(wallet, roomsWhenOff) },
+    rooms: { owned: countRoomsOwnedBy(walletKey(wallet)), limit: roomLimit },
     freeItems: freeItemsOf(wallet),
     free: { rooms: FREE_ROOMS, visitsPerDay: FREE_VISITS_PER_DAY },
     levels: MEMBERSHIP_LEVELS.map((id) => ({ id, ...MEMBERSHIP_PERKS[id] })),
@@ -57,8 +57,7 @@ export function registerMembershipRoutes(
   deps: {
     requireJwt: RequestHandler;
     walletOf: (req: Request) => string | null;
-    /** Rooms everyone may own while membership is off. */
-    roomsWhenOff: number;
+    ownedRoomLimit: (wallet: string) => number;
     publicBaseUrl: () => string;
   }
 ): void {
@@ -79,7 +78,7 @@ export function registerMembershipRoutes(
   app.get("/api/membership/me", requireJwt, (req, res) => {
     const wallet = walletOf(req);
     if (!wallet) return void res.status(401).json({ error: "unauthorized" });
-    res.json(overview(wallet, deps.roomsWhenOff));
+    res.json(overview(wallet, deps.ownedRoomLimit(wallet)));
   });
 
   app.post("/api/membership/intent", requireJwt, async (req, res) => {

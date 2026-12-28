@@ -306,6 +306,7 @@ import {
   sanitizeRoomsJoinCodeInput,
 } from "./invite/playSpaceLayout.js";
 import { mountRoomCatalogPreview } from "./ui/roomCatalogPreview.js";
+import { mountConnectedWorld } from "./connected/index.js";
 import { createRoomMinimap } from "./ui/roomMinimap.js";
 import { showGetWalletPrompt } from "./invite/getWalletPrompt.js";
 import {
@@ -2869,17 +2870,74 @@ export function startGame(
     paidSound: () => sound.achievement(),
   });
   let pendingFollow = false;
+  const goToPlayer = (playerAddress: string): void => {
+    if (!ws || ws.readyState !== WebSocket.OPEN || tagBlocksRoomChange()) return;
+    pendingFollow = true;
+    beginRoomTransition("");
+    sendJoinPlayer(ws, playerAddress);
+  };
+  const goToRoom = (roomId: string): void => {
+    if (!ws || ws.readyState !== WebSocket.OPEN || tagBlocksRoomChange(roomId)) return;
+    if (normalizeRoomId(game.getRoomId()) === normalizeRoomId(roomId)) return;
+    pendingProfileJoinRoomId = roomId;
+    beginRoomTransition(roomId);
+    sendJoinRoom(ws, roomId);
+  };
+  let experiencesOpen = false;
+  const connected = streamMode || address.startsWith("guest:") ? null : mountConnectedWorld({
+    parent: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot,
+    game,
+    self: () => selfAddress,
+    token: () => token,
+    publicRoom: (id) => knownRooms.some(r => r.id === id && r.isPublic && !r.isDeleted),
+    publicNeeds: (id) => {
+      const room = knownRooms.find((r) => r.id === id);
+      return room && !canRoomGoPublic(room) ? { n: Math.max(0, room.buildScore), need: MIN_BUILDS_FOR_PUBLIC } : null;
+    },
+    ownRooms: () => knownRooms
+      .filter((r) => viewerOwnsRoom(r) && !r.isBuiltin && !r.isOfficial && !r.isDeleted)
+      .map((r) => ({ id: r.id, name: normalizeRoomCatalogDisplayName(r.displayName, r.id) })),
+    openRooms: () => openRoomsModal(),
+    roomSettings: (id) => {
+      openRoomsModal();
+      openEditRoom(id);
+    },
+    send(msg) {
+      if (ws?.readyState !== WebSocket.OPEN || selfAddress.startsWith("guest:")) return false;
+      if ("type" in msg) {
+        const homeTravel = msg.type === "homes" && "a" in msg && ["go", "enter", "create"].includes(String(msg.a));
+        if (msg.type === "friendsTravel" || homeTravel) {
+          if (game.isRoomChangePending()) {
+            hud.showBriefToast(t("world.changingRoom"));
+            return true;
+          }
+          if (tagBlocksRoomChange()) return true;
+          if (msg.type === "friendsTravel") {
+            pendingFollow = true;
+            beginRoomTransition("");
+          }
+        }
+      }
+      ws.send(JSON.stringify(msg));
+      return true;
+    },
+    toast: (text) => hud.showBriefToast(text),
+    join: goToRoom,
+    follow: goToPlayer,
+  }, overlayBack, (features) => {
+    experiencesOpen = features.courses;
+    hud.setWorldFeatures(features);
+    syncHudRoomBuildPerms();
+  });
+  if (connected) hud.onWorldPanel((id, player) => {
+    if (id === "courses" && (game.getBuildMode() || game.getFloorExpandMode())) selectPlayMode("walk");
+    connected.open(id, player);
+  });
   hud.onOnlineMenu({
     requestPlayers: () => {
       if (ws) sendListOnlinePlayers(ws);
     },
-    goToPlayer: (playerAddress) => {
-      if (!ws || ws.readyState !== WebSocket.OPEN || tagBlocksRoomChange()) return;
-      pendingFollow = true;
-      // The portal opens on the press; the server's answer can take a while.
-      beginRoomTransition("");
-      sendJoinPlayer(ws, playerAddress);
-    },
+    goToPlayer,
     openMembership: (usedUp) => {
       if (usedUp) membership.visitLimit();
       else void membership.open();
@@ -2898,13 +2956,7 @@ export function startGame(
     clearGuestInviteCookie();
     disposeToMenu();
   });
-  hud.onProfileRoomJoin((roomId) => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (normalizeRoomId(game.getRoomId()) === normalizeRoomId(roomId)) return;
-    pendingProfileJoinRoomId = roomId;
-    beginRoomTransition(roomId);
-    sendJoinRoomGuarded(ws, roomId);
-  });
+  hud.onProfileRoomJoin(goToRoom);
   const adminOverlay = installAdminOverlay(hudRoot, game, {
     enabled: isAdmin(address),
     allowMovementWatch: isAdmin(address),
@@ -3787,6 +3839,7 @@ export function startGame(
     ws = null;
     adminOverlay.destroy();
     holiday.destroy();
+    connected?.dispose();
     membership.dispose();
     dayNight.destroy();
     setSoundFeedbackHost(null);
@@ -4062,7 +4115,9 @@ export function startGame(
         (roomAllowExtraFloor &&
           !isCanvas &&
           (dynamicRoom || rid === HUB_ROOM_ID || rid === CHAMBER_ROOM_ID)));
+    const courses = experiencesOpen && !!row && !row.isBuiltin && !row.isOfficial && viewerOwnsRoom(row) && wsOpen;
     hud.setRoomBuildPerms({
+      courses,
       noWalk: roomAllowExtraFloor && welcomeAllowNoWalkFloorPaint,
       joinSpawn,
       roomSettings: backgroundHue || deployables,
@@ -4610,7 +4665,7 @@ export function startGame(
     removeSelectedPlacedObject();
   });
 
-  hud.onPlayModeSelect((mode) => {
+  function selectPlayMode(mode: "walk" | "build" | "floor"): void {
     if (document.activeElement === hud.getChatInput()) return;
     if (streamMode) return;
 
@@ -4662,7 +4717,8 @@ export function startGame(
       game.setRoomEntrySpawnPickHandler(null);
     }
     syncBuildHud();
-  });
+  }
+  hud.onPlayModeSelect(selectPlayMode);
 
   hud.onBuildPlacementStyle((patch) => {
     game.setPlacementBlockStyle(patch);
@@ -6318,6 +6374,8 @@ export function startGame(
   };
 
   const handleServerMessage = async (msg: ServerMessage): Promise<void> => {
+    if (connected && msg.type === "friendsState") hud.setFriendRequests(msg.incoming.length);
+    if (msg.type !== "welcome") connected?.receive(msg);
     if (isWildsServerMsg(msg)) {
       wilds.handleMessage(msg);
       return;
@@ -6686,6 +6744,7 @@ export function startGame(
       miningFx.clear();
       game.setSelf(msg.self.address, msg.self.displayName);
       selfAddress = msg.self.address;
+      connected?.receive(msg);
       syncGuestToolbarMode();
       hud.setBrandLinksPlayerDisplayName(msg.self.displayName);
 
@@ -8657,7 +8716,8 @@ export function startGame(
     const useTutorialEntry =
       sessionNimiqPay && opts?.needsTutorial === true && !streamMode;
     connectToRoom(initialRoomId, undefined, {
-      resume: !useTutorialEntry && !isInviteLobbyRoomId(initialRoomId),
+      // An explicit room link wins on entry. Later reconnects still resume the current room.
+      resume: !useTutorialEntry && !isInviteLobbyRoomId(initialRoomId) && !query.get("room")?.trim(),
       blackout: true,
     });
   }
@@ -8742,6 +8802,7 @@ export function startGame(
   window.addEventListener(
     "keydown",
     (e) => {
+      if (connected?.handleKey(e)) return;
       const ae = document.activeElement;
       const tag = ae?.tagName ?? "";
       const inFormField =
@@ -9038,6 +9099,7 @@ export function startGame(
     const dt = Math.min(0.05, rawMs / 1000);
     last = now;
     game.tick(dt);
+    connected?.frame(now);
     syncPortalEnterButton();
     syncTeleporterSetButton();
     syncBuildSelectionAnchor();

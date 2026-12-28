@@ -1,4 +1,5 @@
 import "./storeGuardStart.js"; // first: before any store loads
+import { closeConnectedDb, connectedDb } from "./connected/database.js";
 import { checkStoreFiles, refuseIfDamaged } from "./storeGuard.js";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -74,7 +75,7 @@ import {
   syncDayNightState,
   syncHolidayState,
   deliverAchievementUnlocksForWallet,
-  MAX_OWNED_ROOMS_PER_PLAYER,
+  ownedRoomLimit,
   notifyCosmeticUnlockGranted,
   notifyMembershipChanged,
   canTeleporterDestinationRoom,
@@ -99,6 +100,7 @@ import {
   renameLandZone,
   setRoomLand,
   applyLandMode,
+  connectedFeaturesChanged,
   getLandLateOrders,
   isClosedLand,
   markLandOrderRefunded,
@@ -444,6 +446,7 @@ import {
   type LandModeSetting,
   type ShaperModeSetting,
   getMembershipModeSetting,
+  CONNECTED_MODES,
   REPLAY_SWITCHES,
 } from "./adminRuntimeSettingsStore.js";
 import {
@@ -572,12 +575,13 @@ dotenv.config({ path: repoRootEnv });
 dotenv.config({ path: serverEnv });
 checkStoreFiles(); // files that .env moved
 refuseIfDamaged("rooms.json", "unlock-pad-grants.json");
+connectedDb(); // Not earlier, because .env can move it. A file that cannot be used stops the start here.
 const SWARM_ERROR_LOG_PATH =
   process.env.SWARM_ERROR_LOG_PATH ??
   path.join(__dirname, "../data/swarm-errors.log");
 installSwarmErrorForwarder(SWARM_ERROR_LOG_PATH);
 
-const PORT = Number(process.env.PORT) || 3001;
+const PORT = process.env.PORT === "0" ? 0 : Number(process.env.PORT) || 3001;
 /** Bind address: `0.0.0.0` accepts connections on all interfaces (LAN + localhost). Use `127.0.0.1` for local-only. */
 const HOST = process.env.HOST ?? "0.0.0.0";
 let JWT_SECRET = process.env.JWT_SECRET;
@@ -2708,7 +2712,7 @@ app.post("/api/cosmetics/unlock-sync", requireJwt, async (req, res) => {
 registerMembershipRoutes(app, {
   requireJwt,
   walletOf: jwtAddressFromReq,
-  roomsWhenOff: MAX_OWNED_ROOMS_PER_PLAYER,
+  ownedRoomLimit,
   publicBaseUrl: () => PUBLIC_BASE_URL,
 });
 registerMembershipDebugRoutes(app, {
@@ -3109,6 +3113,9 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     shaperMode?: ShaperModeSetting | null;
     landMode?: LandModeSetting;
     membershipMode?: ShaperModeSetting;
+    friendsMode?: ShaperModeSetting;
+    homesMode?: ShaperModeSetting;
+    coursesMode?: ShaperModeSetting;
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
     dayNightMode?: DayNightModeSetting;
@@ -3178,6 +3185,15 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     }
     patch.membershipMode = mode;
   }
+  for (const key of CONNECTED_MODES) {
+    if (!body || !Object.prototype.hasOwnProperty.call(body, key)) continue;
+    const mode = parseShaperModeSetting(body[key]);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_mode", key });
+      return;
+    }
+    patch[key] = mode;
+  }
   if (body && Object.prototype.hasOwnProperty.call(body, "holidayMode")) {
     const mode = parseHolidayModeSetting(body.holidayMode);
     if (!mode) {
@@ -3200,6 +3216,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
       : getAdminRuntimeSettings();
   if (patch.publicRoomsHallEnabled !== undefined) applyPublicRoomsHallSetting();
   if (patch.landMode !== undefined) applyLandMode();
+  if (CONNECTED_MODES.some((key) => patch[key] !== undefined)) connectedFeaturesChanged();
   if (patch.holidayMode !== undefined) syncHolidayState();
   if (patch.dayNightMode !== undefined) syncDayNightState();
   let shaperMoved = 0;
@@ -3540,7 +3557,10 @@ app.get("/api/rooms/:id/preview", (req, res) => {
       res.status(403).json({ error: "forbidden" });
       return;
     }
-    const layout = buildRoomPreviewLayout(snapshot);
+    const layout = buildRoomPreviewLayout({
+      ...snapshot,
+      doors: snapshot.doors.filter(d => canPreviewRoomLayout(d.targetRoomId, "")),
+    });
     const json = JSON.stringify(layout);
     body = {
       json,
@@ -5069,6 +5089,7 @@ function shutdown(signal: string): void {
   flushPublicDemotionNoticesSync();
   flushPlayerLastSessionSync();
   flushLoginStreaksSync();
+  closeConnectedDb();
   process.exit(0);
 }
 
@@ -5110,7 +5131,8 @@ server.listen(PORT, HOST, () => {
     const dev = devShopPriceLuna();
     if (dev != null) console.warn(`[cosmetic-unlock] COSMETIC_DEV_PRICE_NIM active: shop items cost ${dev} luna`);
   }
-  logListenUrls(PORT, HOST);
+  const bound = server.address();
+  logListenUrls(bound && typeof bound !== "string" ? bound.port : PORT, HOST);
   console.log(
     "[feedback] Telegram config:",
     JSON.stringify({

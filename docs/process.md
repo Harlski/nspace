@@ -38,6 +38,18 @@ Defined near the top of [server/src/rooms.ts](../server/src/rooms.ts), for examp
 
 Adjust when tuning feel or abuse resistance.
 
+## Social and room experience messages
+
+Friends, homes and experiences each have a switch in `/admin/settings` (`friendsMode`, `homesMode`, `coursesMode`: `off` by default, `admin`, `on`). [`access.ts`](../server/src/connected/access.ts) is the one place that asks for it. `connectedFeatures` `{ friends, homes, courses }` tells a client which of them to show, after `welcome` and whenever a switch changes. The server refuses messages of a closed feature.
+
+The Player Menu opens three windows managed by [the session controller](../client/src/connected/index.ts). [Room authority](../server/src/rooms.ts) supplies the authenticated sender and current room. Match the server messages in [the client union](../client/src/net/ws.ts).
+
+- [Friends](friends.md) uses `friends*` requests. `friendsTravel` checks the current party, place and destination token before applying room travel rules. `joinPlayer` honours availability.
+- [Homes](homes.md) uses `homes` with an action in `a` and replies in `op`. Check the home door for room changes even if a player knows the code.
+- [Experiences](experiences.md) uses `courses` with an operation in `op` and replies in `kind`. Editing and publishing check room ownership and draft revision. Participants move with the ordinary movement messages.
+
+Run `node --import tsx --test test/connectedWorld.test.ts` from the server workspace for a two-player test with its own temporary game server and database.
+
 ## WebSocket: optional `claimIntent` on `beginBlockClaim`
 
 Clients may send an optional string field **`claimIntent`** on **`beginBlockClaim`** ([client/src/net/ws.ts](../client/src/net/ws.ts) `sendBeginBlockClaim`). The server normalizes it to lowercase **`[a-z0-9_]`**, max **48** characters, and omits it when empty after normalization ([server/src/rooms.ts](../server/src/rooms.ts)). Each accepted begin is logged to the gameplay JSONL as **`begin_block_claim`** ([`ANALYTICS_EVENT_KINDS.beginBlockClaim`](../server/src/eventLog.ts)) with `claimId`, tile coordinates, and `claimIntent` when present. Current client slugs: **`world_ctx_adjacent`** (Mine from the world context menu while already cardinally beside the block), **`world_ctx_auto_walk`** (Mine from the menu or **primary-click** on the block from farther away; client pathfinds to a cardinal neighbor first), **`direct_adjacent_click`** (primary click on the block while already beside it — default hold duration). For **`world_ctx_adjacent`** and **`world_ctx_auto_walk`** only, the server requires **50% longer** adjacent hold than the default (`BLOCK_CLAIM_HOLD_MS` → **1.5×** in `blockClaimOffered.holdMs` and in the `completeBlockClaim` gate).
@@ -59,6 +71,8 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 
 | Variable | Where | Notes |
 |----------|--------|--------|
+| `CONNECTED_SQLITE_PATH` | server | Optional path for friends, homes and experiences. Defaults to `server/data/connected.sqlite`. Use a persistent writable directory. |
+| `PORT` | server | Defaults to 3001. Set 0 to have the OS assign a free port for an isolated test server. |
 | `JWT_SECRET` | server | Required for real auth; dev script uses a placeholder |
 | `MODERATION_STORE_FILE` | server | Optional JSON path for username bans, channel mutes, and Mining Restrictions (default `server/data/moderation.json`) |
 | `MINE_JACKPOT_MIN_NIM` | server | Payout from which a mined block shows the Jackpot burst (default `1.9`). Only changes the effect, never the amount |
@@ -94,7 +108,6 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | `DEV_AUTH_BYPASS` | server | `1` = skip signature verification (development only) |
 | `STREAM_OBSERVER_ADDRESSES` | server | Comma-separated Nimiq wallets allowed for cinema `?stream=1` observer sessions (full-board tile sync). **Merged** with wallets saved in **`/admin/settings`** (runtime JSON). **Unset everywhere = stream observer disabled for everyone.** Spaces inside an address are optional. |
 | `NODE_ENV` | server | `development` enables bypass flag pairing in some setups |
-| `PORT` | server | HTTP + WebSocket listen port (default `3001`) |
 | `FAKE_PLAYER_COUNT` | server | `0`–`32` NPC wanderers per eligible public official room (default **2**; display names prefixed with `[NPC]`; set `0` to disable) |
 | `VITE_DEV_AUTH_BYPASS` | client | `1` shows Dev login |
 | `VITE_ADMIN_ENABLED` | client | `true` shows Admin overlay (layout / fog / camera / avatar; **Layout** includes build HUD **inspector preview** per-profile scale + ground-plane pan — **default** (blocks, gates, signposts, terrain thumbs), **billboard**, **teleporter** — persisted as JSON `localStorage` key `nspace_inspector_preview_layouts_v2`; legacy `nspace_inspector_preview_display_scale` / `_pan_*` migrate into **default** only). **Watch** / Movement Watch stays hidden unless the wallet is on the admin allowlist |

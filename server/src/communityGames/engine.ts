@@ -303,7 +303,8 @@ export class CommunityGames {
         return null;
       case "game.rematch":
         if (g.phase !== "result" || !seat || g.seats.some((s) => s.gone)) return "not-now";
-        if (this.host.busyElsewhere(roomId, address)) return "busy";
+        // The first voter may have started a room experience or joined Tag since voting.
+        if (g.seats.some((s) => !this.free(s.address, roomId))) return "busy";
         g.rematch.add(seat.ref);
         if (g.rematch.size === 2) this.start(g);
         this.publish(g);
