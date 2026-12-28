@@ -107,6 +107,7 @@ import {
   nimiqWalletRecipientDeepLink,
 } from "../socialLinks.js";
 import { nimiqIconUseMarkup, nimiqIconifyMarkup } from "./nimiqIcons.js";
+import { chatFold } from "./chatFold.js";
 import { createWorldContextMenu, type WorldContextMenuItem } from "./worldContextMenu.js";
 import {
   buildOtherPlayerMenuModel,
@@ -454,6 +455,8 @@ export function createHud(
   /** Player hid the chat via minimize; persisted in localStorage until cleared. */
   isChatMinimized: () => boolean;
   setChatMinimized: (minimized: boolean) => void;
+  /** On a phone: close the chat for as long as a game needs the room. The player can still open it. */
+  makeRoomForGame: (on: boolean) => void;
   /**
    * Force-hide the entire chat row (composer + log + restore chip). Used during the
    * Tutorial Room lesson; does not change the player's persisted minimize preference.
@@ -7621,6 +7624,13 @@ export function createHud(
     }
   }
 
+  const gameChat = chatFold({
+    isClosed: () => chatMinimized,
+    isTyping: () => document.activeElement === chatInput,
+    set: (closed) => setChatMinimizedState(closed, false),
+  });
+  chatInput.addEventListener("blur", () => gameChat.stoppedTyping());
+
   function setChatHiddenForTutorialState(hidden: boolean): void {
     if (chatHiddenForTutorial === hidden) return;
     chatHiddenForTutorial = hidden;
@@ -7636,6 +7646,7 @@ export function createHud(
   function setChatMinimizedState(min: boolean, persist: boolean): void {
     applyChatMinimizedUi(min);
     if (!persist) return;
+    gameChat.byPlayer();
     try {
       if (min) {
         localStorage.setItem(LS_HUD_CHAT_MINIMIZED, "1");
@@ -17439,6 +17450,10 @@ export function createHud(
       if (activeChatTab !== tab && (isSystem || spaceOpen) && !(opts?.historical && !isSystem)) {
         chatTabParts[tab].btn.classList.add("chat-tabs__btn--has-unread");
       }
+      // The player did not close the chat, so the button says that somebody wrote.
+      if (gameChat.isFolded() && !isSystem && !opts?.historical && !opts?.profileIsSelf) {
+        chatRestoreBtn.classList.add("chat-row__restore--has-unread");
+      }
       lastChatLineAt = Date.now();
       chatPanel.classList.remove("chat-panel--log-collapsed");
       clearChatLogCollapseTimers();
@@ -17488,6 +17503,11 @@ export function createHud(
     isChatMinimized: () => chatMinimized,
     setChatMinimized(minimized: boolean) {
       setChatMinimizedState(minimized, true);
+    },
+    makeRoomForGame(on: boolean) {
+      ui.classList.toggle("hud--game-on-phone", on);
+      if (on) gameChat.start();
+      else gameChat.end();
     },
     setChatHiddenForTutorial(hidden: boolean) {
       setChatHiddenForTutorialState(hidden);

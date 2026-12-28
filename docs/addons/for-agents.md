@@ -107,7 +107,7 @@ type Move = {
 - Text on screen comes from `strings` in `addon.json` through `space.t()`. `en` is complete.
 - Names are written with `textContent`.
 - It works for `space.me === null`, for a state that arrives at any point of a game, and for a refused call.
-- It fits 320 pixels in width and stays under `--max-height`.
+- It fits 270 pixels in width and stays under `--max-height`, which is about 220 pixels on a phone held sideways.
 - Pieces differ in shape, not only in color. Animations respect `prefers-reduced-motion`.
 - Source is readable: no build output, no line over 400 characters.
 

@@ -59,6 +59,15 @@ export function adminUiCss(): string {
       .ms-site .adm-table th:first-child, .ms-site .adm-table td:first-child { padding-left: 0.9rem; }
       .ms-site .adm-table th:last-child, .ms-site .adm-table td:last-child { padding-right: 0.9rem; }
     }
+    @media (pointer: coarse) {
+      .adm-input { height: 2.6rem; font-size: 16px; }
+      .adm-text { font-size: 16px; }
+      .adm-btn { min-height: 2.6rem; }
+      .adm-seg span, .adm-seg button { padding: 0.65rem 0.8rem; }
+      .adm-switch { width: 3.3rem; height: 1.9rem; }
+      .adm-switch::after { width: 1.5rem; height: 1.5rem; }
+      .adm-switch:checked::after { transform: translateX(1.4rem); }
+    }
     .adm-pager { display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 0.55rem; border-top: 1px solid #1e293a; font-size: 0.8rem; color: #9fb0c7; }
     .adm-badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700; text-transform: capitalize; background: #1e293b; color: #a9b8cc; }
     .adm-badge--blue { background: #1e3a5f; color: #93c5fd; }

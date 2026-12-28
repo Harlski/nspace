@@ -11,7 +11,7 @@
   <body>
     <div id="app" class="rp">
       <header class="rp-top">
-        <a class="rp-back" id="back" href="/admin/replay">← All visits</a>
+        <a class="rp-back" id="back" href="/admin/replay">← <span id="backTo">All visits</span></a>
         <span class="rp-turn">
           <button type="button" id="older" title="Their visit before this one ([)" aria-label="Their visit before this one" hidden>‹</button>
           <button type="button" id="newer" title="Their visit after this one (])" aria-label="Their visit after this one" hidden>›</button>
@@ -53,7 +53,10 @@
         <div class="rp-controls">
           <button type="button" class="rp-play" id="play" title="Play or pause (Space)" aria-label="Play">▶</button>
           <span class="rp-clock" id="clock"></span>
+          <button type="button" class="rp-step" id="back5" aria-label="5 seconds back">-5 s</button>
+          <button type="button" class="rp-step" id="on5" aria-label="5 seconds on">+5 s</button>
           <div class="rp-speeds" id="speeds" role="group" aria-label="Speed"></div>
+          <select class="rp-speed" id="speed" aria-label="Speed"></select>
           <label class="rp-check"><input type="checkbox" id="skip" checked /> Skip idle time</label>
           <div class="rp-spacer"></div>
           <button type="button" id="prevSnag" title="Previous snag (P)">‹ Snag</button>
@@ -62,9 +65,18 @@
           <button type="button" id="mark" title="Keep this part, for a Clip or to show somebody (M)">Mark this moment</button>
           <button type="button" id="clip" title="Make an upright video of it" hidden>Make a Clip</button>
           <button type="button" id="copy" title="Copy a link to this moment">Copy link</button>
+          <button type="button" class="rp-more" id="more" aria-haspopup="dialog" aria-label="More">⋯</button>
         </div>
         <div class="rp-timeline" id="timeline"></div>
       </footer>
+      <dialog class="rp-sheet" id="sheet" aria-label="More">
+        <div class="rp-sheet-in">
+          <button type="button" class="rp-close" id="sheetClose" aria-label="Close">×</button>
+          <div class="rp-sheet-row" id="sheetView"></div>
+          <div class="rp-sheet-set" id="sheetSet"></div>
+          <div class="rp-sheet-row" id="sheetDo"></div>
+        </div>
+      </dialog>
     </div>
     <script type="module" src="/src/replay/main.ts"></script>
   </body>

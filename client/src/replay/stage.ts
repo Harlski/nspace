@@ -5,6 +5,7 @@ import type { PlayerState } from "../types.js";
 import type { Look, MarkKind, RoomLayout, Walk } from "./api.js";
 import { HeatScale } from "./heatScale.js";
 import type { Pose } from "./timeline.js";
+import { TwoFingers } from "./twoFingers.js";
 import { WorldPlayer, type World } from "./world.js";
 
 /** Everything here draws on top of the room, so tall blocks never hide what the player did. */
@@ -28,6 +29,8 @@ const DRAG_TURN = 0.007;
 const DRAG_TILT = 0.005;
 /** A press that moves less than this is a click. */
 const CLICK_PX = 5;
+/** … or a finger, which is never that steady. */
+const TAP_PX = 10;
 /** Clicking picks a player this near on screen. */
 const PICK_PX = 34;
 const SAME_SPOT_PX = 8;
@@ -631,38 +634,39 @@ export class ReplayStage {
     /** The right button, or Shift, turns the view as in the game. */
     let turning = false;
     let pressed: { x: number; y: number } | null = null;
+    let fingers: TwoFingers | null = null;
+    const both = (): [{ x: number; y: number }, { x: number; y: number }] => [...pointers.values()] as never;
     on("contextmenu", (e) => e.preventDefault());
     on("pointerdown", (e) => {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.input.setPointerCapture(e.pointerId);
       turning = e.button === 2 || e.shiftKey;
       pressed = pointers.size === 1 && !turning ? { x: e.clientX, y: e.clientY } : null;
+      fingers = pointers.size === 2 ? new TwoFingers(...both()) : null;
     });
     on("pointermove", (e) => {
       const was = pointers.get(e.pointerId);
       if (!was) return;
-      if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < CLICK_PX) return;
+      if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < (e.pointerType === "touch" ? TAP_PX : CLICK_PX)) return;
       pressed = null;
-      if (pointers.size === 2) {
-        const other = [...pointers].find(([id]) => id !== e.pointerId)![1];
-        const before = Math.hypot(was.x - other.x, was.y - other.y);
-        const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
-        if (before > 0 && after > 0) this.zoom(before / after, (e.clientX + other.x) / 2, (e.clientY + other.y) / 2);
-        const twist = Math.atan2(e.clientY - other.y, e.clientX - other.x) - Math.atan2(was.y - other.y, was.x - other.x);
-        this.swing(Math.atan2(Math.sin(twist), Math.cos(twist)), 0);
-      } else if (turning) this.swing((was.x - e.clientX) * DRAG_TURN, (e.clientY - was.y) * DRAG_TILT);
-      else this.pan(was, { x: e.clientX, y: e.clientY });
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers) {
+        const m = fingers.move(...both());
+        if (m && m.spread !== 1) this.zoom(1 / m.spread, m.x, m.y);
+        else if (m && (m.turn || m.slide)) this.swing(m.turn, m.slide * DRAG_TILT);
+      } else if (turning) this.swing((was.x - e.clientX) * DRAG_TURN, (e.clientY - was.y) * DRAG_TILT);
+      else if (pointers.size === 1) this.pan(was, { x: e.clientX, y: e.clientY });
     });
     on("pointerup", (e) => {
       pointers.delete(e.pointerId);
+      fingers = null;
       const who = pressed && this.pickPerson(e.clientX, e.clientY);
       pressed = null;
       if (who) this.onPick(who);
     });
     on("pointercancel", (e) => {
       pointers.delete(e.pointerId);
-      pressed = null;
+      pressed = fingers = null;
     });
     on("wheel", (e) => {
       e.preventDefault();

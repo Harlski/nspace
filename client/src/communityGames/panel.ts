@@ -17,6 +17,9 @@ export type PanelHost = {
   frameOrigins?: readonly string[];
 };
 
+/** A phone on its side. The same as in `style.css`. */
+const ON_ITS_SIDE = "(max-height: 480px) and (min-width: 560px)";
+
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -160,6 +163,8 @@ export class GamePanel {
   }
 
   private maxHeight(): number {
+    // There the board has a place of its own, as high as the panel.
+    if (matchMedia(ON_ITS_SIDE).matches) return this.board.clientHeight;
     const room = this.root.parentElement?.clientHeight ?? innerHeight;
     // On a phone the world above the panel stays visible.
     return Math.round(Math.min(innerWidth < 700 ? room * 0.36 : room * 0.5, 380));

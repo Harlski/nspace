@@ -19,6 +19,8 @@ export class HeatOverlay {
     });
     const input = $("input");
     input.addEventListener("pointermove", (e) => this.tip(e));
+    // A finger does not hover, so it taps the tile. This comes after its "pointerleave".
+    input.addEventListener("click", (e) => this.tip(e));
     input.addEventListener("pointerleave", () => ($("tip").hidden = true));
   }
 
@@ -63,7 +65,7 @@ export class HeatOverlay {
     }
   }
 
-  private tip(e: PointerEvent): void {
+  private tip(e: MouseEvent): void {
     const tip = $("tip");
     const cells = this.cells();
     const metric = HEAT_METRICS.find((m) => m.id === this.select.value);

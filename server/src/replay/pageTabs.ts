@@ -16,6 +16,12 @@ export function replayTabsCss(): string {
     .rp-chip button { border: 0; background: none; color: #d5e0ee; font: inherit; font-size: 0.8rem; padding: 0.3rem 0.2rem 0.3rem 0.75rem; cursor: pointer; }
     .rp-chip button + button { padding: 0.3rem 0.65rem 0.3rem 0.35rem; color: #8b9cb3; }
     .rp-chip button:hover { color: #fff; }
+    @media (pointer: coarse) {
+      .rp-chip button, .rp-chip button + button { min-width: 2.6rem; min-height: 2.6rem; }
+      .rp-link { min-height: 2.6rem; padding-inline: 0.5rem; }
+      details.adm-card > summary { padding-block: 1rem; }
+    }
+    .rp-limits small { color: #8b9cb3; }
     .rp-link { border: 0; background: none; padding: 0.3rem 0.2rem; color: var(--ms-link, #79b8ff); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
     .rp-ai { padding: 0.2rem 0.9rem 0.9rem; font-size: 0.86rem; font-weight: 400; line-height: 1.5; color: #d8e2f0; overflow-wrap: anywhere; }
     .ms-site .rp-ai :is(p, li) { font-weight: 400; }
@@ -25,6 +31,7 @@ export function replayTabsCss(): string {
     .rp-ai li { margin: 0.25rem 0; }
     .rp-ai a { color: var(--ms-link, #79b8ff); }
     .rp-clue small { display: block; color: #8b9cb3; font-size: 0.72rem; font-weight: 400; white-space: nowrap; }
+    @media (max-width: 640px) { .rp-clue small { white-space: normal; } }
     .rp-over { color: #fcd34d; font-weight: 600; }
     .rp-more td { background: #101823; }
     .rp-more td > div { position: sticky; left: 0.9rem; width: 100%; max-width: calc(100vw - 4.6rem); }
@@ -190,7 +197,8 @@ export function replayTabsClientJs(): string {
           b.visits.map(function (v) {
             return "<tr data-href='" + esc(visitHref(v)) + "'><td class='adm-nowrap'>" + whoHtml(v.address, v.player) + "</td><td class='adm-nowrap adm-dim'>" + admDate(v.startedAt) + "</td><td class='adm-nowrap rp-num'>" + lasted(v.activeMs) +
               "</td><td class='adm-hide-sm adm-dim'>" + STEP_NAMES[v.stop] + (v.cameBack ? " <span class='adm-badge adm-badge--green'>came back</span>" : "") + "</td><td class='adm-hide-sm adm-dim'>" + didHtml(v) + "</td><td class='adm-hide-sm adm-dim'>" + esc(v.device || "-") +
-              "</td><td>" + snagHtml(v) + "</td><td><a class='rp-watch' href='" + esc(visitHref(v)) + "'>Watch</a></td></tr>";
+              "</td><td>" + snagHtml(v) + "</td><td><a class='rp-watch' href='" + esc(visitHref(v)) + "'>Watch</a></td></tr>" +
+              alsoRow("data-href='" + esc(visitHref(v)) + "'", [STEP_NAMES[v.stop], v.cameBack ? "came back" : "", didHtml(v), esc(v.device || "")]);
           }).join("") + "</tbody></table></div>" : "<p class='adm-empty'>Nobody stopped there</p>");
     $("note").textContent = "New means that the wallet never signed in before the chosen days. Guests are left out, because they are somebody new every time. Times are for the typical player who got there." + (b.total > b.visits.length ? " The list shows the newest " + num(b.visits.length) + "." : "");
     admLoadIdenticons($("list"));
@@ -212,6 +220,8 @@ export function replayTabsClientJs(): string {
     silent: { name: "No page", ask: "Blocks without a game page: at least", get: function (p) { return p.silent; },
       show: function (p) { return num(p.silent); }, title: "Blocks mined while the game page sent nothing at all, which a real page always does" },
   };
+  /** On a phone these are on the line below the row. */
+  var BELOW = ["longest", "still", "silent"];
   var review = null;
   var openRow = "";
   var aiSaid = {};
@@ -220,7 +230,7 @@ export function replayTabsClientJs(): string {
     return limit !== undefined && v !== null && (CLUES[k].below ? v <= limit : v >= limit);
   }
   function clueCell(k, p) {
-    var hidden = k === "still" || k === "silent" ? " adm-hide-sm" : "";
+    var hidden = BELOW.indexOf(k) >= 0 ? " adm-hide-sm" : "";
     if (CLUES[k].get(p) === null || (k === "silent" && !review.traceDays)) return "<td class='rp-num adm-dim" + hidden + "'>-</td>";
     var ahead = p.ahead[k];
     return "<td class='rp-num rp-clue" + hidden + "'><span class='" + (over(k, p) ? "rp-over" : "") + "'>" + CLUES[k].show(p) + "</span>" +
@@ -250,14 +260,17 @@ export function replayTabsClientJs(): string {
     var wasOpen = open && open.open;
     $("list").innerHTML = (players.length
       ? "<div class='adm-scroll'><table class='adm-table'><thead><tr><th>Player</th><th class='rp-num'>Mined</th>" + Object.keys(CLUES).map(function (k) {
-          return "<th class='rp-num" + (k === "still" || k === "silent" ? " adm-hide-sm" : "") + "' title='" + esc(CLUES[k].title) + "'>" + CLUES[k].name + "</th>";
+          return "<th class='rp-num" + (BELOW.indexOf(k) >= 0 ? " adm-hide-sm" : "") + "' title='" + esc(CLUES[k].title) + "'>" + CLUES[k].name + "</th>";
         }).join("") + "<th></th></tr></thead><tbody>" + players.map(function (p) {
           return "<tr data-player='" + esc(p.address) + "' data-href='#'><td class='adm-nowrap'>" + whoHtml(p.address, p.player) + badges(p) + "</td><td class='rp-num'>" + num(p.mined) + "</td>" +
-            Object.keys(CLUES).map(function (k) { return clueCell(k, p); }).join("") + "<td><button type='button' class='rp-link' aria-expanded='" + (openRow === p.address) + "'>" + (openRow === p.address ? "Close" : "Look") + "</button></td></tr>" + (openRow === p.address ? moreRow(p) : "");
+            Object.keys(CLUES).map(function (k) { return clueCell(k, p); }).join("") + "<td><button type='button' class='rp-link' aria-expanded='" + (openRow === p.address) + "'>" + (openRow === p.address ? "Close" : "Look") + "</button></td></tr>" +
+            alsoRow("data-player='" + esc(p.address) + "' data-href='#'", BELOW.map(function (k) {
+              return CLUES[k].get(p) === null || (k === "silent" && !review.traceDays) ? "" : CLUES[k].name + ": <span class='" + (over(k, p) ? "rp-over" : "") + "'>" + CLUES[k].show(p) + "</span>";
+            })) + (openRow === p.address ? moreRow(p) : "");
         }).join("") + "</tbody></table></div>"
       : "<p class='adm-empty'>Nobody mined enough on these days to compare</p>") +
       "<details class='adm-card' style='border-width:1px 0 0;border-radius:0;margin:0'" + (wasOpen ? " open" : "") + "><summary>Our limits</summary><form class='rp-limits' id='limits'>" +
-      Object.keys(CLUES).map(function (k) { return "<label>" + CLUES[k].ask + "<input class='adm-input' type='number' step='any' min='0' name='" + k + "' value='" + (review.limits[k] === undefined ? "" : review.limits[k]) + "'/></label>"; }).join("") +
+      Object.keys(CLUES).map(function (k) { return "<label>" + CLUES[k].ask + "<input class='adm-input' type='number' step='any' min='0' name='" + k + "' value='" + (review.limits[k] === undefined ? "" : review.limits[k]) + "'/><small>" + CLUES[k].name + ": " + esc(CLUES[k].title) + "</small></label>"; }).join("") +
       "<label>Compare players with at least this many blocks<input class='adm-input' type='number' min='1' name='minMined' value='" + (review.limits.minMined === undefined ? "" : review.limits.minMined) + "'/></label>" +
       "<label>&nbsp;<button class='adm-btn' type='submit'>Save</button></label></form><p class='adm-hint' style='padding:0 0.9rem 0.9rem'>A value past its limit turns yellow. Nothing else happens. Limits stay on this server and are not in the public code.</p></details>";
     admLoadIdenticons($("list"));
@@ -329,7 +342,8 @@ export function replayTabsClientJs(): string {
     var href = esc("/replay.html?moment=" + m.id);
     return "<tr data-href='" + href + "'><td><b>" + esc(m.title) + "</b>" + (m.note ? "<br/><span class='adm-dim'>" + esc(m.note) + "</span>" : "") + "</td><td class='adm-dim'>" + esc(m.roomName) + "</td><td class='adm-nowrap adm-dim'>" + admDate(m.t0) +
       "</td><td class='adm-nowrap rp-num'>" + lasted(m.t1 - m.t0) + "</td><td class='adm-hide-sm adm-dim'>" + (m.who ? esc(m.who.displayName) + (m.who.inVideos ? " <span class='adm-badge adm-badge--green'>name may show</span>" : "") : "-") +
-      (m.recorded ? "" : " <span class='adm-badge' title='The room was not recorded then, so no Clip can be made of it'>no recording</span>") + "</td><td class='adm-nowrap'><a class='rp-watch' href='" + href + "'>Watch</a> <button type='button' class='rp-link' data-delete='" + m.id + "'>Delete</button></td></tr>";
+      (m.recorded ? "" : " <span class='adm-badge' title='The room was not recorded then, so no Clip can be made of it'>no recording</span>") + "</td><td class='adm-nowrap'><a class='rp-watch' href='" + href + "'>Watch</a> <button type='button' class='rp-link' data-delete='" + m.id + "'>Delete</button></td></tr>" +
+      alsoRow("data-href='" + href + "'", [m.who ? esc(m.who.displayName) + (m.who.inVideos ? " (name may show)" : "") : "", m.recorded ? "" : "no recording, so no Clip"]);
   }
   async function showMoments(mine) {
     var out = await admApi("/api/admin/replay/moments");

@@ -25,6 +25,9 @@ const REFUSED: Readonly<Record<string, string>> = {
 const getLocale = (): string => getSharedTranslator().getLocale();
 const ANSWER_MS = 8000;
 
+/** Where the panel lies over the players or beside the chat, as in `style.css`. */
+const PHONE = "(max-width: 699px), (max-height: 480px)";
+
 /** `OPEN_AT` of `rps/showdown.ts`, which is loaded only when somebody plays. Tested to be equal. */
 export const BOX_OPENS_MS = 900;
 
@@ -38,6 +41,8 @@ export type CommunityGamesOptions = {
   notice: (text: string) => void;
   confirmLeave: () => Promise<boolean>;
   frameOrigins: readonly string[];
+  /** The panel needs the room of the chat, or gives it back. */
+  needsRoom: (yes: boolean) => void;
   sound: { countdown(ms: number): void; countdownOff(): void; move(): void; win(): void; rps(cue: RpsCue): void };
 };
 
@@ -81,8 +86,10 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
   }
 
   function closePanel(): void {
-    panel?.destroy();
+    if (!panel) return;
+    panel.destroy();
     panel = null;
+    o.needsRoom(false);
   }
 
   const playing = (): boolean => state?.me != null && (state.phase === "starting" || state.phase === "playing");
@@ -123,6 +130,7 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
         { lang: getLocale, call, close: () => void close(), picture: identiconDataUrl, frameOrigins: o.frameOrigins },
         next
       );
+      if (matchMedia(PHONE).matches) o.needsRoom(true);
     }
     o.game.requestRenderFor(100);
   }

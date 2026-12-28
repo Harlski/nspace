@@ -36,6 +36,22 @@ export function adminReplayPageHtml(): string {
     .rp-snags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
     .rp-snags .adm-badge { text-transform: none; }
     .rp-watch { color: var(--ms-link, #79b8ff); font-weight: 600; text-decoration: none; }
+    .rp-also { display: none; }
+    @media (max-width: 640px) {
+      .rp-also { display: table-row; }
+      .ms-site .adm-table .rp-also td { padding-top: 0; border-top: 0; font-size: 0.78rem; font-weight: 400; color: #8b9cb3; }
+      .rp-dates { display: flex; width: 100%; }
+      .rp-dates .adm-input { flex: 1; padding: 0 0.4rem; }
+      #filters select { flex: 1 1 34%; padding: 0 0.4rem; }
+      #filters #snag { flex-basis: 56%; }
+      #stats span { display: block; line-height: 1.3; }
+      #stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (pointer: coarse) {
+      .rp-check { min-height: 2.6rem; }
+      .rp-check input { width: 1.25rem; height: 1.25rem; }
+      .adm-table .rp-watch, .adm-table .admin-player-link { display: inline-block; padding: 0.5rem 0; }
+    }
     .rp-busy { opacity: 0.5; pointer-events: none; }
     .rp-note { margin: 0 0 1rem; }
     .rp-note a { color: #7ab8ff; }
@@ -201,21 +217,29 @@ export function adminReplayPageHtml(): string {
     if (s.chats) parts.push(plural(s.chats, "message"));
     return parts.join(", ");
   }
+  /** On a phone: what the hidden columns say, on a line below the row it goes with. */
+  function alsoRow(attrs, parts) {
+    parts = parts.filter(Boolean);
+    return parts.length ? "<tr class='rp-also' " + attrs + "><td colspan='8'>" + parts.join(" · ") + "</td></tr>" : "";
+  }
+  function roomsText(rooms) { return esc(rooms.slice(0, 2).join(", ")) + (rooms.length > 2 ? " +" + (rooms.length - 2) : ""); }
   function visitHref(s) { return "/replay.html?session=" + encodeURIComponent(s.sessionId) + "&day=" + s.day; }
   function visitRow(s, names) {
     var who = s.address.indexOf("guest:") === 0 ? esc(s.player.displayName)
       : admIdentImg(s.address) + adminPlayerLinkHtml({ wallet: s.address, username: s.player.username, displayName: s.player.displayName });
     var rooms = s.rooms.map(function (r) { return roomLabel(names, r); });
     var device = [s.device, s.nimiqPay ? "Nimiq Pay" : ""].filter(Boolean).join(", ");
-    return "<tr data-href='" + esc(visitHref(s)) + "'>" +
+    var href = "data-href='" + esc(visitHref(s)) + "'";
+    return "<tr " + href + ">" +
       "<td class='adm-nowrap'>" + who + "</td>" +
       "<td class='adm-nowrap adm-dim'>" + admDate(s.startedAt) + (s.live ? " <span class='adm-badge adm-badge--green'>online</span>" : "") + "</td>" +
       "<td class='adm-nowrap rp-num'>" + lasted(s.activeMs) + "</td>" +
-      "<td class='adm-hide-sm adm-dim' title='" + esc(rooms.join(", ")) + "'>" + esc(rooms.slice(0, 2).join(", ")) + (rooms.length > 2 ? " +" + (rooms.length - 2) : "") + "</td>" +
+      "<td class='adm-hide-sm adm-dim' title='" + esc(rooms.join(", ")) + "'>" + roomsText(rooms) + "</td>" +
       "<td class='adm-hide-sm adm-dim'>" + didHtml(s) + "</td>" +
       "<td class='adm-hide-sm adm-dim'>" + esc(device || "-") + "</td>" +
       "<td>" + snagHtml(s) + "</td>" +
-      "<td><a class='rp-watch' href='" + esc(visitHref(s)) + "'>Watch</a></td></tr>";
+      "<td><a class='rp-watch' href='" + esc(visitHref(s)) + "'>Watch</a></td></tr>" +
+      alsoRow(href, [roomsText(rooms), didHtml(s), esc(device)]);
   }
   function stat(value, label) { return "<div class='adm-stat'><b>" + value + "</b><span>" + label + "</span></div>"; }
   async function showVisits(mine) {

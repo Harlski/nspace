@@ -7754,6 +7754,10 @@ button.hud-brand:focus-visible {
   overflow: hidden;
   pointer-events: none;
 }
+/* Somebody asks this player: the answer must not lie under the chat. */
+.game-calls:has(.game-call--asked) {
+  z-index: 5;
+}
 .game-call {
   --game-call-tint: 34, 211, 238;
   position: absolute;
@@ -7930,6 +7934,10 @@ button.hud-brand:focus-visible {
   box-sizing: border-box;
   width: 288px;
   max-width: calc(100% - 20px);
+  /* The way out at the top must never be off the screen. */
+  max-height: calc(100% - var(--hud-above-bottom-band, 64px) - 16px);
+  overflow-y: auto;
+  scrollbar-width: none;
   padding: 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
@@ -8136,6 +8144,73 @@ button.hud-brand:focus-visible {
     translate: 50% 0;
     width: min(300px, calc(100% - 20px));
     padding: 8px;
+  }
+}
+/* The window would cover half of this button. The other Build button, under the map, stays. */
+@media (max-width: 420px) {
+  html.nspace-mobile-play-host .hud--game-on-phone .build-quick-control {
+    display: none;
+  }
+}
+/* A phone on its side: the names stand beside the board, which gets all the height there is.
+   The same as `ON_ITS_SIDE` in client/src/communityGames/panel.ts. */
+@media (max-height: 480px) and (min-width: 560px) {
+  .game-panel {
+    top: calc(var(--hud-below-top-wrap, 52px) + 6px);
+    right: max(10px, env(safe-area-inset-right, 0px));
+    /* Down to the chat bar. */
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + var(--hud-build-dock-height, 0px));
+    translate: none;
+    display: grid;
+    grid-template: "head board" auto "top board" minmax(0, 1fr) "do board" auto / 118px minmax(0, 1fr);
+    gap: 4px 10px;
+    width: 418px;
+    max-height: none;
+    padding: 8px;
+  }
+  .game-panel__head {
+    grid-area: head;
+    gap: 5px;
+  }
+  .game-panel__top,
+  .game-panel__top:has(.game-panel__over:not(:empty)) {
+    grid-area: top;
+    grid-template: "p1 p2" auto "middle middle" auto / minmax(0, 1fr) minmax(0, 1fr);
+    align-content: center;
+    min-height: 0;
+    margin: 0;
+  }
+  .game-panel__seat--p1 {
+    grid-area: p1;
+  }
+  .game-panel__seat--p2 {
+    grid-area: p2;
+  }
+  .game-panel__middle {
+    grid-area: middle;
+  }
+  .game-panel__seat img {
+    width: 36px;
+    height: 36px;
+  }
+  .game-panel__board {
+    grid-area: board;
+    display: grid;
+    align-content: center;
+    min-height: 0;
+  }
+  .game-panel__actions {
+    grid-area: do;
+  }
+  .game-panel__actions:not(:empty) {
+    margin-top: 0;
+  }
+}
+@media (pointer: coarse) {
+  .game-panel__close {
+    width: 40px;
+    height: 40px;
+    margin: -10px -8px -10px 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -15277,7 +15352,6 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
   }
 
   .chat-tabs {
-    pointer-events: auto;
     gap: 4px;
     margin-bottom: 4px;
   }
@@ -15588,13 +15662,15 @@ html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible .hud-build-botto
   display: flex;
   gap: 6px;
   margin-bottom: 6px;
-  pointer-events: auto;
+  /* Only the tabs take taps, not the empty space beside them. */
+  pointer-events: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
 }
 
 .chat-tabs__btn {
+  pointer-events: auto;
   border: 1px solid rgba(61, 70, 90, 0.55);
   background: rgba(15, 17, 23, 0.45);
   color: #c8ceda;
@@ -16610,6 +16686,20 @@ a.main-menu__legal-foot-link:focus-visible {
   outline: 2px solid var(--menu-link);
   outline-offset: 3px;
   border-radius: 2px;
+}
+
+/* Small to look at, large enough for a finger. */
+@media (pointer: coarse) {
+  a.main-menu__legal-foot-link,
+  .privacy-modal__policy {
+    position: relative;
+  }
+  a.main-menu__legal-foot-link::after,
+  .privacy-modal__policy::after {
+    content: "";
+    position: absolute;
+    inset: -14px -9px;
+  }
 }
 
 /* Server status pill under the login card (green = /api/health answers, red = not). */

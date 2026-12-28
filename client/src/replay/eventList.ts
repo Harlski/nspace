@@ -4,6 +4,9 @@ import { $, el, press, utcTime } from "./dom.js";
 import { clock, type Timeline } from "./timeline.js";
 
 const MAX_LISTED = 1500;
+/** After a finger touched the list it stays where it is for this long. */
+const TOUCHED_MS = 6000;
+const canHover = matchMedia("(hover: hover)");
 
 /** Somebody in the room now, for the list. */
 export type Here = {
@@ -38,13 +41,14 @@ export class EventList {
   private nowAt = -2;
   private hereSig = "";
   private readonly hereCount = el("small", {});
+  private touchedAt = -Infinity;
 
   constructor(private readonly timeline: Timeline, private readonly o: EventListOptions) {
     this.rows = new Map(EVENT_GROUPS.map((g) => [g.id, eventRows(g.id, timeline.marks, timeline.rooms, timeline.stretches)]));
     const has = (id: EventGroup): boolean => this.rows.get(id)!.length > 0;
     const groups = EVENT_GROUPS.filter((g) => !o.short || has(g.id));
     const tab = (value: Tab, title: string, ...label: (Node | string)[]): HTMLElement =>
-      el("button", { type: "button", value, title, onclick: () => this.open(value) }, ...label);
+      el("button", { type: "button", value, title, onclick: () => this.pick(value) }, ...label);
     $("groups").replaceChildren(
       ...groups.map((g) => tab(g.id, "", g.label, el("small", { textContent: String(this.rows.get(g.id)!.length) }))),
       tab("here", "Who is in the room now", "Here now", this.hereCount),
@@ -53,6 +57,15 @@ export class EventList {
     const first = groups.find((g) => has(g.id))?.id;
     const wanted = o.tab === "here" || (o.tab === "visits" && o.visits) || groups.some((g) => g.id === o.tab) ? o.tab : undefined;
     this.open(wanted ?? (o.short && (!first || first === "rooms") ? "here" : (first ?? "snags")));
+    $("events").ontouchmove = () => (this.touchedAt = performance.now());
+  }
+
+  /** On a phone the list is closed at first, and a second tap on its tab closes it again. */
+  private pick(tab: Tab): void {
+    const { classList } = $("side");
+    const close = tab === this.tab && classList.contains("is-open");
+    classList.toggle("is-open", !close);
+    if (!close) this.open(tab);
   }
 
   private open(tab: Tab): void {
@@ -156,7 +169,8 @@ export class EventList {
     if (!li) return;
     li.classList.add("is-now");
     const top = li.offsetTop - events.offsetTop;
-    if (!events.matches(":hover") && (top < events.scrollTop || top + li.offsetHeight > events.scrollTop + events.clientHeight)) {
+    const held = canHover.matches ? events.matches(":hover") : performance.now() - this.touchedAt < TOUCHED_MS;
+    if (!held && (top < events.scrollTop || top + li.offsetHeight > events.scrollTop + events.clientHeight)) {
       events.scrollTop = top - events.clientHeight / 2;
     }
   }

@@ -2,6 +2,7 @@ import { $, el } from "../dom.js";
 import { field, openPanel, RangeField } from "../panel.js";
 import type { Person } from "../people.js";
 import type { Watching } from "../sessionView.js";
+import { keepAwake } from "../smallScreen.js";
 import { ClipCamera, MOVES, type Move } from "./camera.js";
 import { Disguise } from "./disguise.js";
 import { breathe, canEncode, CLIP, encodeClip } from "./encode.js";
@@ -13,6 +14,12 @@ const HOST = { width: CLIP.width / 2, height: CLIP.height / 2, dots: 2 } as cons
 /** Blocks and pictures of players get this long to appear before the first picture is taken. */
 const SETTLE_MS = 1500;
 const MAX_SETTLE_MS = 20_000;
+
+/** On a phone a saved file is hard to find again, so there it goes straight to the app it is for. */
+function shareButton(file: File): HTMLElement[] {
+  if (!matchMedia("(pointer: coarse)").matches || !navigator.canShare?.({ files: [file] })) return [];
+  return [el("button", { type: "button", className: "rp-go", textContent: "Share the video", onclick: () => void navigator.share({ files: [file] }).catch(() => {}) })];
+}
 
 /** The Clip maker: an upright video of a time in a recorded room, with a camera of its own. */
 export function openClipPanel(w: Watching, title: string): void {
@@ -150,6 +157,7 @@ export function openClipPanel(w: Watching, title: string): void {
     const start = stage.getView();
     w.setPlaying(false);
     w.hold = true;
+    keepAwake(true);
     form.inert = make.hidden = preview.hidden = true;
     stop.hidden = bar.hidden = false;
     said.textContent = "Drawing every picture. Leave this page open.";
@@ -161,6 +169,7 @@ export function openClipPanel(w: Watching, title: string): void {
         const name = `${text.value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "clip"}.mp4`;
         said.replaceChildren(
           el("a", { href: link, download: name, className: "rp-download", textContent: `Save the video (${Math.max(0.1, video.size / 1e6).toFixed(1)} MB)` }),
+          ...shareButton(new File([video], name, { type: "video/mp4" })),
           " Watch all of it before you publish it: signs and other things players wrote in the room are in it. It has no sound."
         );
       } else said.textContent = "Stopped.";
@@ -170,6 +179,7 @@ export function openClipPanel(w: Watching, title: string): void {
     } finally {
       making = null;
       w.hold = false;
+      keepAwake(false);
       form.inert = make.hidden = preview.hidden = false;
       stop.hidden = bar.hidden = true;
       bar.value = 0;

@@ -1,5 +1,8 @@
 /** Small helpers shared by the parts of `/replay.html`. */
 
+/** Phones, upright and on their side. The same as in `replay.css`. */
+export const SMALL_SCREEN = "(max-width: 760px), (max-height: 480px)";
+
 export function $<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }

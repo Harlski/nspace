@@ -21,7 +21,7 @@ async function showHeatmap(roomId: string): Promise<void> {
   from.max = to.max = today;
   $("range").hidden = false;
   for (const id of ["follow", "everyone", "theirs"]) $(id).hidden = true;
-  $("back").textContent = "← All rooms";
+  $("backTo").textContent = "All rooms";
   $<HTMLAnchorElement>("back").href = `/admin/replay?view=rooms&from=${from.value}&to=${to.value}`;
 
   const [layout, first] = await Promise.all([fetchLayout(roomId), fetchHeat(roomId, from.value, to.value)]);

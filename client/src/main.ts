@@ -1273,6 +1273,7 @@ export function startGame(
     notice: (text) => hud.setStatus(text),
     confirmLeave: () =>
       hud.showConfirm({ title: t("games.leaveTitle"), message: t("games.leaveMessage"), confirmLabel: t("games.leave") }),
+    needsRoom: (yes) => hud.makeRoomForGame(yes),
     frameOrigins: [new URL(import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com").origin, "https://challenges.cloudflare.com"],
     sound: {
       countdown: (ms) => sound.countdown("game", ms),

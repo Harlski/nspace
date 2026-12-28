@@ -37,5 +37,6 @@ export function openMarkPanel(opts: {
     }
   });
   openPanel("Mark this moment", [form]);
-  title.focus();
+  // On a phone the keyboard would hide the rest of it.
+  if (matchMedia("(hover: hover)").matches) title.focus();
 }

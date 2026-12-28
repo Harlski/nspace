@@ -1,11 +1,11 @@
 :root { color-scheme: dark; }
 [hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1119; color: #d8e2f0; font: 13px/1.4 system-ui, sans-serif; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #0b1119; color: #d8e2f0; font: 13px/1.4 system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 .rp { display: grid; height: 100%; grid-template: "top top" auto "stage side" minmax(0, 1fr) "bottom bottom" auto / minmax(0, 1fr) auto; }
 .rp button, .rp select, .rp input[type="date"] { height: 30px; padding: 0 10px; border: 1px solid #2f3e55; border-radius: 8px; background: #1a2434; color: #d5e0ee; font: inherit; }
 .rp button { cursor: pointer; font-weight: 600; white-space: nowrap; }
-.rp button:hover:not(:disabled) { background: #22304a; }
+@media (hover: hover) { .rp button:hover:not(:disabled) { background: #22304a; } }
 .rp button:disabled { opacity: 0.4; cursor: default; }
 .rp button[aria-pressed="true"] { border-color: #4d83d0; background: #2b5ea7; color: #fff; }
 .rp :is(button, select, input, a):focus-visible { outline: 2px solid #79b8ff; outline-offset: 2px; }
@@ -37,7 +37,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1119; col
 .rp-ramp { height: 9px; border-radius: 4px; }
 .rp-ticks { display: flex; justify-content: space-between; margin-top: 3px; font-variant-numeric: tabular-nums; }
 .rp-tip { padding: 4px 8px; pointer-events: none; color: #e6edf7; white-space: nowrap; }
-.rp-board, .rp-hint-line { position: absolute; left: 50%; transform: translateX(-50%); max-width: 90%; padding: 5px 12px; border: 1px solid #2d3c52; border-radius: 99px; background: rgba(11, 17, 25, 0.88); color: #e6edf7; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
+.rp-board, .rp-hint-line { position: absolute; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: 90%; padding: 5px 12px; border: 1px solid #2d3c52; border-radius: 99px; background: rgba(11, 17, 25, 0.88); color: #e6edf7; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
 .rp-board { top: 52px; }
 .rp-hint-line { bottom: 12px; }
 .rp-over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -60,7 +60,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1119; col
 .rp-events .rp-one { display: flex; align-items: center; }
 .rp-events .rp-one > button:first-child { flex: 1; min-width: 0; }
 .rp-events .rp-one > .rp-watch { flex: none; width: auto; margin-right: 10px; padding: 3px 9px; border: 1px solid #4d83d0; border-radius: 7px; background: #2b5ea7; color: #fff; font-size: 12px; font-weight: 600; }
-.rp-events .rp-one > .rp-watch:hover { background: #3570c4; }
+@media (hover: hover) { .rp-events .rp-one > .rp-watch:hover { background: #3570c4; } }
 .rp-events .rp-none { padding: 14px 12px; color: #8b9cb3; }
 
 .rp-panel { display: none; flex: 1; flex-direction: column; min-height: 0; padding: 0 12px 12px; overflow-y: auto; overflow-wrap: anywhere; }
@@ -105,12 +105,111 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1119; col
 .rp-clock b { color: #e6edf7; }
 .rp-speeds { display: inline-flex; gap: 3px; }
 .rp-speeds button { padding: 0 8px; }
-.rp-timeline { position: relative; }
+.rp-timeline { position: relative; -webkit-user-select: none; user-select: none; }
 .tl-tip { position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); padding: 3px 8px; border: 1px solid #2d3c52; border-radius: 7px; background: #0b1119; color: #e6edf7; pointer-events: none; white-space: nowrap; }
 
-@media (max-width: 760px) {
-  .rp { grid-template: "top" auto "stage" minmax(0, 1fr) "bottom" auto "side" 30vh / minmax(0, 1fr); }
-  .rp-now { max-width: 38%; }
-  .rp-view { max-width: 52%; }
+/* Only for a finger, or where the screen is small. */
+.rp :is(.rp-step, .rp-speed, .rp-more) { display: none; }
+.rp-sheet { border: 0; padding: 0; background: none; color: inherit; }
+.rp-sheet::backdrop { background: rgba(5, 8, 12, 0.35); }
+
+@media (pointer: coarse) {
+  .rp :is(button, select, input[type="date"]) { min-width: 40px; min-height: 40px; }
+  .rp :is(select, input[type="date"]), .rp-panel :is(input:not([type="checkbox"]), textarea, select) { font-size: 16px; }
+  .rp .rp-turn button { width: 36px; height: 40px; font-size: 20px; }
+  .rp .rp-step { display: block; }
+  .rp-back, .rp-check, .rp-panel a { display: inline-flex; align-items: center; gap: 0.35em; min-height: 40px; }
+  .rp { -webkit-tap-highlight-color: transparent; }
+  .rp button:active { filter: brightness(1.35); }
+  .rp-check input { width: 20px; height: 20px; }
+  .rp-events button { align-items: center; }
+  .rp-events .rp-one > .rp-watch { justify-content: center; min-width: 64px; margin-block: 3px; font-size: 13px; }
+  .rp-panel header button { width: 44px; margin-right: -10px; font-size: 24px; }
+  .rp-panel output { padding: 8px 0; }
+}
+
+/* Phones, upright and on their side. What is not here is in the sheet behind "More": `smallScreen.ts`. */
+@media (max-width: 760px), (max-height: 480px) {
+  .rp { grid-template: "top" auto "stage" minmax(0, 1fr) "bottom" auto "side" auto / minmax(0, 1fr); }
+
+  .rp-top { flex-wrap: nowrap; gap: 6px; padding: 2px 8px; }
+  .rp-back { justify-content: center; min-width: 40px; font-size: 22px; }
+  .rp-back span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rp-who { flex: 1 1 auto; font-size: 12px; line-height: 1.35; }
+  .rp-who:not(.is-open) { max-height: 40px; overflow: hidden; }
+  .rp-who b { flex: 1 1 100%; font-size: 15px; }
+  .rp-who:not(.is-open) b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rp-who b a { position: relative; }
+  .rp-who b a::after { content: ""; position: absolute; inset: -4px -8px -10px; }
+  .rp-top .rp-spacer { display: none; }
+  .rp-top .rp-field { flex: none; font-size: 0; }
+  .rp-range { white-space: nowrap; }
+
+  .rp-now { top: 8px; left: 8px; max-width: calc(100% - 16px); padding: 5px 10px; cursor: pointer; }
+  .rp-now:not(.is-open) { font-size: 0; }
+  .rp-now b { font-size: 13px; }
+  .rp-now b::after { content: "▾"; margin-left: 6px; color: #8b9cb3; }
+  .rp-now.is-open b::after { content: "▴"; }
+  .rp-away { font-size: 13px; }
+  .rp-board { top: 44px; border-radius: 16px; text-align: center; }
+  .rp-hint-line { top: 80px; bottom: auto; }
+  .rp-view { top: auto; right: 8px; bottom: 8px; flex-flow: column nowrap; align-items: flex-end; max-width: 50%; }
+  .rp-view button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: rgba(26, 36, 52, 0.94); }
+  .rp-view #follow[aria-pressed="true"] { display: none; }
+  .rp-legend { right: auto; bottom: 44px; left: 8px; width: min(210px, 50%); }
+  .rp:has(.rp-bottom[hidden]) .rp-legend { bottom: 8px; }
+
+  .rp-bottom { position: relative; padding: 6px 8px; }
+  .rp-controls { flex-wrap: nowrap; gap: 5px; margin-bottom: 6px; }
+  .rp-controls > * { flex: 1 1 40px; min-width: 0; }
+  .rp-controls button { padding: 0 2px; }
+  .rp-controls .rp-spacer, .rp-controls .rp-speeds { display: none; }
+  .rp .rp-controls :is(.rp-step, .rp-speed, .rp-more) { display: block; }
+  .rp-controls .rp-speed { flex-basis: 54px; padding: 0 2px; font-weight: 600; text-align: center; }
+  .rp:has(.is-clip) .rp-speed { display: none; }
+  .rp-controls .rp-more { font-size: 20px; line-height: 1; }
+  .rp-clock { position: absolute; left: 8px; bottom: calc(100% + 8px); min-width: 0; padding: 3px 9px; border-radius: 99px; background: rgba(11, 17, 25, 0.88); pointer-events: none; }
+
   .rp-side, .rp-side.has-panel { width: auto; border-left: 0; border-top: 1px solid #1e293a; }
+  .rp-tabs { display: flex; gap: 3px; padding: 4px 8px; overflow-x: auto; }
+  .rp-tabs button { flex: 1 0 auto; min-width: 0; height: 42px; padding: 0 3px; font-size: clamp(11px, 3.1vw, 13px); line-height: 1.2; }
+  .rp-tabs small { display: block; margin: 0; }
+  .rp-side:not(.is-open) .rp-tabs button { border-color: #2f3e55; background: #1a2434; color: #d5e0ee; }
+  .rp-events { flex: none; height: clamp(9rem, 32vh, 20rem); overscroll-behavior: contain; }
+  .rp-side:not(.is-open) > .rp-events { display: none; }
+  .rp-panel { flex: none; height: clamp(12rem, 42vh, 26rem); overscroll-behavior: contain; }
+  .rp-ai .rp-events { height: auto; }
+  .rp:has(.has-panel) .rp-top { display: none; }
+
+  .rp-sheet { width: 100%; max-width: 34rem; max-height: 86vh; margin: auto auto 0; border: 1px solid #2d3c52; border-bottom: 0; border-radius: 16px 16px 0 0; background: #131b27; }
+  .rp-sheet-in { display: grid; gap: 10px; padding: 6px 12px 16px; }
+  .rp .rp-close { justify-self: end; width: 44px; margin: 0 -8px -6px 0; padding: 0; border: 0; background: none; font-size: 24px; }
+  .rp-sheet-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rp-sheet-row > button { flex: 1 1 8rem; padding: 0 6px; }
+  #sheetView > button { flex-basis: 4.2rem; }
+  #sheetView > :is(#turnLeft, #turnRight) { flex-basis: 44px; font-size: 18px; }
+  .rp-sheet-set { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 14px; }
+}
+
+@media (max-width: 560px) {
+  .rp-top:has(.rp-range:not([hidden])) { flex-wrap: wrap; padding-bottom: 6px; }
+  .rp-top:has(.rp-range:not([hidden])) .rp-who { flex-basis: 30%; }
+  .rp-range { display: flex; flex: 1 1 100%; align-items: center; gap: 6px; }
+  .rp-range input { flex: 1; min-width: 0; }
+}
+
+/* On its side: the list beside the picture, and all controls in one row. */
+@media (max-height: 480px) and (min-width: 561px) {
+  .rp { grid-template: "top side" auto "stage side" minmax(0, 1fr) "bottom bottom" auto / minmax(0, 1fr) auto; }
+  .rp:has(.has-panel) .rp-top { display: flex; }
+  .rp-side { width: 236px; border-top: 0; border-left: 1px solid #1e293a; }
+  .rp-side.has-panel { width: 270px; border-top: 0; border-left: 1px solid #1e293a; }
+  .rp-events, .rp-panel { flex: 1; height: auto; }
+  .rp-side:not(.has-panel) > .rp-events { display: block; }
+  .rp-tabs { display: grid; grid-template-columns: repeat(4, auto); }
+  .rp-tabs button { height: 36px; min-height: 36px; font-size: 12px; }
+  .rp-side:not(.is-open) .rp-tabs button[aria-pressed="true"] { border-color: #4d83d0; background: #2b5ea7; color: #fff; }
+  .rp-bottom { display: flex; align-items: center; gap: 10px; }
+  .rp-bottom:not([hidden]) .rp-controls { flex: 0 0 340px; margin: 0; }
+  .rp-timeline { flex: 1; min-width: 0; }
 }

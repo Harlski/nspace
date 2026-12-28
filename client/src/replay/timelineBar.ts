@@ -1,9 +1,12 @@
 import type { MarkKind } from "./api.js";
+import { SMALL_SCREEN } from "./dom.js";
 import type { Timeline } from "./timeline.js";
 import { clock, lastAt, SNAG_KINDS } from "./timeline.js";
 
 const GUTTER = 58;
 const ROOM_HEIGHT = 18;
+/** On a small screen: one row for all that the player did and one for the snags, without words before them. */
+const COMPACT_LANE_HEIGHT = 13;
 const LANE_HEIGHT = 10;
 const LANE_GAP = 4;
 const INK = {
@@ -47,7 +50,7 @@ const MIN_SPAN_MS = 20_000;
 
 /**
  * The whole visit in Lanes: the rooms, and one row for each kind of thing the player did. Drag to
- * scrub, wheel to zoom in on a stretch, double-click to see all of it again.
+ * scrub, wheel or two fingers to zoom in on a stretch, double-click to see all of it again.
  */
 export class TimelineBar {
   private readonly canvas = document.createElement("canvas");
@@ -58,8 +61,11 @@ export class TimelineBar {
   private drawnAt = NaN;
   private dirty = true;
   private back: HTMLCanvasElement | null = null;
-  private readonly lanes: (Lane & { top: number })[];
-  private readonly height: number;
+  private readonly used: readonly Lane[];
+  private lanes: (Lane & { top: number })[] = [];
+  private height = 0;
+  private gutter = GUTTER;
+  private laneHeight = LANE_HEIGHT;
 
   constructor(
     host: HTMLElement,
@@ -68,31 +74,41 @@ export class TimelineBar {
   ) {
     this.from = timeline.start;
     this.to = timeline.end;
-    this.lanes = LANES.filter(
+    this.used = LANES.filter(
       (l) => l.always || (l.spans?.(timeline).length ?? 0) > 0 || (l.kinds && timeline.marks.some((m) => l.kinds!.has(m.k)))
-    ).map((l, i) => ({ ...l, top: ROOM_HEIGHT + LANE_GAP + i * (LANE_HEIGHT + LANE_GAP) }));
-    this.height = ROOM_HEIGHT + this.lanes.length * (LANE_HEIGHT + LANE_GAP);
+    );
     this.g = this.canvas.getContext("2d")!;
-    this.canvas.style.cssText = `display:block;width:100%;height:${this.height}px;cursor:pointer;touch-action:none`;
+    this.canvas.style.cssText = "display:block;width:100%;cursor:pointer;touch-action:none";
+    this.layOut();
     this.tip.className = "tl-tip";
     this.tip.hidden = true;
     host.append(this.canvas, this.tip);
     new ResizeObserver(() => {
+      this.layOut();
       this.dirty = true;
       this.drawnAt = NaN;
     }).observe(this.canvas);
 
     let dragging = false;
+    /** Where on the bar each finger is, and the time it holds while there are two. */
+    const down = new Map<number, { x: number; t: number }>();
     this.canvas.addEventListener("pointerdown", (e) => {
-      dragging = true;
       this.canvas.setPointerCapture(e.pointerId);
-      this.opts.onSeek(this.timeAt(e), false);
+      down.set(e.pointerId, { x: this.shareAt(e), t: 0 });
+      dragging = down.size === 1;
+      for (const f of down.values()) f.t = this.from + f.x * (this.to - this.from);
+      if (dragging) this.opts.onSeek(this.timeAt(e), false);
+      this.showTip(e);
     });
     this.canvas.addEventListener("pointermove", (e) => {
+      const finger = down.get(e.pointerId);
+      if (finger) finger.x = this.shareAt(e);
+      if (finger && down.size === 2) this.stretch(...([...down.values()] as [{ x: number; t: number }, { x: number; t: number }]));
       if (dragging) this.opts.onSeek(this.timeAt(e), false);
       this.showTip(e);
     });
     const drop = (e: PointerEvent): void => {
+      down.delete(e.pointerId);
       if (dragging) this.opts.onSeek(this.timeAt(e), true);
       dragging = false;
     };
@@ -110,6 +126,23 @@ export class TimelineBar {
       },
       { passive: false }
     );
+  }
+
+  private layOut(): void {
+    const compact = matchMedia(SMALL_SCREEN).matches;
+    this.gutter = compact ? 0 : GUTTER;
+    this.laneHeight = compact ? COMPACT_LANE_HEIGHT : LANE_HEIGHT;
+    const rowOf = (l: Lane, i: number): number => (compact ? Number(l.id === "snags" || l.id === "away") : i);
+    this.lanes = this.used.map((l, i) => ({ ...l, top: ROOM_HEIGHT + LANE_GAP + rowOf(l, i) * (this.laneHeight + LANE_GAP) }));
+    this.height = ROOM_HEIGHT + (compact ? 2 : this.used.length) * (this.laneHeight + LANE_GAP);
+    this.canvas.style.height = `${this.height}px`;
+  }
+
+  /** Zooms so that both fingers keep the time they went down on. */
+  private stretch(a: { x: number; t: number }, b: { x: number; t: number }): void {
+    if (Math.abs(b.x - a.x) < 0.04 || (b.t - a.t) * (b.x - a.x) <= 0) return;
+    const span = (b.t - a.t) / (b.x - a.x);
+    this.setView(a.t - a.x * span, a.t + (1 - a.x) * span);
   }
 
   /** Redraws only when something moved. `t` stays in view while zoomed in. */
@@ -146,13 +179,17 @@ export class TimelineBar {
   }
 
   private xOf(t: number, w: number): number {
-    return GUTTER + ((t - this.from) / (this.to - this.from)) * (w - GUTTER);
+    return this.gutter + ((t - this.from) / (this.to - this.from)) * (w - this.gutter);
+  }
+
+  /** How far along the bar, 0–1. */
+  private shareAt(e: MouseEvent): number {
+    const r = this.canvas.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left - this.gutter) / Math.max(1, r.width - this.gutter)));
   }
 
   private timeAt(e: MouseEvent): number {
-    const r = this.canvas.getBoundingClientRect();
-    const f = (e.clientX - r.left - GUTTER) / Math.max(1, r.width - GUTTER);
-    return this.from + Math.min(1, Math.max(0, f)) * (this.to - this.from);
+    return this.from + this.shareAt(e) * (this.to - this.from);
   }
 
   private drawRows(w: number, dpr: number): HTMLCanvasElement {
@@ -163,22 +200,23 @@ export class TimelineBar {
     g.scale(dpr, dpr);
     g.font = "11px system-ui, sans-serif";
     g.textBaseline = "middle";
+    const { gutter, laneHeight } = this;
     g.fillStyle = INK.label;
-    g.fillText("Room", 0, ROOM_HEIGHT / 2);
+    if (gutter) g.fillText("Room", 0, ROOM_HEIGHT / 2);
     for (const lane of this.lanes) {
       g.fillStyle = INK.label;
-      g.fillText(lane.label, 0, lane.top + LANE_HEIGHT / 2);
+      if (gutter) g.fillText(lane.label, 0, lane.top + laneHeight / 2);
       g.fillStyle = INK.lane;
-      g.fillRect(GUTTER, lane.top, w - GUTTER, LANE_HEIGHT);
+      g.fillRect(gutter, lane.top, w - gutter, laneHeight);
     }
     g.beginPath();
-    g.rect(GUTTER, 0, w - GUTTER, this.height);
+    g.rect(gutter, 0, w - gutter, this.height);
     g.clip();
 
     this.timeline.rooms.forEach((r, i) => {
-      const x0 = Math.max(GUTTER, this.xOf(r.t0, w));
+      const x0 = Math.max(gutter, this.xOf(r.t0, w));
       const x1 = Math.min(w, this.xOf(r.t1, w));
-      if (x1 <= GUTTER || x0 >= w) return;
+      if (x1 <= gutter || x0 >= w) return;
       g.fillStyle = INK.band[i % 2]!;
       g.fillRect(x0, 0, Math.max(1, x1 - x0 - 1), ROOM_HEIGHT);
       if (x1 - x0 < 34) return;
@@ -202,14 +240,14 @@ export class TimelineBar {
         if (s.t1 < this.from || s.t0 > this.to) continue;
         const x0 = Math.max(filledTo, this.xOf(s.t0, w));
         const x1 = Math.max(x0 + 1, this.xOf(s.t1, w));
-        g.fillRect(x0, lane.top, x1 - x0, LANE_HEIGHT);
+        g.fillRect(x0, lane.top, x1 - x0, laneHeight);
         filledTo = x1;
       }
       if (!lane.kinds) continue;
       const wide = lane.id === "snags" ? 3 : 1.5;
       for (const m of this.timeline.marks) {
         if (m.t < this.from || m.t > this.to || !lane.kinds.has(m.k)) continue;
-        g.fillRect(this.xOf(m.t, w) - wide / 2, lane.top, wide, LANE_HEIGHT);
+        g.fillRect(this.xOf(m.t, w) - wide / 2, lane.top, wide, laneHeight);
       }
     }
     return c;
@@ -223,9 +261,12 @@ export class TimelineBar {
     const snags = near.filter((m) => SNAG_KINDS.has(m.k)).length;
     const i = lastAt(this.timeline.rooms, t, (p) => p.t0);
     const room = this.timeline.rooms[Math.max(0, i)];
+    // Without words before the rows, this says what is under the finger.
+    const did = this.gutter ? [] : this.used.filter((l) => l.id !== "snags" && (l.kinds ? near.some((m) => l.kinds!.has(m.k)) : l.spans!(this.timeline).some((s) => s.t0 <= t && t < s.t1)));
     this.tip.textContent = [
       clock(t - this.timeline.start),
       room ? this.opts.roomName(room.roomId) : "",
+      did.map((l) => l.label).join(", ").toLowerCase(),
       snags ? `${snags} snag${snags === 1 ? "" : "s"}` : "",
     ].filter(Boolean).join(" · ");
     this.tip.hidden = false;

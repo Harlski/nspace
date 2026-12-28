@@ -12,6 +12,7 @@ import { roomReplay, type RoomTime } from "./roomReplay.js";
 import type { Eye } from "./rooms/part.js";
 import type { Scene } from "./scenes.js";
 import { ShownThings } from "./shownThings.js";
+import { keepAwake, wireSmallScreen } from "./smallScreen.js";
 import { ReplayStage, type ShownMark, type ShownPerson } from "./stage.js";
 import { clock, Timeline } from "./timeline.js";
 import { TimelineBar } from "./timelineBar.js";
@@ -21,6 +22,8 @@ const SPEEDS = [1, 2, 4, 8, 16, 32, 64];
 const DEFAULT_SPEED = 4;
 /** How long a mark stays on the map, on the viewer's own clock. */
 const MARK_MS = 1800;
+/** The buttons for a little back and on, and the arrow keys. */
+const STEP_MS = 5000;
 /** Jumping to an event starts a little before it. */
 const LEAD_IN_MS = 3000;
 const TRAIL_WALKS = 24;
@@ -122,11 +125,14 @@ function watch(visits: Visits, first: Watched): void {
     playing = on;
     $("play").textContent = on ? "❚❚" : "▶";
     $("play").setAttribute("aria-label", on ? "Pause" : "Play");
+    keepAwake(on);
   };
   const speeds = $("speeds");
+  const speedList = $<HTMLSelectElement>("speed");
   const setSpeed = (n: number): void => {
     speed = n;
     press(speeds, String(n));
+    speedList.value = String(n);
   };
   const theirs = $("theirs");
   const setTheirView = (on: boolean): void => {
@@ -147,7 +153,7 @@ function watch(visits: Visits, first: Watched): void {
     if (room) drawRoomTime(room, moment);
     else drawWho(replay, timeline);
     if (moment || room) {
-      $("back").textContent = "← Moments";
+      $("backTo").textContent = "Moments";
       $<HTMLAnchorElement>("back").href = "/admin/replay?view=moments";
     }
     void next.picture.then((url) => w === next && stage.setActorPicture(url));
@@ -271,10 +277,15 @@ function watch(visits: Visits, first: Watched): void {
   // --- controls
   $("bottom").hidden = false;
   $("side").hidden = false;
+  wireSmallScreen();
   $("play").addEventListener("click", () => setPlaying(!playing));
   for (const n of SPEEDS) {
     speeds.append(el("button", { type: "button", value: String(n), textContent: `${n}×`, onclick: () => setSpeed(n) }));
+    speedList.append(el("option", { value: String(n), textContent: `${n}×` }));
   }
+  speedList.addEventListener("change", () => setSpeed(Number(speedList.value)));
+  $("back5").addEventListener("click", () => seek(t - STEP_MS));
+  $("on5").addEventListener("click", () => seek(t + STEP_MS));
   setSpeed(first.room ? 1 : DEFAULT_SPEED);
   const goToSnag = (next: boolean): void => {
     const at = jumped && t >= jumped.from && t <= jumped.snag.t ? jumped.snag.t : t;
@@ -306,7 +317,7 @@ function watch(visits: Visits, first: Watched): void {
   theirs.addEventListener("click", () => setTheirView(!theirView));
   window.addEventListener("keydown", (e) => {
     if (isTyping(e) || watching.hold) return;
-    const far = e.shiftKey ? 30_000 : 5000;
+    const far = e.shiftKey ? 30_000 : STEP_MS;
     const at = SPEEDS.indexOf(speed);
     if (e.key === " ") setPlaying(!playing);
     else if (e.key === "ArrowLeft") seek(t - far);
