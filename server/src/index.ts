@@ -105,6 +105,7 @@ import {
   getRoomLayoutSnapshot,
   listOnlineRealPlayers,
   getWildsLeaderboardJson,
+  arrivesThroughDoor,
   connectedSessionIds,
   getWalletCurrentRoomId,
   canPreviewRoomLayout,
@@ -260,6 +261,7 @@ import {
   isCampaignImageUploadContentType,
   parseCampaignImageBuffer,
   saveCampaignImageUpload,
+  takeCampaignImageUploadTurn,
 } from "./campaignImageUpload.js";
 import {
   billboardSlotDurationMs,
@@ -1814,17 +1816,26 @@ app.use(
   })
 );
 
-app.post(
-  "/api/advertise/campaigns/upload-image",
-  campaignImageUploadRaw,
-  requireJwt,
-  (req, res) => {
-  const sub = jwtAddressFromReq(req);
-  const signer = normalizeWalletId(sub ?? "");
-  if (!signer) {
+/** Who asks, and how often, is settled before the picture is read. Advertising needs a wallet, so guests are refused. */
+function mayUploadCampaignImage(req: Request, res: Response, next: NextFunction): void {
+  const address = jwtAddressFromReq(req);
+  if (!address || address.startsWith("guest:")) {
     res.status(401).json({ error: "unauthorized" });
     return;
   }
+  const retryAfterMs = takeCampaignImageUploadTurn(normalizeWalletId(address), Date.now());
+  if (retryAfterMs > 0) {
+    res.status(429).json({ error: "rate_limited", retryAfterMs });
+    return;
+  }
+  next();
+}
+
+app.post(
+  "/api/advertise/campaigns/upload-image",
+  mayUploadCampaignImage,
+  campaignImageUploadRaw,
+  (req, res) => {
   const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   const parsed = parseCampaignImageBuffer(buffer);
   if ("error" in parsed) {
@@ -4871,16 +4882,6 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
   const sx = url.searchParams.get("sx");
   const sz = url.searchParams.get("sz");
   const resumeSession = url.searchParams.get("resume") === "1";
-  let spawnHint: { x: number; z: number } | undefined;
-  let explorationDoorSpawn = false;
-  if (sx !== null && sz !== null) {
-    const x = Number(sx);
-    const z = Number(sz);
-    if (Number.isFinite(x) && Number.isFinite(z)) {
-      spawnHint = { x, z };
-      explorationDoorSpawn = !resumeSession;
-    }
-  }
   const streamRequested = url.searchParams.get("stream") === "1";
   if (streamRequested && !isStreamObserver(address)) {
     ws.close(4403, "stream_unauthorized");
@@ -4901,6 +4902,16 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
     return;
   }
   let roomId = roomIdParam;
+  // The tile a client names counts when a door leads there. Anybody else starts where the room starts.
+  let spawnHint: { x: number; z: number } | undefined;
+  let explorationDoorSpawn = false;
+  if (!resumeSession && sx !== null && sz !== null) {
+    const tile = { x: Number(sx), z: Number(sz) };
+    if (arrivesThroughDoor(address, roomId, tile)) {
+      spawnHint = tile;
+      explorationDoorSpawn = true;
+    }
+  }
   // Honor an explicit Play Space target: `resume=1` must not override it back to chamber
   // (a fresh guest has no prior session, so resume would otherwise drop them in the hub).
   const targetIsPlaySpace = isInviteLobbyRoomId(normalizeRoomId(roomIdParam));

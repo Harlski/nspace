@@ -724,6 +724,9 @@ export function adminCampaignPageHtml(): string {
       if (code === "upload_failed") {
         return "Upload failed. Try again.";
       }
+      if (code === "rate_limited") {
+        return "Too many uploads. Try again in a few minutes.";
+      }
       if (code === "campaign_not_editable") {
         return "This campaign cannot be edited.";
       }

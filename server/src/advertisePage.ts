@@ -943,6 +943,7 @@ export function advertisePageHtml(): string {
       if (code === "invalid_image_format") return "Use PNG, JPEG, or WebP.";
       if (code === "invalid_image_data") return "Could not read that image file.";
       if (code === "upload_failed") return "Upload failed. Try again.";
+      if (code === "rate_limited") return "Too many uploads. Try again in a few minutes.";
       return code || "Upload failed.";
     }
     function uploadCampaignImageFile(file) {

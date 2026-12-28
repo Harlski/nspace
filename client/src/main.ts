@@ -7,6 +7,7 @@ import {
   clearCachedSession,
   isTokenExpired,
   listCachedSessions,
+  useSessionInThisTab,
 } from "./auth/session.js";
 import { CHAMBER_DEFAULT_SPAWN, ROOM_ID, VIEW_FRUSTUM_SIZE } from "./game/constants.js";
 import {
@@ -599,6 +600,7 @@ export function startGame(
 ): void {
   const app = document.getElementById("app");
   if (!app) return curtain.drop();
+  useSessionInThisTab({ token, address, ...(nimiqPay ? { nimiqPay: true } : {}) });
   unlockScreenOrientation();
   enableNimiqPayViewportLayout();
   enableMobileBrowserPlayLayout();
@@ -5996,9 +5998,9 @@ export function startGame(
       hubRoomId: HUB_ROOM_ID,
       currentRoomId: ctx.currentRoomId,
       initialRoomId,
-      // Not set yet: no tile is picked, so nothing far away can be confirmed by accident.
-      initialX: ctx.pending ? NaN : ctx.destX,
-      initialZ: ctx.pending ? NaN : ctx.destZ,
+      // Not set yet, or unknown: no tile is picked, so nothing far away can be confirmed by accident.
+      initialX: ctx.pending || !ctx.destRoomId ? NaN : ctx.destX,
+      initialZ: ctx.pending || !ctx.destRoomId ? NaN : ctx.destZ,
       source: { x: srcX, z: srcZ },
       lockToPairOnly: ctx.isBidirectionalPair,
       token,
@@ -6117,7 +6119,7 @@ export function startGame(
       const hereRoom = normalizeRoomId(game.getRoomId());
       const destRoom = normalizeRoomId(standingTp.targetRoomId);
       hud.setPortalEnterLabel(
-        destRoom === hereRoom
+        destRoom === hereRoom || !destRoom
           ? "Enter"
           : formatTeleporterPortalLabel(
               standingTp.targetRoomId,
@@ -6397,8 +6399,11 @@ export function startGame(
         roomsJoinSubmitBtn.disabled = false;
         return;
       }
-      // They came into this room meanwhile: the server has put us next to them already.
-      if (msg.reason === "same_room") return;
+      // We are in that room already: they came here meanwhile, or its code was typed.
+      if (msg.reason === "same_room") {
+        if (pendingModalJoinRoomId) closeRoomsModal();
+        return;
+      }
       if (msg.reason === "visit_limit") {
         membership.visitLimit();
         return;

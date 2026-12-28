@@ -135,7 +135,20 @@ export function listCachedSessions(): CachedSessionEntry[] {
   return entries;
 }
 
+/** The login this tab plays with, `null` for a guest. Unset until the game starts. */
+let tabSession: CachedSession | null | undefined;
+
+/**
+ * The saved logins are shared by all tabs, and each tab may play with another account. From now on
+ * {@link loadCachedSession} answers with this one.
+ */
+export function useSessionInThisTab(session: CachedSession): void {
+  tabSession = session.address.startsWith("guest:") ? null : session;
+}
+
+/** The login of this tab. Before the game has started: the one saved last. */
 export function loadCachedSession(): CachedSession | null {
+  if (tabSession !== undefined) return tabSession;
   const entries = listCachedSessions();
   if (entries.length === 0) return null;
   const valid = entries.find((e) => !isTokenExpired(e.token));

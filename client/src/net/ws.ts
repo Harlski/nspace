@@ -54,6 +54,7 @@ export type ObstacleTile = {
   teleporter?:
     | { pending: true }
     | {
+        /** Empty for a private room you neither own nor build in. `enterPortal` takes you there. */
         targetRoomId: string;
         targetX: number;
         targetZ: number;

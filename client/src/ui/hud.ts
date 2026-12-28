@@ -15839,6 +15839,8 @@ export function createHud(
   let panelPyramidBaseCommitTimer: ReturnType<typeof setTimeout> | null = null;
   let teleporterPanelCleanup: (() => void) | null = null;
   const TELEPORTER_THIS_ROOM_VALUE = "__THIS_ROOM_PAIR__";
+  /** The server does not say which room it is: a private one of somebody else. */
+  const TELEPORTER_PRIVATE_ROOM_VALUE = "__PRIVATE_ROOM__";
   type TeleporterRoomPickerRow = {
     id: string;
     displayName: string;
@@ -15892,6 +15894,7 @@ export function createHud(
     if (room === TELEPORTER_THIS_ROOM_VALUE) {
       return `→ This room (${panelTeleporterDestX}, ${panelTeleporterDestZ})`;
     }
+    if (room === TELEPORTER_PRIVATE_ROOM_VALUE) return `→ ${t("online.private")}`;
     if (normalizeRoomId(room) === HUB_ROOM_ID) return "→ Hub";
     const row = panelTeleporterRoomRows?.find(
       (r) => normalizeRoomId(r.id) === normalizeRoomId(room)
@@ -18209,7 +18212,7 @@ export function createHud(
         } else if (panelTeleporterSelectedRoomId) {
           panelTeleporterDraftRoom = panelTeleporterSelectedRoomId;
         } else {
-          panelTeleporterDraftRoom = TELEPORTER_THIS_ROOM_VALUE;
+          panelTeleporterDraftRoom = TELEPORTER_PRIVATE_ROOM_VALUE;
         }
 
         teleporterOpenDestinationPicker = te.onOpenDestinationPicker;
@@ -18977,7 +18980,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       } else {
         const n = normalizeRoomId(raw);
         panelTeleporterSelectedRoomId = n;
-        panelTeleporterDraftRoom = n;
+        panelTeleporterDraftRoom = n || TELEPORTER_PRIVATE_ROOM_VALUE;
         teleporterPanelEnsureRowForId?.(n);
       }
       panelTeleporterDestX = Math.floor(p.destX);

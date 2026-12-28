@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  CAMPAIGN_IMAGE_UPLOADS_PER_WINDOW,
   detectCampaignImageFormat,
   isCampaignCreativeUploadUrl,
   parseCampaignImageBuffer,
   parseCampaignImageDataUrl,
+  takeCampaignImageUploadTurn,
 } from "../src/campaignImageUpload.js";
 
 const TINY_PNG_B64 =
@@ -59,4 +61,16 @@ test("isCampaignCreativeUploadUrl rejects remote URLs and unsafe paths", () => {
   assert.equal(isCampaignCreativeUploadUrl("/advertise/uploads/../secret.png"), false);
   assert.equal(isCampaignCreativeUploadUrl("/other/uploads/11111111-1111-1111-1111-111111111111.png"), false);
   assert.equal(isCampaignCreativeUploadUrl(""), false);
+});
+
+test("a wallet may upload a few pictures at once, then waits until the first is old enough", () => {
+  const start = 1_000_000;
+  for (let i = 0; i < CAMPAIGN_IMAGE_UPLOADS_PER_WINDOW; i++) {
+    assert.equal(takeCampaignImageUploadTurn("wallet-a", start + i), 0);
+  }
+  const waitMs = takeCampaignImageUploadTurn("wallet-a", start + 1_000);
+  assert.ok(waitMs > 0);
+  assert.equal(takeCampaignImageUploadTurn("wallet-b", start + 1_000), 0);
+  assert.equal(takeCampaignImageUploadTurn("wallet-a", start + 1_000 + waitMs), 0);
+  assert.ok(takeCampaignImageUploadTurn("wallet-a", start + 1_000 + waitMs) > 0);
 });

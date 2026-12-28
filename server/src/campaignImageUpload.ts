@@ -6,6 +6,22 @@ import { campaignSqlitePath } from "./advertiseConfig.js";
 /** Max decoded image size (2.5 MiB). */
 export const CAMPAIGN_IMAGE_UPLOAD_MAX_BYTES = 2_621_440;
 
+/** Uploads per wallet in {@link UPLOAD_WINDOW_MS}. Enough to try out pictures for a few campaigns. */
+export const CAMPAIGN_IMAGE_UPLOADS_PER_WINDOW = 10;
+const UPLOAD_WINDOW_MS = 10 * 60_000;
+const recentUploads = new Map<string, number[]>();
+
+/** 0: this wallet may upload now, and it counts. Otherwise the ms until it may again. */
+export function takeCampaignImageUploadTurn(wallet: string, now: number): number {
+  const times = (recentUploads.get(wallet) ?? []).filter((at) => now - at < UPLOAD_WINDOW_MS);
+  if (times.length >= CAMPAIGN_IMAGE_UPLOADS_PER_WINDOW) return times[0]! + UPLOAD_WINDOW_MS - now;
+  if (recentUploads.size >= 500 && !recentUploads.has(wallet)) {
+    for (const [w, at] of recentUploads) if (now - at.at(-1)! >= UPLOAD_WINDOW_MS) recentUploads.delete(w);
+  }
+  recentUploads.set(wallet, [...times, now]);
+  return 0;
+}
+
 export type CampaignImageFormat = "png" | "jpeg" | "webp";
 
 const DATA_URL_RE =

@@ -580,6 +580,18 @@ export function isDynamicRoomBuilder(roomId: string, address: string): boolean {
   return entry.builderAddresses.includes(compactAddress(address));
 }
 
+/** A room that is not public, deleted or not. Its id is its join code. */
+export function isPrivateDynamicRoom(roomId: string): boolean {
+  return dynamicRooms.get(normalizeRoomIdRaw(roomId))?.isPublic === false;
+}
+
+/** Owner or builder of the room, deleted or not. */
+export function runsDynamicRoom(roomId: string, address: string): boolean {
+  const entry = dynamicRooms.get(normalizeRoomIdRaw(roomId));
+  const who = compactAddress(address);
+  return Boolean(entry) && (entry!.ownerAddress === who || entry!.builderAddresses.includes(who));
+}
+
 /**
  * New player rooms: unique 6-character A–Z / 0–9 id (stored lowercase, shown uppercase).
  * Same length and charset as Play Space join codes.

@@ -287,7 +287,7 @@ Contributions are welcome! Please:
 - **Never commit** `.env` files or secrets to the repository
 - **Never enable** `DEV_AUTH_BYPASS` in production
 - Use a **strong random string** for `JWT_SECRET` in production
-- The admin overlay exposes unauthenticated APIs - disable in production
+- Every `/api/admin/*` route needs the session of an admin wallet (`ADMIN_ADDRESSES` in `server/src/config.ts`); sending the daily stats needs an analytics manager (`ANALYTICS_MANAGER_WALLETS`). Set both lists to your own wallets before you deploy your own server
 - Review `server/src/config.ts` before making the repository public
 
 ## 🐛 Known Limitations
@@ -295,7 +295,6 @@ Contributions are welcome! Please:
 - Browser back/forward navigation blocking is best-effort
 - Mobile touch UX needs polish
 - Some OS-level shortcuts cannot be fully disabled
-- Admin HTTP routes are currently unauthenticated (secure before public deployment)
 
 ## 📝 License
 
