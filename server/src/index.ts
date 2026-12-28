@@ -246,6 +246,7 @@ import { communityGameStates, registerCommunityGameRoutes, serveAddonFiles } fro
 import { SoundFeedbackStore } from "./sound/feedbackStore.js";
 import { registerSoundFeedbackRoutes } from "./sound/routes.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
+import { readReleases, syncReleaseTopics } from "./forum/forumReleases.js";
 import { initForumStore } from "./forum/forumStore.js";
 import { adminChatPageHtml } from "./adminChatPage.js";
 import { adminModerationPageHtml } from "./adminModerationPage.js";
@@ -4832,6 +4833,7 @@ initCampaignStore();
 initCosmeticStore();
 initAchievementStore();
 initForumStore();
+syncReleaseTopics(readReleases());
 seedShaperCatalog();
 startNimUsdRateRefresher();
 initTutorialTemplateStore();

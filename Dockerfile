@@ -47,6 +47,8 @@ COPY --from=build /app/client/dist ./client/dist
 COPY --from=build /app/addons ./addons
 # Text of the public pages at /docs.
 COPY docs/addons ./docs/addons
+# The update cards of each release, for their forum topics. Only cards.json: see .dockerignore.
+COPY patchnote/versions ./patchnote/versions
 
 WORKDIR /app/server
 ENV NODE_ENV=production

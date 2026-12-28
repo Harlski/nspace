@@ -1,8 +1,10 @@
 /** Shows the cards of one release: as a splash after login, from the forum's Updates tab, or on /patchnotes. */
 import "./updates.css";
 import { getSharedTranslator, t } from "@nspace/i18n";
+import type { ReleaseTopic } from "../forum/api.js";
+import { cardFeedbackRow, type CardFeedback } from "../forum/cards.js";
 import type { OverlayBackStack } from "../ui/overlayBackStack.js";
-import { updateSummary, type GameUpdate } from "./collect.js";
+import { isOverview, updateSummary, type GameUpdate } from "./collect.js";
 import { markUpdateSeen, turnSplashOff } from "./seen.js";
 
 const BACK_ID = "game-update";
@@ -28,7 +30,14 @@ let closeOpen: ((fromHistory?: boolean) => void) | null = null;
 
 export function openUpdate(
   update: GameUpdate,
-  o: { parent: HTMLElement; overlayBack?: OverlayBackStack; splash?: boolean; start?: number }
+  o: {
+    parent: HTMLElement;
+    overlayBack?: OverlayBackStack;
+    splash?: boolean;
+    start?: number;
+    /** Lets players react to each card and comment on it. */
+    feedback?: CardFeedback;
+  }
 ): void {
   closeOpen?.();
   const { cards } = update;
@@ -56,6 +65,10 @@ export function openUpdate(
   const caption = el("div", "gu__caption");
   caption.setAttribute("aria-live", "polite");
 
+  const talk = el("div", "gu__talk");
+  talk.hidden = !o.feedback;
+  let topic: ReleaseTopic | null = null;
+
   const foot = el("footer", "gu__foot");
   const prev = el("button", "gu__icon", "‹");
   const next = el("button", "gu__icon", "›");
@@ -77,15 +90,15 @@ export function openUpdate(
     left.append(label, el("small", "gu__hint", t("updates.inForum")));
   }
   foot.append(left, pager, done);
-  dialog.append(head, img, caption, foot);
+  dialog.append(head, img, caption, talk, foot);
   root.append(backdrop, dialog);
 
   function show(i: number): void {
     at = Math.max(0, Math.min(cards.length - 1, i));
     const c = cards[at]!;
     img.src = c.src;
-    // The overview has no line of its own, and its title is already the heading.
-    const overview = at === 0 && cards.length > 1 && !c.line;
+    // The title of the overview is already the heading.
+    const overview = isOverview(update, c);
     const line = overview ? updateSummary(update) : c.line;
     img.alt = [c.title, line].filter(Boolean).join(". ");
     caption.replaceChildren(...(overview ? [] : [el("b", "", c.title)]), el("span", "", line));
@@ -94,6 +107,19 @@ export function openUpdate(
     next.disabled = at === cards.length - 1;
     const following = cards[at + 1];
     if (following) new Image().src = following.src;
+    drawTalk();
+  }
+
+  function drawTalk(): void {
+    if (!o.feedback || !topic) return;
+    const feedback: CardFeedback = {
+      ...o.feedback,
+      comment: (about, card) => {
+        close();
+        o.feedback!.comment(about, card);
+      },
+    };
+    talk.replaceChildren(cardFeedbackRow({ topic, card: cards[at]!, feedback }));
   }
 
   function close(fromHistory = false): void {
@@ -152,6 +178,16 @@ export function openUpdate(
   window.addEventListener("keydown", onKey, true);
   dialog.focus({ preventScroll: true });
   markUpdateSeen(update.version);
+  void o.feedback?.api.release(update.version).then(
+    (loaded) => {
+      topic = loaded;
+      drawTalk();
+    },
+    () => {
+      // Offline, or a server that does not know this release yet: the cards are still worth reading.
+      talk.hidden = true;
+    }
+  );
 }
 
 /** The first card is fetched before the splash opens; without it there is nothing to show. */

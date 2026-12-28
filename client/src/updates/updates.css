@@ -4,7 +4,8 @@
   z-index: 10001;
   display: grid;
   place-items: center;
-  padding: max(12px, env(safe-area-inset-top, 0px)) 12px max(12px, env(safe-area-inset-bottom, 0px));
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
   box-sizing: border-box;
   color: #e6edf3;
   font-size: 14px;
@@ -26,7 +27,7 @@
   display: flex;
   flex-direction: column;
   /* The card keeps its shape, so a low screen makes the whole dialog narrower. */
-  width: min(960px, 100%, max(280px, (100dvh - 150px) * 16 / 9));
+  width: min(960px, 100%, max(280px, (100dvh - 196px) * 16 / 9));
   max-height: 100%;
   overflow: auto;
   border: 1px solid #2a3547;
@@ -63,6 +64,12 @@
 /* The card says it itself; on a phone its small text is too small to read. */
 .gu__caption {
   display: none;
+}
+/* Keeps its height while the reactions load. */
+.gu__talk {
+  flex: none;
+  min-height: 46px;
+  padding: 12px 16px 0;
 }
 .gu__foot {
   display: flex;
@@ -171,6 +178,39 @@
     display: none;
   }
   .gu__done {
+    margin-left: auto;
+  }
+}
+
+/* A phone held sideways: the card on the left, everything else beside it. */
+@media (min-width: 560px) and (max-height: 480px) {
+  .gu__dialog {
+    display: grid;
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 250px;
+    width: min(100%, (100dvh - 24px) * 16 / 9 + 250px);
+  }
+  .gu__card {
+    grid-row: 1 / -1;
+    align-self: center;
+  }
+  .gu__date,
+  .gu__caption {
+    display: none;
+  }
+  .gu__title {
+    flex: 1;
+  }
+  .gu__foot {
+    flex-wrap: wrap;
+    align-self: end;
+  }
+  .gu__left {
+    flex: 1 0 100%;
+  }
+  .gu__left:empty {
+    display: none;
+  }
+  .gu .gu__done {
     margin-left: auto;
   }
 }

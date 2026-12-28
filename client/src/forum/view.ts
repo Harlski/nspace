@@ -330,6 +330,8 @@ export function createComposer(o: {
     root,
     focus: () => area.focus(),
     insert(text) {
+      // Pressed twice: the quote is already waiting for an answer.
+      if (area.value.trimEnd().endsWith(text.trimEnd())) return area.focus();
       area.value = area.value.trim() ? `${area.value.trimEnd()}\n\n${text}` : text;
       changed();
       area.focus();
@@ -506,7 +508,7 @@ export function threadTitle(th: ForumThread): Node[] {
   return [
     ...(th.pinned ? [icon("pin", 14)] : []),
     ...(th.locked ? [icon("lock", 14)] : []),
-    h("span", null, th.title),
+    h("span", null, th.release ? t("updates.whatsNew", { version: th.release }) : th.title),
   ];
 }
 

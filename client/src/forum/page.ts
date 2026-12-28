@@ -5,6 +5,8 @@
  *   /forum            all topics        /forum/c/<category>   one category
  *   /forum/t/<id>     a topic           /forum/new            start one
  *   /forum/updates    your updates      /forum/review         held and reported posts (team)
+ *
+ * `/forum/t/<id>?about=<card>` starts a comment on one card of a release.
  */
 import "../mainSiteClient.css";
 import "./forum.css";
@@ -12,9 +14,10 @@ import "./page.css";
 import { getSharedTranslator, t } from "@nspace/i18n";
 import "@nspace/i18n/all";
 import { bootstrapClientI18n } from "../i18n/bootstrap.js";
-import { isTokenExpired } from "../auth/session.js";
 import { mainSiteWalletLogin, renderMainSiteTopbar } from "../ui/analyticsTopbar.js";
-import { readMainSiteAuthToken } from "../ui/mainSiteAuthKeys.js";
+import { readMainSiteSession } from "../ui/mainSiteAuthKeys.js";
+import { GAME_UPDATES } from "../updates/data.js";
+import { openUpdate } from "../updates/viewer.js";
 import {
   createForumApi,
   FORUM_CATEGORIES,
@@ -25,6 +28,7 @@ import {
   type ForumSummary,
   type ForumThread,
 } from "./api.js";
+import { releaseCards, writeAbout, type CardFeedback } from "./cards.js";
 import { quoteForReply } from "./text.js";
 import {
   avatar,
@@ -54,11 +58,7 @@ document.documentElement.lang = getSharedTranslator().getLocale();
 
 const REFRESH_MS = 60_000;
 
-const session = (): string => {
-  const token = readMainSiteAuthToken();
-  return token && !isTokenExpired(token) ? token : "";
-};
-const api = createForumApi(session);
+const api = createForumApi(readMainSiteSession);
 
 const root = document.getElementById("forum")!;
 const side = h("aside.fm-side");
@@ -460,8 +460,25 @@ async function renderThread(id: number, q: URLSearchParams, stale: () => boolean
   let data = await api.thread(id, linked ? { post: linked } : { page: wanted });
   if (stale()) return;
 
+  // A release shows its cards instead of its first post. A page older than the release shows the post.
+  const topic = data.release;
+  const update = topic && GAME_UPDATES.find((u) => u.version === topic.version);
+
   let editing = false;
   let composer: Composer | null = null;
+  const feedback: CardFeedback = {
+    api,
+    signIn,
+    comment: (_topic, card) => {
+      replyBox.scrollIntoView({ block: "center" });
+      if (update && composer) writeAbout(composer, update, card);
+    },
+  };
+  const cards =
+    update && topic
+      ? releaseCards({ update, topic, feedback, openCard: (start) => openUpdate(update, { parent: document.body, start, feedback }) })
+      : "";
+  const empty = h("p.cl__empty", null, t("updates.firstComment"));
   const head = h("header.fm-topic-head");
   const posts = h("div.fm-posts");
   const pages = h("div");
@@ -589,16 +606,18 @@ async function renderThread(id: number, q: URLSearchParams, stale: () => boolean
         null,
         h("a", { href: `/forum/c/${th.category}` }, categoryTag(th.category)),
         statusTag(th.status),
-        h("span", null, t("forum.replyCount", { count: th.replies })),
+        h("span", null, t(update ? "updates.commentCount" : "forum.replyCount", { count: th.replies })),
         api.signedIn() && th.state === "ok" ? follow : null
       ),
-      ...(summary?.admin ? [teamTools(th, () => reload())] : [])
+      // Locking a release also changes the rows below its cards.
+      ...(summary?.admin ? [teamTools(th, () => (update ? render() : reload()))] : [])
     );
     posts.replaceChildren(
-      ...data.posts.flatMap((p) =>
+      ...data.posts.filter((p) => !(update && p.first)).flatMap((p) =>
         p.id === data.firstUnread ? [h("div.fm-newline", null, h("span", null, t("forum.newFlag"))), postNode(p)] : [postNode(p)]
       )
     );
+    empty.hidden = !update || data.thread.locked || posts.childElementCount > 0;
     const nav = pager(data.page, data.pages, (page) => `/forum/t/${id}?page=${page}`);
     pages.replaceChildren(...(nav ? [nav] : []));
     if (!first) return;
@@ -611,19 +630,19 @@ async function renderThread(id: number, q: URLSearchParams, stale: () => boolean
   function drawReplyBox(): void {
     const th = data.thread;
     composer = null;
-    if (!summary) {
+    if (th.locked && !summary?.admin) {
+      replyBox.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
+    } else if (!summary) {
       replyBox.replaceChildren(h("button.fm-btn.fm-btn--primary", { onclick: signIn }, t("forum.signInToReply")));
     } else if (summary.blocked) {
       replyBox.replaceChildren(h("p.fm-notice", null, t(`forum.error.${summary.blocked}`)));
-    } else if (th.locked && !summary.admin) {
-      replyBox.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
     } else if (th.state !== "ok") {
       replyBox.replaceChildren();
     } else {
       composer = createComposer({
         draft: `reply-${id}`,
-        placeholder: t("forum.replyPlaceholder"),
-        sendLabel: t("forum.reply"),
+        placeholder: t(update ? "updates.ask" : "forum.replyPlaceholder"),
+        sendLabel: t(update ? "updates.comment" : "forum.reply"),
         send: async (text) => {
           const w = await api.reply(id, text);
           await reload({ post: w.postId });
@@ -647,8 +666,14 @@ async function renderThread(id: number, q: URLSearchParams, stale: () => boolean
   };
 
   drawReplyBox();
-  content.replaceChildren(h("a.fm-back", { href: "/forum" }, icon("back", 16), t("forum.backToTopics")), head, posts, pages, replyBox);
+  content.replaceChildren(h("a.fm-back", { href: "/forum" }, icon("back", 16), t("forum.backToTopics")), head, cards, posts, empty, pages, replyBox);
   draw(true);
+  const about = update?.cards.find((c) => c.id === q.get("about"));
+  if (topic && about) {
+    // Once: a reload must not start another comment.
+    history.replaceState(null, "", forumThreadPath(id));
+    feedback.comment(topic, about);
+  }
   markRead();
   refreshView = async () => {
     if (editing) return;

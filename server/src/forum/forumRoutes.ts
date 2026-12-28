@@ -6,6 +6,12 @@
  */
 import type { Express, Request, RequestHandler, Response } from "express";
 import {
+  getReleaseTopic,
+  isCardReaction,
+  listReleaseTopics,
+  setCardReaction,
+} from "./forumReleases.js";
+import {
   canSeeForumThread,
   countForumReview,
   countForumUnread,
@@ -14,6 +20,7 @@ import {
   deleteForumPost,
   editForumPost,
   ensureForumUser,
+  FORUM_SPACE_WALLET,
   forumWalletByPublicId,
   getForumPost,
   getForumThread,
@@ -69,10 +76,13 @@ type Me = { wallet: string; admin: boolean };
 
 const NAME_CACHE_MS = 60_000;
 const REPORT_REASONS = new Set(["spam", "abuse", "other"]);
+const SPACE_AVATAR =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 48"><path fill="#f5af2d" d="M51.9 21.9 41.3 3.6a4.2 4.2 0 0 0-3.7-2.1H16.4a4.2 4.2 0 0 0-3.7 2.1L2.1 21.9a4.2 4.2 0 0 0 0 4.2l10.6 18.3a4.2 4.2 0 0 0 3.7 2.1h21.3a4.2 4.2 0 0 0 3.7-2.1l10.6-18.3a4.2 4.2 0 0 0-.1-4.2Z"/></svg>';
 
 export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
   const names = new Map<string, { name: string; at: number }>();
   function displayName(wallet: string): string {
+    if (wallet === FORUM_SPACE_WALLET) return "Nimiq Space";
     const hit = names.get(wallet);
     if (hit && Date.now() - hit.at < NAME_CACHE_MS) return hit.name;
     if (names.size > 2000) names.clear();
@@ -80,6 +90,11 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
     names.set(wallet, { name, at: Date.now() });
     return name;
   }
+
+  const isTeam = (wallet: string): boolean => wallet === FORUM_SPACE_WALLET || deps.isAdmin(wallet);
+  const progressOf = (wallet: string | undefined | null): void => {
+    if (wallet && wallet !== FORUM_SPACE_WALLET) deps.onProgress(wallet);
+  };
 
   const isGuest = (wallet: string): boolean => wallet.startsWith("GUEST:");
 
@@ -99,7 +114,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
   const authorWire = (wallet: string, me: Me | null) => ({
     id: ensureForumUser(wallet).public_id,
     name: displayName(wallet),
-    ...(deps.isAdmin(wallet) ? { team: true } : {}),
+    ...(isTeam(wallet) ? { team: true } : {}),
     ...(me?.wallet === wallet ? { me: true } : {}),
   });
 
@@ -119,6 +134,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       pinned: Boolean(t.pinned),
       locked: Boolean(t.locked),
       state: t.state,
+      release: t.release,
       following: Boolean(t.following),
       unread: t.unread,
       isNew: Boolean(me) && t.last_read === null && t.wallet !== me?.wallet && t.created_at > seenAt,
@@ -220,8 +236,12 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
         deps.tellTeam(`New forum topic [${thread.category}] by ${displayName(me.wallet)}\n${thread.title}\n${threadUrl(thread.id)}`);
       }
       if (thread.category === "bugs" || thread.category === "ideas") deps.onFeedbackThread(me.wallet);
+    } else if (what.kind === "reply" && thread.release && !me.admin) {
+      // Nobody follows a release topic by having started it, so the team would not hear of this.
+      const said = getForumPost(out.postId)!.body.slice(0, 400);
+      deps.tellTeam(`Feedback on ${thread.release} by ${displayName(me.wallet)}\n${said}\n${threadUrl(thread.id, out.postId)}`);
     }
-    if (!out.held) deps.onProgress(me.wallet);
+    if (!out.held) progressOf(me.wallet);
     res.json({ ok: true, threadId: out.threadId, postId: out.postId, held: out.held });
   }
 
@@ -318,7 +338,25 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
         page: out.page,
         pages: out.pages,
         firstUnread: out.firstUnread,
+        release: thread.release ? getReleaseTopic(thread.release, me?.wallet ?? null) : null,
       });
+    })
+  );
+
+  app.get(
+    "/api/forum/releases",
+    route((_req, res) => {
+      res.json({ releases: listReleaseTopics() });
+    })
+  );
+
+  /** What people said about one release: its topic, and the reactions to each card. */
+  app.get(
+    "/api/forum/releases/:version",
+    route((req, res) => {
+      const release = getReleaseTopic(String(req.params.version), viewerOf(req)?.wallet ?? null);
+      if (!release) return fail(res, "not_found");
+      res.json(release);
     })
   );
 
@@ -335,12 +373,15 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
     route(async (req, res) => {
       const wallet = forumWalletByPublicId(String(req.params.id ?? ""));
       if (!wallet) return res.status(404).end();
-      const url = await deps.identiconDataUrl(wallet);
-      const comma = url.indexOf(",");
-      const isBase64 = url.slice(0, comma).endsWith(";base64");
-      const svg = isBase64
-        ? Buffer.from(url.slice(comma + 1), "base64")
-        : Buffer.from(decodeURIComponent(url.slice(comma + 1)));
+      let svg = Buffer.from(SPACE_AVATAR);
+      if (wallet !== FORUM_SPACE_WALLET) {
+        const url = await deps.identiconDataUrl(wallet);
+        const comma = url.indexOf(",");
+        const isBase64 = url.slice(0, comma).endsWith(";base64");
+        svg = isBase64
+          ? Buffer.from(url.slice(comma + 1), "base64")
+          : Buffer.from(decodeURIComponent(url.slice(comma + 1)));
+      }
       res.setHeader("Cache-Control", "public, max-age=604800, immutable");
       res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
       res.type("image/svg+xml").send(svg);
@@ -358,7 +399,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
           : typeof name === "string"
             ? deps.walletByName(name)
             : null;
-      if (!wallet) return fail(res, "no_player");
+      if (!wallet || wallet === FORUM_SPACE_WALLET) return fail(res, "no_player");
       res.setHeader("Cache-Control", "private, no-store");
       res.json({ address: wallet, name: displayName(wallet) });
     })
@@ -425,9 +466,21 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       const out = setForumLike(idOf(req), me, bodyOf(req).on === true);
       if (!out.ok) return fail(res, out.error);
       deps.notify(out.audience);
-      const author = getForumPost(idOf(req))?.wallet;
-      if (author) deps.onProgress(author);
+      progressOf(getForumPost(idOf(req))?.wallet);
       res.json({ ok: true, likes: out.likes });
+    })
+  );
+
+  /** Counts only, never who: so unlike a post, this needs no username. */
+  app.put(
+    "/api/forum/releases/:version/cards/:card/reaction",
+    signedIn((req, res, me) => {
+      if (!me.admin && deps.isMuted(me.wallet)) return res.status(403).json({ error: "muted" });
+      const { reaction } = bodyOf(req);
+      if (reaction !== null && !isCardReaction(reaction)) return fail(res, "bad_reaction");
+      const card = setCardReaction(String(req.params.version), String(req.params.card), me.wallet, reaction);
+      if (!card) return fail(res, "not_found");
+      res.json(card);
     })
   );
 
@@ -440,7 +493,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       const thread = post && getForumThread(post.thread_id);
       if (!post || !thread || !canSeeForumThread(thread, me)) return fail(res, "not_found");
       const out = reportForumPost(postId, me.wallet, REPORT_REASONS.has(reason) ? reason : "other", {
-        authorIsAdmin: deps.isAdmin(post.wallet),
+        authorIsAdmin: isTeam(post.wallet),
       });
       if (!out.ok) return fail(res, out.error);
       if (out.firstReport || out.heldNow) {
@@ -515,8 +568,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       const out = moderateForumPost(idOf(req), action, deps.walletByName);
       if (!out.ok) return fail(res, out.error);
       deps.notify(out.audience);
-      const author = action === "approve" ? getForumPost(idOf(req))?.wallet : null;
-      if (author) deps.onProgress(author);
+      if (action === "approve") progressOf(getForumPost(idOf(req))?.wallet);
       res.json({ ok: true });
     })
   );
@@ -537,8 +589,7 @@ export function registerForumRoutes(app: Express, deps: ForumRouteDeps): void {
       );
       if (!out.ok) return fail(res, out.error);
       deps.notify(out.audience);
-      const author = getForumThread(idOf(req))?.wallet;
-      if (author) deps.onProgress(author);
+      progressOf(getForumThread(idOf(req))?.wallet);
       res.json({ ok: true });
     })
   );

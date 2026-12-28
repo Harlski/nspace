@@ -17717,6 +17717,7 @@ a.main-menu__version:focus-visible {
 
 .patchnotes-page__card {
   display: block;
+  width: 100%;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -17725,8 +17726,45 @@ a.main-menu__version:focus-visible {
   cursor: zoom-in;
 }
 
-.patchnotes-page__card:first-child {
+.patchnotes-page__cell:first-child {
   grid-column: 1 / -1;
+}
+
+.patchnotes-page__cell .cr {
+  margin: 0.4rem 0 0.3rem;
+}
+
+/* Two cards share a row: four equal reactions, the comment button below them. */
+.patchnotes-page__cell:not(:first-child) .cr {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.patchnotes-page__cell:not(:first-child) .cr__btn {
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+}
+
+.patchnotes-page__cell:not(:first-child) :is(.cr__comment, .cr__note) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+@media (max-width: 480px) {
+  .patchnotes-page__cell:not(:first-child) .cr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.patchnotes-page__talk {
+  display: inline-block;
+  margin: 0 0 0.6rem;
+  padding: 0.4rem 0;
+  color: var(--menu-link);
+  font-size: 0.9rem;
+  font-weight: 700;
 }
 
 .patchnotes-page__card img {

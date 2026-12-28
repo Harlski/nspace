@@ -54,6 +54,12 @@ export function readMainSiteAuthToken(): string {
   return cached.token;
 }
 
+/** The session of the main-site pages while it is valid, or "". */
+export function readMainSiteSession(): string {
+  const token = readMainSiteAuthToken();
+  return token && !isTokenExpired(token) ? token : "";
+}
+
 export function writeMainSiteAuthToken(token: string, address?: string): void {
   setSessionTokens(token);
   const addr = (address ?? sessionStorage.getItem(MAIN_SITE_AUTH_ADDR_KEY) ?? "").trim();

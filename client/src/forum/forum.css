@@ -739,7 +739,7 @@
 .fm-thread-head {
   border-bottom: 1px solid var(--fm-line);
 }
-.fm-thread-head .fm-follow {
+.fm-thread-head .fm-act:first-of-type {
   margin-left: auto;
 }
 .fm-post {

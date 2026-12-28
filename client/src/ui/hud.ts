@@ -11793,7 +11793,8 @@ export function createHud(
     parent: ui,
     buttonSlot: playerMenu.forumSlot,
     openPrivate: () => showFeedbackOverlay(),
-    openUpdate: (update) => openUpdate(update, { parent: frame, overlayBack: opts?.overlayBack }),
+    openUpdate: (update, start) =>
+      openUpdate(update, { parent: frame, overlayBack: opts?.overlayBack, start, feedback: forumPanel.feedback }),
     openProfile: openPlayerProfileByAddress,
     overlayBack: opts?.overlayBack,
   });
@@ -19990,7 +19991,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       if (newPlayer) return markUpdateSeen(latest.version);
       if (!shouldShowSplash(latest.version)) return;
       if ((await loadFirstCard(latest)) && stillWanted()) {
-        openUpdate(latest, { parent: frame, overlayBack: opts?.overlayBack, splash: true });
+        openUpdate(latest, { parent: frame, overlayBack: opts?.overlayBack, splash: true, feedback: forumPanel.feedback });
       }
     },
     onForumActivity(activity: { newThread: boolean }) {

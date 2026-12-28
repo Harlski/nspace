@@ -30,6 +30,8 @@ export const FORUM_CATEGORIES = ["news", "general", "ideas", "bugs", "builds"] a
 export type ForumCategory = (typeof FORUM_CATEGORIES)[number];
 /** Only the team starts threads here; anyone may reply. */
 export const FORUM_TEAM_CATEGORY: ForumCategory = "news";
+/** Author of the topics the game opens itself (see `forumReleases.ts`). Not a wallet: nobody can sign in as it. */
+export const FORUM_SPACE_WALLET = "NIMIQ_SPACE";
 
 export const FORUM_STATUSES = ["planned", "done", "declined"] as const;
 export type ForumStatus = (typeof FORUM_STATUSES)[number];
@@ -62,6 +64,8 @@ export type ForumThreadRow = {
   last_wallet: string;
   replies: number;
   likes: number;
+  /** The release this topic is about, for topics opened from its update cards. */
+  release: string | null;
 };
 
 export type ForumThreadListRow = ForumThreadRow & {
@@ -121,6 +125,7 @@ function store(): Database.Database {
   if (!db) throw new Error("forum_store_not_initialised");
   return db;
 }
+export { store as forumDb };
 
 export function initForumStore(): void {
   if (db) return;
@@ -212,7 +217,18 @@ export function initForumStore(): void {
       read INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS notices_wallet ON notices (wallet, read, at DESC);
+    CREATE TABLE IF NOT EXISTS card_reactions (
+      thread_id INTEGER NOT NULL REFERENCES threads(id),
+      card TEXT NOT NULL,
+      wallet TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (thread_id, card, wallet)
+    ) WITHOUT ROWID;
   `);
+  const columns = next.pragma("table_info(threads)") as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === "release")) next.exec("ALTER TABLE threads ADD COLUMN release TEXT");
+  next.exec("CREATE UNIQUE INDEX IF NOT EXISTS threads_release ON threads (release) WHERE release IS NOT NULL");
   db = next;
 }
 
@@ -387,6 +403,9 @@ const LIST_JOINS = `
   LEFT JOIN reads r ON r.thread_id = t.id AND r.wallet = @wallet
   LEFT JOIN follows f ON f.thread_id = t.id AND f.wallet = @wallet`;
 
+/** Not a release nobody has commented on yet: those are listed under News and in the Updates tab. */
+const DISCUSSED = "(t.release IS NULL OR t.replies > 0)";
+
 export type ForumListQuery = {
   category?: ForumCategory;
   sort?: ForumSort;
@@ -420,6 +439,7 @@ export function listForumThreads(
       `(t.title LIKE @q${i} ESCAPE '\\' OR EXISTS (SELECT 1 FROM posts p WHERE p.thread_id = t.id AND p.state = 'ok' AND p.body LIKE @q${i} ESCAPE '\\'))`
     );
   });
+  if (!q.category && !words.length && !q.only) where.push(DISCUSSED);
   if (q.only === "following") where.push("f.following = 1");
   if (q.only === "mine") {
     where.push(
@@ -621,10 +641,10 @@ export function markForumNoticesRead(wallet: string): void {
   store().prepare("UPDATE notices SET read = 1 WHERE wallet = ? AND read = 0").run(wallet);
 }
 
-/** Threads by others opened since the viewer last looked at the list, and not read yet. */
+/** Threads by others opened since the viewer last looked at the list, and not read yet. Releases announce themselves. */
 export function newForumThreads(wallet: string, now = Date.now()): { count: number; latest: ForumThreadRow | null } {
   const user = ensureForumUser(wallet, now);
-  const from = `FROM threads t WHERE t.state = 'ok' AND t.wallet != @wallet AND t.created_at > @seen
+  const from = `FROM threads t WHERE t.state = 'ok' AND t.release IS NULL AND t.wallet != @wallet AND t.created_at > @seen
     AND NOT EXISTS (SELECT 1 FROM reads r WHERE r.wallet = @wallet AND r.thread_id = t.id)`;
   const params = { wallet, seen: user.threads_seen_at };
   const count = (store().prepare(`SELECT COUNT(*) AS n ${from}`).get(params) as { n: number }).n;
@@ -655,7 +675,7 @@ export function suggestForumThreads(wallet: string, now = Date.now(), limit = 5)
     .prepare(
       `SELECT ${LIST_COLUMNS} FROM threads t ${LIST_JOINS}
        WHERE t.state = 'ok' AND t.wallet != @wallet AND r.last_read IS NULL AND f.following IS NULL
-         AND t.last_post_at > @since
+         AND t.last_post_at > @since AND ${DISCUSSED}
        ORDER BY t.last_post_at DESC LIMIT 60`
     )
     .all({ wallet, since: now - 21 * DAY_MS }) as ForumThreadListRow[];
@@ -687,19 +707,26 @@ export function mentionedNames(body: string): string[] {
 
 type ResolveName = (name: string) => string | null;
 
-/** Counters and "last post" come from what is public, so holds and removals never leave a trace. */
+/**
+ * Counters and "last post" come from what is public, so holds and removals never leave a trace.
+ * A release is liked through its cards.
+ */
 function recount(threadId: number): void {
   store()
     .prepare(
       `UPDATE threads SET
          replies = (SELECT COUNT(*) FROM posts WHERE thread_id = @id AND is_first = 0 AND state = 'ok'),
-         likes = (SELECT COUNT(*) FROM likes l JOIN posts p ON p.id = l.post_id WHERE p.thread_id = @id AND p.is_first = 1 AND l.active = 1),
+         likes = CASE WHEN release IS NULL
+           THEN (SELECT COUNT(*) FROM likes l JOIN posts p ON p.id = l.post_id WHERE p.thread_id = @id AND p.is_first = 1 AND l.active = 1)
+           ELSE (SELECT COUNT(*) FROM card_reactions WHERE thread_id = @id AND kind = 'love')
+         END,
          last_post_at = COALESCE((SELECT published_at FROM posts WHERE thread_id = @id AND state = 'ok' ORDER BY published_at DESC, id DESC LIMIT 1), created_at),
          last_wallet = COALESCE((SELECT wallet FROM posts WHERE thread_id = @id AND state = 'ok' ORDER BY published_at DESC, id DESC LIMIT 1), wallet)
        WHERE id = @id`
     )
     .run({ id: threadId });
 }
+export { recount as recountForumThread };
 
 /** A post just became public for the first time: tell followers and anyone mentioned. */
 function announcePost(post: ForumPostRow, resolveName: ResolveName, now: number): ForumAudience {
@@ -754,6 +781,7 @@ function insertPost(o: {
   recount(o.threadId);
   return id;
 }
+export { insertPost as insertForumPost };
 
 export type ForumWriter = { wallet: string; admin: boolean; resolveName: ResolveName };
 
@@ -904,6 +932,7 @@ export function setForumLike(
   const thread = post && getForumThread(post.thread_id);
   if (!post || !thread || post.state !== "ok" || thread.state !== "ok") return { ok: false, error: "not_found" };
   if (post.wallet === viewer.wallet) return { ok: false, error: "own_post" };
+  if (post.wallet === FORUM_SPACE_WALLET) return { ok: false, error: "forbidden" };
   const d = store();
   const audience: ForumAudience = { wallets: new Set(), everyone: false };
   d.transaction(() => {

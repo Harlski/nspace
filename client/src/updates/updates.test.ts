@@ -16,7 +16,7 @@ describe("collectUpdates", () => {
       "game"
     );
     expect(got.map((u) => u.version)).toEqual(["0.13.0", "0.9.1"]);
-    expect(got[0]!.cards).toEqual([{ src: "/a2", title: "A", line: "x" }]);
+    expect(got[0]!.cards).toEqual([{ id: "a", src: "/a2", title: "A", line: "x" }]);
   });
 
   it("keeps admin work out of the game and on the patch notes page", () => {
@@ -73,8 +73,8 @@ describe("splash", () => {
       version: "0.13.0",
       date: null,
       cards: [
-        { src: "/1", title: "One", line: "" },
-        { src: "/2", title: "Two", line: "" },
+        { id: "one", src: "/1", title: "One", line: "" },
+        { id: "two", src: "/2", title: "Two", line: "" },
       ],
     };
     openUpdate(update, { parent: document.body });

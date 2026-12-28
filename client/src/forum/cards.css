@@ -1,0 +1,160 @@
+/* Reactions to an update card (`.cr`) and the cards of a release's topic (`.cl`). Used in and outside `.fm-scope`. */
+.cr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: #e6edf3;
+  font-size: 13px;
+}
+.cr [hidden] {
+  display: none !important;
+}
+.cr button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 40px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid #2a3547;
+  border-radius: 999px;
+  background: #1a2230;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.cr button:hover:not(:disabled) {
+  border-color: #42536e;
+}
+.cr button:disabled {
+  cursor: default;
+}
+.cr button:focus-visible,
+.cl button:focus-visible {
+  outline: 2px solid #79b8ff;
+  outline-offset: 1px;
+}
+.cr .fm-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cr__btn[aria-pressed="true"] {
+  border-color: #79b8ff !important;
+  background: rgba(90, 160, 255, 0.18) !important;
+}
+.cr__emoji {
+  font-size: 16px;
+}
+.cr__btn[aria-pressed="true"] .cr__emoji {
+  animation: cr-pop 0.22s ease-out;
+}
+@keyframes cr-pop {
+  50% {
+    transform: scale(1.35);
+  }
+}
+.cr__count {
+  font-variant-numeric: tabular-nums;
+}
+.cr__count:empty {
+  display: none;
+}
+.cr .cr__comment {
+  padding: 0 5px;
+  border-color: transparent;
+  background: none;
+  color: #9fb0c7;
+  white-space: nowrap;
+}
+.cr .cr__comment:hover {
+  color: #e6edf3;
+}
+.cr .cr__comment--ask {
+  color: #79b8ff;
+}
+.cr .cr__note {
+  flex: 1 0 100%;
+  margin: 0;
+  color: #fca5a5;
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cr__btn[aria-pressed="true"] .cr__emoji {
+    animation: none;
+  }
+}
+
+.cl {
+  display: grid;
+  gap: 16px;
+  padding: 12px 0 14px;
+  border-bottom: 1px solid #2a3547;
+  container-type: inline-size;
+}
+/* Narrow, as in the game: picture and words side by side, the reactions below them. */
+.cl__card {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+}
+.cl__card > .cr,
+.cl__card--overview > * {
+  grid-column: 1 / -1;
+}
+.cl__pic {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #1a1d42;
+  cursor: zoom-in;
+}
+.cl__pic img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.cl__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cl__line {
+  color: #9fb0c7;
+  font-size: 13px;
+}
+/* Wide, as on /forum: a bigger picture with everything beside it. */
+@container (min-width: 560px) {
+  .cl__card:not(.cl__card--overview) {
+    grid-template: auto auto / 240px minmax(0, 1fr);
+    gap: 10px 20px;
+  }
+  .cl__card:not(.cl__card--overview) > .cl__pic {
+    grid-row: 1 / -1;
+  }
+  .cl__card:not(.cl__card--overview) > .cl__text {
+    align-self: end;
+  }
+  .cl__card:not(.cl__card--overview) > .cr {
+    grid-column: 2;
+    align-self: start;
+  }
+}
+.fm-scope .cl__empty {
+  margin: 0;
+  padding: 14px 0;
+  color: #9fb0c7;
+  font-size: 13px;
+}

@@ -6,6 +6,8 @@ node_modules
 *.md
 docs/*
 !docs/addons
+patchnote/**/*.md
+patchnote/**/*.webp
 .env
 .env.*
 !.env.example

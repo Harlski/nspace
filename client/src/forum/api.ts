@@ -27,6 +27,8 @@ export type ForumThread = {
   pinned: boolean;
   locked: boolean;
   state: ForumState;
+  /** Set on the topic of a release: its version. */
+  release: string | null;
   following: boolean;
   /** Posts since the viewer last read this thread; 0 when they never opened it. */
   unread: number;
@@ -75,12 +77,26 @@ export type ForumSummary = {
   review?: number;
 };
 
+export type CardReaction = "love" | "fun" | "unsure" | "no";
+export type CardFeeling = { counts: Partial<Record<CardReaction, number>>; mine: CardReaction | null };
+export type ReleaseTopic = {
+  version: string;
+  threadId: number;
+  replies: number;
+  /** No more comments. Reactions stay open. */
+  locked: boolean;
+  /** Only cards somebody reacted to. */
+  cards: Record<string, CardFeeling>;
+};
+export type ReleaseCount = { version: string; threadId: number; replies: number; reactions: number };
+
 export type ForumThreadPage = {
   thread: ForumThread;
   posts: ForumPost[];
   page: number;
   pages: number;
   firstUnread: number | null;
+  release: ReleaseTopic | null;
 };
 
 export type ForumReviewPost = ForumPost & {
@@ -178,6 +194,11 @@ export function createForumApi(getToken: () => string) {
     /** The viewer has looked at the topic list; `notices` also clears their updates. */
     markSeen: (notices = false) => call<{ unread: number }>("POST", "/seen", { notices }),
     setNotifyNew: (notifyNew: boolean) => call<object>("PUT", "/prefs", { notifyNew }),
+    releases: () => call<{ releases: ReleaseCount[] }>("GET", "/releases"),
+    release: (version: string) => call<ReleaseTopic>("GET", `/releases/${encodeURIComponent(version)}`),
+    /** One reaction per card; null takes it back. */
+    react: (version: string, card: string, reaction: CardReaction | null) =>
+      call<CardFeeling>("PUT", `/releases/${encodeURIComponent(version)}/cards/${encodeURIComponent(card)}/reaction`, { reaction }),
     review: () => call<{ posts: ForumReviewPost[] }>("GET", "/review"),
     moderate: (postId: number, action: "approve" | "hide") =>
       call<object>("POST", `/posts/${postId}/moderate`, { action }),

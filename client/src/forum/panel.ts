@@ -11,12 +11,14 @@ import "./forum.css";
 import { getSharedTranslator, t } from "@nspace/i18n";
 import {
   createForumApi,
+  type ReleaseCount,
   type ForumNotice,
   type ForumPost,
   type ForumSummary,
   type ForumThread,
   type ForumThreadPage,
 } from "./api.js";
+import { releaseCards, writeAbout, type CardFeedback } from "./cards.js";
 import {
   avatar,
   bodyEl,
@@ -40,7 +42,7 @@ import {
 } from "./view.js";
 import { quoteForReply } from "./text.js";
 import type { OverlayBackStack } from "../ui/overlayBackStack.js";
-import { updateSummary, type GameUpdate } from "../updates/collect.js";
+import { updateSummary, type GameUpdate, type UpdateCard } from "../updates/collect.js";
 import { GAME_UPDATES } from "../updates/data.js";
 import { isUpdateNew, markUpdateSeen, onUpdateSeen } from "../updates/seen.js";
 import { updateDate } from "../updates/viewer.js";
@@ -52,7 +54,7 @@ const NUDGE_MS = 8_000;
 const SPREAD_MS = 8_000;
 
 type HomeTab = "you" | "latest" | "updates";
-type View = { name: "home"; tab: HomeTab } | { name: "thread"; id: number; post?: number } | { name: "new" };
+type View = { name: "home"; tab: HomeTab } | { name: "thread"; id: number; post?: number; about?: UpdateCard } | { name: "new" };
 
 export type ForumPanel = {
   button: HTMLButtonElement;
@@ -65,6 +67,8 @@ export type ForumPanel = {
   onActivity: (a: { newThread: boolean }) => void;
   /** An unread reply to a private message to the team. */
   setPrivateUnread: (unread: boolean) => void;
+  /** For the cards of a release shown outside the panel: react as this player, comment in the panel. */
+  feedback: CardFeedback;
   /** Total worth showing outside the panel, e.g. on the Player Menu row. */
   onUnreadChange: (fn: (unread: boolean) => void) => void;
   destroy: () => void;
@@ -75,8 +79,8 @@ export function createForumPanel(o: {
   /** Where the button and nudge go: the Forum place in the Bottom Bar. */
   buttonSlot: HTMLElement;
   openPrivate: () => void;
-  /** Shows the cards of a release on top of the panel. */
-  openUpdate: (update: GameUpdate) => void;
+  /** Shows the cards of a release on top of the panel, from the card at `start`. */
+  openUpdate: (update: GameUpdate, start?: number) => void;
   /** Shows a player's profile card on top of the panel. */
   openProfile: (address: string, name: string) => void;
   /** Lets the phone back button step back and close instead of leaving the game. */
@@ -117,7 +121,19 @@ export function createForumPanel(o: {
   let nudgedThread = 0;
   let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
   let spreadTimer: ReturnType<typeof setTimeout> | undefined;
-  let openThread: { refresh: () => Promise<void> } | null = null;
+  let openThread: { refresh: () => Promise<void>; writeAbout?: (card: UpdateCard) => void } | null = null;
+  const feedback: CardFeedback = {
+    api,
+    comment: ({ threadId }, card) => {
+      if (isOpen() && view.name === "thread" && view.id === threadId && openThread?.writeAbout) {
+        openThread.writeAbout(card);
+        return;
+      }
+      // Back leads to the other releases.
+      if (!isOpen()) view = { name: "home", tab: "updates" };
+      openAt({ name: "thread", id: threadId, about: card });
+    },
+  };
 
   const isOpen = (): boolean => !root.hidden;
   /** The newest release, while this player has not looked at it. */
@@ -281,18 +297,30 @@ export function createForumPanel(o: {
     );
   }
 
-  /** A release of the game; its cards open on top of the panel. */
-  function updateRow(u: GameUpdate): HTMLElement {
+  /** A release of the game: opens its topic, or only its cards when the server cannot be asked. */
+  function updateRow(u: GameUpdate, topics: Promise<Map<string, ReleaseCount>>, stale: () => boolean): HTMLElement {
+    const meta = h("span.fm-meta", null, updateDate(u));
+    void topics.then((all) => {
+      const { replies = 0, reactions = 0 } = all.get(u.version) ?? {};
+      if (replies) meta.append(h("span", null, t("updates.commentCount", { count: replies })));
+      if (reactions) meta.append(h("span", null, t("updates.reactionCount", { count: reactions })));
+    });
+    const openRelease = async (): Promise<void> => {
+      const topic = (await topics).get(u.version);
+      if (stale()) return;
+      if (topic) void show({ name: "thread", id: topic.threadId });
+      else o.openUpdate(u);
+    };
     return h(
       "button.fm-row.fm-update",
-      { onclick: () => o.openUpdate(u), "data-unread": isUpdateNew(u.version) },
+      { onclick: () => void openRelease(), "data-unread": isUpdateNew(u.version) },
       h("img.fm-update__pic", { src: u.cards[0]!.src, alt: "", width: 96, height: 54, loading: "lazy", decoding: "async" }),
       h(
         "span.fm-update__text",
         null,
         h("span.fm-row__title", null, h("span", null, u.version)),
         h("span.fm-update__about", null, updateSummary(u)),
-        h("span.fm-meta", null, updateDate(u))
+        meta
       )
     );
   }
@@ -341,7 +369,11 @@ export function createForumPanel(o: {
     );
 
     if (tab === "updates") {
-      list.replaceChildren(...GAME_UPDATES.map(updateRow));
+      const topics = api.releases().then(
+        ({ releases }) => new Map(releases.map((r) => [r.version, r])),
+        () => new Map<string, ReleaseCount>()
+      );
+      list.replaceChildren(...GAME_UPDATES.map((u) => updateRow(u, topics, stale)));
       // The rows keep their mark until the next visit; the dots go now.
       markUpdateSeen(GAME_UPDATES[0]!.version);
       return;
@@ -406,7 +438,10 @@ export function createForumPanel(o: {
 
   // --- thread --------------------------------------------------------------------------------
 
-  async function showThread(v: { id: number; post?: number }, stale: () => boolean): Promise<void> {
+  async function showThread(
+    v: { id: number; post?: number; about?: UpdateCard },
+    stale: () => boolean
+  ): Promise<void> {
     main.replaceChildren(skeleton(4));
     foot.replaceChildren();
     const first = await api.thread(v.id, v.post ? { post: v.post } : undefined);
@@ -415,6 +450,10 @@ export function createForumPanel(o: {
     let page = first;
     const th = first.thread;
     heading.replaceChildren(...threadTitle(th));
+    // A release shows its cards instead of its first post. A client older than the release shows the post.
+    const topic = first.release;
+    const update = topic && GAME_UPDATES.find((u) => u.version === topic.version);
+    if (update) markUpdateSeen(update.version);
     const drawn = new Set<number>();
     const posts = h("div.fm-posts");
     let composer: Composer | null = null;
@@ -468,17 +507,17 @@ export function createForumPanel(o: {
     const newLine = (): HTMLElement => h("div.fm-newline", null, h("span", null, t("forum.newFlag")));
     const nodesFor = (pg: ForumThreadPage, markNew: boolean): HTMLElement[] =>
       pg.posts
-        .filter((p) => !drawn.has(p.id))
+        .filter((p) => !drawn.has(p.id) && !(update && p.first))
         .flatMap((p) => (markNew && p.id === pg.firstUnread ? [newLine(), postNode(p)] : [postNode(p)]));
 
     const blocked = summary?.blocked ?? null;
-    if (blocked) foot.replaceChildren(h("p.fm-notice", null, t(`forum.error.${blocked}`)));
-    else if (th.locked && !summary?.admin) foot.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
+    if (th.locked && !summary?.admin) foot.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
+    else if (blocked) foot.replaceChildren(h("p.fm-notice", null, t(`forum.error.${blocked}`)));
     else if (th.state === "ok") {
       composer = createComposer({
         draft: `reply-${th.id}`,
-        placeholder: t("forum.replyPlaceholder"),
-        sendLabel: t("forum.reply"),
+        placeholder: t(update ? "updates.ask" : "forum.replyPlaceholder"),
+        sendLabel: t(update ? "updates.comment" : "forum.reply"),
         send: async (text) => {
           const w = await api.reply(th.id, text);
           const latest = await api.thread(th.id, { post: w.postId });
@@ -503,9 +542,11 @@ export function createForumPanel(o: {
     let low = first.page;
     const earlier = h("button.fm-more", null, t("forum.earlier"));
     const later = h("button.fm-more", null, t("forum.later"));
+    const empty = h("p.cl__empty", null, t("updates.firstComment"));
     const syncPager = (): void => {
       earlier.hidden = low <= 1;
       later.hidden = page.page >= page.pages;
+      empty.hidden = !update || th.locked || drawn.size > 0;
     };
     earlier.addEventListener("click", async () => {
       const older = await api.thread(th.id, { page: low - 1 }).catch(() => null);
@@ -539,6 +580,22 @@ export function createForumPanel(o: {
     });
     setFollowing(following);
 
+    // English, like the rest of the team's tools. The others are on the full page.
+    const lockError = h("p.fm-error", { role: "alert", hidden: true });
+    const lock = h("button.fm-act", null, icon("lock", 16), th.locked ? "Unlock" : "Lock");
+    lock.addEventListener("click", async () => {
+      lock.disabled = true;
+      lockError.hidden = true;
+      try {
+        await api.updateThread(th.id, { locked: !th.locked });
+        if (!stale()) await show({ name: "thread", id: th.id });
+      } catch (err) {
+        lockError.textContent = errorText(err);
+        lockError.hidden = false;
+        lock.disabled = false;
+      }
+    });
+
     function markRead(): void {
       const last = page.posts[page.posts.length - 1];
       if (!last) return;
@@ -550,17 +607,27 @@ export function createForumPanel(o: {
 
     posts.append(...nodesFor(first, true));
     main.replaceChildren(
-      h("div.fm-thread-head.fm-meta", null, categoryTag(th.category), statusTag(th.status), th.state === "ok" ? follow : null),
+      h("div.fm-thread-head.fm-meta", null, categoryTag(th.category), statusTag(th.status), th.state === "ok" ? follow : null, summary?.admin ? lock : null),
+      lockError,
+      update && topic
+        ? releaseCards({ update, topic, feedback, openCard: (i) => o.openUpdate(update, i) })
+        : "",
       earlier,
       posts,
+      empty,
       later
     );
     syncPager();
     const target = v.post ? document.getElementById(`fm-post-${v.post}`) : posts.querySelector(".fm-newline");
     if (target) target.scrollIntoView({ block: "start" });
     markRead();
+    const about = (card: UpdateCard): void => {
+      if (update && composer) writeAbout(composer, update, card);
+    };
+    if (v.about) about(v.about);
 
     openThread = {
+      writeAbout: about,
       refresh: async () => {
         // Only at the end of the thread; further up, "Later posts" is still there to press.
         if (page.page < page.pages) return;
@@ -645,6 +712,7 @@ export function createForumPanel(o: {
     open,
     close: () => close(),
     isOpen,
+    feedback,
     setToken(next) {
       if (next === token) return;
       token = next;

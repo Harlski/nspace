@@ -19,7 +19,7 @@ patchnote/versions/<version>/
     04-hotfix.md      ← optional; urgent corrective narrative (see THE-LARGER-SYSTEM, patchnotes-release.md, hotfix skill)
 ```
 
-- **`cards/`** (optional): the pictures players see after login and in the Forum's Updates tab. WebP files plus `cards.json`: `{ "date": "YYYY-MM-DD", "cards": [{ "file", "title", "line", "in"? }] }`, overview first. `in` keeps a card to one place: `"patchnotes"` (admin work: only on `/patchnotes`) or `"game"` (an overview without the admin work); without it the card shows in both. The release console writes it on a push.
+- **`cards/`** (optional): the pictures players see after login and in the Forum's Updates tab. WebP files plus `cards.json`: `{ "date": "YYYY-MM-DD", "cards": [{ "file", "title", "line", "in"? }] }`, overview first. `in` keeps a card to one place: `"patchnotes"` (admin work: only on `/patchnotes`) or `"game"` (an overview without the admin work); without it the card shows in both. The release console writes it on a push. The server reads every `cards.json` when it starts and opens a forum topic for each release, where players react to the cards and comment. **Do not rename a card file after a release:** its name is how the reactions find their card. Titles, lines and pictures may change.
 
 - **`04-hotfix.md`** is **not** created by **`npm run prepare-merge`**. Add it manually when a version needs a hotfix story; omit the file when not needed (see [`.cursor/skills/hotfix-release-notes/SKILL.md`](../.cursor/skills/hotfix-release-notes/SKILL.md)).
 

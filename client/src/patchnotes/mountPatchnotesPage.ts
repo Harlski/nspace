@@ -1,3 +1,4 @@
+import { t } from "@nspace/i18n";
 import { APP_DISPLAY_VERSION } from "../appVersion.js";
 import {
   PATCHNOTE_TIER_LABEL,
@@ -7,6 +8,10 @@ import {
 import { PATCHNOTE_RELEASES } from "./patchnoteData.js";
 import { PATCHNOTES_UPDATES } from "../updates/data.js";
 import { openUpdate } from "../updates/viewer.js";
+import { createForumApi } from "../forum/api.js";
+import { cardFeedbackRow, type CardFeedback } from "../forum/cards.js";
+import { forumThreadPath, h } from "../forum/view.js";
+import { readMainSiteSession } from "../ui/mainSiteAuthKeys.js";
 import { siteDocFooterHtml } from "../ui/docPageSiteFooterHtml.js";
 
 function escapeAttr(s: string): string {
@@ -33,14 +38,35 @@ function tierLabel(id: string): string {
 function cardsHtml(version: string): string {
   const cards = PATCHNOTES_UPDATES.find((u) => u.version === version)?.cards ?? [];
   if (cards.length === 0) return "";
-  return `<div class="patchnotes-page__cards">${cards
+  return `<div class="patchnotes-page__cards" data-version="${escapeAttr(version)}">${cards
     .map(
       (c, i) =>
-        `<button type="button" class="patchnotes-page__card" data-card-idx="${String(i)}" data-version="${escapeAttr(version)}"><img src="${escapeAttr(
+        `<div class="patchnotes-page__cell"><button type="button" class="patchnotes-page__card" data-card-idx="${String(i)}" data-version="${escapeAttr(version)}"><img src="${escapeAttr(
           c.src
-        )}" alt="${escapeAttr([c.title, c.line].filter(Boolean).join(". "))}" width="1600" height="900" loading="lazy" decoding="async"></button>`
+        )}" alt="${escapeAttr([c.title, c.line].filter(Boolean).join(". "))}" width="1600" height="900" loading="lazy" decoding="async"></button></div>`
     )
     .join("")}</div>`;
+}
+
+/** Reactions and comments live in the forum topic of the release; signing in happens there too. */
+const feedback: CardFeedback = {
+  api: createForumApi(readMainSiteSession),
+  comment: (topic, card) => location.assign(`${forumThreadPath(topic.threadId)}?about=${encodeURIComponent(card.id)}`),
+  signIn: (topic) => location.assign(forumThreadPath(topic.threadId)),
+};
+
+/** Adds reactions under the cards of one release and a way to its comments. Nothing when the forum cannot be asked. */
+async function addFeedback(relPanel: HTMLElement): Promise<void> {
+  const grid = relPanel.querySelector<HTMLElement>(".patchnotes-page__cards:not([data-asked])");
+  const update = grid && PATCHNOTES_UPDATES.find((u) => u.version === grid.dataset.version);
+  if (!update) return;
+  grid.dataset.asked = "";
+  const topic = await feedback.api.release(update.version).catch(() => null);
+  if (!topic) return;
+  update.cards.forEach((card, i) => grid.children[i]!.append(cardFeedbackRow({ topic, card, feedback })));
+  grid.after(
+    h("a.patchnotes-page__talk", { href: forumThreadPath(topic.threadId) }, t("updates.openComments", { count: topic.replies }))
+  );
 }
 
 /** Display tag for a semver folder name (matches former `<summary>` styling). */
@@ -70,6 +96,7 @@ function applyVisibleRelease(root: HTMLElement, versionIdx: number): void {
     const idx = Number((panel as HTMLElement).dataset.versionIdx);
     if (Number.isNaN(idx)) continue;
     (panel as HTMLElement).hidden = idx !== versionIdx;
+    if (idx === versionIdx) void addFeedback(panel as HTMLElement);
   }
 }
 
@@ -226,6 +253,7 @@ export function mountPatchnotesPage(app: HTMLElement): () => void {
   app.appendChild(root);
 
   if (globalTierDefault) applyGlobalTier(root, globalTierDefault);
+  applyVisibleRelease(root, 0);
 
   const tierTrigger = root.querySelector("#patchnotes-tier-trigger") as HTMLButtonElement | null;
   const tierMenu = root.querySelector("#patchnotes-tier-menu") as HTMLUListElement | null;
@@ -236,7 +264,7 @@ export function mountPatchnotesPage(app: HTMLElement): () => void {
   root.querySelector(".patchnotes-page__list")?.addEventListener("click", (ev) => {
     const card = (ev.target as HTMLElement).closest<HTMLElement>(".patchnotes-page__card");
     const update = card && PATCHNOTES_UPDATES.find((u) => u.version === card.dataset.version);
-    if (update) openUpdate(update, { parent: root, start: Number(card.dataset.cardIdx) });
+    if (update) openUpdate(update, { parent: root, start: Number(card.dataset.cardIdx), feedback });
   });
 
   let tierMenuOpen = false;

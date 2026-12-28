@@ -29,6 +29,16 @@ from the Action Wheel: it is for navigating the app/session, not performing in-w
 self-actions.
 _Avoid_: character window, account menu, navigation menu.
 
+**Release Topic**:
+The one forum topic of a release, under News. It shows the release's **update cards** instead of a first
+post; players comment there and give **Card Reactions**. The game opens it, not a person.
+_Avoid_: patch notes thread, changelog post, announcement.
+
+**Card Reaction**:
+What a player thinks of one update card: love, fun, not sure, or not for me. One per player and card.
+Only the counts are shown. Distinct from a like, which is for a forum post.
+_Avoid_: vote, rating, emoji.
+
 **Sector**:
 One of the six fixed edges of the Action Wheel hexagon. Each holds at most one action;
 edges with nothing to show today are drawn as dim, non-interactive **reserved** Sectors
