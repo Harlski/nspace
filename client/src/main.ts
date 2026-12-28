@@ -123,6 +123,7 @@ import { refreshMoment, setRefreshPlace } from "./clientRefresh/index.js";
 import { addReloadGuard } from "./clientRefresh/safety.js";
 import {
   connectGameWs,
+  WS_MESSAGE_TOO_BIG,
   WS_OPENED_ELSEWHERE,
   sendChat,
   sendWhisper,
@@ -4572,6 +4573,20 @@ export function startGame(
     });
   });
 
+  // The same as for deleting single blocks: locked ones and billboards of others stay.
+  game.setPrefabReplaceRule({
+    canBuild: (x, z) => {
+      if (isAdmin(selfAddress)) return true;
+      const board = game.getBillboardAt(x, z);
+      if (board && !canModifyBillboardAsViewer(board.createdBy, selfAddress)) return false;
+      return [0, 1, 2].every((y) => {
+        const block = game.getPlacedAt(x, z, y);
+        return !block?.locked || Boolean(block.teleporter);
+      });
+    },
+    onRefused: () => hud.setStatus(t("build.prefab.protected")),
+  });
+
   void fetchPlaceableDesigns();
 
   hud.onObjectSelectionDismiss(() => {
@@ -7885,6 +7900,7 @@ export function startGame(
           design_not_found: "Prefab not found.",
           snapshot_missing: "Prefab data is missing.",
           empty_design: "Prefab is empty.",
+          protected_block: t("build.prefab.protected"),
           no_bounds: "Room has no build bounds.",
           designs_unavailable: "Prefabs are not available right now. Please try again later.",
         };
@@ -8162,8 +8178,10 @@ export function startGame(
           perfPingSentAt.clear();
           hud.setPerfHudLatencyMs(null);
           const modalLabel = restartDrop ? "Server restart" : "Disconnected";
-          if (manualReconnectAttempt) {
+          // Whatever sent the message could send it again: the player decides when to come back.
+          if (manualReconnectAttempt || ev.code === WS_MESSAGE_TOO_BIG) {
             manualReconnectAttempt = false;
+            stopAutoReconnect();
             hud.setReconnectOffer(true, { label: modalLabel });
             hud.setStatus("");
             return;

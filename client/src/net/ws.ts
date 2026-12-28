@@ -933,6 +933,9 @@ export type ConnectGameWsOptions = {
 /** Close code: the account was opened in another window or on another device. */
 export const WS_OPENED_ELSEWHERE = 4010;
 
+/** Close code of the WebSocket standard: a message was larger than the server accepts. */
+export const WS_MESSAGE_TOO_BIG = 1009;
+
 export function connectGameWs(
   token: string,
   room: string,

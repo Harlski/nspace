@@ -241,6 +241,9 @@ export const CHAMBER_SHAPER_DOOR = { x: 6, z: 0 } as const;
 /** Hub tile where players land when leaving the maze (also used when maze entry is denied). */
 export const HUB_MAZE_EXIT_SPAWN = { x: -1, z: -11 } as const;
 
+/** Everyone starts the maze here, on its door. */
+export const MAZE_START = CANVAS_HUB_DOOR;
+
 const CANVAS_DOORS: DoorDef[] = [
   {
     ...CANVAS_HUB_DOOR,

@@ -76,6 +76,10 @@ export function planDesignStampInRoom(opts: {
   placed: RoomPlacedMap;
   isWalkable: (x: number, z: number) => boolean;
   playerOnTile: (x: number, z: number) => boolean;
+  /** Whether this player may take out the block stored under `key`. */
+  mayRemove: (key: string) => boolean;
+  /** Only admins place locked blocks. */
+  mayLock: boolean;
 }): PlanDesignStampResult {
   if (!designsAvailable()) return { ok: false, code: "designs_unavailable" };
   const design = getDesignById(opts.designId);
@@ -129,7 +133,9 @@ export function planDesignStampInRoom(opts: {
     const z = az + dz;
     const y = Math.max(0, Math.min(2, Math.floor(obs.y)));
     const key = blockKey(x, z, y);
-    placements.push({ key, x, z, y, props: { ...rotateObstacleProps(obs.props, yaw) } });
+    const props = { ...rotateObstacleProps(obs.props, yaw) };
+    if (!opts.mayLock) props.locked = false;
+    placements.push({ key, x, z, y, props });
   }
 
   if (placements.length === 0) {
@@ -137,6 +143,9 @@ export function planDesignStampInRoom(opts: {
   }
 
   const removals = placedKeysInFootprint(opts.placed, ax, az, rotW, rotD);
+  if (!removals.every(opts.mayRemove)) {
+    return { ok: false, code: "protected_block" };
+  }
 
   return {
     ok: true,

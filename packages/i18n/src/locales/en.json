@@ -1348,5 +1348,6 @@
   "membership.banner.nudge": "More trips, rooms and discounts, from {usd} a month",
   "membership.banner.endsSoon": "Your membership ends soon",
   "membership.banner.look": "Take a look",
-  "membership.useFreeItem": "Use a free item"
+  "membership.useFreeItem": "Use a free item",
+  "build.prefab.protected": "Something here can't be replaced."
 }

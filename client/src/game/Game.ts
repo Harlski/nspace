@@ -2055,6 +2055,7 @@ export class Game {
   private hideSelfNameTag = false;
   private playersWithoutNameTag: ReadonlySet<string> = new Set();
   private buildTileRule: BuildTileRule | null = null;
+  private prefabReplaceRule: BuildTileRule | null = null;
   private worldTapInterceptor: ((clientX: number, clientY: number) => boolean) | null =
     null;
   /** Per-frame callbacks for room feature visuals; return true while animating. */
@@ -3436,6 +3437,11 @@ export class Game {
     this.playersWithoutNameTag = addresses;
     this.refreshAllNameLabelScales();
     this.requestRender();
+  }
+
+  /** Tiles with something on them that the viewer's prefab can't replace. The server has the last word. */
+  setPrefabReplaceRule(rule: BuildTileRule | null): void {
+    this.prefabReplaceRule = rule;
   }
 
   /** Limits where this room can be built on (Land zones). Covers blocks, floor and stamps. */
@@ -8014,6 +8020,10 @@ export class Game {
     return this.billboardSpecs.get(id) ?? null;
   }
 
+  getBillboardAt(x: number, z: number): BillboardState | null {
+    return this.getBillboardState(this.billboardIdForFloorTile(x, z, 0) ?? "");
+  }
+
   getSelectedBlockTile(): { x: number; z: number; y: number } | null {
     if (this.selectedBillboardId) {
       const spec = this.billboardSpecs.get(this.selectedBillboardId);
@@ -8216,6 +8226,7 @@ export class Game {
       }
       if (!this.tileWalkable({ x, y: z })) return false;
       if (this.buildTileRule && !this.buildTileRule.canBuild(x, z)) return false;
+      if (this.prefabReplaceRule && !this.prefabReplaceRule.canBuild(x, z)) return false;
       if (self) {
         const dx = self.x - x;
         const dz = self.z - z;
@@ -8223,6 +8234,18 @@ export class Game {
       }
     }
     return tiles.length > 0;
+  }
+
+  /** Says why, when something in the area can't be replaced. */
+  private tellPrefabRefused(at: { x: number; z: number } | null): void {
+    const rule = this.prefabReplaceRule;
+    const design = this.prefabPlaceDesign;
+    if (!rule || !design || !at) return;
+    const { footprintW, footprintD } = design;
+    const tile = footprintTiles(at.x, at.z, footprintW, footprintD, this.prefabPlaceYawSteps).find(
+      (t) => !rule.canBuild(t.x, t.z)
+    );
+    if (tile) rule.onRefused(tile.x, tile.z);
   }
 
   private static usesPrefabPlaceTapConfirm(): boolean {
@@ -8305,6 +8328,7 @@ export class Game {
       return;
     }
     this.armPrefabPlacePreview(picked.x, picked.z);
+    this.tellPrefabRefused(picked);
   }
 
   private clearPrefabPlaceMeshGhost(): void {
@@ -14596,6 +14620,8 @@ export class Game {
               anchor.z,
               this.prefabPlaceYawSteps
             );
+          } else {
+            this.tellPrefabRefused(this.prefabPlaceHoverAnchor);
           }
         }
         e.preventDefault();
@@ -16808,7 +16834,7 @@ export class Game {
 
   /** Tiles a player's voxel text may stand over (mirrors the server's check). */
   voxelTextSpotAllowed(x: number, z: number): boolean {
-    if (this.hubNoBuildTile(x, z)) return false;
+    if (this.noBuildTile(x, z)) return false;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
         if (

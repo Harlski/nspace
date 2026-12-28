@@ -4780,9 +4780,14 @@ registerCommunityGameRoutes(app, requireSystemAdminWallet, liveRoomIds);
 
 const server = createServer(app);
 
+/** Largest game message a client may send, counted after unpacking. The largest the game sends is about 2 kB. */
+const MAX_CLIENT_MESSAGE_BYTES = 64 * 1024;
+
 const wss = new WebSocketServer({
   server,
   path: "/ws",
+  // Closes that connection with 1009.
+  maxPayload: MAX_CLIENT_MESSAGE_BYTES,
   // Only whole-room messages are big enough to compress: the Commons is about 4 MB as JSON, which
   // took seconds to download on a normal connection. zlib runs off the game thread.
   perMessageDeflate: {

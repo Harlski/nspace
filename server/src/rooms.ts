@@ -323,6 +323,7 @@ import {
   CHAMBER_DEFAULT_SPAWN,
   CHAMBER_ROOM_ID,
   HUB_MAZE_EXIT_SPAWN,
+  MAZE_START,
   PIXEL_ROOM_ID,
   PIXEL_DEFAULT_SPAWN,
   PIXEL_HUB_TELEPORTER,
@@ -1526,6 +1527,14 @@ function logArrival(roomId: string, conn: ClientConn, fromRoomId: string | null)
       ? { fromRoomId }
       : {}),
   });
+}
+
+/** What is built on this tile, or taken away from under it, would lock the player in. */
+function standsOrWalksTo(conn: ClientConn, tile: { x: number; z: number }): boolean {
+  const on = snapToTile(conn.player.x, conn.player.z);
+  if (on.x === tile.x && on.z === tile.z) return true;
+  const end = conn.pathQueue.at(-1);
+  return end?.x === tile.x && end.z === tile.z;
 }
 
 /** Floor recolor: axis-aligned square from the player's tile (±R tiles on X and Z). */
@@ -7432,6 +7441,93 @@ function deleteTeleporterPeerIfLinked(
   return rem;
 }
 
+type StoredBlock = { key: string; x: number; z: number; y: number; props: PlacedProps };
+
+/** The block stored under `key`; ground blocks may use the old `x,z` form. */
+function storedBlock(roomId: string, key: string): StoredBlock | null {
+  const props = placedMap(roomId).get(key);
+  if (!props) return null;
+  const [x, z, y = 0] = key.split(",").map(Number);
+  return { key, x: x!, z: z!, y, props };
+}
+
+/** Why this player may not take out a block, or null. The same for single blocks and prefabs. */
+function blockRemovalProblem(
+  roomId: string,
+  address: string,
+  { x, z, y, props }: StoredBlock
+): "object_locked" | "billboard_forbidden" | null {
+  // Locked objects are admin-only to remove, except teleporters (room editors may delete them).
+  if (props.locked && !isAdmin(address) && !props.teleporter) return "object_locked";
+  const billboard = y === 0 ? getBillboardAtTile(roomId, x, z) : null;
+  return billboard && !canModifyOwnBillboard(billboard, address) ? "billboard_forbidden" : null;
+}
+
+type TakenOut = { keys: string[]; billboardId: string | null; signboard: boolean };
+
+/**
+ * Takes a block out with everything that belongs to it: the whole billboard, the sign, the other
+ * end of a teleporter, the sale display, the grants of an unlock pad.
+ */
+function takeOutBlock(roomId: string, { key, x, z, y, props }: StoredBlock): TakenOut {
+  const placed = placedMap(roomId);
+  const billboard = y === 0 ? getBillboardAtTile(roomId, x, z) : null;
+  if (billboard) {
+    const keys: string[] = [];
+    for (const t of footprintTileCoords(billboard)) {
+      const slab = getFloorLevelPlacedKey(placed, t.x, t.z);
+      if (!slab) continue;
+      placed.delete(slab);
+      keys.push(...obstacleRemovalKeysForPlacedKey(slab));
+    }
+    deleteBillboard(billboard.id);
+    return { keys: [...new Set(keys)], billboardId: billboard.id, signboard: false };
+  }
+  const signboard = y === 0 ? getSignboardAt(roomId, x, z) : null;
+  if (signboard) deleteSignboard(signboard.id);
+  const keys = obstacleRemovalKeysForPlacedKey(key);
+  const tp = props.teleporter;
+  if (tp) {
+    if (!("pending" in tp && tp.pending)) keys.push(...deleteTeleporterPeerIfLinked(placed, tp));
+    placed.delete(key);
+    return { keys: [...new Set(keys)], billboardId: null, signboard: signboard !== null };
+  }
+  forgetUnlockPadInstance(roomId, props);
+  placed.delete(key);
+  const saleDisplayId = typeof props.saleDisplayId === "string" ? props.saleDisplayId.trim() : "";
+  if (saleDisplayId && getSaleDisplayById(saleDisplayId)?.roomId === roomId) {
+    deleteSaleDisplay(saleDisplayId);
+    flushSaleDisplaysSync();
+    broadcastSaleDisplays(roomId);
+  }
+  return { keys, billboardId: null, signboard: signboard !== null };
+}
+
+/** Tells the room which billboards and signs are left after `takeOutBlock`. */
+function broadcastAfterTakeOut(roomId: string, taken: readonly TakenOut[]): void {
+  if (taken.some((t) => t.billboardId !== null)) {
+    broadcast(roomId, {
+      type: "billboards",
+      roomId,
+      billboards: getBillboardsForRoom(roomId).map(billboardToWire),
+    });
+  }
+  if (taken.some((t) => t.signboard)) {
+    broadcast(roomId, {
+      type: "signboards",
+      roomId,
+      signboards: getSignboardsForRoom(roomId).map((s) => ({
+        id: s.id,
+        x: s.x,
+        z: s.z,
+        message: s.message,
+        createdBy: s.createdBy,
+        createdAt: s.createdAt,
+      })),
+    });
+  }
+}
+
 function teleporterMoveTargetValid(
   roomId: string,
   room: Map<string, ClientConn>,
@@ -9660,6 +9756,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
     return;
   }
 
+  if (nTarget === CANVAS_ROOM_ID) ({ x, z } = MAZE_START);
   if (
     nTarget === PIXEL_ROOM_ID &&
     (x !== PIXEL_HUB_TELEPORTER.x || z !== PIXEL_HUB_TELEPORTER.z)
@@ -9887,7 +9984,8 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   onPlayerEnteredRoom(conn, targetRoomId, {
     isRoomChange: true,
     spawnHint: { x, z },
-    doorSpawn: true,
+    // Everyone starts the maze on its door tile, so being there does not mean they used the door.
+    doorSpawn: nTarget !== CANVAS_ROOM_ID,
   });
 
   // Notify others in new room
@@ -11914,15 +12012,9 @@ export function addClient(
   };
 
   if (isCanvasRoom) {
-    if (!applySpawnHint()) {
-      const t = snapToTile(CANVAS_SPAWN_X, CANVAS_SPAWN_Z);
-      if (isWalkableForRoom(roomId, t.x, t.z)) {
-        player.x = t.x;
-        player.z = t.z;
-        placedSpawn = true;
-        resolvedSpawnTile = true;
-      }
-    }
+    ({ x: player.x, z: player.z } = MAZE_START);
+    placedSpawn = true;
+    resolvedSpawnTile = true;
   } else if (isPixelRoomConnect) {
     if (!applySpawnHint()) {
       const t = snapToTile(PIXEL_DEFAULT_SPAWN.x, PIXEL_DEFAULT_SPAWN.z);
@@ -11997,7 +12089,7 @@ export function addClient(
   } else if (applySpawnHint()) {
     /* explicit spawn hint for this room */
   }
-  if (!placedSpawn && !isCanvasRoom) {
+  if (!placedSpawn) {
     const saved = spawnMap(roomId).get(address);
     if (saved) {
       const t = snapToTile(saved.x, saved.z);
@@ -12021,7 +12113,7 @@ export function addClient(
     ({ x: player.x, z: player.z } = OVERSPACE_SPAWNS[0]!);
     resolvedSpawnTile = true;
   }
-  if (!resolvedSpawnTile && !isCanvasRoom) {
+  if (!resolvedSpawnTile) {
     const def = resolveDefaultSpawnForPlayerRoom(roomId);
     if (def) {
       player.x = def.x;
@@ -14217,8 +14309,7 @@ export function addClient(
       if (yLevel === null) return;
       const k = blockKey(tile.x, tile.z, yLevel);
       for (const c of room.values()) {
-        const st = snapToTile(c.player.x, c.player.z);
-        if (st.x === tile.x && st.z === tile.z) return;
+        if (standsOrWalksTo(c, tile)) return;
       }
       const quarter = Boolean(msg.quarter);
       let half = Boolean(msg.half);
@@ -14497,11 +14588,15 @@ export function addClient(
           !(isLandRoomId(currentRoomId) && landWorld(currentRoomId)?.editProblem(address, x, z)),
         playerOnTile: (x, z) => {
           for (const c of room.values()) {
-            const st = snapToTile(c.player.x, c.player.z);
-            if (st.x === x && st.z === z) return true;
+            if (standsOrWalksTo(c, { x, z })) return true;
           }
           return false;
         },
+        mayRemove: (key) => {
+          const block = storedBlock(currentRoomId, key);
+          return !block || blockRemovalProblem(currentRoomId, address, block) === null;
+        },
+        mayLock: isAdmin(address),
       });
       if (!plan.ok) {
         wsSafeSend(ws, {
@@ -14511,23 +14606,28 @@ export function addClient(
         } satisfies OutMsg);
         return;
       }
+      const taken: TakenOut[] = [];
       for (const key of plan.removals) {
-        placed.delete(key);
+        const block = storedBlock(currentRoomId, key);
+        // Already gone with another block, such as the rest of a billboard.
+        if (block) taken.push(takeOutBlock(currentRoomId, block));
       }
+      const remove = [...new Set(taken.flatMap((t) => t.keys))];
       const add: ObstacleTile[] = [];
       for (const p of plan.placements) {
         placed.set(p.key, p.props);
         const deltaTile = obstacleTileFromPlaced(currentRoomId, p.key);
         if (deltaTile) add.push(deltaTile);
       }
-      if (plan.removals.length > 0 || add.length > 0) {
+      if (remove.length > 0 || add.length > 0) {
         broadcast(currentRoomId, {
           type: "obstaclesDelta",
           roomId: currentRoomId,
           add,
-          remove: plan.removals,
+          remove,
         });
       }
+      broadcastAfterTakeOut(currentRoomId, taken);
       scheduleRoomSave(currentRoomId, "design");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "design_stamped", {
         designId: plan.design.id,
@@ -15762,151 +15862,37 @@ export function addClient(
       const placed = placedMap(currentRoomId);
       const entry = getPlacedAtLevel(placed, tile.x, tile.z, ty);
       if (!entry) return;
-      const k = entry.key;
-      const props = entry.props;
-      const clientKey = blockKey(tile.x, tile.z, ty);
-      
-      // Locked objects are admin-only to remove, except teleporters (room editors may delete them).
-      if (props.locked && !isAdmin(address) && !props.teleporter) {
-        wsSafeSend(ws, { type: "error", code: "object_locked" });
+      const block = { ...entry, x: tile.x, z: tile.z, y: ty };
+      const problem = blockRemovalProblem(currentRoomId, address, block);
+      if (problem) {
+        wsSafeSend(ws, { type: "error", code: problem });
         return;
       }
-
-      if (ty === 0) {
-        const billboard = getBillboardAtTile(currentRoomId, tile.x, tile.z);
-        if (billboard) {
-          if (!canModifyOwnBillboard(billboard, address)) {
-            wsSafeSend(ws, { type: "error", code: "billboard_forbidden" });
-            return;
-          }
-          const footprints = footprintTileCoords(billboard);
-          const removeKeys: string[] = [];
-          for (const { x: fx, z: fz } of footprints) {
-            const fk = getFloorLevelPlacedKey(placed, fx, fz);
-            if (fk) {
-              placed.delete(fk);
-              removeKeys.push(fk);
-              const bc = blockKey(fx, fz, 0);
-              if (bc !== fk) removeKeys.push(bc);
-            }
-          }
-          deleteBillboard(billboard.id);
-          const uniq = [...new Set(removeKeys)];
-          broadcast(currentRoomId, {
-            type: "obstaclesDelta",
-            roomId: currentRoomId,
-            add: [],
-            remove: uniq,
-          });
-          broadcast(currentRoomId, {
-            type: "billboards",
-            roomId: currentRoomId,
-            billboards: getBillboardsForRoom(currentRoomId).map(billboardToWire),
-          });
-          scheduleRoomSave(currentRoomId, "removeObstacle");
-          logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_billboard", {
-            billboardId: billboard.id,
-          });
-          return;
-        }
-      }
-
-      if (props.teleporter) {
-        const signboard = ty === 0 ? getSignboardAt(currentRoomId, tile.x, tile.z) : null;
-        let signboardDeleted = false;
-        if (signboard) {
-          deleteSignboard(signboard.id);
-          signboardDeleted = true;
-        }
-        const tp = props.teleporter;
-        const peerRem =
-          tp && !("pending" in tp && tp.pending)
-            ? deleteTeleporterPeerIfLinked(placed, tp)
-            : [];
-        placed.delete(k);
-        const baseRem = k !== clientKey ? [k, clientKey] : [clientKey];
-        const remove = [...new Set([...baseRem, ...peerRem])];
-        broadcast(currentRoomId, {
-          type: "obstaclesDelta",
-          roomId: currentRoomId,
-          add: [],
-          remove,
-        });
-        scheduleRoomSave(currentRoomId, "removeObstacle");
-        if (signboardDeleted) {
-          broadcast(currentRoomId, {
-            type: "signboards",
-            roomId: currentRoomId,
-            signboards: getSignboardsForRoom(currentRoomId).map((s) => ({
-              id: s.id,
-              x: s.x,
-              z: s.z,
-              message: s.message,
-              createdBy: s.createdBy,
-              createdAt: s.createdAt,
-            })),
-          });
-        }
-        logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_teleporter", {
-          x: tile.x,
-          z: tile.z,
-          y: ty,
-        });
-        return;
-      }
-
-      // Check if there's a signboard at this location and remove it
-      const signboard = ty === 0 ? getSignboardAt(currentRoomId, tile.x, tile.z) : null;
-      let signboardDeleted = false;
-      if (signboard) {
-        deleteSignboard(signboard.id);
-        signboardDeleted = true;
-      }
-
-      forgetUnlockPadInstance(currentRoomId, props);
-      const saleDisplayId =
-        typeof props.saleDisplayId === "string" ? props.saleDisplayId.trim() : "";
-      placed.delete(k);
-      if (saleDisplayId) {
-        const sd = getSaleDisplayById(saleDisplayId);
-        if (sd && sd.roomId === currentRoomId) {
-          deleteSaleDisplay(saleDisplayId);
-          flushSaleDisplaysSync();
-          broadcastSaleDisplays(currentRoomId);
-        }
-      }
+      const taken = takeOutBlock(currentRoomId, block);
       broadcast(currentRoomId, {
         type: "obstaclesDelta",
         roomId: currentRoomId,
         add: [],
-        remove: k !== clientKey ? [k, clientKey] : [clientKey],
+        remove: taken.keys,
       });
-      
-      // If we deleted a signboard, broadcast the updated list
-      if (signboardDeleted) {
-        broadcast(currentRoomId, {
-          type: "signboards",
-          roomId: currentRoomId,
-          signboards: getSignboardsForRoom(currentRoomId).map((s) => ({
-            id: s.id,
-            x: s.x,
-            z: s.z,
-            message: s.message,
-            createdBy: s.createdBy,
-            createdAt: s.createdAt,
-          })),
-        });
-      }
-      
+      broadcastAfterTakeOut(currentRoomId, [taken]);
       scheduleRoomSave(currentRoomId, "removeObstacle");
+      if (taken.billboardId !== null) {
+        logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_billboard", {
+          billboardId: taken.billboardId,
+        });
+        return;
+      }
       /* Replay log: we only record tile coords. For richer replay / inference (e.g. undo,
          material audits), consider logging the obstacle props that existed immediately before
          delete (passable, half, quarter, hex, ramp, rampDir, colorId). */
-      logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_obstacle", {
-        x: tile.x,
-        z: tile.z,
-        y: ty,
-      });
+      logGameplayEvent(
+        conn.sessionId,
+        address,
+        currentRoomId,
+        block.props.teleporter ? "remove_teleporter" : "remove_obstacle",
+        { x: tile.x, z: tile.z, y: ty }
+      );
       return;
     }
 
@@ -16024,10 +16010,7 @@ export function addClient(
             return;
           }
           for (const c of room.values()) {
-            const st = snapToTile(c.player.x, c.player.z);
-            for (const { x: px, z: pz } of newTiles) {
-              if (st.x === px && st.z === pz) return;
-            }
+            if (newTiles.some((t) => standsOrWalksTo(c, t))) return;
           }
 
           const removeKeys: string[] = [];
@@ -16172,10 +16155,7 @@ export function addClient(
         }
 
         for (const c of room.values()) {
-          const st = snapToTile(c.player.x, c.player.z);
-          for (const { x: px, z: pz } of newFootTiles) {
-            if (st.x === px && st.z === pz) return;
-          }
+          if (newFootTiles.some((t) => standsOrWalksTo(c, t))) return;
         }
 
         const removeKeys: string[] = [];
@@ -16284,8 +16264,7 @@ export function addClient(
         return;
       }
       for (const c of room.values()) {
-        const st = snapToTile(c.player.x, c.player.z);
-        if (st.x === to.x && st.z === to.z) return;
+        if (standsOrWalksTo(c, to)) return;
       }
       placed.delete(fk);
       let movedProps: PlacedProps = { ...props };
@@ -16572,8 +16551,7 @@ export function addClient(
         const placed = placedMap(currentRoomId);
         if (placed.has(k)) return;
         for (const c of room.values()) {
-          const st = snapToTile(c.player.x, c.player.z);
-          if (st.x === tile.x && st.z === tile.z) return;
+          if (standsOrWalksTo(c, tile)) return;
         }
         ex.delete(k);
         const clearedNoWalk = removeRoomNoWalkFloor(currentRoomId, tile.x, tile.z);
@@ -16607,8 +16585,7 @@ export function addClient(
         const placedB = placedMap(currentRoomId);
         if (placedB.has(k)) return;
         for (const c of room.values()) {
-          const st = snapToTile(c.player.x, c.player.z);
-          if (st.x === tile.x && st.z === tile.z) return;
+          if (standsOrWalksTo(c, tile)) return;
         }
         rm.add(k);
         baseFloorColorMap(currentRoomId).delete(k);
@@ -17773,10 +17750,7 @@ export function addClient(
         return;
       }
       for (const c of room.values()) {
-        const st = snapToTile(c.player.x, c.player.z);
-        for (const { x: fx, z: fz } of footTiles) {
-          if (st.x === fx && st.z === fz) return;
-        }
+        if (footTiles.some((t) => standsOrWalksTo(c, t))) return;
       }
 
       const billboard = createBillboard(
@@ -17985,10 +17959,7 @@ export function addClient(
 
       const footprintOkForPlayers = (tiles: { x: number; z: number }[]): boolean => {
         for (const c of room.values()) {
-          const st = snapToTile(c.player.x, c.player.z);
-          for (const { x: px, z: pz } of tiles) {
-            if (st.x === px && st.z === pz) return false;
-          }
+          if (tiles.some((t) => standsOrWalksTo(c, t))) return false;
         }
         return true;
       };
