@@ -174,6 +174,7 @@ import {
   sendPlacePatronsBoard,
   sendUpdateBillboard,
   sendPlacePendingTeleporter,
+  sendPlaceDie,
   sendPlacePendingGate,
   sendPlaceUnlockPad,
   sendSetUnlockPadConfig,
@@ -274,6 +275,7 @@ import {
 import { installInputShell } from "./ui/inputShell.js";
 import { defaultForceUnfreezeExtras, syncPayTouchDebug } from "./ui/payTouchDebug.js";
 import { showLeaveGameConfirm } from "./ui/leaveGameConfirm.js";
+import { DieSigns } from "./dice/signs.js";
 import { GoldRoomController } from "./goldRoom/controller.js";
 import { goldView } from "./goldRoom/mapView.js";
 import type { GoldNow } from "./goldRoom/types.js";
@@ -1403,6 +1405,9 @@ export function startGame(
       }
     },
   });
+  const dieSigns = new DieSigns(game, (rolledBy, name) => hud.openPlayerProfile(rolledBy, name));
+  // Beside the canvas, so that it is measured from the same corner and cut off at the same edge.
+  game.renderer.domElement.parentElement?.append(dieSigns.root);
   const goldRoom = new GoldRoomController({
     game,
     getSocket: () => ws,
@@ -4362,6 +4367,7 @@ export function startGame(
       | "attention-marker"
       | "sale-display"
       | "patrons-board"
+      | "dice"
       | "prefab"
   ): void {
     prefabUi.setAllowPublish(welcomeAllowPublishDesign);
@@ -5123,6 +5129,11 @@ export function startGame(
         sendPlacePatronsBoard(socket, x, z);
         return;
       }
+      if (hud.isDiceModeActive()) {
+        sound.blockAsked(x, z);
+        sendPlaceDie(socket, x, z);
+        return;
+      }
       // Don't place blocks if in signpost mode
       if (hud.isSignpostModeActive()) {
         // Validate placement is within build radius
@@ -5551,6 +5562,37 @@ export function startGame(
 
       editingTile = { x, z, y };
 
+      if (m.die) {
+        const done = (): void => {
+          editingTile = null;
+          hud.hideObjectEditPanel();
+          game.clearSelectedBlock();
+          syncBuildHud();
+        };
+        hud.showObjectEditPanel({
+          x,
+          z,
+          // The panel for things that can only be moved or deleted.
+          billboardSelection: {
+            id: "",
+            canModify: true,
+            title: t("dice.title"),
+            onMove: () => {
+              done();
+              game.beginReposition(x, z);
+              syncBuildHud();
+            },
+            onRemove: () => {
+              sendRemoveObstacleAt(socket, x, z, 0);
+              done();
+            },
+            onClose: done,
+          },
+        });
+        syncBuildHud();
+        return;
+      }
+
       const tp = m.teleporter;
       if (tp) {
         const pending = "pending" in tp && tp.pending;
@@ -5902,6 +5944,7 @@ export function startGame(
       meta.unlockPad ||
       meta.signboardId ||
       meta.saleDisplayId ||
+      meta.die ||
       game.getSelectedBillboardId()
     ) {
       return false;
@@ -6822,6 +6865,7 @@ export function startGame(
         spawnZ: msg.self.z,
       });
       game.setObstacles(msg.obstacles);
+      dieSigns.enterRoom(msg.obstacles);
       game.setUnlockedPadInstanceIds(msg.unlockedPadInstanceIds ?? []);
       game.setSignboards(msg.signboards);
       game.setAttentionMarkers(msg.attentionMarkers ?? []);
@@ -7738,7 +7782,7 @@ export function startGame(
             m,
             game.getRoomId()
           );
-        } else {
+        } else if (!m.die) {
           hud.setObjectPanelProps(
             placedMetaToPanelObstacleProps(
               editingTile.x,
@@ -7759,7 +7803,9 @@ export function startGame(
         return;
       }
       game.applyObstaclesDelta(msg.add, msg.remove);
+      dieSigns.changed(msg.add);
       sound.blocksAdded(msg.add);
+      sound.diceRolled(msg.add);
       if (msg.roomBounds) game.applyLiveRoomBounds(msg.roomBounds);
       syncTutorialAttentionCue();
       if (pendingTeleporterAutoSelect && msg.add?.length) {
@@ -7790,7 +7836,7 @@ export function startGame(
             m,
             game.getRoomId()
           );
-        } else {
+        } else if (!m.die) {
           hud.setObjectPanelProps(
             placedMetaToPanelObstacleProps(
               editingTile.x,
@@ -7923,6 +7969,7 @@ export function startGame(
       if (msg.code === "spectate_full") {
         hud.appendChat("System", "This match's stands are full - try again shortly.");
       }
+      if (msg.code === "dice_limit") hud.showBriefToast(t("dice.limit"));
       // Handle canvas cooldown error
       if (msg.code === "CANVAS_COOLDOWN") {
         // Don't need to do anything special - server already sent chat message

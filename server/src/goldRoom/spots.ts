@@ -33,7 +33,7 @@ function floorKey(blocks: ReadonlyMap<string, TerrainProps>, x: number, z: numbe
 
 function canBeGold(p: TerrainProps): boolean {
   const q = p as TerrainProps & { claimable?: boolean; teleporter?: unknown; gate?: unknown; unlockPad?: unknown; saleDisplayId?: unknown };
-  return !(p.ramp || q.claimable || q.teleporter || q.gate || q.unlockPad || q.saleDisplayId);
+  return !(p.ramp || q.claimable || q.teleporter || q.gate || q.unlockPad || q.saleDisplayId || p.die);
 }
 
 export function findSpots(parts: readonly LandRect[], map: SpotMap): Spots {

@@ -85,7 +85,8 @@ function isPlainSolid(meta: BlockStyleProps): boolean {
     meta.claimable ||
     meta.unlockPad ||
     meta.signboardId ||
-    meta.saleDisplayId
+    meta.saleDisplayId ||
+    meta.die
   );
 }
 

@@ -108,6 +108,7 @@ type Move = {
 - Names are written with `textContent`.
 - It works for `space.me === null`, for a state that arrives at any point of a game, and for a refused call.
 - It fits 270 pixels in width and stays under `--max-height`, which is about 220 pixels on a phone held sideways.
+- In `result` it shows the last position, without buttons for a choice that is over. The panel folds it away, and players can open it again.
 - Pieces differ in shape, not only in color. Animations respect `prefers-reduced-motion`.
 - Source is readable: no build output, no line over 400 characters.
 

@@ -37,6 +37,7 @@ A track is 1.2 to 2.5 MB. It is downloaded when the player heads for its room; u
 | Wilds portal | You leave the Overspace: a hum that strains and shudders with each pull, louder and higher as it pulls harder, then a pop. Coming down in the Meadow is the Block placed sound | You |
 | Mosquito passed | The Mosquito has a new Holder | Players in the round |
 | Ball kick | A ball near you is kicked | Everyone, quieter with distance, silent from 16 tiles |
+| Dice (the Block placed sound, higher) | A die near you hits the floor as it rolls | Everyone, quieter with distance, silent from 16 tiles |
 
 No sound on purpose: footsteps, room chat, emotes, other people building, painting pixels, joining and leaving, buttons and menus.
 

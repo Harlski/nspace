@@ -334,6 +334,7 @@ export type BlockStyleProps = {
   };
   /** Sale Display foot (exclusive tile; bind state in saleDisplays store). */
   saleDisplayId?: string;
+  die?: { face: number };
   claimable?: boolean;
   active?: boolean;
   cooldownMs?: number;

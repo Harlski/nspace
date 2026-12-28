@@ -73,6 +73,7 @@ export type LayoutSnapshotForBuildShell = {
     unlockPad?: TerrainProps["unlockPad"];
     claimable?: boolean;
     tutorialMineSlot?: boolean;
+    die?: { face: number };
   }>;
   extraFloorTiles: Array<{ x: number; z: number; colorRgb?: number }>;
   baseFloorColorTiles: Array<{ x: number; z: number; colorRgb?: number }>;
@@ -158,6 +159,7 @@ export function buildShellFromLayoutSnapshot(
       unlockPad: o.unlockPad,
       claimable: o.claimable,
       tutorialMineSlot: o.tutorialMineSlot,
+      ...(o.die ? { die: { face: o.die.face, homeX: o.x, homeZ: o.z } } : {}),
     };
     if (opts?.keepSpecials) {
       obstacles.push({

@@ -54,6 +54,8 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
   /** The game this player is in, was asked to, or watches. */
   let state: GameState | null = null;
   let panel: GamePanel | null = null;
+  /** The game this player pressed to leave. */
+  let leaving = "";
   let seq = 0;
   const answers = new Map<number, (reason: string | null) => void>();
   const shows = new Map<string, Shown>();
@@ -95,7 +97,8 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
   const playing = (): boolean => state?.me != null && (state.phase === "starting" || state.phase === "playing");
 
   async function close(): Promise<void> {
-    if (!state) return;
+    // The board of a game that is over for the server too.
+    if (!state) return closePanel();
     const id = state.gameId;
     if (state.me === null) {
       void call("game.unwatch");
@@ -103,7 +106,9 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
       return closePanel();
     }
     if (playing() && !(await o.confirmLeave())) return;
-    if (state?.gameId === id) void call("game.leave");
+    if (state?.gameId !== id) return;
+    leaving = id;
+    void call("game.leave");
   }
 
   /** The panel shows the choices when the boxes over the players open, not before. */
@@ -116,7 +121,7 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
   function setState(next: GameState): void {
     const before = state?.gameId === next.gameId ? state : null;
     if (before && next.rev < before.rev) return;
-    if (state && !before) closePanel();
+    if (!before) closePanel();
     state = next;
     if (next.phase === "inviting") return closePanel();
     sounds(before, next);
@@ -145,7 +150,8 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     if (state?.gameId !== gameId) return;
     const s = state;
     state = null;
-    closePanel();
+    // Whoever looks at the board again keeps it until they close it.
+    if (why !== "over" || leaving === gameId || !panel?.forgotten()) closePanel();
     if (s.phase === "starting") o.sound.countdownOff();
     const mine = s.me === "p1";
     if (why === "stopped") o.notice(t("games.stopped"));
@@ -223,6 +229,7 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     /** A new room, or the same one after a lost connection. */
     welcome(w: GamesWelcome | undefined): void {
       dropAll();
+      if (!state) closePanel();
       list = w?.list ?? [];
       games = w?.games ?? [];
       for (const s of w?.shows ?? []) void show(s);

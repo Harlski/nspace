@@ -20,6 +20,9 @@ export type PanelHost = {
 /** A phone on its side. The same as in `style.css`. */
 const ON_ITS_SIDE = "(max-height: 480px) and (min-width: 560px)";
 
+/** How long the board stays when its last move ended the game, to see what that was. */
+const LAST_LOOK_MS = 1500;
+
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -74,6 +77,13 @@ export function middleText(s: GameState, secondsLeft: number): { over: string; b
   return { over: round || (playing && s.wins.p1 + s.wins.p2 > 0 ? score(s.wins) : ""), big: clock, small: "" };
 }
 
+/**
+ * How long until the board folds away when a game is over. A game with secret choices has shown the
+ * last ones already, and when somebody leaves nothing happens on the board.
+ */
+export const foldsAfter = (before: GameState | null, over: GameState): number =>
+  before && JSON.stringify(before.game) !== JSON.stringify(over.game) ? LAST_LOOK_MS : 0;
+
 export class GamePanel {
   readonly root = el("section", "game-panel");
   private readonly seats: Record<Ref, HTMLElement> = {
@@ -85,7 +95,17 @@ export class GamePanel {
   private readonly status = el("span", "game-panel__status");
   private readonly small = el("span", "game-panel__small");
   private readonly board = el("div", "game-panel__board");
+  /** What is in the board. It keeps its height while the board folds. */
+  private readonly inside = el("div", "game-panel__inside");
   private readonly actions = el("div", "game-panel__actions");
+  private readonly again = button("game-call__btn game-call__btn--go", t("games.rematch"), () => void this.host.call("game.rematch"));
+  private readonly look = button("game-call__btn game-call__btn--quiet", t("games.hideGame"), () => this.toggle());
+  private foldTimer: ReturnType<typeof setTimeout> | undefined;
+  private folded = false;
+  /** The player opened the board of a finished game again. */
+  private opened = false;
+  /** The server has forgotten the game. */
+  private past = false;
   private frame: GameFrame | null = null;
   private state: GameState;
   private endsAt = 0;
@@ -115,6 +135,7 @@ export class GamePanel {
     middle.append(this.over, this.big, line);
     const top = el("div", "game-panel__top");
     top.append(this.seats.p1, middle, this.seats.p2);
+    this.board.append(this.inside);
     this.root.append(head, top, this.board, this.actions);
     parent.append(this.root);
     limitFrames(host.frameOrigins);
@@ -129,7 +150,7 @@ export class GamePanel {
   private async open(): Promise<void> {
     this.frame?.close();
     this.frame = null;
-    this.board.replaceChildren(el("p", "game-panel__note", t("games.loading")));
+    this.inside.replaceChildren(el("p", "game-panel__note", t("games.loading")));
     const base = `/addons/${this.addon.id}/${this.addon.version}/`;
     try {
       const res = await fetch(`${base}addon.json`);
@@ -146,7 +167,7 @@ export class GamePanel {
         onBroken: () => this.broken(),
       });
       this.frame = frame;
-      this.board.replaceChildren(frame.el);
+      this.inside.replaceChildren(frame.el);
       frame.show(this.state);
     } catch {
       if (!this.closed) this.broken();
@@ -156,7 +177,7 @@ export class GamePanel {
   /** The game goes on without the frame: the way out, and opening it again, stay. */
   private broken(): void {
     this.frame = null;
-    this.board.replaceChildren(
+    this.inside.replaceChildren(
       el("p", "game-panel__note", t("games.broken")),
       button("game-call__btn game-call__btn--quiet", t("games.openAgain"), () => void this.open())
     );
@@ -171,7 +192,14 @@ export class GamePanel {
   }
 
   update(s: GameState): void {
+    const before = this.state === s ? null : this.state;
     this.state = s;
+    if (s.phase !== "result") {
+      this.opened = false;
+      this.fold(false);
+    } else if (before?.phase !== "result") {
+      this.foldTimer = setTimeout(() => this.fold(true), foldsAfter(before, s));
+    }
     this.endsAt = performance.now() + s.msLeft;
     this.root.dataset.phase = s.phase;
     this.root.classList.toggle("game-panel--turn", s.me !== null && s.active.includes(s.me));
@@ -179,6 +207,31 @@ export class GamePanel {
     this.drawActions(s);
     this.tick();
     this.frame?.show(s);
+  }
+
+  /** Once a game is over only who played and how it ended stay, so that the world is in view. */
+  private fold(yes: boolean): void {
+    clearTimeout(this.foldTimer);
+    if (this.folded === yes) return;
+    this.folded = yes;
+    this.root.classList.toggle("game-panel--folded", yes);
+    this.look.textContent = t(yes ? "games.showGame" : "games.hideGame");
+    // The screen may have been turned in the meantime.
+    if (!yes) this.frame?.resize();
+  }
+
+  private toggle(): void {
+    if (this.past) return this.host.close();
+    this.opened = this.folded;
+    this.fold(!this.folded);
+  }
+
+  /** The server has forgotten the finished game. True when the player still looks at the board. */
+  forgotten(): boolean {
+    if (!this.opened) return false;
+    this.past = true;
+    this.drawActions(this.state);
+    return true;
   }
 
   private tick(): void {
@@ -213,18 +266,16 @@ export class GamePanel {
   }
 
   private drawActions(s: GameState): void {
-    const mine = s.phase === "result" && s.me;
-    if (!mine) return this.actions.replaceChildren();
-    // Kept while it is shown, so that the focus stays where it is.
-    let again = this.actions.querySelector("button");
-    if (!again) {
-      again = button("game-call__btn game-call__btn--go", t("games.rematch"), () => void this.host.call("game.rematch"));
-      this.actions.replaceChildren(again);
-    }
-    again.disabled = s.rematch.includes(mine) || s.seats.some((x) => !x.here);
+    const over = s.phase === "result";
+    const shown = [...(over && s.me && !this.past ? [this.again] : []), ...(over ? [this.look] : [])];
+    // Left alone while nothing changes, so that the focus stays where it is.
+    if (shown.length !== this.actions.childElementCount) this.actions.replaceChildren(...shown);
+    this.again.disabled = !s.me || s.rematch.includes(s.me) || s.seats.some((x) => !x.here);
   }
 
-  private readonly onResize = (): void => this.frame?.resize();
+  private readonly onResize = (): void => {
+    if (!this.folded) this.frame?.resize();
+  };
 
   /** Tab goes into the board on purpose. A click there must not take the keys away from walking. */
   private byTab = false;
@@ -245,6 +296,7 @@ export class GamePanel {
   destroy(): void {
     this.closed = true;
     clearInterval(this.timer);
+    clearTimeout(this.foldTimer);
     removeEventListener("resize", this.onResize);
     removeEventListener("keydown", this.onKey, true);
     removeEventListener("blur", this.onBlur);

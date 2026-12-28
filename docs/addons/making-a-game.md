@@ -141,6 +141,8 @@ Every state is whole. Draw it and forget the one before; that way reconnecting a
 }
 ```
 
+In `result` your page folds away, so that players see each other and who won. When the last move ended the game it stays for a moment first. **Show game** opens it again: leave the last position there, and hide buttons that have nothing to do any more.
+
 | `game` in `board` | |
 |-|-|
 | `cells` | Rows from the top, `.` empty, `1` and `2` the players: `"../12"` |

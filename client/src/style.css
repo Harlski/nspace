@@ -7980,8 +7980,10 @@ button.hud-brand:focus-visible {
   font-size: 13px;
   cursor: pointer;
 }
-.game-panel__close:hover {
-  background: rgba(255, 255, 255, 0.1);
+@media (hover: hover) {
+  .game-panel__close:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
 }
 /* Face to face: the players on both sides, clock or score between them. */
 .game-panel__top {
@@ -8079,6 +8081,26 @@ button.hud-brand:focus-visible {
   margin-left: 6px;
   font-variant-numeric: tabular-nums;
 }
+/* When a game is over the board folds away. What is in it keeps its height, and is not seen. */
+.game-panel__board {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.22s ease;
+}
+.game-panel__inside {
+  min-height: 0;
+  overflow: hidden;
+  transition: visibility 0.22s;
+}
+.game-panel--folded .game-panel__board {
+  grid-template-rows: 0fr;
+}
+.game-panel--folded .game-panel__inside {
+  visibility: hidden;
+}
+.game-panel--folded .game-panel__top {
+  margin-bottom: 0;
+}
 .game-panel__frame {
   display: block;
   width: 100%;
@@ -8099,6 +8121,7 @@ button.hud-brand:focus-visible {
   margin: 0 auto 12px;
 }
 .game-panel__actions:not(:empty) {
+  flex-wrap: wrap;
   justify-content: center;
   margin-top: 10px;
 }
@@ -8195,15 +8218,30 @@ button.hud-brand:focus-visible {
   }
   .game-panel__board {
     grid-area: board;
-    display: grid;
+    grid-template-rows: auto;
     align-content: center;
     min-height: 0;
+    transition: none;
   }
   .game-panel__actions {
     grid-area: do;
   }
   .game-panel__actions:not(:empty) {
     margin-top: 0;
+    gap: 6px;
+  }
+  .game-panel__actions .game-call__btn {
+    flex: 1 0 100%;
+    padding: 0 6px;
+  }
+  .game-panel--folded {
+    top: auto;
+    grid-template: "head" auto "top" auto "do" auto / minmax(0, 1fr);
+    gap: 8px;
+    width: 150px;
+  }
+  .game-panel--folded .game-panel__board {
+    display: none;
   }
 }
 @media (pointer: coarse) {
@@ -8217,7 +8255,9 @@ button.hud-brand:focus-visible {
   .game-panel {
     animation: none;
   }
-  .game-panel__seat {
+  .game-panel__seat,
+  .game-panel__board,
+  .game-panel__inside {
     transition: none;
   }
 }
@@ -23995,10 +24035,26 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
   z-index: 3;
+  /* The height that there is room for is set as it opens (`setBhbCatMenuOpen`). */
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .bhb-menu[hidden] {
   display: none !important;
+}
+
+/* A phone held sideways: Objects beside Room, to fit above the bar. */
+@media (max-height: 540px) {
+  .bhb-menu {
+    display: flex;
+    width: 340px;
+  }
+
+  .bhb-menu > div {
+    flex: 1;
+  }
 }
 
 .bhb-menu-head {
@@ -24377,6 +24433,12 @@ html.nspace-nimiq-pay-host .achievement-unlock-stack--visible {
   .bhb-menu-item {
     min-height: 44px;
     font-size: 14px;
+  }
+
+  @media (max-height: 540px) {
+    .bhb-menu-item {
+      min-height: 40px;
+    }
   }
 
   .bhb-menu-hint {

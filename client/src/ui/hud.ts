@@ -634,7 +634,7 @@ export function createHud(
   isWorldcupBallModeActive: () => boolean;
   onBuildToolSelect: (
     fn: (
-      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
+      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
     ) => void
   ) => void;
   deactivateTeleporterMode: () => void;
@@ -646,6 +646,7 @@ export function createHud(
   deactivateAttentionMarkerMode: () => void;
   isSaleDisplayModeActive: () => boolean;
   isPatronsBoardModeActive: () => boolean;
+  isDiceModeActive: () => boolean;
   deactivateSaleDisplayMode: () => void;
   getAttentionMarkerHoverHeight: () => number;
   setAttentionMarkerHoverHeight: (h: number) => void;
@@ -2298,7 +2299,19 @@ export function createHud(
       '<circle cx="20" cy="26" r="4.4" fill="#ff8ad4"/><circle cx="20" cy="37" r="4.4" fill="#5eead4"/><circle cx="20" cy="48" r="4.4" fill="#fde047"/>' +
     "</svg>"
   )}`;
+  /** Build hotbar slot icon for the dice: one die, seen from a corner like the room. */
+  const DICE_SLOT_ICON_URL = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<ellipse cx="32" cy="56" rx="19" ry="4" fill="#000" opacity=".28"/>' +
+      '<g stroke="#b9b2a2" stroke-width="1.2" stroke-linejoin="round">' +
+      '<path d="M32 8 54 20 32 32 10 20Z" fill="#fffaf0"/><path d="M10 20 32 32v24L10 44Z" fill="#e2dccd"/><path d="M54 20 32 32v24l22-12Z" fill="#cbc4b4"/></g>' +
+      '<g fill="#1f2348"><ellipse cx="32" cy="20" rx="5" ry="2.9"/>' +
+      '<ellipse cx="16" cy="29.5" rx="2.2" ry="3.2"/><ellipse cx="26" cy="46.5" rx="2.2" ry="3.2"/>' +
+      '<ellipse cx="38" cy="35" rx="2.2" ry="3.2"/><ellipse cx="43" cy="38" rx="2.2" ry="3.2"/><ellipse cx="48" cy="41" rx="2.2" ry="3.2"/></g>' +
+    "</svg>"
+  )}`;
   const voxelTextToolLabel = (): string => t("voxelText.title");
+  const diceToolLabel = (): string => t("dice.title");
   /** Build hotbar slot icon for voxel text: a block letter with a lit side. */
   const VOXEL_TEXT_SLOT_ICON_URL = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
@@ -7744,6 +7757,7 @@ export function createHud(
             <option value="attention-marker">Attention Marker</option>
             <option value="sale-display">Sale Display</option>
             <option value="patrons-board">Patrons board</option>
+            <option value="dice">Dice</option>
             <option value="prefab">Prefab</option>
           </select>
         </div>
@@ -8565,6 +8579,7 @@ export function createHud(
           | "attention-marker"
           | "sale-display"
           | "patrons-board"
+          | "dice"
           | "prefab"
       ) => void)
     | null = null;
@@ -8783,6 +8798,7 @@ export function createHud(
   let saleDisplayModeActive = false;
   /** Patrons board tool (admin-only). */
   let patronsBoardModeActive = false;
+  let diceModeActive = false;
   let attentionMarkerHoverHeight = 1;
   let attentionMarkerHoverHeightHandler: ((h: number) => void) | null = null;
   let attentionMarkerSizePercent = 100;
@@ -8810,6 +8826,7 @@ export function createHud(
       !unlockPadModeActive &&
       !attentionMarkerModeActive &&
       !billboardModeActive &&
+      !diceModeActive &&
       !signpostModeActive
     ) {
       g.setPlacementInspectorPreviewKind("block");
@@ -8825,6 +8842,8 @@ export function createHud(
       g.setPlacementInspectorPreviewKind("attention-marker");
     } else if (billboardModeActive) {
       g.setPlacementInspectorPreviewKind("billboard");
+    } else if (diceModeActive) {
+      g.setPlacementInspectorPreviewKind("dice");
     } else {
       g.setPlacementInspectorPreviewKind("signpost");
     }
@@ -8846,10 +8865,10 @@ export function createHud(
   };
   const BUILD_DOCK_TOOLS: Record<
     BuildDockCategoryId,
-    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab">
+    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab">
   > = {
     terrain: ["block"],
-    buildings: ["teleporter", "gate", "unlock-pad", "attention-marker"],
+    buildings: ["teleporter", "gate", "dice", "unlock-pad", "attention-marker"],
     props: ["signpost", "voxel-text", "billboard", "sale-display", "patrons-board"],
     prefab: [],
   };
@@ -9001,6 +9020,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "dice"
       | "prefab";
     if (
       tools.length > 0 &&
@@ -9480,6 +9500,7 @@ export function createHud(
     | "attention-marker"
     | "sale-display"
     | "patrons-board"
+    | "dice"
     | "prefab";
   let buildRooms: { label: string; open: () => void } | null = null;
   let bhbOptionsOpen = false;
@@ -9540,7 +9561,7 @@ export function createHud(
     }
   }
 
-  function appendBuildRoomsItem(): void {
+  function appendBuildRoomsItem(group: HTMLElement): void {
     if (!buildRooms) return;
     const { label, open } = buildRooms;
     const item = document.createElement("button");
@@ -9553,21 +9574,25 @@ export function createHud(
       setBhbCatMenuOpen(false);
       open();
     });
-    bhbCatMenu.appendChild(item);
+    group.appendChild(item);
   }
 
   function renderBhbCatMenu(): void {
     bhbCatMenu.replaceChildren();
     let lastKind: BhbMenuEntry["kind"] | null = null;
+    let group = document.createElement("div");
     let n = 0;
     for (const entry of bhbMenuEntries()) {
       n += 1;
       if (entry.kind !== lastKind) {
-        if (lastKind === "objects") appendBuildRoomsItem();
+        if (lastKind === "objects") appendBuildRoomsItem(group);
+        group = document.createElement("div");
+        group.setAttribute("role", "group");
+        bhbCatMenu.appendChild(group);
         const head = document.createElement("div");
         head.className = "bhb-menu-head";
         head.textContent = entry.kind === "objects" ? "Objects" : "Room";
-        bhbCatMenu.appendChild(head);
+        group.appendChild(head);
         lastKind = entry.kind;
       }
       const item = document.createElement("button");
@@ -9588,9 +9613,9 @@ export function createHud(
         ev.stopPropagation();
         bhbSelectEntry(entry);
       });
-      bhbCatMenu.appendChild(item);
+      group.appendChild(item);
     }
-    if (lastKind === "objects") appendBuildRoomsItem();
+    if (lastKind === "objects") appendBuildRoomsItem(group);
   }
 
   function setBhbCatMenuOpen(open: boolean): void {
@@ -9602,6 +9627,9 @@ export function createHud(
     if (open) {
       if (bhbOptionsOpen && !bhbOptionsSticky()) setBhbOptionsOpen(false);
       renderBhbCatMenu();
+      // It grows up from the bar. On a phone held sideways the first entries would be off the screen.
+      const room = bhbCatMenu.getBoundingClientRect().bottom - ui.getBoundingClientRect().top - 8;
+      bhbCatMenu.style.maxHeight = room > 0 ? `${Math.floor(room)}px` : "";
     }
   }
 
@@ -9719,6 +9747,8 @@ export function createHud(
           img.src = VOXEL_TEXT_SLOT_ICON_URL;
         } else if (r.tool === "patrons-board") {
           img.src = PATRONS_BOARD_SLOT_ICON_URL;
+        } else if (r.tool === "dice") {
+          img.src = DICE_SLOT_ICON_URL;
         } else if (g && r.tool === "block" && r.shape) {
           const u = g.getTerrainDockShapeThumbnailDataUrls([r.shape]).get(r.shape);
           if (u) img.src = u;
@@ -9784,11 +9814,12 @@ export function createHud(
       show = !floorColorPickerColumn.hidden && !floorShapeColorRow.hidden;
       css = floorHexLabel.textContent?.trim() || rgbToCssHex(floorColorRgb);
     } else {
-      /* Signposts are always wood, and text has its own panel: color does nothing for them. */
+      /* Signposts are always wood, dice white, and text has its own panel: color does nothing for them. */
       show =
         !hueDock.hidden &&
         !prefabToolActive &&
         tileInspectorToolSelect.value !== "signpost" &&
+        tileInspectorToolSelect.value !== "dice" &&
         tileInspectorToolSelect.value !== "voxel-text";
       try {
         css = rgbToCssHex(getActiveBlockColorRgb());
@@ -9872,10 +9903,11 @@ export function createHud(
     bhbDecorateSlots();
     renderBhbRecents();
     syncBhbColor();
-    /* Signposts ask for their message on placement; text has its own panel. */
+    /* Signposts ask for their message on placement; dice are all alike; text has its own panel. */
     const nothingToTune =
       !room &&
       (tileInspectorToolSelect.value === "signpost" ||
+        tileInspectorToolSelect.value === "dice" ||
         tileInspectorToolSelect.value === "voxel-text") &&
       !worldcupBallModeActive;
     bhbMoreBtn.hidden = nothingToTune;
@@ -10245,7 +10277,7 @@ export function createHud(
   }
 
   function toolLabelDock(
-    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
+    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
   ): string {
     if (t === "block") return "Cube";
     if (t === "signpost") return "Signpost";
@@ -10256,6 +10288,7 @@ export function createHud(
     if (t === "attention-marker") return "Attention Marker";
     if (t === "sale-display") return "Sale Display";
     if (t === "patrons-board") return "Patrons board";
+    if (t === "dice") return diceToolLabel();
     if (t === "prefab") return "Prefab";
     return "Billboard";
   }
@@ -10280,6 +10313,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "dice"
       | "prefab";
     if (tool === "block" && buildDockCategory !== "prefab") {
       return dockTerrainShapeLabel(dockTerrainShapeActiveIdResolved());
@@ -10293,7 +10327,7 @@ export function createHud(
   }
 
   function categoryForToolDock(
-    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
   ): BuildDockCategoryId {
     if (tool === "prefab") return "prefab";
     for (const c of BUILD_DOCK_CATEGORY_ORDER) {
@@ -10908,6 +10942,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "dice"
       | "prefab";
     const terrainBlockOnly =
       buildDockCategory === "terrain" &&
@@ -11042,6 +11077,7 @@ export function createHud(
         tid === "signpost" ||
         tid === "voxel-text" ||
         tid === "patrons-board" ||
+        tid === "dice" ||
         tid === "attention-marker";
       if (isDockPreviewTool) {
         const wrap = document.createElement("span");
@@ -11153,6 +11189,7 @@ export function createHud(
         tid !== "signpost" &&
         tid !== "voxel-text" &&
         tid !== "patrons-board" &&
+        tid !== "dice" &&
         tid !== "attention-marker"
       ) {
         continue;
@@ -11170,7 +11207,9 @@ export function createHud(
         img.src = VOXEL_TEXT_SLOT_ICON_URL;
       } else if (img && tid === "patrons-board") {
         img.src = PATRONS_BOARD_SLOT_ICON_URL;
-      } else if (img && tid !== "signpost" && tid !== "voxel-text" && tid !== "patrons-board") {
+      } else if (img && tid === "dice") {
+        img.src = DICE_SLOT_ICON_URL;
+      } else if (img && tid !== "signpost" && tid !== "voxel-text" && tid !== "patrons-board" && tid !== "dice") {
         thumbRows.push({ tid, img });
       }
     }
@@ -11210,6 +11249,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "dice"
       | "prefab";
     const homeCategory = categoryForToolDock(tool);
     buildDockCategory =
@@ -12079,6 +12119,7 @@ export function createHud(
       gateModeActive ||
       unlockPadModeActive ||
       billboardModeActive ||
+      diceModeActive ||
       prefabToolActive
     ) {
       return false;
@@ -12141,6 +12182,7 @@ export function createHud(
       gateModeActive ||
       unlockPadModeActive ||
       attentionMarkerModeActive ||
+      diceModeActive ||
       billboardModeActive;
     const blockParams = buildDockContextBlockParamsAllowed();
     const { pyramid, hex, sphere, ramp } = buildDockContextShapeState();
@@ -12322,7 +12364,7 @@ export function createHud(
   let signpostPlaceHandler: ((x: number, z: number, message: string) => void) | null = null;
 
   function activateBuildTool(
-    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
   ): void {
     const toolChanging = tileInspectorToolSelect.value !== tool;
     if (toolChanging && isBuildObjectSelectionActive()) {
@@ -12339,6 +12381,7 @@ export function createHud(
     attentionMarkerModeActive = tool === "attention-marker";
     saleDisplayModeActive = tool === "sale-display";
     patronsBoardModeActive = tool === "patrons-board";
+    diceModeActive = tool === "dice";
     billboardModeActive = tool === "billboard";
     prefabToolActive = tool === "prefab";
     if (tool === "teleporter") {
@@ -12367,6 +12410,7 @@ export function createHud(
           attentionMarkerModeActive ||
           saleDisplayModeActive ||
           patronsBoardModeActive ||
+          diceModeActive ||
           billboardModeActive ||
           prefabToolActive
       );
@@ -14511,8 +14555,9 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "dice"
       | "prefab" =
-      raw === "signpost" || raw === "voxel-text"
+      raw === "signpost" || raw === "voxel-text" || raw === "dice"
         ? raw
         : raw === "teleporter"
           ? "teleporter"
@@ -14973,6 +15018,7 @@ export function createHud(
           teleporterModeActive ||
           gateModeActive ||
           unlockPadModeActive ||
+          diceModeActive ||
           billboardModeActive ||
           prefabToolActive
       );
@@ -18309,7 +18355,7 @@ export function createHud(
                 <span class="build-object-panel-context__title-text">${bs.title ?? "Billboard"}</span>
                 <span class="build-object-panel-context__tp-coords">(${opts.x}, ${opts.z})</span>
               </div>
-              <button type="button" class="build-object-panel__dismiss build-object-panel-context__dismiss build-object-panel-context__dismiss--inline" aria-label="Close billboard menu">${dismissMarkup}</button>
+              <button type="button" class="build-object-panel__dismiss build-object-panel-context__dismiss build-object-panel-context__dismiss--inline" aria-label="${bs.title ? "Close" : "Close billboard menu"}">${dismissMarkup}</button>
             </div>
 ${bs.onEdit ? `            <div class="build-object-panel-context__advanced build-object-panel-context__advanced--row">
               <button type="button" class="build-object-panel__btn build-object-panel-context__edit-billboard nq-button-pill light-blue">Edit</button>
@@ -19246,6 +19292,9 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     isPatronsBoardModeActive(): boolean {
       return patronsBoardModeActive;
     },
+    isDiceModeActive(): boolean {
+      return diceModeActive;
+    },
     getAttentionMarkerHoverHeight(): number {
       return attentionMarkerHoverHeight;
     },
@@ -19384,7 +19433,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     },
     onBuildToolSelect(
       fn: (
-        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "prefab"
+        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
       ) => void
     ) {
       buildToolChangeHandler = fn;

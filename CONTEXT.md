@@ -293,6 +293,13 @@ A placed passable obstacle that warps a standing player to another Room at a pre
 floor tile.
 _Avoid_: portal, warp pad, exit portal.
 
+**Die** (plural and build tool: **Dice**):
+A placed block nobody is stopped by. A player who walks into it makes it roll a few tiles away
+and show a new number from 1 to 6, the same for everyone in the room. The result then stands for
+five seconds, in which it cannot be rolled: above it are the face of the player who rolled it, in a
+ring that runs down, and the number. It stays within five tiles of where its builder put it.
+_Avoid_: ball, dice block, random block.
+
 **Unlock Pad**:
 A placed obstacle that is solid until a wallet unlocks it by payment — a metaphorical gate
 that locks a path or section of a room. After unlock, that wallet may walk the pad tile

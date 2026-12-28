@@ -55,6 +55,7 @@ export function canInstancePlacedBlock(meta: BlockStyleProps): boolean {
     meta.claimable ||
     meta.signboardId ||
     meta.saleDisplayId ||
+    meta.die ||
     meta.teleporter
   );
 }

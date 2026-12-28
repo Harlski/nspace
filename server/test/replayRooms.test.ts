@@ -138,4 +138,12 @@ test("nobody can be found in an old recording or in a Moment they did not agree 
   assert.equal(out.also[0].bAddress, B);
   assert.match(JSON.stringify(out.also[1]), new RegExp(mannequin));
   assert.equal(unnamed.line(JSON.stringify([T0, { type: "somethingNew", address: A }])), null);
+
+  // The rest of a block says nothing about anybody, but a die says who rolled it.
+  const roll = { address: A, displayName: "Mira", leftMs: 6000, from: { x: 0, z: 0, ms: 1000 } };
+  const rolled = JSON.stringify([T0, { type: "obstaclesDelta", roomId: "r", add: [{ x: 2, z: 0, die: { face: 5, roll } }], remove: ["0,0,0"] }]);
+  for (const line of [worldOnly(rolled, false)!, unnamed.line(rolled)!]) {
+    assert.doesNotMatch(line, /NQ11|Mira/);
+    assert.match(line, /"face":5/);
+  }
 });

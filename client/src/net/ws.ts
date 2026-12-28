@@ -1,5 +1,6 @@
 import type { AddonCall, GamesMsg, GamesWelcome } from "../communityGames/types.js";
 import type { DayNightState } from "../dayNight/sky.js";
+import type { DieWire } from "../dice/die.js";
 import type { MineTier } from "../miningFx/tiers.js";
 import type { HolidayState } from "../holiday/theme.js";
 import type { LandServerMsg } from "../land/types.js";
@@ -82,6 +83,7 @@ export type ObstacleTile = {
   };
   /** Sale Display foot — exclusive tile claim. */
   saleDisplayId?: string;
+  die?: DieWire;
   claimable?: boolean;
   tutorialMineSlot?: boolean;
   active?: boolean;
@@ -128,6 +130,7 @@ export type ObstacleProps = {
   };
   /** Sale Display foot id (select / move / remove). */
   saleDisplayId?: string;
+  die?: { face: number };
   /** Client-only: tile being edited (inspector preview). Not sent on the wire. */
   editorTileX?: number;
   editorTileY?: number;
@@ -1109,6 +1112,11 @@ export function sendPlacePendingTeleporter(
     body.colorRgb = resolveBlockColorRgb({ colorRgb });
   }
   ws.send(JSON.stringify(body));
+}
+
+export function sendPlaceDie(ws: WebSocket, x: number, z: number): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "placeDie", x, z }));
 }
 
 export function sendPlacePendingGate(

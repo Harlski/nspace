@@ -86,6 +86,10 @@ function copyProps(props: TerrainProps, o: CopyOptions, move: Move): TerrainProp
     const exit = move(out.gate.exitX, out.gate.exitZ);
     out.gate = { ...out.gate, exitX: exit.x, exitZ: exit.z };
   }
+  if (out.die) {
+    const home = move(out.die.homeX, out.die.homeZ);
+    out.die = { ...out.die, homeX: home.x, homeZ: home.z };
+  }
   const tp = out.teleporter;
   if (tp) {
     if (!("targetRoomId" in tp)) return null;

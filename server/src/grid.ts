@@ -229,6 +229,8 @@ export type TerrainProps = DeepReadonly<{
   };
   /** Sale Display foot — exclusive stack occupancy. */
   saleDisplayId?: string;
+  /** A die: `face` (1–6) is what it shows; it rolls around the tile it was put on. See `dice/`. */
+  die?: { face: number; homeX: number; homeZ: number };
   /** Ephemeral: gate passage for {@link TerrainProps.gateOpen.openedBy} until `untilMs`. */
   gateOpen?: {
     openedBy: string;
@@ -697,7 +699,7 @@ export function canPlaceTeleporterAt(
     );
   }
   const below = placed.get(`${x},${z},0`);
-  if (!below || below.teleporter) return false;
+  if (!below || below.teleporter || below.die) return false;
   return true;
 }
 

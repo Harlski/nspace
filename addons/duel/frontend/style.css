@@ -104,6 +104,9 @@ img {
   gap: 6px;
   padding: 2px;
 }
+#options[hidden] {
+  display: none;
+}
 #options button {
   display: flex;
   align-items: center;

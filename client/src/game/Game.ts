@@ -112,6 +112,7 @@ import {
   createSignpostMaterial,
   signpostVariantForId,
 } from "./signpostModel.js";
+import { DIE_EDGE, DIE_POP_MS, dieAtRest, landedScale, makeDieMesh, rollPose, type DieWire } from "../dice/die.js";
 // worldcup: seasonal soccer rendering (feature-flagged, deletable)
 import type { BallWire, WorldcupPortalWire } from "../net/ws.js";
 import {
@@ -1671,6 +1672,12 @@ type FloatingTextEntry = {
   };
 };
 
+type DieRollStart = Parameters<typeof rollPose>[1] & {
+  key: string;
+  fromKey: string;
+  ms: number;
+};
+
 function findPrefixTerrainRemoved(
   oldPath: { x: number; z: number; layer: 0 | 1 }[],
   newPath: { x: number; z: number; layer: 0 | 1 }[]
@@ -1819,6 +1826,8 @@ export class Game {
   private readonly meshBuildQueueSet = new Set<string>();
   /** Room-entry Phase-in: holds new block and floor meshes hidden, then grows them in. */
   private readonly blockPhaseIn = new BlockPhaseIn();
+  /** Dice on their way, by the block key of the tile they end on. */
+  private readonly dieRolls = new Map<string, DieRollStart & { group: THREE.Group; startedAt: number }>();
   /** Keeps the old room on screen through a teleport, until the new one replaces it. */
   private readonly roomWarp: RoomWarp;
   private roomChangePending = false;
@@ -2290,6 +2299,7 @@ export class Game {
     | "unlock-pad"
     | "billboard"
     | "signpost"
+    | "dice"
     | "attention-marker" = "block";
   /** Off-DOM inspector-style port used only to bake dock `<img>` thumbnails. */
   private dockStripBakePort: InspectorTilePreviewPort | null = null;
@@ -11371,6 +11381,7 @@ export class Game {
       };
       signboardId?: string;
       saleDisplayId?: string;
+      die?: DieWire;
     }[]
   ): void {
     this.markMinimapRoomChanged();
@@ -11440,6 +11451,7 @@ export class Game {
           typeof t.saleDisplayId === "string" && t.saleDisplayId.trim()
             ? t.saleDisplayId.trim()
             : undefined,
+        die: t.die ? { face: t.die.face } : undefined,
       });
       if (y === 0 && !t.passable && !prism.ramp) {
         this.blockingTileKeys.add(tileKey(t.x, t.z));
@@ -11508,10 +11520,12 @@ export class Game {
       };
       signboardId?: string;
       saleDisplayId?: string;
+      die?: DieWire;
     }[],
     remove: readonly string[]
   ): void {
     this.markMinimapTilesEdited(add, remove);
+    const rolls = this.takeDieRolls(add);
     // Remove tiles first so that replacements don't leave stale blocking keys.
     if (!this.spatialStreamRetainLoaded()) {
       for (const k of remove) {
@@ -11600,6 +11614,7 @@ export class Game {
           typeof t.saleDisplayId === "string" && t.saleDisplayId.trim()
             ? t.saleDisplayId.trim()
             : undefined,
+        die: t.die ? { face: t.die.face } : undefined,
       });
 
       if (y === 0 && !t.passable && !prism.ramp) {
@@ -11612,12 +11627,84 @@ export class Game {
       const y = Math.max(0, Math.min(2, Math.floor(t.y ?? 0)));
       changedKeys.add(blockKey(t.x, t.z, y));
     }
+    for (const r of rolls) changedKeys.add(r.fromKey);
     this.syncBlockMeshesForKeys(changedKeys);
+    for (const r of rolls) this.startDieRoll(r);
     if (!this.streamPresentationActive) {
       this.refreshPathLine();
       this.syncPlacementRangeHints();
     }
     this.markSceneMutation(`applyObstaclesDelta:add${add.length}:remove${remove.length}`);
+  }
+
+  /** Dice this change rolls: off their old tile, even where a stream keeps what it has loaded. */
+  private takeDieRolls(add: readonly { x: number; z: number; die?: DieWire }[]): DieRollStart[] {
+    const rolls: DieRollStart[] = [];
+    for (const { x, z, die } of add) {
+      if (!die?.roll?.from) continue;
+      const { x: fromX, z: fromZ, ms } = die.roll.from;
+      const fromKey = blockKey(fromX, fromZ, 0);
+      const was = this.placedObjects.get(fromKey)?.die?.face ?? die.face;
+      this.placedObjects.delete(fromKey);
+      rolls.push({
+        key: blockKey(x, z, 0),
+        fromKey,
+        dx: x - fromX,
+        dz: z - fromZ,
+        from: dieAtRest(was, fromX, fromZ),
+        to: dieAtRest(die.face, x, z),
+        ms,
+      });
+    }
+    return rolls;
+  }
+
+  private startDieRoll(r: DieRollStart): void {
+    const group = this.blockMeshes.get(r.key);
+    if (!group || !this.blockPhaseIn.isIdle()) return;
+    const ms = prefersReducedMotion() ? 0 : r.ms;
+    this.dieRolls.set(r.key, { ...r, ms, group, startedAt: performance.now() });
+    this.stepDieRolls(performance.now());
+    this.requestRender(250);
+  }
+
+  /** True while a die is rolling. */
+  private stepDieRolls(now: number): boolean {
+    for (const [key, r] of this.dieRolls) {
+      const mesh = r.group.userData.dieMesh as THREE.Mesh | undefined;
+      if (!mesh || this.blockMeshes.get(key) !== r.group) {
+        this.dieRolls.delete(key);
+        continue;
+      }
+      const landedMs = r.ms > 0 ? now - r.startedAt - r.ms : DIE_POP_MS;
+      const pose = rollPose(landedMs < 0 ? 1 + landedMs / r.ms : 1, r);
+      const size = landedScale(landedMs);
+      mesh.position.set(pose.x, this.dieRestY(pose.lift * size), pose.z);
+      mesh.quaternion.copy(pose.turn);
+      mesh.scale.setScalar(size * DIE_EDGE * BLOCK_SIZE * this.blockVisualScale);
+      if (landedMs >= DIE_POP_MS) this.dieRolls.delete(key);
+    }
+    return this.dieRolls.size > 0;
+  }
+
+  /** The face of the die on this tile, or null when there is none. */
+  dieFaceAt(x: number, z: number): number | null {
+    return this.placedObjects.get(blockKey(x, z, 0))?.die?.face ?? null;
+  }
+
+  /** Canvas-local point just above a die, along with it while it rolls; null when nothing is to be drawn there. */
+  dieCardAnchor(x: number, z: number): { x: number; y: number } | null {
+    if (this.streamBubblesHidden || this.catalogPreviewActive || !this.blockPhaseIn.isIdle()) return null;
+    const mesh = this.blockMeshes.get(blockKey(x, z, 0))?.userData.dieMesh as THREE.Mesh | undefined;
+    if (!mesh) return null;
+    const up = DIE_EDGE * 1.25 * BLOCK_SIZE * this.blockVisualScale;
+    return this.getWorldScreenPosition(x + mesh.position.x, up, z + mesh.position.z);
+  }
+
+  /** Height of a die's middle within its block group; `lift` counts edges above the floor. */
+  private dieRestY(lift: number): number {
+    const block = BLOCK_SIZE * this.blockVisualScale;
+    return lift * DIE_EDGE * block - block / 2;
   }
 
   /** Floor tiles where a new block can be placed (within server place radius, empty, walkable). */
@@ -12019,6 +12106,7 @@ export class Game {
   }
 
   private nextOpenLevelAt(x: number, z: number): number | null {
+    if (this.placedObjects.get(`${x},${z},0`)?.die) return null;
     for (let y = 0; y <= MAX_BLOCK_STACK_LEVEL; y++) {
       if (!this.placedObjects.has(`${x},${z},${y}`)) return y;
     }
@@ -12169,7 +12257,7 @@ export class Game {
       },
       meta
     );
-    return `${meta.half}|${meta.quarter}|${meta.hex}|${meta.pyramid}|${meta.pyramidBaseScale ?? 1}|${meta.hexRadiusScale ?? 1}|${meta.sphere}|${meta.sphereRadiusScale ?? 1}|${meta.ramp}|${meta.rampDir}|${rot.cubeRotX}|${rot.cubeRotY}|${rot.cubeRotZ}|${meta.colorRgb}|${Boolean(meta.claimable)}|${meta.signboardId ? "sign" : ""}|${this.blockVisualScale}`;
+    return `${meta.half}|${meta.quarter}|${meta.hex}|${meta.pyramid}|${meta.pyramidBaseScale ?? 1}|${meta.hexRadiusScale ?? 1}|${meta.sphere}|${meta.sphereRadiusScale ?? 1}|${meta.ramp}|${meta.rampDir}|${rot.cubeRotX}|${rot.cubeRotY}|${rot.cubeRotZ}|${meta.colorRgb}|${Boolean(meta.claimable)}|${meta.signboardId ? "sign" : ""}|${meta.die?.face ?? ""}|${this.blockVisualScale}`;
   }
 
   /** Same shape the server stores for a signpost (passable half block), drawn as the signpost model. */
@@ -12189,6 +12277,10 @@ export class Game {
       colorRgb: 0xff9800,
       signboardId: "__preview__",
     };
+  }
+
+  private diePlacementPreviewMeta(): BlockStyleProps {
+    return { ...this.signpostPlacementPreviewMeta(), half: false, signboardId: undefined, die: { face: 1 } };
   }
 
   /**
@@ -12723,7 +12815,9 @@ export class Game {
     const meta =
       this.inspectorPlacementPreviewKind === "signpost"
         ? this.signpostPlacementPreviewMeta()
-        : this.placementPreviewMetaForNewBlock();
+        : this.inspectorPlacementPreviewKind === "dice"
+          ? this.diePlacementPreviewMeta()
+          : this.placementPreviewMetaForNewBlock();
     const sig = this.placementPreviewStyleSignature(meta);
     const h = this.obstacleHeight(meta);
     const vis = this.blockVisualScale;
@@ -17004,7 +17098,8 @@ export class Game {
             Boolean(g?.userData["unlockPadUnlocked"])
           : true) &&
         (prev.signboardId ?? "") === (meta.signboardId ?? "") &&
-        (prev.saleDisplayId ?? "") === (meta.saleDisplayId ?? "");
+        (prev.saleDisplayId ?? "") === (meta.saleDisplayId ?? "") &&
+        prev.die?.face === meta.die?.face;
       if (unchanged) {
         continue;
       }
@@ -17600,6 +17695,17 @@ export class Game {
       sg.renderOrder = placedBlockStackRenderOrder(floorLayerSp);
       if (interactive) this.signpostHintGroupsDirty = true;
       return sg;
+    }
+    if (meta.die) {
+      const dg = new THREE.Group();
+      const mesh = makeDieMesh(ghost);
+      mesh.scale.setScalar(DIE_EDGE * BLOCK_SIZE * this.blockVisualScale);
+      mesh.position.y = this.dieRestY(0.5);
+      mesh.quaternion.copy(dieAtRest(meta.die.face, opts?.tileX ?? 0, opts?.tileZ ?? 0));
+      dg.add(mesh);
+      dg.userData.dieMesh = mesh;
+      dg.renderOrder = placedBlockStackRenderOrder(0);
+      return dg;
     }
     if (meta.gate) {
       const tx = opts?.tileX;
@@ -19301,6 +19407,7 @@ export class Game {
     // worldcup: interpolate soccer balls
     if (this.updateWorldcupBalls(dt)) visualActive = true;
     if (this.updateWorldcupGoalies(dt)) visualActive = true;
+    if (this.stepDieRolls(renderNow)) visualActive = true;
 
     // worldcup: animate the cheering stadium crowd
     if (this.worldcupCrowd && this.worldcupCrowd.update(dt)) visualActive = true;
@@ -21587,10 +21694,12 @@ export class Game {
       | "unlock-pad"
       | "billboard"
       | "signpost"
+      | "dice"
       | "attention-marker"
   ): string {
     const lay = `${this.blockVisualScale}|${this.floorTileQuadSize}`;
     if (tool === "teleporter") return `tp|${lay}`;
+    if (tool === "dice") return `dice|${lay}`;
     if (tool === "gate") {
       return `gate|${this.placementRampDir & 3}|${this.placementColorRgb}|${lay}`;
     }
@@ -21753,6 +21862,7 @@ export class Game {
       | "unlock-pad"
       | "billboard"
       | "signpost"
+      | "dice"
       | "attention-marker"
   ): void {
     port.floor.visible = tool !== "billboard";
@@ -21855,6 +21965,12 @@ export class Game {
       );
       return;
     }
+    if (tool === "dice") {
+      const meta = this.diePlacementPreviewMeta();
+      port.blockSlot.position.set(0, (this.obstacleHeight(meta) * this.blockVisualScale) / 2, 0);
+      port.blockSlot.add(this.makeBlockMesh(meta));
+      return;
+    }
     const meta: BlockStyleProps = {
       ...this.signpostPlacementPreviewMeta(),
       signboardId: "__hud_thumb__",
@@ -21879,6 +21995,7 @@ export class Game {
       | "unlock-pad"
       | "billboard"
       | "signpost"
+      | "dice"
       | "attention-marker"
   ): void {
     if (this.inspectorPlacementPreviewKind === kind) {

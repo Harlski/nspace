@@ -14,6 +14,8 @@ function draw(s) {
   const g = s.game;
   if (!g) return;
   if (list.children.length === 0) g.options.forEach((name, option) => addOption(name, option, g.energy.costs[name] ?? 0));
+  // Nothing to choose any more. Hearts and the last choices stay.
+  list.hidden = s.phase === "result";
   const open = g.stage === "choose" && space.myTurn;
   const mine = s.you?.choice ?? null;
   for (const b of list.children) {

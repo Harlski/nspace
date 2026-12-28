@@ -38,6 +38,20 @@ import {
 } from "./teleporterLanding.js";
 import { pickReturnTile, type ReturnTeleporter } from "./teleporterReturn.js";
 import {
+  DIE_REST_MS,
+  dieWire,
+  isWalkingTo,
+  MAX_DICE,
+  newDie,
+  rollFace,
+  rollMs,
+  rollTo,
+  rollWire,
+  tileAhead,
+  type DieRoll,
+  type DieWire,
+} from "./dice/index.js";
+import {
   blockKey,
   canPlaceTeleporterAt,
   canPlaceTeleporterFoot,
@@ -1282,6 +1296,8 @@ export type ObstacleTile = {
    * the saleDisplays store; this id links the obstacle for select / move / remove.
    */
   saleDisplayId?: string;
+  /** `roll` only for players in the room, for as long as it cannot be rolled again. */
+  die?: DieWire;
 };
 
 type PlacedProps = TerrainProps;
@@ -3596,7 +3612,7 @@ function nextOpenStackLevel(
   z: number
 ): number | null {
   const at0 = getPlacedAtLevel(placed, x, z, 0);
-  if (at0?.props.saleDisplayId) return null;
+  if (at0?.props.saleDisplayId || at0?.props.die) return null;
   const used = new Set(stackEntriesAt(placed, x, z).map((e) => e.y));
   for (let y = 0; y <= STACK_MAX_LEVEL; y++) {
     if (!used.has(y)) return y;
@@ -4276,6 +4292,7 @@ function obstacleTileFromPlaced(roomId: string, tileKeyStr: string): ObstacleTil
         }
       : undefined,
     saleDisplayId: v.saleDisplayId ? String(v.saleDisplayId) : undefined,
+    die: v.die ? dieWire(v.die) : undefined,
   };
   return dressed(roomId, tileKeyStr, tile);
 }
@@ -4411,6 +4428,7 @@ function obstacleTileFromEntry(
           }
         : undefined,
       saleDisplayId: v.saleDisplayId ? String(v.saleDisplayId) : undefined,
+      die: v.die ? dieWire(v.die) : undefined,
     };
 }
 
@@ -5374,7 +5392,7 @@ function obstaclesInChunks(
   const out: ObstacleTile[] = [];
   for (const k of keysInChunks(m, chunks)) {
     const v = m.get(k);
-    if (v) out.push(dressed(roomId, k, obstacleTileFromEntry(k, v, signboardMap)));
+    if (v) out.push(withDieRoll(dressed(roomId, k, obstacleTileFromEntry(k, v, signboardMap)), v));
   }
   return out;
 }
@@ -6994,6 +7012,7 @@ const WORLD_MUTATION_BLOCKED_MSG_TYPES: ReadonlySet<string> = new Set([
   "blockClaimTick",
   "completeBlockClaim",
   "placeSignboard",
+  "placeDie",
   "placeBillboard",
   "placeSaleDisplay",
   "bindSaleDisplay",
@@ -8276,6 +8295,113 @@ function placeUnlockPadAt(
   return true;
 }
 
+/** Last roll of each die, by its block. Every roll writes a new block, so an entry never outlives its roll. */
+const dieRolls = new WeakMap<PlacedProps, DieRoll>();
+
+/** Who rolled it and how long it stays that way: for players in the room, not in saves or room previews. */
+function withDieRoll(tile: ObstacleTile, props: PlacedProps): ObstacleTile {
+  const roll = tile.die && rollWire(dieRolls.get(props), Date.now());
+  return roll ? { ...tile, die: { ...tile.die!, roll } } : tile;
+}
+
+/** Floor a die may lie on or roll over. Not `stackEntriesAt`: that walks every block in the room. */
+function isFreeForDie(roomId: string, placed: ReadonlyMap<string, PlacedProps>, x: number, z: number): boolean {
+  if (!isWalkableForRoom(roomId, x, z)) return false;
+  if (placed.has(tileKey(x, z)) || getSignboardAt(roomId, x, z)) return false;
+  for (let y = 0; y <= STACK_MAX_LEVEL; y++) if (placed.has(blockKey(x, z, y))) return false;
+  if (normalizeRoomId(roomId) === HUB_ROOM_ID && isHubSpawnSafeZone(x, z)) return false;
+  return !getDoorsForRoom(roomId).some((d) => d.x === x && d.z === z);
+}
+
+/** On the map every plot is somebody's own ground; elsewhere the room is one ground. */
+function onSameGround(roomId: string, a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+  const world = landWorld(roomId);
+  return !world || world.zoneAt(a.x, a.z)?.id === world.zoneAt(b.x, b.z)?.id;
+}
+
+function placeDieAt(conn: ClientConn, roomId: string, address: string, x: number, z: number): "ok" | "blocked" | "limit" {
+  const placed = placedMap(roomId);
+  if (!isFreeForDie(roomId, placed, x, z)) return "blocked";
+  for (const c of roomOf(roomId).values()) {
+    const st = snapToTile(c.player.x, c.player.z);
+    if (st.x === x && st.z === z) return "blocked";
+  }
+  let dice = 0;
+  for (const [k, props] of placed) {
+    if (!props.die) continue;
+    const [dx, dz] = k.split(",").map(Number);
+    if (onSameGround(roomId, { x: dx!, z: dz! }, { x, z })) dice++;
+  }
+  if (dice >= MAX_DICE) return "limit";
+  const k = blockKey(x, z, 0);
+  placed.set(k, {
+    passable: true,
+    half: false,
+    quarter: false,
+    hex: false,
+    pyramid: false,
+    pyramidBaseScale: 1,
+    hexRadiusScale: 1,
+    sphere: false,
+    sphereRadiusScale: 1,
+    ramp: false,
+    rampDir: 0,
+    colorRgb: 0xffffff,
+    die: newDie(x, z),
+  });
+  const tile = obstacleTileFromPlaced(roomId, k);
+  if (tile) broadcast(roomId, { type: "obstaclesDelta", roomId, add: [tile], remove: [] });
+  scheduleRoomSave(roomId, "placeBlock");
+  logGameplayEvent(conn.sessionId, address, roomId, "place_die", { x, z });
+  return "ok";
+}
+
+/** A player walking on the floor sets the die in front of them rolling. */
+function tickDieContact(roomId: string, conn: ClientConn, placed: Map<string, PlacedProps>, now: number): void {
+  if (conn.streamObserver || conn.adminInvisible || conn.spectatingMatchId) return;
+  const pose = playerPoseNow(conn, now, roomId, placed);
+  const from = pose.y < 0.2 ? tileAhead(pose) : null;
+  if (!from || !isWalkingTo(pose, from)) return;
+  const fromKey = blockKey(from.x, from.z, 0);
+  const props = placed.get(fromKey);
+  if (!props?.die || now < (dieRolls.get(props)?.until ?? 0)) return;
+
+  // Not onto anybody, nor to where this player is still going: they would walk through it.
+  const taken = new Set(conn.pathQueue.map((t) => tileKey(t.x, t.z)));
+  for (const c of roomOf(roomId).values()) {
+    const st = snapToTile(c.player.x, c.player.z);
+    taken.add(tileKey(st.x, st.z));
+  }
+  const to = rollTo({
+    from,
+    push: pose,
+    home: { x: props.die.homeX, z: props.die.homeZ },
+    mayEnter: (x, z) => isFreeForDie(roomId, placed, x, z) && onSameGround(roomId, from, { x, z }),
+    taken: (x, z) => taken.has(tileKey(x, z)),
+  });
+  const ms = rollMs(from, to);
+  const rolled: PlacedProps = { ...props, die: { ...props.die, face: rollFace() } };
+  const roll: DieRoll = {
+    address: conn.player.address,
+    displayName: conn.player.displayName,
+    until: now + ms + DIE_REST_MS,
+  };
+  dieRolls.set(rolled, roll);
+  const toKey = blockKey(to.x, to.z, 0);
+  placed.delete(fromKey);
+  placed.set(toKey, rolled);
+  const tile = obstacleTileFromPlaced(roomId, toKey);
+  if (!tile) return;
+  // No save of its own: a walk through a room would write the whole room every second. Where
+  // the die lies goes along with the next save, and with the one at shutdown.
+  broadcast(roomId, {
+    type: "obstaclesDelta",
+    roomId,
+    add: [{ ...tile, die: { ...tile.die!, roll: { ...rollWire(roll, now)!, from: { ...from, ms } } } }],
+    remove: toKey === fromKey ? [] : [fromKey],
+  });
+}
+
 const SALE_DISPLAY_FOOT_COLOR_RGB = 0x3a4554;
 
 function findSaleDisplayFootKey(
@@ -8600,6 +8726,14 @@ function sendWelcome(
     msg.type,
     `${rest.slice(0, -1)},"obstacles":${blocks},"extraFloorTiles":${tiles.floor.json},"baseFloorColorTiles":${tiles.colors.json}}`
   );
+  // Not in the list above: that is kept, and the time a result still stands runs on.
+  const rolls: ObstacleTile[] = [];
+  for (const [k, v] of roomPlaced.get(roomId) ?? []) {
+    const tile = v.die && dieRolls.has(v) ? obstacleTileFromPlaced(roomId, k) : null;
+    const told = tile && withDieRoll(tile, v);
+    if (told?.die?.roll) rolls.push(told);
+  }
+  if (rolls.length > 0) wsSafeSend(ws, { type: "obstaclesDelta", roomId, add: rolls, remove: [] });
 }
 
 function dropWelcomeTilesOfEmptyRooms(): void {
@@ -9448,6 +9582,7 @@ function landEditProblem(roomId: string, address: string, msg: Record<string, un
     case "setObstacleProps":
     case "removeObstacle":
     case "placeSignboard":
+    case "placeDie":
       tiles = at(msg.x, msg.z);
       break;
     case "placePendingTeleporter":
@@ -11698,6 +11833,7 @@ export function startRoomTick(): void {
           c.moveOrderDupPending = false;
           emitMovementWatchClear(roomId, c.address);
         }
+        if (c.pathQueue.length > 0) tickDieContact(roomId, c, placed, now);
         if (result.changed) changed = true;
         if (result.arrivedTiles.length > 0) {
           queueDistinctTilesWalked(
@@ -15777,6 +15913,7 @@ export function addClient(
       const entry = getPlacedAtLevel(placed, tile.x, tile.z, ty);
       if (!entry) return;
       const { key: storageKey, props: existing } = entry;
+      if (existing.die) return;
       const pyramidBaseScale = prism.pyramid
         ? clampPyramidBaseScale(
             Number(msg.pyramidBaseScale ?? existing.pyramidBaseScale ?? 1)
@@ -16440,10 +16577,11 @@ export function addClient(
         }
       }
 
+      if (props.die && (ty !== 0 || !isFreeForDie(currentRoomId, placed, to.x, to.z))) return;
       if (isOccupiedAtLevel(placed, to.x, to.z, ty)) return;
       if (ty !== 0) {
         const below = getPlacedAtLevel(placed, to.x, to.z, ty - 1);
-        if (!below) return;
+        if (!below || below.props.die) return;
       }
       if (!isWalkableForRoom(currentRoomId, to.x, to.z)) return;
       if (
@@ -16470,6 +16608,11 @@ export function addClient(
         };
         const { gateOpen: _gone, ...noOpen } = movedProps;
         movedProps = noOpen;
+      }
+      if (movedProps.die) {
+        movedProps = { ...movedProps, die: { ...movedProps.die, homeX: to.x, homeZ: to.z } };
+        const roll = dieRolls.get(props);
+        if (roll) dieRolls.set(movedProps, roll);
       }
       placed.set(destKey, movedProps);
 
@@ -16510,7 +16653,7 @@ export function addClient(
       broadcast(currentRoomId, {
         type: "obstaclesDelta",
         roomId: currentRoomId,
-        add: deltaTile ? [deltaTile] : [],
+        add: deltaTile ? [withDieRoll(deltaTile, movedProps)] : [],
         remove: fk !== fromClientKey ? [fk, fromClientKey] : [fromClientKey],
       });
       scheduleRoomSave(currentRoomId, "moveObstacle");
@@ -17684,6 +17827,20 @@ export function addClient(
       return;
     }
 
+    if (msg.type === "placeDie") {
+      if (!canPlaceBlocksInRoom(currentRoomId, address)) return;
+      const now = Date.now();
+      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
+      conn.lastPlaceAt = now;
+      const tile = snapToTile(Number(msg.x), Number(msg.z));
+      if (!Number.isFinite(tile.x) || !Number.isFinite(tile.z)) return;
+      if (!withinBlockActionRangeNow(conn, currentRoomId, tile.x, tile.z)) return;
+      if (placeDieAt(conn, currentRoomId, address, tile.x, tile.z) === "limit") {
+        wsSafeSend(ws, { type: "error", code: "dice_limit" });
+      }
+      return;
+    }
+
     if (msg.type === "placeSignboard") {
       if (!canPlaceBlocksInRoom(currentRoomId, address)) {
         return;
@@ -17717,7 +17874,7 @@ export function addClient(
       
       if (!isWalkableForRoom(currentRoomId, tile.x, tile.z)) return;
       const placed = placedMap(currentRoomId);
-      if (placed.has(k)) return;
+      if (placed.has(k) || getPlacedAtLevel(placed, tile.x, tile.z, 0)?.props.die) return;
       
       // Check if signboard already exists at this location
       const existing = getSignboardAt(currentRoomId, tile.x, tile.z);

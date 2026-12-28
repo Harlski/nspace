@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OPEN_AT } from "../rps/showdown.js";
 import { gameCallButtons, type GameCall } from "../ui/gameCallCards.js";
 import { buildOtherPlayerMenuModel } from "../ui/otherPlayerMenuModel.js";
 import { FRAME_THEME, frameState, readFrameMessage } from "./frame.js";
 import { BOX_OPENS_MS } from "./index.js";
-import { middleText, statusText } from "./panel.js";
+import { foldsAfter, GamePanel, middleText, statusText } from "./panel.js";
 import { localized, type GameState } from "./types.js";
 
 const repo = (file: string): string => readFileSync(path.join(import.meta.dirname, "../../..", file), "utf8");
@@ -134,4 +134,67 @@ it("closes the frame in on every host", () => {
     const rule = rules.find((r) => r.source === "/addons/(.*)")!;
     expect(Object.fromEntries(rule.headers.map((h) => [h.key, h.value]))).toEqual(headers);
   }
+});
+
+describe("the board of a game that is over", () => {
+  const over = (more: Partial<GameState> = {}) => state({ phase: "result", active: [], result: { winners: ["p1"], why: "line" }, ...more });
+  let panel: GamePanel | null = null;
+  const open = (first: GameState, close = () => {}) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const host = { lang: () => "en", call: () => Promise.resolve(null), close, picture: () => new Promise<string>(() => {}) };
+    panel = new GamePanel(document.body, { id: "g", version: "1.0.0", icon: "", frontend: "f/index.html", titles: { en: "G" } } as never, host, first);
+    return panel;
+  };
+  const folded = () => panel!.root.classList.contains("game-panel--folded");
+  const buttons = () => [...panel!.root.querySelectorAll<HTMLButtonElement>(".game-panel__actions button")];
+  const names = () => buttons().map((b) => b.textContent);
+  afterEach(() => {
+    panel?.destroy();
+    panel = null;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("stays for a moment when the last move ended the game, and otherwise not", () => {
+    expect(foldsAfter(state({ game: { turn: 1 } }), over({ game: { turn: 2 } }))).toBeGreaterThan(1000);
+    expect(foldsAfter(state({ game: { turn: 1 } }), over({ game: { turn: 1 } }))).toBe(0);
+    expect(foldsAfter(null, over())).toBe(0);
+  });
+
+  it("folds away, opens again, and is back for a rematch", () => {
+    open(state({ game: { turn: 1 } }));
+    expect([folded(), names()]).toEqual([false, []]);
+    panel!.update(over({ game: { turn: 2 } }));
+    expect([folded(), names()]).toEqual([false, ["Rematch", "Hide game"]]);
+    vi.advanceTimersByTime(2000);
+    expect([folded(), names()]).toEqual([true, ["Rematch", "Show game"]]);
+    buttons()[1]!.click();
+    // The other player asks for a rematch: that does not fold it again.
+    panel!.update(over({ game: { turn: 2 }, rematch: ["p2"] }));
+    vi.advanceTimersByTime(5000);
+    expect([folded(), names()]).toEqual([false, ["Rematch", "Hide game"]]);
+    buttons()[1]!.click();
+    expect(folded()).toBe(true);
+    panel!.update(state({ phase: "starting", active: [], game: null }));
+    expect([folded(), names()]).toEqual([false, []]);
+  });
+
+  it("keeps only a board that somebody opened, and has no rematch then", () => {
+    const close = vi.fn();
+    open(over(), close);
+    vi.advanceTimersByTime(0);
+    expect([folded(), panel!.forgotten()]).toEqual([true, false]);
+    buttons()[1]!.click();
+    expect(panel!.forgotten()).toBe(true);
+    expect(names()).toEqual(["Hide game"]);
+    buttons()[0]!.click();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("can be opened by somebody who watches", () => {
+    open(over({ me: null }));
+    vi.advanceTimersByTime(0);
+    expect(names()).toEqual(["Show game"]);
+  });
 });

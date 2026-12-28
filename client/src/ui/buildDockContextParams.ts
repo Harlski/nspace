@@ -25,6 +25,7 @@ export type BuildDockContextTool =
   | "attention-marker"
   | "sale-display"
   | "patrons-board"
+  | "dice"
   | "prefab";
 
 export function buildDockContextParamVisible(

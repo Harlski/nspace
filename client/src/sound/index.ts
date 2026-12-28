@@ -3,6 +3,7 @@
  * how often and how loud is decided here. Nothing in here may ever stop the game.
  */
 import { skyPreviewOverride, type DayNightState } from "../dayNight/sky.js";
+import { DIE_KNOCKS, type DieWire } from "../dice/die.js";
 import { normalizeRoomId } from "../game/roomLayouts.js";
 import { WARP_TOTAL_MS } from "../game/roomWarp.js";
 import { SoundEngine, type ClipId } from "./engine.js";
@@ -164,6 +165,22 @@ export function mountGameSound(opts: {
       if (i < 0) return;
       placed.splice(i, 1);
       cue("block-place", 200, { rate: nextPitch() });
+    },
+
+    /** Knocks on the floor with every hop, quieter with distance. */
+    diceRolled(tiles: readonly { x: number; z: number; die?: DieWire }[] | undefined): void {
+      const me = tiles?.length ? opts.selfPosition() : null;
+      if (!me) return;
+      for (const { x, z, die } of tiles!) {
+        const ms = die?.roll?.from?.ms;
+        const gain = distanceGain(Math.hypot(x - me.x, z - me.z)) * 0.7;
+        if (!ms || gain < 0.01) continue;
+        DIE_KNOCKS.forEach((at, i) =>
+          later(at * ms, () =>
+            cue("block-place", 60, { key: "die", gain: gain / (i + 1), rate: (1.4 + i * 0.15) * nextPitch() })
+          )
+        );
+      }
     },
 
     balls(list: Parameters<BallKicks["update"]>[0]): void {

@@ -63,6 +63,7 @@ export function sanitizeObstaclePropsForExport(
   if (props.gate) return null;
   if (props.unlockPad) return null;
   if (props.saleDisplayId) return null;
+  if (props.die) return null;
   if (props.claimable) return null;
   const out: TerrainProps = {
     passable: props.passable,
