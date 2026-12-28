@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-28",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.15.4",
+      "line": "",
+      "in": "game"
+    },
+    {
+      "file": "overview-all.webp",
+      "title": "What's new in 0.15.4",
+      "line": "",
+      "in": "patchnotes"
+    },
+    {
+      "file": "games-sideways.webp",
+      "title": "Games on a phone held sideways",
+      "line": "The whole game fits the screen"
+    },
+    {
+      "file": "chat-makes-room.webp",
+      "title": "The chat makes room",
+      "line": "It closes for a game and comes back after it"
+    },
+    {
+      "file": "replay-on-phones.webp",
+      "title": "Replays on a phone",
+      "line": "The room is in view, the buttons fit a finger",
+      "in": "patchnotes"
+    },
+    {
+      "file": "admin-pages-touch.webp",
+      "title": "Admin pages on a phone",
+      "line": "Bigger switches, buttons and fields",
+      "in": "patchnotes"
+    }
+  ]
+}

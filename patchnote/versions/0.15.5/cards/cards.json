@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-28",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.15.5",
+      "line": ""
+    },
+    {
+      "file": "enter-at-the-door.webp",
+      "title": "Come in at the door",
+      "line": "You arrive where the room begins"
+    },
+    {
+      "file": "room-is-gone.webp",
+      "title": "Rooms that are gone",
+      "line": "The teleporter says so, and you stay"
+    },
+    {
+      "file": "private-rooms.webp",
+      "title": "Private rooms",
+      "line": "Only the owner and builders see the name"
+    },
+    {
+      "file": "two-accounts.webp",
+      "title": "Two accounts in two tabs",
+      "line": "Each tab shows its own wardrobe"
+    }
+  ]
+}

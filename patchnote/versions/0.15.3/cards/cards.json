@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-28",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.15.3",
+      "line": ""
+    },
+    {
+      "file": "3d-texts.webp",
+      "title": "3D texts for everyone",
+      "line": "Every player can place them again"
+    },
+    {
+      "file": "not-stuck.webp",
+      "title": "No more getting stuck",
+      "line": "Not in a block you built while walking"
+    },
+    {
+      "file": "maze-start.webp",
+      "title": "One start for the maze",
+      "line": "Everyone starts at its door"
+    },
+    {
+      "file": "prefabs.webp",
+      "title": "Prefabs that warn you",
+      "line": "Red where something can't be replaced"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-28",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.15.6",
+      "line": ""
+    },
+    {
+      "file": "dice.webp",
+      "title": "Dice",
+      "line": "Place one from the build bar and roll it"
+    },
+    {
+      "file": "game-folds-away.webp",
+      "title": "Games fold away",
+      "line": "The board makes room for the win"
+    },
+    {
+      "file": "build-categories.webp",
+      "title": "Building on a phone held sideways",
+      "line": "All categories are on the screen"
+    }
+  ]
+}

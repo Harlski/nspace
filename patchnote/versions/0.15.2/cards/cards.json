@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-27",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.15.2",
+      "line": ""
+    },
+    {
+      "file": "duel.webp",
+      "title": "Duel",
+      "line": "Take all three hearts of the other player"
+    },
+    {
+      "file": "falling-floor.webp",
+      "title": "Falling floor",
+      "line": "Whoever cannot move loses"
+    },
+    {
+      "file": "who-won.webp",
+      "title": "Who won",
+      "line": "Everyone in the room sees it"
+    },
+    {
+      "file": "tic-tac-toe.webp",
+      "title": "Tic-tac-toe",
+      "line": "You keep three pieces"
+    },
+    {
+      "file": "privacy-choices.webp",
+      "title": "Privacy choices",
+      "line": "Who may see your name and messages"
+    },
+    {
+      "file": "privacy-policy.webp",
+      "title": "New Privacy Policy",
+      "line": "What we keep, and for how long"
+    }
+  ]
+}
