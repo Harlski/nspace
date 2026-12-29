@@ -9,6 +9,7 @@ import {
   type TerrainProps,
 } from "./grid.js";
 import { isInviteLobbyRoomId } from "./directInvite/config.js";
+import { hallBounds } from "./hall/rooms.js";
 import { ChunkIndexedMap } from "./chunkIndexedMap.js";
 import {
   clampColorRgb,
@@ -449,10 +450,13 @@ export function scheduleRoomSave(roomId: string, reason: SaveReason): void {
   schedulePersistWorldState({ roomId, kind: "room", reason });
 }
 
+/** Laid when somebody comes, gone afterwards: Play Spaces and the Experience Hall. */
+const neverSaved = (id: string): boolean => isInviteLobbyRoomId(id) || hallBounds(id) !== null;
+
 export function schedulePersistWorldState(change?: Change): void {
   if (!refs) return;
   const id = change && refs.normalizeRoomId(change.roomId);
-  if (isInviteLobbyRoomId(id)) return;
+  if (id !== undefined && neverSaved(id)) return;
   if (!pending.since) pending.since = performance.now();
   count(pending, change?.reason ?? "manual");
   if (change && id !== undefined) addRoom(pending, id, change.kind);
@@ -485,7 +489,7 @@ function snapshot(queue: Queue): SaveBatch {
   const rooms: RoomSnapshot[] = [];
   for (const key of ids) {
     const id = normalizeRoomId(key);
-    if (isInviteLobbyRoomId(id)) continue;
+    if (neverSaved(id)) continue;
     const kinds = queue.dirty.get(key);
     const room: RoomSnapshot = { id };
     if (queue.full || kinds?.has("spawns")) room.spawns = lastSpawnByRoom.get(key) ?? new Map();

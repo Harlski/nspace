@@ -456,13 +456,6 @@ export const ACHIEVEMENT_REWARD_CATALOG: ReadonlyArray<{
   },
 ];
 
-/** Capstone cosmetic unlocks - reserved for Achievement Unlock Modal when wired on client. */
-export const ACHIEVEMENT_COSMETIC_CAPSTONE_IDS: ReadonlySet<string> = new Set([
-  "mine-500",
-  "match-golden-goal",
-  "match-clean-sheet",
-]);
-
 export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
   {
     id: "enter-commons",
@@ -2699,13 +2692,6 @@ export function listAchievementsForStreakCounter(
   counter: AchievementCounterKey
 ): ReadonlyArray<AchievementDefinition> {
   return definitionsByStreakCounter.get(counter) ?? [];
-}
-
-export function isAchievementOnlySku(sku: string): boolean {
-  return String(sku ?? "")
-    .trim()
-    .toLowerCase()
-    .startsWith("ach-");
 }
 
 export function isWorldCupAchievementCounter(

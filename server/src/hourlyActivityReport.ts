@@ -356,13 +356,6 @@ let lastSentHourKey: number | null = null;
 let retryUsedForHour: number | null = null;
 let schedulerStarted = false;
 
-/** Test hook. */
-export function resetHourlyActivitySchedulerForTests(): void {
-  lastSentHourKey = null;
-  retryUsedForHour = null;
-  schedulerStarted = false;
-}
-
 async function runScheduledHourlyActivity(nowMs: number = Date.now()): Promise<void> {
   const hourKey = hourlyActivityWindowEndMs(nowMs);
   if (hourKey <= 0 || lastSentHourKey === hourKey) return;

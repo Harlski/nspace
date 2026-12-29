@@ -102,7 +102,3 @@ export async function setClientLocale(locale: SupportedLocale): Promise<void> {
   persistPreference(locale);
   applyDocumentLang(locale);
 }
-
-export function getClientLocale(): SupportedLocale {
-  return getSharedTranslator().getLocale();
-}

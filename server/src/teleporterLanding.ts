@@ -1,5 +1,4 @@
 import type { RoomBounds } from "./roomLayouts.js";
-import type { TerrainProps } from "./grid.js";
 import { snapToTile } from "./grid.js";
 
 export type TeleporterLandingContext = {
@@ -78,7 +77,3 @@ export function parsePlacedKey(key: string): { x: number; z: number; y: number }
   const y = Number.isFinite(yRaw) ? Math.max(0, Math.min(2, Math.floor(yRaw))) : 0;
   return { x, z, y };
 }
-
-export type PlacedPropsWithTeleporter = TerrainProps & {
-  teleporter?: NonNullable<TerrainProps["teleporter"]>;
-};

@@ -12,18 +12,9 @@ import {
 import {
   analyticsFontLinkTags,
   analyticsPageRootCss,
-  mainSiteNimiqFontLinkTags,
-  mainSiteTypographyCss,
 } from "./mainSiteTypography.js";
 
-export {
-  analyticsFontLinkTags,
-  analyticsPageRootCss,
-  mainSiteNimiqFontLinkTags,
-  mainSiteTypographyCss,
-};
-
-export type { MainSiteHeaderPage };
+export { analyticsFontLinkTags, analyticsPageRootCss };
 
 export function analyticsTopbarCss(): string {
   return `

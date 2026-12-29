@@ -8,7 +8,9 @@ import {
   PIXEL_ROOM_ID,
   type RoomBounds,
 } from "./roomLayouts.js";
+import { isGameWorldRoomId } from "./gameWorlds.js";
 import { INVITE_LOBBY_PREFIX } from "./directInvite/config.js";
+import { isHallRunRoomId } from "./hall/rooms.js";
 import {
   FIELD_BOUNDS,
   FIELD_OUTFIELD_MARGIN,
@@ -28,6 +30,8 @@ export function isMarathonTileEligibleRoom(roomId: string): boolean {
   if (id === COSMETIC_GALLERY_ROOM_ID) return false;
   if (id === FIELD_ROOM_ID) return false;
   if (isMatchPitchRoomId(id)) return false;
+  // A new room for every game or run would mean new tiles without end.
+  if (isGameWorldRoomId(id) || isHallRunRoomId(id)) return false;
   return true;
 }
 
@@ -286,11 +290,4 @@ export function isTollCrossedEligibleRoom(roomId: string): boolean {
   if (id === TUTORIAL_ROOM_ID) return false;
   if (id === TUTORIAL_STAGING_ROOM_ID) return false;
   return true;
-}
-
-export function isPlaySpaceRoomId(roomId: string): boolean {
-  return normalizeRoomId(roomId)
-    .trim()
-    .toLowerCase()
-    .startsWith(INVITE_LOBBY_PREFIX);
 }

@@ -61,10 +61,6 @@ export class AvatarFx {
     this.runs.set(address, slot);
   }
 
-  get busy(): boolean {
-    return this.runs.size > 0;
-  }
-
   update(nowMs: number): void {
     const d = this.host.diameter();
     for (const [address, slot] of this.runs) {

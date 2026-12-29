@@ -53,13 +53,10 @@ export function adminRoomsPageHtml(): string {
     .room-tag--builtin { color: #c8b8ff; border-color: #3a2a5a; }
     .room-tag--hidden { color: #f0a; border-color: #5a2a4a; }
     .room-tag--deleted { color: #f87171; border-color: #5a2a2a; }
-    .room-editor { margin-top: 0.2rem; border-top: 1px solid #243044; padding-top: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; }
     .room-field { display: flex; flex-direction: column; gap: 0.2rem; }
     .room-field label { font-size: 0.72rem; color: #8b9cb3; text-transform: uppercase; letter-spacing: 0.04em; }
     .room-field input[type="text"], .room-field input[type="number"], .room-field select, .room-builder-combo input { background: #0f1622; color: #dbe6f4; border: 1px solid #2c3b52; border-radius: 6px; padding: 0.4rem 0.5rem; font: inherit; font-size: 0.84rem; width: 100%; box-sizing: border-box; }
     .room-row { display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
-    .room-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.82rem; color: #c8d4e4; }
-    .room-field .room-inline input[type="number"] { width: 4.2rem; }
     .room-toggle { display: inline-flex; gap: 0.4rem; align-items: center; font-size: 0.82rem; color: #c8d4e4; }
     .room-builders { display: flex; flex-direction: column; gap: 0.3rem; }
     .room-builder-list { display: flex; flex-direction: column; gap: 0.25rem; }
@@ -147,7 +144,6 @@ export function adminRoomsPageHtml(): string {
     }
     ${adminPlayerLinkClientJs()}
     function walletCompact(v) { return String(v || "").replace(/\\s+/g, "").toUpperCase(); }
-    function walletGrouped(v) { return walletCompact(v).replace(/(.{4})(?=.)/g, "$1 "); }
     function walletShort(v) { var c = walletCompact(v); return c.length <= 12 ? c : c.slice(0, 8) + "…" + c.slice(-4); }
     function parseJwtSub(token) {
       try {
@@ -157,7 +153,6 @@ export function adminRoomsPageHtml(): string {
         return String(JSON.parse(json).sub || "");
       } catch (e) { return ""; }
     }
-    function toB64(u8) { var s = ""; for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
     var signingDotsTimer = null;
     function walletSigningMarkup() {
       return "<div class='ms-wallet-signing ms-wallet-signing--column' role='status' aria-live='polite'>" + MS_SIGNING_HEX_SPINNER +

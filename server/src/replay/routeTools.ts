@@ -8,6 +8,8 @@ import { adminPlayerIdentity, resolveAdminPlayerTarget } from "../adminPlayerOps
 import { fetchReplayBytes, isAnalyticsServiceClientConfigured } from "../analyticsServiceClient.js";
 import { COSMETIC_GALLERY_ROOM_ID } from "../cosmeticGallery.js";
 import { INVITE_LOBBY_PREFIX } from "../directInvite/config.js";
+import { isGameWorldRoomId } from "../gameWorlds.js";
+import { isHallRunRoomId } from "../hall/rooms.js";
 import { playerChoices } from "../playerChoices.js";
 import { OVERSPACE_ROOM_ID } from "../wilds/overspace.js";
 import { MATCH_PITCH_PREFIX } from "../worldcup/config.js";
@@ -29,6 +31,8 @@ function unlistedRoomName(id: string): string | null {
   const s = id.endsWith("*") ? "s" : "";
   if (id.startsWith(MATCH_PITCH_PREFIX)) return s ? "Soccer matches" : "Soccer match";
   if (id.startsWith(INVITE_LOBBY_PREFIX)) return `Play Space${s}`;
+  if (isGameWorldRoomId(id)) return s ? "Worlds of games" : "The world of a game";
+  if (isHallRunRoomId(id)) return `Experience Hall game${s}`;
   return null;
 }
 

@@ -1,0 +1,26 @@
+{
+  "id": "big-bounce",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "🤸",
+  "frontend": "frontend/index.html",
+  "kind": "bounce",
+  "banner": { "fps": 6, "floor": 0.85 },
+  "capabilities": ["session", "game.bounce"],
+  "calls": ["bounce.rest", "bounce.air", "bounce.land"],
+  "rules": {
+    "lobby": { "mode": "open", "most": 24 },
+    "cloth": { "width": 48, "lights": 30 }
+  },
+  "storage": "none",
+  "budgets": { "callsPerSecond": 12, "bundleKB": 130, "memoryMB": 50 },
+  "strings": {
+    "en": { "title": "Big Bounce", "standard": "Standard", "infinite": "Infinite", "lightYears": "ly", "playing": "{n} playing", "hold": "Hold", "letGo": "Let go", "steer": "Slide to drift", "drift": "Drift", "alone": "Only you right now", "today": "{n} here today" },
+    "es": { "title": "Gran Rebote", "standard": "Estándar", "infinite": "Infinito", "lightYears": "a. l.", "playing": "{n} jugando", "hold": "Mantén", "letGo": "Suelta", "steer": "Desliza para moverte", "drift": "Muévete", "alone": "Ahora solo tú", "today": "{n} hoy aquí" },
+    "fil": { "title": "Big Bounce", "standard": "Standard", "infinite": "Walang hanggan", "lightYears": "ly", "playing": "{n} ang naglalaro", "hold": "Hawakan", "letGo": "Bitawan", "steer": "I-slide para lumipat", "drift": "Lumipat", "alone": "Ikaw lang ngayon", "today": "{n} ang narito ngayong araw" },
+    "pt-BR": { "title": "Grande Salto", "standard": "Padrão", "infinite": "Infinito", "lightYears": "a.l.", "playing": "{n} jogando", "hold": "Segure", "letGo": "Solte", "steer": "Deslize para se mover", "drift": "Mova-se", "alone": "Só você por enquanto", "today": "{n} por aqui hoje" },
+    "tr": { "title": "Büyük Zıplayış", "standard": "Standart", "infinite": "Sonsuz", "lightYears": "IY", "playing": "{n} kişi oynuyor", "hold": "Basılı tut", "letGo": "Bırak", "steer": "Kaymak için sürükle", "drift": "Kay", "alone": "Şimdilik yalnızsın", "today": "Bugün {n} kişi geldi" },
+    "vi": { "title": "Cú Nảy Lớn", "standard": "Tiêu chuẩn", "infinite": "Vô hạn", "lightYears": "nas", "playing": "{n} người đang chơi", "hold": "Giữ", "letGo": "Thả", "steer": "Vuốt để lướt", "drift": "Lướt", "alone": "Hiện chỉ có bạn", "today": "Hôm nay có {n} người" }
+  },
+  "dependencies": {}
+}

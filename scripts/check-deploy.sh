@@ -14,10 +14,9 @@ SEND_TEST=0
 [[ "${1:-}" == "--send-test" ]] && SEND_TEST=1
 
 if [[ -t 1 ]]; then R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; B=$'\e[1m'; N=$'\e[0m'; else R= G= Y= B= N=; fi
-FAILS=0; WARNS=0
 ok()   { echo "  ${G}✔${N} $*"; }
-warn() { echo "  ${Y}!${N} $*"; WARNS=$((WARNS+1)); }
-fail() { echo "  ${R}✘${N} $*"; FAILS=$((FAILS+1)); }
+warn() { echo "  ${Y}!${N} $*"; }
+fail() { echo "  ${R}✘${N} $*"; }
 hdr()  { echo; echo "${B}$*${N}"; }
 
 DC="docker compose"

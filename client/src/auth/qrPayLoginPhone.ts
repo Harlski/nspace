@@ -56,7 +56,6 @@ export function mountQrPayLoginPhonePage(
       <div class="qr-pay-login-phone__account" id="qr-pay-phone-account" hidden>
         <img class="qr-pay-login-phone__ident" id="qr-pay-phone-ident" alt="" width="96" height="96" hidden />
         <div class="qr-pay-login-phone__accent" id="qr-pay-phone-accent" hidden></div>
-        <p class="qr-pay-login-phone__account-label" id="qr-pay-phone-account-label"></p>
         <p class="qr-pay-login-phone__username" id="qr-pay-phone-username" hidden></p>
         <p class="qr-pay-login-phone__address" id="qr-pay-phone-address"></p>
         <p class="qr-pay-login-phone__method" id="qr-pay-phone-method"></p>
@@ -83,9 +82,6 @@ export function mountQrPayLoginPhonePage(
   const accountEl = root.querySelector("#qr-pay-phone-account") as HTMLElement;
   const accentEl = root.querySelector("#qr-pay-phone-accent") as HTMLElement;
   const identEl = root.querySelector("#qr-pay-phone-ident") as HTMLImageElement;
-  const accountLabelEl = root.querySelector(
-    "#qr-pay-phone-account-label"
-  ) as HTMLElement;
   const usernameEl = root.querySelector("#qr-pay-phone-username") as HTMLElement;
   const addressEl = root.querySelector("#qr-pay-phone-address") as HTMLElement;
   const methodEl = root.querySelector("#qr-pay-phone-method") as HTMLElement;
@@ -106,7 +102,6 @@ export function mountQrPayLoginPhonePage(
   openPayBtn.textContent = t("qrPayLogin.openInPay");
   cancelBtn.textContent = t("qrPayLogin.confirmCancel");
   signBtn.textContent = t("qrPayLogin.confirmSignWallet");
-  accountLabelEl.textContent = t("qrPayLogin.phoneAccountLabel");
   (root.querySelector("#qr-pay-phone-place-label") as HTMLElement).textContent = t(
     "qrPayLogin.desktopPlace"
   );
@@ -152,7 +147,6 @@ export function mountQrPayLoginPhonePage(
     }
     accountEl.hidden = false;
     accentEl.hidden = false;
-    accountLabelEl.hidden = true;
     addressEl.textContent = formatted;
     const username = receipt.username?.trim() || "";
     usernameEl.hidden = !username;
@@ -190,21 +184,15 @@ export function mountQrPayLoginPhonePage(
   const clearPaperCard = (): void => {
     root.classList.remove(
       "qr-pay-login-phone--paper",
-      "qr-pay-login-phone--done",
       "qr-pay-login-phone--confirm"
     );
-    cardEl.classList.remove(
-      "qr-pay-login-phone__card--paper",
-      "qr-pay-login-phone__card--done"
-    );
+    cardEl.classList.remove("qr-pay-login-phone__card--paper");
   };
 
   const showAuthorized = (receipt: QrPhoneReceipt): void => {
     phase = "authorized";
     if (receipt.address) writeQrPhoneReceipt(storage(), ticketId, receipt);
     root.classList.remove("qr-pay-login-phone--confirm");
-    root.classList.add("qr-pay-login-phone--done");
-    cardEl.classList.add("qr-pay-login-phone__card--done");
     usePaperCard();
     document.title = t("qrPayLogin.phoneDocumentTitleDone");
     titleEl.textContent = t("qrPayLogin.phoneDone");
@@ -259,7 +247,6 @@ export function mountQrPayLoginPhonePage(
     if (inPay) {
       hintEl.textContent = t("qrPayLogin.phoneHintInPay");
       statusEl.hidden = false;
-      statusEl.classList.remove("qr-pay-login-phone__status--done");
       statusEl.textContent = t("qrPayLogin.phoneReady");
       signBtn.textContent = t("qrPayLogin.confirmSign");
       openPayBtn.hidden = true;
@@ -377,7 +364,6 @@ export function mountQrPayLoginPhonePage(
     showErr("");
     setBusy(true);
     statusEl.hidden = false;
-    statusEl.classList.remove("qr-pay-login-phone__status--done");
     statusEl.textContent = t("qrPayLogin.signing");
     try {
       const challenge = await fetchQrPayLoginChallenge(ticketId);

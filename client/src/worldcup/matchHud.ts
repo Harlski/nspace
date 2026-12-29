@@ -57,7 +57,6 @@ interface SideEls {
 
 export class WorldcupMatchHud {
   private readonly root: HTMLDivElement;
-  private readonly bar: HTMLDivElement;
   private readonly sideA: SideEls;
   private readonly sideB: SideEls;
   private readonly centreEl: HTMLDivElement;
@@ -108,7 +107,6 @@ export class WorldcupMatchHud {
       "box-shadow:0 2px 16px rgba(0,0,0,0.22);backdrop-filter:blur(10px);color:#f4f5f7;" +
       "font-family:inherit;font-size:1rem;font-variant-numeric:tabular-nums;";
     root.appendChild(bar);
-    this.bar = bar;
 
     this.sideA = this.buildSide(false);
     this.sideB = this.buildSide(true);

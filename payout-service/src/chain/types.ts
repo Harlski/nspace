@@ -10,13 +10,6 @@ export type TxLifecycleState =
   | "expired"
   | "unknown";
 
-/** States in which the transaction has provably moved funds (or will, once mined
- *  from the mempool). Once a payout reaches one of these, its jobs must never be
- *  re-sent. */
-export function isValueMovingState(state: TxLifecycleState): boolean {
-  return state === "confirmed" || state === "included" || state === "pending";
-}
-
 /** States in which the transaction is provably dead and moved no funds, so the
  *  underlying jobs are safe to re-send. A client may only report these when it can
  *  prove the transaction was not and can no longer be included; "not found" is

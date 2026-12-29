@@ -339,36 +339,23 @@ async function load(): Promise<void> {
     ...data.payoutByHourUtc.map((x) => Number(String(x.totalNim || "0").replace(/,/g, "")))
   );
 
-  function renderLogin(mode: "bar" | "chart"): void {
-    if (mode === "bar") {
-      loginsEl.innerHTML = data.loginByHourUtc
+  function renderLogin(): void {
+    loginsEl.innerHTML =
+      `<div class="chart-cols">` +
+      data.loginByHourUtc
         .map((row) => {
-          const sw = Math.max(2, Math.round((Number(row.starts || 0) / maxStarts) * 100));
-          const ew = Math.max(2, Math.round((Number(row.ends || 0) / maxEnds) * 100));
-          return (
-            `<div class="row" data-hour="${row.hourUtc}"><div>${String(row.hourUtc).padStart(2, "0")}</div><div class="barWrap"><div class="bar" style="width:${sw}%"></div></div><div>${row.starts} in</div></div>` +
-            `<div class="row" data-hour="${row.hourUtc}"><div></div><div class="barWrap"><div class="bar bar--logout" style="width:${ew}%"></div></div><div>${row.ends} out</div></div>`
+          const inH = Math.max(
+            3,
+            Math.round((Number(row.starts || 0) / Math.max(maxStarts, maxEnds)) * 100)
           );
+          const outH = Math.max(
+            3,
+            Math.round((Number(row.ends || 0) / Math.max(maxStarts, maxEnds)) * 100)
+          );
+          return `<div class="col" data-hour="${row.hourUtc}" title="${String(row.hourUtc).padStart(2, "0")} UTC"><div class="in" style="height:${inH}%"></div><div class="out" style="height:${outH}%"></div></div>`;
         })
-        .join("");
-    } else {
-      loginsEl.innerHTML =
-        `<div class="chart-cols">` +
-        data.loginByHourUtc
-          .map((row) => {
-            const inH = Math.max(
-              3,
-              Math.round((Number(row.starts || 0) / Math.max(maxStarts, maxEnds)) * 100)
-            );
-            const outH = Math.max(
-              3,
-              Math.round((Number(row.ends || 0) / Math.max(maxStarts, maxEnds)) * 100)
-            );
-            return `<div class="col" data-hour="${row.hourUtc}" title="${String(row.hourUtc).padStart(2, "0")} UTC"><div class="in" style="height:${inH}%"></div><div class="out" style="height:${outH}%"></div></div>`;
-          })
-          .join("") +
-        `</div><div class="ticks">${["00","02","04","06","08","10","12","14","16","18","20","22"].map((t) => `<span>${t}</span>`).join("")}</div>`;
-    }
+        .join("") +
+      `</div><div class="ticks">${["00","02","04","06","08","10","12","14","16","18","20","22"].map((t) => `<span>${t}</span>`).join("")}</div>`;
     const rows = loginsEl.querySelectorAll<HTMLElement>("[data-hour]");
     rows.forEach((el) => {
       el.addEventListener("mouseenter", () => {
@@ -397,27 +384,17 @@ async function load(): Promise<void> {
     });
   }
 
-  function renderPayoutHours(mode: "bar" | "chart"): void {
-    if (mode === "bar") {
-      payoutHoursEl.innerHTML = data.payoutByHourUtc
+  function renderPayoutHours(): void {
+    payoutHoursEl.innerHTML =
+      `<div class="chart-cols">` +
+      data.payoutByHourUtc
         .map((row) => {
           const n = Number(String(row.totalNim || "0").replace(/,/g, ""));
-          const w = Math.max(2, Math.round((n / maxPayout) * 100));
-          return `<div class="row" data-hour="${row.hourUtc}"><div>${String(row.hourUtc).padStart(2, "0")}</div><div class="barWrap"><div class="bar" style="width:${w}%"></div></div><div>${esc(row.totalNim)} NIM</div></div>`;
+          const h = Math.max(3, Math.round((n / maxPayout) * 100));
+          return `<div class="col" data-hour="${row.hourUtc}" title="${String(row.hourUtc).padStart(2, "0")} UTC"><div class="in" style="height:${h}%"></div></div>`;
         })
-        .join("");
-    } else {
-      payoutHoursEl.innerHTML =
-        `<div class="chart-cols">` +
-        data.payoutByHourUtc
-          .map((row) => {
-            const n = Number(String(row.totalNim || "0").replace(/,/g, ""));
-            const h = Math.max(3, Math.round((n / maxPayout) * 100));
-            return `<div class="col" data-hour="${row.hourUtc}" title="${String(row.hourUtc).padStart(2, "0")} UTC"><div class="in" style="height:${h}%"></div></div>`;
-          })
-          .join("") +
-        `</div><div class="ticks">${["00","02","04","06","08","10","12","14","16","18","20","22"].map((t) => `<span>${t}</span>`).join("")}</div>`;
-    }
+        .join("") +
+      `</div><div class="ticks">${["00","02","04","06","08","10","12","14","16","18","20","22"].map((t) => `<span>${t}</span>`).join("")}</div>`;
     const bars = payoutHoursEl.querySelectorAll<HTMLElement>("[data-hour]");
     bars.forEach((el) => {
       el.addEventListener("mouseenter", () => {
@@ -437,8 +414,8 @@ async function load(): Promise<void> {
     });
   }
 
-  renderLogin("chart");
-  renderPayoutHours("chart");
+  renderLogin();
+  renderPayoutHours();
 
   visitorsEl.innerHTML =
     `<div style="margin-bottom:0.45rem">${data.uniqueVisitors} unique visitors in range</div>` +

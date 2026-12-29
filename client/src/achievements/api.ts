@@ -27,13 +27,6 @@ export type AchievementMeResponse = {
   telescopeUnlocked?: boolean;
 };
 
-export type AchievementHighlight = {
-  achievementId: string;
-  title: string;
-  points: number;
-  completedAt: string;
-};
-
 export type AchievementUnlockMessage = {
   achievementId: string;
   title: string;

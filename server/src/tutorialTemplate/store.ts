@@ -244,7 +244,3 @@ export function patchDefaultTutorialTemplateBackground(state: {
   persistTemplatesFile();
   return { ok: true };
 }
-
-export function wireTutorialTemplateForTests(template: TutorialTemplateRecord): void {
-  templatesById.set(template.id, template);
-}

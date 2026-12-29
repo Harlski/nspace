@@ -34,7 +34,6 @@ export interface Ball {
   createdBy?: string;
   /** Last player to touch the ball, for goal attribution. */
   lastKickerAddress: string | null;
-  lastKickAtMs: number;
   /**
    * Last *human* kicker (a Goalie touch never overwrites this), so a goal that deflects off
    * the keeper into the net still credits the attacker (see worldcup own-goal rule / ADR 0002).
@@ -89,7 +88,6 @@ function makeFieldBall(roomId: string): Ball {
     spawnZ: FIELD_BALL_SPAWN.z,
     placed: false,
     lastKickerAddress: null,
-    lastKickAtMs: 0,
     lastRealKickerAddress: null,
     lastRealKickAtMs: 0,
     goalCooldownUntilMs: 0,
@@ -144,7 +142,6 @@ export function resetBall(ball: Ball): void {
   ball.vx = 0;
   ball.vz = 0;
   ball.lastKickerAddress = null;
-  ball.lastKickAtMs = 0;
   ball.lastRealKickerAddress = null;
   ball.lastRealKickAtMs = 0;
 }
@@ -191,7 +188,6 @@ export function addPlacedBall(
     placed: true,
     createdBy,
     lastKickerAddress: null,
-    lastKickAtMs: 0,
     lastRealKickerAddress: null,
     lastRealKickAtMs: 0,
     goalCooldownUntilMs: 0,
@@ -238,8 +234,7 @@ export function loadBalls(): void {
           placed: true,
           createdBy: d.createdBy ? String(d.createdBy) : undefined,
           lastKickerAddress: null,
-          lastKickAtMs: 0,
-          lastRealKickerAddress: null,
+                lastRealKickerAddress: null,
           lastRealKickAtMs: 0,
           goalCooldownUntilMs: 0,
         })

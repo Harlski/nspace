@@ -334,6 +334,3 @@ export function buildSignpostModel(
   mesh.receiveShadow = false;
   return { mesh, material };
 }
-
-/** Tallest point of any variant, as a fraction of `u` (hint/bubble clearance). */
-export const SIGNPOST_MODEL_TOP_U = 0.8;

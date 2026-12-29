@@ -15,8 +15,6 @@ export const SPATIAL_TELESCOPE_ZOOM_FRUSTUM =
 /** View-interest half-extent cap (tiles) while Telescope is held. Matches the server's non-admin clamp. */
 export const TELESCOPE_MAX_INTEREST_HALF_TILES =
   SPATIAL_TELESCOPE_ZOOM_FRUSTUM / 2 + VIEW_INTEREST_PADDING_TILES;
-/** Matches server default before the client reports camera interest (non-admin view cap). */
-export const DEFAULT_INTEREST_HALF_TILES = NON_ADMIN_MAX_INTEREST_HALF_TILES;
 
 export type ViewInterestRect = {
   centerX: number;

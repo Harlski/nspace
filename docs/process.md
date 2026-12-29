@@ -74,13 +74,14 @@ Adjust when tuning feel or abuse resistance.
 
 ## Social and room experience messages
 
-Friends, homes, experiences and the World map each have a switch in `/admin/settings` (`friendsMode`, `homesMode`, `coursesMode`, `atlasMode`: `off` by default, `admin`, `on`). [`access.ts`](../server/src/connected/access.ts) is the one place that asks for it. `connectedFeatures` `{ friends, homes, courses, atlas }` tells a client which of them to show, after `welcome` and whenever a switch changes. The server refuses messages of a closed feature.
+Friends, homes, experiences, the World map and the Experience Hall each have a switch in `/admin/settings` (`friendsMode`, `homesMode`, `coursesMode`, `atlasMode`, `hallMode`: `off` by default, `admin`, `on`). So has each game of the hall (`hall:<id>`). [`access.ts`](../server/src/connected/access.ts) is the one place that asks for it. `connectedFeatures` `{ friends, homes, courses, atlas, hall, hallGames }` tells a client which of them to show, and which games of the hall this player can play, after `welcome` and whenever a switch changes. The server refuses messages of a closed feature.
 
 The Player Menu opens four windows managed by [the session controller](../client/src/connected/index.ts). [Room authority](../server/src/rooms.ts) supplies the authenticated sender and current room. Match the server messages in [the client union](../client/src/net/ws.ts).
 
 - [Friends](friends.md) uses `friends*` requests. `friendsTravel` checks the current party, place and destination token before applying room travel rules. `joinPlayer` honours availability.
 - [Homes](homes.md) uses `homes` with an action in `a` and replies in `op`. Check the home door for room changes even if a player knows the code.
 - [Experiences](experiences.md) uses `courses` with an operation in `op` and replies in `kind`. Editing and publishing check room ownership and draft revision. Participants move with the ordinary movement messages.
+- The [Experience Hall](experience-hall.md) uses `hall` with an operation in `op` and replies in `kind`. Each run has a room of its own that is never saved. Rules and random numbers stay on the server. Its games can be [behind a banner](experience-hall.md#through-a-banner), too.
 - The [World map](world-map.md) uses `atlasOpen`, `atlasSave` and `atlasClose`. Send only rooms and links that everybody may find, and tell the map when the room catalog changes.
 
 Run `node --import tsx --test test/connectedWorld.test.ts` from the server workspace for a two-player test with its own temporary game server and database.
@@ -262,7 +263,7 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 
 In the viewer: **Here now** lists who is in the room, and a click on somebody there or in the picture puts the camera on them. **Watch** (or `W`) goes on with their visit from the same moment. **Visits** lists the other visits of the player; `[` and `]` step through them. Other keys: space, arrows, `N`/`P` Snags, `F` follow, `O` everyone, `V` their view, `Q`/`E` turn, `T` top, `M` Moment, `+`/`-` speed.
 
-**A new kind of room, or a new thing in one.** Room messages are recorded without any code. Two things are left to do: add how it stands now to `recordingAlso` ([server/src/rooms.ts](../server/src/rooms.ts)), and draw it in a part of its own in [client/src/replay/rooms/](../client/src/replay/rooms/). Until then the viewer shows the room without it. If players see different things in the same room, look at [server/src/replay/wildsTold.ts](../server/src/replay/wildsTold.ts).
+**A new kind of room, or a new thing in one.** Room messages are recorded without any code. Two things are left to do: add how it stands now to `recordingAlso` ([server/src/rooms.ts](../server/src/rooms.ts)), and draw it in a part of its own in [client/src/replay/rooms/](../client/src/replay/rooms/). Until then the viewer shows the room without it. The world of a [community game](#community-games) is different: the page of the game itself draws it again, from what the server writes down for that. If players see different things in the same room, look at [server/src/replay/wildsTold.ts](../server/src/replay/wildsTold.ts).
 
 **Something new players can do.** If the game already sends a message about it, read it in [server/src/replay/deeds.ts](../server/src/replay/deeds.ts) and give it words in [analytics-service/src/replay/deedWords.ts](../analytics-service/src/replay/deedWords.ts). The words go to the AI service as well, so they must not name another player. Kinds must not start with `place_`, `move_` or `set_`.
 
@@ -295,25 +296,74 @@ Private messages are never included. The game writes what replay needs in [serve
 
 ## Community games
 
-Quick 1v1 games made of a folder in `addons/`. Makers read [addons/making-a-game.md](addons/making-a-game.md); this is how the platform works.
+Quick games made of a folder in `addons/`: for two in a panel beside the world, or with a world of their own that people go to one by one. Makers read [addons/making-a-game.md](addons/making-a-game.md); this is how the platform works.
 
 | Part | Where |
 |------|-------|
 | Invitations, seats, clocks, watching, rematches | [server/src/communityGames/engine.ts](../server/src/communityGames/engine.ts). Knows nothing about sockets; `rooms.ts` is its host. The lab runs the same file in the browser |
-| Rules of a kind of game | [server/src/communityGames/kinds/](../server/src/communityGames/kinds/): `board`, `sealed`, `move`. A new kind is one file there |
+| Rules of a kind of game | [server/src/communityGames/kinds/](../server/src/communityGames/kinds/): `board`, `sealed` and `move` for two (`RoundKind` in `types.ts`), `bounce` and `dark` with a world of their own (`PlaceKind`). A new kind is one file there |
+| Games with a world of their own | [server/src/communityGames/places.ts](../server/src/communityGames/places.ts): halls, rooms on the clock, ways to play, marks, earlier runs, the way out, and what a recording gets. What stays is in `placeBook.ts` (what counts) and `placeStore.ts` (the file `place-records.json` in the data folder) |
+| Banners in rooms | A billboard of kind `game` with a `gameId`, in [server/src/billboards.ts](../server/src/billboards.ts). In the client [banner.ts](../client/src/communityGames/banner.ts) paints it, [leap.ts](../client/src/communityGames/leap.ts) jumps, [hexWindow.ts](../client/src/communityGames/hexWindow.ts) opens and closes the hexagon, [closeUp.ts](../client/src/communityGames/closeUp.ts) leads the camera |
+| The room of a game with a world | [server/src/gameWorlds.ts](../server/src/gameWorlds.ts) names it; `bringToGameWorld`, `bringBackFromGameWorld` and `closeGameWorld` in `rooms.ts` move the players |
 | Checking `addon.json` | [server/src/communityGames/manifest.ts](../server/src/communityGames/manifest.ts), used by the server and by `npm run addon:check`. A broken addon is logged and left out |
-| Panel, frame and bridge | [client/src/communityGames/](../client/src/communityGames/) |
+| Panel, frame and bridge | [client/src/communityGames/](../client/src/communityGames/). `panel.ts` beside the world, `gameWorld.ts` for the whole window: hexagon, people and points, way back, result, and `roomTiles.ts` for the rooms that wait |
 | Files of the games and `space.js` | [addons/](../addons/), served at `/addons/<id>/<version>/` with the headers in `addons/sdk/frame-headers.json` |
 
-**Clients** send only `addonCall { gameId, seq, fn, turn, args }` (2 KB at most, 5 per second with bursts of 10). `fn` is `invite.open` / `ask` / `accept` / `decline` / `cancel`, `game.leave` / `rematch` / `watch` / `unwatch`, or a call of the kind (`board.place`, `sealed.submit`, `move.to`). Who asks comes from the connection. `turn` is the turn the player saw, so a late move cannot count for the next one.
+**Clients** send only `addonCall { gameId, seq, fn, turn, args }` (2 KB at most, 5 per second with bursts of 10; in a world 12 with bursts of 24). `fn` is one of these, or a call of the kind (`board.place`, `sealed.submit`, `move.to`, `bounce.rest`, `bounce.air`, `bounce.land`, `dark.walk`, `dark.call`):
+
+| Call | Arguments | |
+|------|-----------|-|
+| `invite.open`, `invite.ask` | `{ addonId }`, `{ addonId, player }` | A game for two: over the player's head, or to one person |
+| `invite.accept`, `invite.decline`, `invite.cancel` | | |
+| `game.leave` | | Also the way out of a world |
+| `game.rematch`, `game.watch`, `game.unwatch` | | Only for two |
+| `place.enter` | `{ addonId }` | Into a world, from the games menu or with **Join** beside a player |
+| `banner.enter` | `{ banner }` | Into a world through a banner, or into a game of the [Experience Hall](experience-hall.md#through-a-banner) |
+| `place.room` | `{ startsAt }` | Into the room that begins then |
+| `place.mode` | `{ mode }` | Plays it in this way from now on. The page of the game sends it |
+
+Who asks comes from the connection. `turn` is the turn the player saw, so a late move cannot count for the next one.
 
 **The server** answers with `addonResult`, and sends `addonState` (the whole state with a rising `rev`, to players and watchers), `addonGone`, `addonRoom` (games in the room), `addonShow` (what Space draws over the players: the rock paper scissors models, or `stage: "finish"` with one of the endings in `kinds/types.ts` and who won) and `addonList` (after a switch). `welcome.addons` holds list, games, shows and the player's own game. Personal invitations and secret choices reach nobody they are not for.
 
-**Limits** are in `GAMES_LIMITS` in the engine: an invitation lasts 60 s, a lost connection keeps its seat for 20 s, the same player can be asked again 5 minutes after they declined, 50 watchers for each game.
+**A game with a world of its own** (`place` in its kind) has one world for the people of all rooms, `game-world-o…`. Nobody is invited or waited for. Whoever goes in gets the state first and is moved 0.7 s later (1 s when they jump into a banner). `most` in `addonList` marks such a game. `rooms.ts` remembers where each player stood (`gameWorldOrigins`) and brings them back there: when they leave, when the game is switched off, and as the place of their last session. The last one out closes the world.
+
+A world has **halls** of up to `lobby.most` people:
+
+- **Always open** (`lobby.mode: "open"`): a newcomer goes into the fullest hall with room. When all are full another one opens.
+- **On the clock** (`"rooms"`, `rooms: { count, everyMs }` in the kind): the next `count` start times are offered, on whole `everyMs`. A newcomer waits in the first one that begins in 8 s or more. One that begins in less than 1.5 s is not offered any more. `place.room` works until the own one begins, and again when it is over. People who blocked each other get different halls of the same time.
+- **Ways to play** (`modes` in the kind): each has halls of its own. Until somebody has chosen, `choose` is set and they stand in the first one, but `modes` does not list them there and the game has not started in the Event Log. Marks are kept under the id of the addon for the first way and `<addon id>~<mode>` for the others, so that a game that gets a second way keeps the marks it has.
+
+| Message | |
+|---------|-|
+| `addonPlace` | All of it for one player: `me`, `people`, `game`, `marks`, `earlier`, `best`, `visitors`, and only where they apply `rooms`, `modes`, `choose`, `over`. When they come in, after a change of hall, after the first choice of a way to play, and after a lost connection |
+| `addonNews` | What is new, at most ten times a second and only when something happened: `game`, `people`, `marks` (every 3 s at most), `rooms` (null once it has begun), `modes`, `over` |
+| `addonGone` | `why` is `"over"` or `"stopped"` (switched off, or the game broke) |
+| `addonAway` | For a room: `people` of it who went in from the menu, `playing` with how many are in each game, and for each banner in it `boards`: who plays, and in `best` one mark for each way to play. Banners of the Experience Hall are in it only for players who can play that game |
+| `addonHop`, `addonLeap` | One jump of somebody in there, for the room and the banners. Somebody jumps into a banner, or out of it |
+
+A kind says who jumps how (`hops()`), which points and runs are worth keeping (`runs()`), and with rooms when it is over (`over()`). A ref is never given to somebody else in the same hall. Blocked players do not see each other's marks and runs, and nobody hidden appears. Of guests without a wallet nothing is kept.
+
+**The page of a game** never decides. `bounce` and `dark` work out the player's own move at once and send when it was made; the server works it out again. The same formulas are in the kind and in the addon, and a test keeps the two the same (`openPlaces`, `bounceEndless`, `hush`): change both.
+
+**The room of a world** takes in only its players, with the same connection or a new one. It is not saved, listed, on the World map or a visit, and nothing can be built in it. Use `isGameWorldRoomId` for anything new that lists rooms or counts visits. The client stops drawing the room while the game covers it (`hidesRoom()`).
+
+**In a recording.** While **Record rooms** is on, `places.ts` writes `addonHall` (all of a hall: `hall`, `addonId`, `version`, `people`, `marks`, `game`, `startsAt`, `over`) every 10 s and when somebody comes in, and `addonHallNews` with what changed in between. Nobody is sent these two. Session Replay opens the page of the game and feeds it with them ([gameReplay.ts](../client/src/replay/gameReplay.ts)). A name is a `displayName` in them, where [scrub.ts](../server/src/replay/scrub.ts) finds it. A new kind needs nothing for this as long as `view()` and `news()` hold all that its page draws, and the page follows [the rules for a replay](addons/worlds.md#in-a-session-replay).
+
+**The way there and back must not stop the picture.** Four rules keep it so:
+
+- **The room they came from stays built.** `Game.leaveAside()` keeps it as it is, and the welcome of the unseen room changes nothing in it; messages that only change the picture of a room (`IN_ROOM_PICTURE` in `main.ts`) are ignored meanwhile. On the way back `comeBackTo()` puts right only what changed. If something else is needed (another room, a new one after a deploy) the room is built as after any room change. A new message that draws something in the room belongs in that list.
+- **The welcome takes several frames,** about 4 ms of work in each (`WELCOME_SLICE_MS`), and later messages wait until it is through. Only this welcome: every other one reaches its players without an `await`, because messages kept back for the portal follow it at once.
+- **The hexagon is drawn once.** `hexWindow.ts` changes only `transform` and `opacity` while it moves. A path, a size or a mask that changes in every frame is painted again in every frame, over the whole window.
+- **Shaders outlive the room** (`Game.keepShaders()`), so the next room does not compile the same ones again.
+
+**Banners.** `banner.enter` asks the engine: the banner exists, its game is on, and the player is within 4 tiles. Between two banners, **Play** is for the one in front of the player, and only that one shines; a press on another one within reach goes into that one. `addonLeap { address, banner, out }` lets everybody in the room draw the leap: into the picture 1 s before the player goes, and out of it (`comeHome` in `places.ts`) before they stand on their tile again. Nothing is sent for a hidden player. `placeBillboard { kind: "game", gameId }` and `updateBillboard { billboardId, gameId }` are for admins; everything else about such a billboard stays shut (no link, slides or sale). A `gameId` with `hall:` in front is a game of the Experience Hall: the engine asks the hall instead of its own worlds (`behindHallBanner`), and the player goes into an ordinary room of a run.
+
+**Limits** are in `GAMES_LIMITS` in the engine: an invitation lasts 60 s, a lost connection keeps its seat for 20 s, the same player can be asked again 5 minutes after they declined, 50 watchers for each game. The times for rooms on the clock are at the top of `places.ts`.
 
 **Where:** in the rooms that allow Mosquito Tag, not in the Wilds. A player in soccer or Mosquito Tag cannot start one, and the other way around.
 
-**Test:** `npx tsx --test test/communityGames.test.ts test/addonCheck.test.ts` in `server/`, `npx vitest run src/communityGames` in `client/`, `npm run addon:check` at the root.
+**Test:** `npx tsx --test test/communityGames.test.ts test/openPlaces.test.ts test/bounceEndless.test.ts test/hush.test.ts test/gameWorldRooms.test.ts test/addonCheck.test.ts` in `server/`, `npx vitest run src/communityGames src/replay/gameReplay.test.ts` in `client/`, `npm run addon:check` at the root.
 
 ## Server addons
 

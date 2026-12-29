@@ -60,11 +60,6 @@ function db(): Database.Database {
   return d;
 }
 
-/** Test-only. */
-export function _resetUnlockIntentsForTests(): void {
-  ready = false;
-}
-
 function fromRow(r: Row): UnlockIntentRecord {
   return {
     intentId: r.intent_id,

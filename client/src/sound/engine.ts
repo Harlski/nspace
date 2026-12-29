@@ -52,6 +52,7 @@ const HELD = {
   full: { gain: 1, lowCut: 10, sec: 0.8 },
   thin: { gain: 0.5, lowCut: 220, sec: 0.9 },
   silent: { gain: 0, lowCut: 220, sec: 0.03 },
+  away: { gain: 0, lowCut: 220, sec: 1.2 },
 } as const;
 export type HeldMusic = keyof typeof HELD;
 

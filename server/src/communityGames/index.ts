@@ -4,9 +4,12 @@ import path from "node:path";
 import express, { type Express, type RequestHandler } from "express";
 import { CommunityGames, type AddonListEntry, type GamesHost } from "./engine.js";
 import { ADDONS_DIR, loadAddons } from "./manifest.js";
+import { PlaceBook } from "./placeBook.js";
+import { placeStore } from "./placeStore.js";
 import { GameSwitches, parseSwitch } from "./switches.js";
 
-export type { GamesHost, GamesMsg, GamesWelcome } from "./engine.js";
+export type { GamesHost, GamesMsg, GamesWelcome, LeapMsg } from "./engine.js";
+export { flushPlaceStore } from "./placeStore.js";
 
 /** Largest `addonCall` message. A move is a few dozen bytes. */
 export const ADDON_CALL_MAX_BYTES = 2048;
@@ -20,7 +23,7 @@ let games: CommunityGames | null = null;
 
 /** `inThisRoom`: whether the room is one where players may start a game at all. */
 export function createCommunityGames(host: Omit<GamesHost, "allowed">, inThisRoom: (roomId: string) => boolean): CommunityGames {
-  games = new CommunityGames({ ...host, allowed: (id, roomId) => addons.size > 0 && inThisRoom(roomId) && switches.allows(id, roomId) }, addons);
+  games = new CommunityGames({ ...host, allowed: (id, roomId) => addons.size > 0 && inThisRoom(roomId) && switches.allows(id, roomId) }, addons, new PlaceBook(placeStore));
   return games;
 }
 

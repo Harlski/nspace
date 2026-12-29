@@ -9,10 +9,6 @@ import type {
 
 const TERMINAL: ReadonlySet<InvitePhase> = new Set(["closed", "expired"]);
 
-export function initInviteState(): null {
-  return null;
-}
-
 /** Number of guest slots still free (the creator occupies one of the `capacity` seats). */
 function freeGuestSlots(rec: DirectInviteRecord): number {
   return Math.max(0, rec.capacity - 1 - rec.participants.length);
@@ -176,10 +172,6 @@ export function sanitizeGuestNickname(raw: string): string | null {
   if (trimmed.length < 2 || trimmed.length > 24) return null;
   if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(trimmed)) return null;
   return trimmed;
-}
-
-export function isTerminalPhase(phase: InvitePhase): boolean {
-  return TERMINAL.has(phase);
 }
 
 /** Look up a participant by guest id (read helper for the store/handlers). */

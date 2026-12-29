@@ -13,7 +13,7 @@ function envInt(name: string, dflt: number): number {
   return Number.isFinite(n) && n >= 0 ? n : dflt;
 }
 
-import { JOIN_CODE_CHARS, JOIN_CODE_LENGTH, isJoinCode, isLegacyPlaySpaceSlug } from "../joinCode.js";
+import { JOIN_CODE_CHARS, JOIN_CODE_LENGTH } from "../joinCode.js";
 import { WORLDCUP_ENABLED } from "../worldcup/config.js";
 
 /** Master switch - follows WORLDCUP_ENABLED unless overridden. */
@@ -42,12 +42,6 @@ export const PLAY_SPACE_SLUG_CHARS = JOIN_CODE_CHARS;
 
 /** Length of newly minted Play Space slugs (same as wallet room join codes). */
 export const PLAY_SPACE_SLUG_LENGTH = JOIN_CODE_LENGTH;
-
-export const PLAY_SPACE_SLUG_PATTERN = /^[A-Za-z0-9]+$/;
-
-export function isValidPlaySpaceSlug(slug: string): boolean {
-  return isJoinCode(slug) || isLegacyPlaySpaceSlug(slug);
-}
 
 export function makeInviteLobbyRoomId(slug: string): string {
   return `${INVITE_LOBBY_PREFIX}${slug}`;

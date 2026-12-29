@@ -26,13 +26,6 @@ export type TutorialWelcome = {
   lessonMode?: boolean;
 };
 
-export type TutorialDoorQuote = {
-  amountLuna: string;
-  amountNim: string;
-  recipient: string;
-  memo: string;
-};
-
 export type TutorialHubExitDoor = {
   x: number;
   z: number;
@@ -104,24 +97,6 @@ export function resolveTutorialAttentionTargets(
     default:
       return [];
   }
-}
-
-/** @deprecated Prefer {@link resolveTutorialAttentionTargets}. */
-export function resolveTutorialAttentionTarget(
-  welcome: TutorialWelcome | undefined,
-  roomId: string | null | undefined,
-  layout: {
-    mineTile: { x: number; z: number } | null;
-    unlockPadTile: { x: number; z: number } | null;
-    exitTile: { x: number; z: number } | null;
-  }
-): { x: number; z: number } | null {
-  const targets = resolveTutorialAttentionTargets(welcome, roomId, {
-    mineTiles: layout.mineTile ? [layout.mineTile] : [],
-    unlockPadTiles: layout.unlockPadTile ? [layout.unlockPadTile] : [],
-    exitTile: layout.exitTile,
-  });
-  return targets[0] ?? null;
 }
 
 export type TutorialCoachStep = "mine" | "pay" | "exit";
@@ -246,8 +221,6 @@ export function deriveTutorialCoachState(
 export type TutorialFlowCallbacks = {
   onEscapeCountdown?: (secondsLeft: number) => void;
   onEscapeFire?: () => void;
-  showToast?: (text: string) => void;
-  showSystemChat?: (text: string) => void;
 };
 
 export class TutorialEscapeTimer {
@@ -286,17 +259,6 @@ export class TutorialEscapeTimer {
       this.cb.onEscapeFire?.();
     }
   }
-}
-
-export async function fetchTutorialDoorQuote(
-  token: string,
-  url: string
-): Promise<TutorialDoorQuote | null> {
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) return null;
-  return (await res.json()) as TutorialDoorQuote;
 }
 
 export async function postTutorialDoorSent(

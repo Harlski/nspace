@@ -5,6 +5,7 @@ import {
   analyticsTopbarHtml,
 } from "./analyticsTopbar.js";
 import { adminUiClientJs, adminUiCss } from "./adminUi.js";
+import { HALL_GAMES, hallGameSwitch } from "./hall/catalog.js";
 import { mainSiteFaviconLinkTag, mainSiteShellCss } from "./mainSiteShell.js";
 
 /** HTML shell for `/admin/settings` (read/write via `GET`/`PUT /api/admin/settings`). */
@@ -45,6 +46,8 @@ export function adminSettingsPageHtml(): string {
         { key: "friendsMode", label: "Friends", hint: "Friend list, requests and parties", options: MODES, read: readPlain("friendsMode") },
         { key: "homesMode", label: "Homes", hint: "A home with a front door, one room extra per player", options: MODES, read: readPlain("homesMode") },
         { key: "coursesMode", label: "Experiences", hint: "Games that players build in their own rooms", options: MODES, read: readPlain("coursesMode") },
+        { key: "hallMode", label: "Experience Hall", hint: "Our own games, alone or against others", options: MODES, read: readPlain("hallMode") },
+        ${HALL_GAMES.map(({ id, name }) => `{ key: "${hallGameSwitch(id)}", label: "${name}", hint: "In the Experience Hall, which has to be open too", options: MODES, read: readPlain("${hallGameSwitch(id)}") },`).join("\n        ")}
         { key: "atlasMode", label: "World map", hint: "All public rooms as islands: who is where, what is on. Saves which rooms a player visits", options: MODES, read: readPlain("atlasMode") }
       ]],
       ["World", [
@@ -83,6 +86,10 @@ export function adminSettingsPageHtml(): string {
       "homesMode:off": "Close homes? Private homes stay shut, also for people with the code.",
       "coursesMode:admin": "Limit experiences to admins? Other players who are playing one are taken out of it.",
       "coursesMode:off": "Close experiences? Everyone who is playing one is taken out of it.",
+      "hallMode:admin": "Limit the Experience Hall to admins? Other players in it are sent back. Results are kept.",
+      "hallMode:off": "Close the Experience Hall? Everyone in it is sent back. Results are kept.",
+      ${HALL_GAMES.map(({ id, name }) => `"${hallGameSwitch(id)}:admin": "Limit ${name} to admins? Other players in it are sent back. Results are kept.",
+      "${hallGameSwitch(id)}:off": "Close ${name}? Everyone in it is sent back. Results are kept.",`).join("\n      ")}
       "shopEnabled:false": "Close the Shop? Players in The Shaper are moved out."
     };
     /** The server reports "public" for what the setting calls "on". */

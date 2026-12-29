@@ -19,11 +19,10 @@ const CACHE_TTL_MS = Math.max(
 /** @type {Map<string, { at: number; body: string; status: number }>} */
 const cache = new Map();
 
-function corsHeaders(origin) {
+function corsHeaders() {
   const o = String(process.env.CORS_ORIGIN ?? "*").trim() || "*";
-  const allow = o === "*" ? "*" : origin && origin === o ? origin : o;
   return {
-    "Access-Control-Allow-Origin": allow,
+    "Access-Control-Allow-Origin": o,
     "Access-Control-Allow-Methods": "GET, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Max-Age": "86400",
@@ -88,8 +87,7 @@ function rangeToDays(range) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const origin = req.headers.origin ?? "";
-  const baseH = corsHeaders(origin);
+  const baseH = corsHeaders();
 
   if (req.method === "OPTIONS") {
     res.writeHead(204, baseH);

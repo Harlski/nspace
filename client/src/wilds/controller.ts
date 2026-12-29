@@ -29,7 +29,6 @@ import { WildsScene } from "./scene.js";
 import { playSwing, PROC_TONE, type Swing } from "./swing.js";
 import { Veil } from "./veil.js";
 import {
-  WILDS_ROOM_ID,
   isWildsRoomId,
   sendWilds,
   type BagWire,
@@ -120,7 +119,6 @@ export class WildsController {
   private rawDefs: WildsDefs | null = null;
   private self: SelfWire | null = null;
   private buildRange = 3;
-  private readonly nodeNames = new Map<string, string>();
   private readonly nodeKinds = new Map<string, string>();
   private readonly enemyKinds = new Map<string, string>();
   private readonly gates = new Map<string, GateWire>();
@@ -749,10 +747,8 @@ export class WildsController {
         this.buildingEnabled = msg.building;
         this.hud.setBuildingEnabled(msg.building);
         this.hud.setDefs(this.defs);
-        this.nodeNames.clear();
         this.nodeKinds.clear();
         for (const n of msg.nodes) {
-          this.nodeNames.set(n.id, this.defs.nodes[n.kind]?.name ?? n.kind);
           this.nodeKinds.set(n.id, n.kind);
           this.scene.upsertNode(n);
         }

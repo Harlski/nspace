@@ -209,7 +209,6 @@ test("match win streak increments on win and resets on loss or draw", async () =
   const opponent = "NQ07 TEST000000000000000000000000000010";
   await withAchievementStore(async ({
     recordMatchEnd,
-    setMatchWinStreak,
     getAchievementsForWallet,
   }) => {
     const streakProgress = () =>
@@ -217,27 +216,25 @@ test("match win streak increments on win and resets on loss or draw", async () =
         (a) => a.achievementId === "match-streak-3"
       )?.progress ?? 0;
 
-    recordMatchEnd(
-      {
-        wallet: WALLET,
-        result: "win",
-        winReason: "score",
-        goalsScored: 1,
-        priorWinStreak: 0,
-      },
-      {
-        wallet: opponent,
-        result: "loss",
-        winReason: "score",
-        goalsScored: 0,
-        priorWinStreak: 0,
-      }
-    );
-    assert.equal(streakProgress(), 1);
-
-    setMatchWinStreak(WALLET, true);
-    setMatchWinStreak(WALLET, true);
-    assert.equal(streakProgress(), 3);
+    for (let wins = 1; wins <= 3; wins += 1) {
+      recordMatchEnd(
+        {
+          wallet: WALLET,
+          result: "win",
+          winReason: "score",
+          goalsScored: 1,
+          priorWinStreak: wins - 1,
+        },
+        {
+          wallet: opponent,
+          result: "loss",
+          winReason: "score",
+          goalsScored: 0,
+          priorWinStreak: 0,
+        }
+      );
+      assert.equal(streakProgress(), wins);
+    }
 
     const unlocks: Array<{ achievementId: string }> = [];
     recordMatchEnd(
@@ -257,9 +254,6 @@ test("match win streak increments on win and resets on loss or draw", async () =
     );
     assert.equal(streakProgress(), 0);
     assert.ok(unlocks.some((u) => u.achievementId === "match-first-draw"));
-
-    setMatchWinStreak(WALLET, false);
-    assert.equal(streakProgress(), 0);
   });
 });
 
@@ -735,36 +729,27 @@ test("a database with the old duplicate seen index keeps its rows and loses the 
   });
 });
 
-test("recordDistinctTileWalked dedupes tiles and rejects ineligible rooms", async () => {
+test("queued tiles dedupe and reject ineligible rooms", async () => {
   await withAchievementStore(async ({
-    recordDistinctTileWalked,
+    queueDistinctTilesWalked,
+    flushPendingProgress,
     countAchievementSeenWithPrefix,
     getAchievementsForWallet,
   }) => {
-    const inserted = recordDistinctTileWalked(WALLET, "hub", [
+    queueDistinctTilesWalked(WALLET, "hub", [
       { x: 1, z: 2 },
       { x: 1, z: 2 },
       { x: 3, z: 4 },
     ]);
-    assert.equal(inserted, 2);
-    assert.equal(
-      recordDistinctTileWalked(WALLET, "hub", [{ x: 1, z: 2 }]),
-      0
-    );
+    flushPendingProgress();
     assert.equal(countAchievementSeenWithPrefix(WALLET, "tile:"), 2);
 
-    assert.equal(
-      recordDistinctTileWalked(WALLET, "field", [{ x: 0, z: 0 }]),
-      0
-    );
-    assert.equal(
-      recordDistinctTileWalked(WALLET, "cosmetic-gallery", [{ x: 0, z: 0 }]),
-      0
-    );
-    assert.equal(
-      recordDistinctTileWalked(WALLET, "canvas", [{ x: 0, z: 0 }]),
-      0
-    );
+    queueDistinctTilesWalked(WALLET, "hub", [{ x: 1, z: 2 }]);
+    queueDistinctTilesWalked(WALLET, "field", [{ x: 0, z: 0 }]);
+    queueDistinctTilesWalked(WALLET, "cosmetic-gallery", [{ x: 0, z: 0 }]);
+    queueDistinctTilesWalked(WALLET, "canvas", [{ x: 0, z: 0 }]);
+    flushPendingProgress();
+    assert.equal(countAchievementSeenWithPrefix(WALLET, "tile:"), 2);
 
     const marathon = getAchievementsForWallet(WALLET).achievements.find(
       (a) => a.achievementId === "exploration-marathon-1"
@@ -798,20 +783,17 @@ test("queued tiles are saved together and still unlock Marathon I", async () => 
 
 test("Marathon I unlocks at 1000 distinct tiles", async () => {
   await withAchievementStore(async ({
-    recordDistinctTileWalked,
+    queueDistinctTilesWalked,
+    flushPendingProgress,
     getAchievementsForWallet,
   }) => {
     const unlocks: Array<{ achievementId: string }> = [];
     for (let i = 0; i < 1000; i += 1) {
-      recordDistinctTileWalked(
-        WALLET,
-        "hub",
-        [{ x: i, z: 0 }],
-        (u) => {
-          unlocks.push(...u);
-        }
-      );
+      queueDistinctTilesWalked(WALLET, "hub", [{ x: i, z: 0 }], (u) => {
+        unlocks.push(...u);
+      });
     }
+    flushPendingProgress();
     assert.ok(unlocks.some((u) => u.achievementId === "exploration-marathon-1"));
     const marathon = getAchievementsForWallet(WALLET).achievements.find(
       (a) => a.achievementId === "exploration-marathon-1"

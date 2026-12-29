@@ -567,45 +567,6 @@ body.ms-site.ms-site--wide {
   letter-spacing: 0;
 }
 
-.ms-payout-queue-status:empty {
-  display: none;
-}
-
-.payout-queue-sheet {
-  margin-top: 0.25rem;
-  padding: 0.9rem 1rem 1rem;
-  border-radius: 10px;
-  border: 1px solid var(--ms-border-soft);
-  background: var(--ms-surface);
-}
-
-.payout-queue-intro {
-  margin: 0 0 1rem 0;
-  padding-bottom: 0.85rem;
-  border-bottom: 1px solid rgba(40, 50, 68, 0.85);
-}
-
-.payout-queue-intro:last-child {
-  margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: none;
-}
-
-.payout-queue-intro__counts {
-  margin: 0;
-  font-size: 0.84rem;
-  line-height: 1.45;
-  color: #b8c5d9;
-}
-
-.payout-queue-intro__note {
-  margin: 0;
-  margin-top: 1rem;
-  font-size: 0.84rem;
-  line-height: 1.45;
-  color: var(--ms-muted);
-}
-
 .brand-title {
   margin: 0;
   font-size: clamp(18px, 3vw, 26px);
@@ -893,13 +854,6 @@ body.ms-site.ms-site--wide {
 
 .ms-err {
   color: var(--ms-err);
-}
-
-.wallet-cell-inner {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
 }
 
 img.ident {

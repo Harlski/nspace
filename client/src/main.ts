@@ -12,7 +12,7 @@ import {
   listCachedSessions,
   useSessionInThisTab,
 } from "./auth/session.js";
-import { CHAMBER_DEFAULT_SPAWN, ROOM_ID, VIEW_FRUSTUM_SIZE } from "./game/constants.js";
+import { CHAMBER_DEFAULT_SPAWN, ROOM_ID } from "./game/constants.js";
 import {
   COSMETIC_SHOP_JOIN_CODE,
   SHAPER_ENTRY_ZOOM_FRUSTUM,
@@ -60,6 +60,7 @@ import {
   isMatchPitchRoomId as worldcupIsMatchPitchRoomId,
 } from "./worldcup/config.js";
 import { mountCommunityGames } from "./communityGames/index.js";
+import { isGameWorldRoomId, isGamesMsg } from "./communityGames/types.js";
 import { MOSQUITO_TAG_ENABLED as MOSQUITO_TAG_ENABLED_CLIENT } from "./mosquitoTag/config.js";
 import { mosquitoTagAllowedInRoom } from "./mosquitoTag/policy.js";
 import { listHasTagAddress, sameTagAddress } from "./mosquitoTag/ids.js";
@@ -162,7 +163,6 @@ import {
   sendListOnlinePlayers,
   sendBlockPlayer,
   sendJoinPlayer,
-  sendRestoreRoom,
   sendRoomLikesSeen,
   sendThumbRoom,
   sendWave,
@@ -184,6 +184,8 @@ import {
   placeBlockBody,
   type DesignWire,
   sendPlaceBillboard,
+  sendBannerGame,
+  sendPlaceGameBanner,
   sendPlacePatronsBoard,
   sendUpdateBillboard,
   sendPlacePendingTeleporter,
@@ -254,6 +256,7 @@ import { mountFeel } from "./feel/index.js";
 import { WaveCards } from "./waves.js";
 import { WAVE_EMOJI } from "./ui/gameCallCards.js";
 import { mountGameSound } from "./sound/index.js";
+import { getSoundSettings } from "./sound/settings.js";
 import { topWindow, windowClosed, windowOpened } from "./ui/oneWindow.js";
 import { paged } from "./ui/pages.js";
 import { useBackStack, watchLayer, windowHead } from "./ui/window.js";
@@ -311,9 +314,8 @@ import { goldView } from "./goldRoom/mapView.js";
 import type { GoldNow } from "./goldRoom/types.js";
 import { isGoldServerMsg } from "./goldRoom/types.js";
 import { MembershipController } from "./membership/controller.js";
-import { PATRONS_BOARD_KIND } from "./game/billboardVisual.js";
+import { GAME_BANNER_KIND, PATRONS_BOARD_KIND } from "./game/billboardVisual.js";
 import { createOverlayBackStack } from "./ui/overlayBackStack.js";
-import { formatWalletAddressConnectAs } from "./formatWalletAddress.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import { runUsernamePromptGate } from "./auth/usernamePromptGate.js";
 import { openMainMenu, waitForPaintFrames, type EnterGameOptions } from "./lobby.js";
@@ -338,6 +340,7 @@ import {
 } from "./invite/playSpaceLayout.js";
 import { mountRoomCatalogPreview } from "./ui/roomCatalogPreview.js";
 import { mountConnectedWorld } from "./connected/index.js";
+import { isHallRunRoom } from "./connected/hallTypes.js";
 import { createRoomMinimap } from "./ui/roomMinimap.js";
 import { showGetWalletPrompt } from "./invite/getWalletPrompt.js";
 import {
@@ -531,6 +534,8 @@ function canModifyBillboardAsViewer(
 
 /** How long the first room may take to build before it is shown anyway. */
 const FIRST_ROOM_BUILD_MS = 3_000;
+/** The welcome of a game in a world of its own goes on in the next frame after so long. */
+const WELCOME_SLICE_MS = 4;
 let selfAddress = "";
 
 function startIdleReturnToHub(ms: number, onIdle: () => void): () => void {
@@ -1305,7 +1310,15 @@ export function startGame(
     send: (call) => !streamMode && ws !== null && sendAddonCall(ws, call),
     notice: (text) => hud.setStatus(text),
     confirmLeave: () =>
-      hud.showConfirm({ title: t("games.leaveTitle"), message: t("games.leaveMessage"), confirmLabel: t("games.leave") }),
+      hud.showConfirm({
+        title: t("games.leaveTitle"),
+        message: t("games.leaveMessage"),
+        confirmLabel: t("games.leave"),
+      }),
+    volume: () => {
+      const { on, volume } = getSoundSettings().effects;
+      return on ? volume / 100 : 0;
+    },
     needsRoom: (yes) => hud.makeRoomForGame(yes),
     frameOrigins: [new URL(import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com").origin, "https://challenges.cloudflare.com"],
     sound: {
@@ -1314,6 +1327,10 @@ export function startGame(
       move: () => sound.gameMove(),
       win: () => sound.gameWon(),
       rps: (what) => sound.gameShow(what),
+      elsewhere: (yes) => sound.elsewhere(yes),
+      leapt: (near) => sound.leapt(near),
+      splashed: (near, out) => sound.splashed(near, out),
+      landed: () => sound.landed(),
     },
   });
   /** True when this player has to stay, and was told or asked. */
@@ -1504,7 +1521,9 @@ export function startGame(
     const lastRoom = canReturnToLastRoom && !locked;
     // The portal is the way out of the Overspace; a button beside it would be a way to miss it.
     const inOverspace = isOverspaceRoomId(game.getRoomId());
-    hud.setReturnHomeVisible((lastRoom || !inHub) && !locked && !inOverspace, lastRoom);
+    // A run of the Experience Hall has a button of its own, back to where the player came from.
+    const inHallRun = isHallRunRoom(game.getRoomId());
+    hud.setReturnHomeVisible((lastRoom || !inHub) && !locked && !inOverspace && !inHallRun, lastRoom);
     hud.setRoomNavLocked(locked);
     if (locked) closeRoomsModal();
   };
@@ -1605,10 +1624,7 @@ export function startGame(
   });
 
   let streamDirector: StreamDirector | null = null;
-  let unmountStreamPanDebug: (() => void) | null = null;
-  if (streamMode && streamDebug) {
-    unmountStreamPanDebug = mountStreamPanDebugPanel(game, hudRoot);
-  }
+  if (streamMode && streamDebug) mountStreamPanDebugPanel(game, hudRoot);
 
   function resolveInitialRoomId(): string {
     if (opts?.initialRoomId) return normalizeRoomId(opts.initialRoomId);
@@ -2942,7 +2958,12 @@ export function startGame(
     toast: (text) => hud.showBriefToast(text),
     join: goToRoom,
     follow: goToPlayer,
-  }, (features) => {
+    cue: (what) => sound.hall(what),
+    countIn: (key, leftMs) => (leftMs === null ? sound.countdownOff(key) : sound.countdown(key, leftMs)),
+    outOf: (banner, over) => communityGames.outOf(banner, over),
+    covered: () => communityGames.covers(),
+  }, (features, hallGames) => {
+    communityGames.setHallGames(hallGames);
     experiencesOpen = features.courses;
     hud.setWorldFeatures(features);
     syncHudRoomBuildPerms();
@@ -2985,9 +3006,6 @@ export function startGame(
     onMovementWatchChange: (enabled) => {
       movementWatchWanted = enabled;
       game.setMovementWatchEnabled(enabled);
-      if (!enabled) {
-        // Local clear immediately; server stops fan-out on unsubscribe.
-      }
       if (ws && ws.readyState === WebSocket.OPEN) {
         sendMovementWatch(ws, enabled);
       }
@@ -3474,6 +3492,8 @@ export function startGame(
   let portalEnterVisible = false;
   let pendingTeleporterAutoSelect: { x: number; z: number } | null = null;
   /** The block asked for with Build on top; selected once the server has placed it. */
+  /** Draws the panel of the selected object again, for what has changed about it. */
+  let showSelected: () => void = () => {};
   let pendingOnTopSelect: { x: number; z: number; y: number } | null = null;
   let portalAction:
     | { kind: "door" }
@@ -3488,6 +3508,7 @@ export function startGame(
     | { kind: "overspace" }
     | { kind: "sale-display"; id: string }
     | { kind: "patrons-board" }
+    | { kind: "game-banner"; id: string }
     | { kind: "spectate"; matchId: string; full: boolean }
     | {
         kind: "billboard";
@@ -4514,8 +4535,8 @@ export function startGame(
     }
     if (game.getBuildMode() && canBuild) {
       game.setBillboardPlacementPreviewActive(
-        hud.isBillboardModeActive() || hud.isPatronsBoardModeActive(),
-        hud.isPatronsBoardModeActive() ? PATRONS_BOARD_KIND : ""
+        hud.isBillboardModeActive() || hud.isPatronsBoardModeActive() || hud.isGameBannerModeActive(),
+        hud.isPatronsBoardModeActive() ? PATRONS_BOARD_KIND : hud.isGameBannerModeActive() ? GAME_BANNER_KIND : ""
       );
       game.setTeleporterPlacementPreviewActive(hud.isTeleporterModeActive());
       const verb = touchUi ? "tap" : "click";
@@ -4599,6 +4620,7 @@ export function startGame(
       | "attention-marker"
       | "sale-display"
       | "patrons-board"
+      | "game-banner"
       | "dice"
       | "prefab"
   ): void {
@@ -4650,8 +4672,8 @@ export function startGame(
 
   hud.onBuildToolSelect((tool) => {
     game.setBillboardPlacementPreviewActive(
-      tool === "billboard" || tool === "patrons-board",
-      tool === "patrons-board" ? PATRONS_BOARD_KIND : ""
+      tool === "billboard" || tool === "patrons-board" || tool === "game-banner",
+      tool === "patrons-board" ? PATRONS_BOARD_KIND : tool === "game-banner" ? GAME_BANNER_KIND : ""
     );
     game.setTeleporterPlacementPreviewActive(tool === "teleporter");
     syncObjectPrefabModes(tool);
@@ -5103,7 +5125,6 @@ export function startGame(
       onStartGame: communityGames.start,
       // Usables play centred on you (like the Wilds level-up): no tile to pick.
       onArmDeployable: (sku: string) => {
-        hud.clearDeployableArm();
         const self = game.getSelfPosition();
         if (!self || line().readyState !== WebSocket.OPEN) return;
         sendDeployCosmetic(line(), sku, Math.round(self.x), Math.round(self.z));
@@ -5148,7 +5169,8 @@ export function startGame(
             sendAcceptChallenge(line(), addr);
         },
         onJoinMosquitoTag: () => sendMosquitoTagAction(line(), "join"),
-        games: communityGames.startable(),
+        // Nobody has to be asked to come to the world of a game.
+        games: communityGames.startable().filter((g) => !g.world),
         onPlayGame: communityGames.askPlayer,
         onWave: isWildsRoomId(game.getRoomId()) || isOverspaceRoomId(game.getRoomId()) ? undefined : (addr: string) => sendWave(line(), addr),
         onFreeze: (addr: string, freeze: boolean) => {
@@ -5377,6 +5399,13 @@ export function startGame(
       }
       if (hud.isSaleDisplayModeActive()) {
         sendPlaceSaleDisplay(socket, x, z);
+        return;
+      }
+      if (hud.isGameBannerModeActive()) {
+        const games = communityGames.behindBanners();
+        const free = games.find((g) => ![...game.iterBillboardSpecs()].some((b) => b.gameId === g.id)) ?? games[0];
+        if (free) sendPlaceGameBanner(socket, x, z, free.id);
+        else hud.showBriefToast("There is no game to go behind it. Switch one on in Games first.");
         return;
       }
       if (hud.isPatronsBoardModeActive()) {
@@ -5720,6 +5749,10 @@ export function startGame(
         });
       }
     });
+    showSelected = () => {
+      const spec = game.getBillboardState(game.getSelectedBillboardId() ?? "");
+      if (spec) handleObstacleSelect(spec.anchorX, spec.anchorZ, 0);
+    };
     function handleObstacleSelect(x: number, z: number, y: number): void {
       if (buildPointerAltHeld && copyBlockStyleFromTile(x, z, y)) return;
       const selectedBb = game.getSelectedBillboardId();
@@ -5727,7 +5760,10 @@ export function startGame(
         const spec = game.getBillboardState(selectedBb);
         if (!spec) return;
         editingTile = { x: spec.anchorX, z: spec.anchorZ, y: 0 };
-        const canModify = canModifyBillboardAsViewer(
+        const banner = spec.billboardKind === GAME_BANNER_KIND;
+        const games = banner ? communityGames.behindBanners() : [];
+        const behind = games.findIndex((g) => g.id === spec.gameId);
+        const canModify = banner ? isAdmin(selfAddress) : canModifyBillboardAsViewer(
           spec.createdBy,
           selfAddress
         );
@@ -5737,13 +5773,15 @@ export function startGame(
           billboardSelection: {
             id: selectedBb,
             canModify,
-            title: spec.billboardKind === PATRONS_BOARD_KIND ? "Patrons board" : undefined,
-            onRotate: spec.billboardKind === PATRONS_BOARD_KIND ? (delta) => {
+            title: banner ? `Game banner: ${games[behind]?.title ?? "none"}` : spec.billboardKind === PATRONS_BOARD_KIND ? "Patrons board" : undefined,
+            editLabel: banner ? "Next game" : undefined,
+            onRotate: banner || spec.billboardKind === PATRONS_BOARD_KIND ? (delta) => {
               const yaw = game.nextFreeBillboardYaw(selectedBb, delta);
               if (yaw === null) return hud.showBriefToast("No room to turn it here. Move it first.");
               sendMoveObstacle(ws ?? socket, spec.anchorX, spec.anchorZ, 0, spec.anchorX, spec.anchorZ, 0, yaw);
             } : undefined,
-            onEdit: spec.billboardKind === PATRONS_BOARD_KIND ? undefined : () => {
+            onEdit: spec.billboardKind === PATRONS_BOARD_KIND || (banner && games.length < 2) ? undefined : () => {
+              if (banner) return sendBannerGame(ws ?? socket, selectedBb, games[(behind + 1) % games.length]!.id);
               const s = game.getBillboardState(selectedBb);
               if (!s) return;
               hud.hideObjectEditPanel();
@@ -5921,27 +5959,6 @@ export function startGame(
                 destZ,
                 currentRoomId: normalizeRoomId(game.getRoomId()),
               });
-            },
-            onCommitDestination: (destRoomId, dx, dz) => {
-              const destX = Math.floor(dx);
-              const destZ = Math.floor(dz);
-              if (destRoomId === "__THIS_ROOM_PAIR__") {
-                sendPlaceTeleporterBidirectionalPair(
-                  ws ?? socket,
-                  x,
-                  z,
-                  y,
-                  destX,
-                  destZ
-                );
-                return;
-              }
-              const rid = normalizeRoomId(destRoomId);
-              if (rid === HUB_ROOM_ID) {
-                sendConfigureTeleporter(ws ?? socket, x, z, y, HUB_ROOM_ID, 0, 0);
-                return;
-              }
-              sendConfigureTeleporter(ws ?? socket, x, z, y, rid, destX, destZ);
             },
           },
           onRemove: () => {
@@ -6443,6 +6460,23 @@ export function startGame(
         return;
       }
     }
+    const banner = streamMode || lockPortals || game.getBuildMode() ? null : communityGames.banner();
+    if (banner) {
+      portalAction = { kind: "game-banner", id: banner.id };
+      const [head, feet] = [game.getSelfScreenPosition(1.15), game.getSelfScreenPosition(0)];
+      if (head && feet) {
+        // The picture stays free: below the name of the player when the banner is above them.
+        const at = banner.above ? { x: feet.x, y: feet.y + 86 } : head;
+        const clamped = clampPortalPillPosition(at.x, at.y);
+        hud.setPortalEnterScreenPosition(clamped.x, clamped.y);
+      }
+      hud.setPortalEnterLabel(t("games.play"));
+      if (!portalEnterVisible) {
+        portalEnterVisible = true;
+        hud.setPortalEnterVisible(true);
+      }
+      return;
+    }
     if (!streamMode && game.isStandingAtPatronsBoard()) {
       portalAction = { kind: "patrons-board" };
       hud.setPortalEnterLabel(t("patrons.see"));
@@ -6503,6 +6537,9 @@ export function startGame(
   const isMatchPitchChange = (roomId: string): boolean =>
     [game.getRoomId(), roomId].some((id) => worldcupIsMatchPitchRoomId(normalizeRoomId(id)));
 
+  /** The whole window is covered while the room changes: into and out of the Overspace, or the world of a game. */
+  const windowCovered = (): boolean => wilds.veil.isUp() || communityGames.covers();
+
   /** How long the portal has to have been open before this room shows (0 without a portal). */
   const portalMinMsFor = (roomId: string): number =>
     portalSkipsMin ||
@@ -6516,7 +6553,17 @@ export function startGame(
    * Messages from the next room, kept back while the portal has only just opened, so the room
    * we are in stays whole and alive (snow, lights, players) for that time. Null when not holding.
    */
-  let heldMessages: { gen: number; msg: ServerMessage }[] | null = null;
+  type HeldMessage = { gen: number; msg: ServerMessage };
+  let heldMessages: HeldMessage[] | null = null;
+  const passHeldMessages = (): void => {
+    const held = heldMessages ?? [];
+    heldMessages = null;
+    for (const h of held) {
+      // One of them can be a welcome that keeps the others back in its turn.
+      if (heldMessages) (heldMessages as HeldMessage[]).push(h);
+      else if (!disposed && h.gen === connectGen) void handleServerMessage(h.msg);
+    }
+  };
   const receiveServerMessage = (msg: ServerMessage, gen: number): void => {
     if (heldMessages) {
       if (msg.type === "welcome") clearWelcomeDeadlineTimer();
@@ -6528,7 +6575,7 @@ export function startGame(
       if (
         inRoom &&
         !streamMode &&
-        !wilds.veil.isUp() &&
+        !windowCovered() &&
         !isMatchPitchChange(msg.roomId) &&
         !game.isRoomChangePending() &&
         normalizeRoomId(game.getRoomId()) !== normalizeRoomId(msg.roomId)
@@ -6537,27 +6584,28 @@ export function startGame(
         portalSkipsMin = false;
         game.setRoomChangePending(true);
       }
-      // Behind a veil (into and out of the Overspace) the room changes once nothing can be seen.
-      const waitMs = wilds.veil.isUp()
-        ? wilds.veil.msUntilClosed()
+      // Behind a cover the room changes once nothing can be seen.
+      const waitMs = windowCovered()
+        ? Math.max(wilds.veil.msUntilClosed(), communityGames.msUntilCovered())
         : portalMinMsFor(msg.roomId) - PORTAL_BUILD_MS - (performance.now() - portalOpenedAt);
       if (waitMs > 0) {
         clearWelcomeDeadlineTimer();
         heldMessages = [{ gen, msg }];
-        setTimeout(() => {
-          const held = heldMessages ?? [];
-          heldMessages = null;
-          for (const h of held) {
-            if (!disposed && h.gen === connectGen) void handleServerMessage(h.msg);
-          }
-        }, waitMs);
+        setTimeout(passHeldMessages, waitMs);
         return;
       }
     }
     void handleServerMessage(msg);
   };
 
+  /** What only moves or changes something in the picture of the room. Not of one that was left aside. */
+  const IN_ROOM_PICTURE: ReadonlySet<string> = new Set<ServerMessage["type"]>([
+    "moveOrder", "moveAck", "moveAbort", "poseHeartbeat", "roomJoinSpawn", "cosmeticDeployed", "signboards",
+    "attentionMarkers", "saleDisplays", "billboards", "voxelTextDelta", "extraFloorDelta", "ballState", "goalieState",
+  ]);
+
   const handleServerMessage = async (msg: ServerMessage): Promise<void> => {
+    if (game.isLeftAside() && IN_ROOM_PICTURE.has(msg.type)) return;
     if (connected && msg.type === "friendsState") hud.setFriendRequests(msg.incoming.length);
     if (msg.type !== "welcome") connected?.receive(msg);
     if (isWildsServerMsg(msg)) {
@@ -6751,7 +6799,6 @@ export function startGame(
     if (msg.type === "roomDeployablesAllowed") {
       if (normalizeRoomId(msg.roomId) === normalizeRoomId(game.getRoomId())) {
         welcomeRoomDeployablesAllowed = msg.allowed;
-        game.setRoomDeployablesAllowed(msg.allowed);
         hud.usableBag.setRoomAllowsUse(msg.allowed);
         hud.setRoomDeployablesAllowedUi(
           welcomeAllowRoomDeployablesEdit,
@@ -6789,12 +6836,12 @@ export function startGame(
       if (!streamMode && !msg.self.address.startsWith("guest:")) membership.start();
       wilds.onRoomWelcome(msg.roomId);
       /** The window is covered: change the room at once and open the view on the finished one. */
-      const veiled = wilds.veil.isUp();
+      const veiled = windowCovered();
       noteLandRoom(msg.roomId, msg.land === true);
       land.onRoomWelcome(msg.roomId);
       goldRoom.onRoomWelcome();
       canReturnToLastRoom = msg.canReturnToLastRoom === true;
-      rememberLastSessionRoomId(msg.roomId);
+      if (!isGameWorldRoomId(msg.roomId)) rememberLastSessionRoomId(msg.roomId);
       tutorialFeatureEnabled = msg.tutorialEnabled === true;
       if (msg.shopOpen !== undefined || msg.shaperReachable !== undefined) {
         applySessionShopAccess({
@@ -6862,6 +6909,32 @@ export function startGame(
         !msg.mosquitoTag &&
         !lastMosquitoTag &&
         game.canStayInRoom(msg);
+      /** The world of a game covers the window, and nobody sees its room: the one they came from waits as it is. */
+      const aside = inRoom && veiled && !curtain.isUp() && isGameWorldRoomId(msg.roomId);
+      /** Back from there, into the room that waited. */
+      const returns = !aside && game.comeBackTo(msg) && veiled && !msg.mosquitoTag;
+      const roomStays = stay || returns;
+      /**
+       * To and from there the hexagon moves over it all. So this work is spread over a few frames, and
+       * whatever arrives meanwhile waits until the room is right.
+       */
+      const spread = aside || returns;
+      let holding = false;
+      let sliceStart = performance.now();
+      /**
+       * Only for a spread welcome. Any other has to get to its players without a single `await`: messages
+       * kept back for the portal follow it in the same go, and it would undo what they changed.
+       */
+      const nextSlice = async (): Promise<void> => {
+        if (performance.now() - sliceStart < WELCOME_SLICE_MS) return;
+        await Promise.race([waitForPaintFrames(1), new Promise((resolve) => setTimeout(resolve, 100))]);
+        sliceStart = performance.now();
+      };
+      const passHeld = (): void => {
+        if (!holding) return;
+        holding = false;
+        passHeldMessages();
+      };
       if (cameBack) playTrace.newVisit();
       if (cameBack && !stay) resetRoomForms();
       const welcomeDenied =
@@ -6905,6 +6978,10 @@ export function startGame(
       }
 
       try {
+      if (spread) {
+        holding = true;
+        heldMessages = [];
+      }
       if (!stay) {
         hud.resetRoomChatDom();
         shownLines.clear();
@@ -6918,7 +6995,8 @@ export function startGame(
       const matchPitchChange = isMatchPitchChange(msg.roomId);
       const portalMinMs = portalMinMsFor(msg.roomId);
       inRoom = true;
-      if (stay) game.stayInRoom();
+      if (aside) game.leaveAside(msg.roomId);
+      else if (roomStays) game.stayInRoom();
       else {
         game.applyRoomFromWelcome({
           roomId: msg.roomId,
@@ -6933,18 +7011,20 @@ export function startGame(
         });
         roomMinimap.setRoom(msg.roomId, { hold: game.isRoomWarping() });
       }
-      requestAnimationFrame(() => {
-        game.resize();
-      });
-      game.setRoomSceneBackground({
-        hueDeg: msg.roomBackgroundHueDeg,
-        neutral: msg.roomBackgroundNeutral,
-      });
-      holiday.show(msg.holiday);
-      // The sky changes with the room, not while the old one is still up.
-      if (!game.isRoomWarping()) dayNight.show(msg.dayNight);
+      if (!aside) {
+        requestAnimationFrame(() => {
+          game.resize();
+        });
+        game.setRoomSceneBackground({
+          hueDeg: msg.roomBackgroundHueDeg,
+          neutral: msg.roomBackgroundNeutral,
+        });
+        holiday.show(msg.holiday);
+        // The sky changes with the room, not while the old one is still up.
+        if (!game.isRoomWarping()) dayNight.show(msg.dayNight);
+      }
       miningFx.clear();
-      if (!stay) game.setSelf(msg.self.address, msg.self.displayName);
+      if (!aside && !roomStays) game.setSelf(msg.self.address, msg.self.displayName);
       selfAddress = msg.self.address;
       connected?.receive(msg);
       syncGuestToolbarMode();
@@ -7003,6 +7083,7 @@ export function startGame(
         worldcupMatchHud.hide();
       }
 
+      if (spread) await nextSlice();
       const selfKey = selfAddress.replace(/\s+/g, "").trim().toUpperCase();
       const backlog = Array.isArray(msg.chatBacklog) ? msg.chatBacklog : [];
       for (const line of backlog) {
@@ -7029,17 +7110,16 @@ export function startGame(
       openThumbs.clear();
 
       const isCanvas = normalizeRoomId(msg.roomId) === CANVAS_ROOM_ID;
-      const isPixel = isPixelRoomId(msg.roomId);
       if (!isCanvas) {
         hud.setCanvasCountdown(null);
       }
       const zoomMin = game.getZoomBounds().min;
       if (isCanvas) {
         game.setZoomLocked(true, zoomMin);
-      } else {
+      } else if (!aside) {
         game.setZoomLocked(false);
         const maxZoom = game.getZoomBounds().max;
-        if (!stay) {
+        if (!roomStays) {
           // The Shaper is big: start close enough to read the stations; scroll out for the overview.
           game.setZoomFrustumSize(
             isCosmeticShopRoomId(msg.roomId) ? Math.min(maxZoom, SHAPER_ENTRY_ZOOM_FRUSTUM) : maxZoom
@@ -7072,8 +7152,8 @@ export function startGame(
         allowExtraFloor: roomAllowExtraFloor,
       });
       syncHudRoomBuildPerms();
-      game.setRoomJoinSpawnFromWelcome(msg.roomJoinSpawn ?? null);
-      game.setRoomDeployablesAllowed(msg.roomDeployablesAllowed !== false);
+      if (spread) await nextSlice();
+      if (!aside) game.setRoomJoinSpawnFromWelcome(msg.roomJoinSpawn ?? null);
       hud.usableBag.setRoomAllowsUse(msg.roomDeployablesAllowed !== false);
 
       if (isCanvas || (!roomAllowPlaceBlocks)) {
@@ -7091,39 +7171,47 @@ export function startGame(
         game.clearSelectedBlock();
       }
 
+      if (spread) await nextSlice();
       // Extra floor before obstacles so walkable quads sit earlier in the scene graph
       // than blocks on those tiles (avoids depth-tie flicker until blocks are rebuilt).
       // Build the room's floor and blocks hidden; they grow in together once every
       // block is built and the server data is in.
-      if (!stay) game.beginRoomBlockPhaseIn();
-      game.applyWelcomeFloorPayload({
-        extraFloorTiles: msg.extraFloorTiles,
-        baseFloorColorTiles: msg.baseFloorColorTiles ?? [],
-        removedBaseFloorTiles: msg.removedBaseFloorTiles ?? [],
-        noWalkFloorTiles: msg.noWalkFloorTiles ?? [],
-      });
-      game.setObstacles(msg.obstacles);
-      dieSigns.enterRoom(msg.obstacles);
+      if (!aside) {
+        if (!roomStays) game.beginRoomBlockPhaseIn();
+        game.applyWelcomeFloorPayload({
+          extraFloorTiles: msg.extraFloorTiles,
+          baseFloorColorTiles: msg.baseFloorColorTiles ?? [],
+          removedBaseFloorTiles: msg.removedBaseFloorTiles ?? [],
+          noWalkFloorTiles: msg.noWalkFloorTiles ?? [],
+        });
+        game.setObstacles(msg.obstacles);
+        dieSigns.enterRoom(msg.obstacles);
+      }
       serverAnswersEdits = msg.answersEdits === true;
       toldBuildingWaits = false;
       if (cameBack && !changedRoom && serverAnswersEdits) ownEdits.again(msg.undoSteps);
       else ownEdits.enter(msg.undoSteps);
-      game.setUnlockedPadInstanceIds(msg.unlockedPadInstanceIds ?? []);
-      game.setSignboards(msg.signboards);
-      game.setAttentionMarkers(msg.attentionMarkers ?? []);
-      game.setSaleDisplays(msg.saleDisplays ?? []);
-      game.setBillboards(msg.billboards ?? [], { keepIfSame: stay });
+      if (!aside) {
+        game.setUnlockedPadInstanceIds(msg.unlockedPadInstanceIds ?? []);
+        game.setSignboards(msg.signboards);
+        game.setAttentionMarkers(msg.attentionMarkers ?? []);
+        game.setSaleDisplays(msg.saleDisplays ?? []);
+        game.setBillboards(msg.billboards ?? [], { keepIfSame: roomStays });
+      }
       if (stay) {
         refreshEditedBlock();
         buildHudWorldSync.worldChanged();
       }
-      voxelTextEditor.enterRoom(msg.roomId, msg.voxelTexts ?? [], {
-        managesAll: msg.managesVoxelText === true,
-        ownLimit: msg.voxelTextOwnLimit ?? null,
-      });
+      if (spread) await nextSlice();
+      if (!aside) {
+        voxelTextEditor.enterRoom(msg.roomId, msg.voxelTexts ?? [], {
+          managesAll: msg.managesVoxelText === true,
+          ownLimit: msg.voxelTextOwnLimit ?? null,
+        });
+        // worldcup: render any balls present in this room
+        game.applyWorldcupBalls(msg.balls ?? []);
+      }
       syncTutorialAttentionCue(msg.roomId);
-      // worldcup: render any balls present in this room
-      game.applyWorldcupBalls(msg.balls ?? []);
       sound.ballsHere(msg.balls ?? []);
       // Self country is sent in every room (not just the field) so the profile flag chip and
       // Flag Emote reflect it everywhere; the scoreboard handles its own field-only display.
@@ -7141,9 +7229,11 @@ export function startGame(
       }
       // worldcup: the crowd waves the previous UTC day's champion flag.
       game.setWorldcupCrowdFlag(msg.worldcupPrevWinnerCountry ?? null);
-      // worldcup: live 1v1 spectate portals in this room.
-      game.setWorldcupPortals(msg.worldcupPortals ?? []);
-      game.setCosmeticGallery(msg.cosmeticGallery ?? null);
+      if (!aside) {
+        // worldcup: live 1v1 spectate portals in this room.
+        game.setWorldcupPortals(msg.worldcupPortals ?? []);
+        game.setCosmeticGallery(msg.cosmeticGallery ?? null);
+      }
       if (!msg.cosmeticGallery?.atelier) shaperVendor.close();
       lastPlayers = streamMode || msg.streamObserver
         ? [...msg.others]
@@ -7168,14 +7258,18 @@ export function startGame(
         await game.setCanvasClaims(msg.canvasClaims);
       }
       
-      game.syncState(lastPlayers);
-      for (const order of msg.moveOrders ?? []) {
-        game.applyMoveOrder(order);
+      if (!aside) {
+        game.syncState(lastPlayers);
+        for (const order of msg.moveOrders ?? []) {
+          game.applyMoveOrder(order);
+        }
       }
       game.setServerAnswersClicks(msg.moveAck === true);
-      if (cameBack) game.resumeWalk();
+      if (cameBack && !aside) game.resumeWalk();
       refreshWorldcupCrowdRoster();
       syncReturnHomeButton();
+      if (spread) await nextSlice();
+      passHeld();
       await updateCanvasLeaderboard();
       syncPlayerCountHud();
       
@@ -7193,7 +7287,7 @@ export function startGame(
           await waitForPaintFrames(1);
         }
       };
-      if (veiled && !curtain.isUp()) {
+      if (veiled && !curtain.isUp() && !aside) {
         await untilBuilt();
         if (arrival === arrivalSeq) {
           game.skipRoomBlockPhaseIn();
@@ -7234,11 +7328,12 @@ export function startGame(
           game.releaseRoomBlockPhaseIn();
           roomMinimap.show();
           wilds.onRoomShown();
+          communityGames.roomShown(msg.roomId);
         };
         // Grow the room in as the first load's cover fades, or straight over the old room.
         await hideLoadingOverlay({ onFadeStart: show, glideTo });
         show();
-        if (!updateSplashDone && !streamMode && !inviteLinkSlug && !selfAddress.startsWith("guest:")) {
+        if (!updateSplashDone && !communityGames.covers() && !streamMode && !inviteLinkSlug && !selfAddress.startsWith("guest:")) {
           updateSplashDone = true;
           void hud.showUpdateSplash({
             newPlayer:
@@ -7253,6 +7348,7 @@ export function startGame(
       if (normalizeRoomId(msg.roomId) === CHAMBER_ROOM_ID) {
         flushTutorialHubWelcomeCinematic();
       }
+      if (spread) await nextSlice();
       syncBuildHud();
       applyStreamPresentation();
       ensureNimWalletPollStarted();
@@ -7266,6 +7362,7 @@ export function startGame(
         else if (changedRoom) refreshMoment("roomChange");
       }
       } finally {
+        passHeld();
         if (joinedViaModalJoin) {
           pendingModalJoinRoomId = null;
           roomsJoinSubmitBtn.disabled = false;
@@ -7514,14 +7611,7 @@ export function startGame(
       syncPlayerCountHud();
       return;
     }
-    if (
-      msg.type === "addonState" ||
-      msg.type === "addonGone" ||
-      msg.type === "addonResult" ||
-      msg.type === "addonRoom" ||
-      msg.type === "addonShow" ||
-      msg.type === "addonList"
-    ) {
+    if (isGamesMsg(msg)) {
       communityGames.handle(msg);
       return;
     }
@@ -7685,9 +7775,7 @@ export function startGame(
         game.setWorldcupMatchOrientation(selfSide);
         worldcupAppliedMatchSide = selfSide;
       }
-      if (nowSpectating !== worldcupSpectating) {
-        worldcupSpectating = nowSpectating;
-      }
+      worldcupSpectating = nowSpectating;
       updateWorldcupPitchControls();
       return;
     }
@@ -7782,7 +7870,6 @@ export function startGame(
     if (msg.type === "gateWalkBlocked") {
       const bx = Number(msg.x);
       const bz = Number(msg.z);
-      const by = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
       if (Number.isFinite(bx) && Number.isFinite(bz)) {
         game.showFloatingText(bx, bz, "You can't walk into that");
       }
@@ -8209,11 +8296,6 @@ export function startGame(
         hud.appendChat("System", "This match's stands are full - try again shortly.");
       }
       if (msg.code === "dice_limit") hud.showBriefToast(t("dice.limit"));
-      // Handle canvas cooldown error
-      if (msg.code === "CANVAS_COOLDOWN") {
-        // Don't need to do anything special - server already sent chat message
-        // and the connection will be closed, triggering a reconnect to hub
-      }
       if (msg.code === "billboard_forbidden") {
         hud.appendChat(
           "System",
@@ -8342,6 +8424,7 @@ export function startGame(
     }
     if (msg.type === "billboards") {
       game.setBillboards(msg.billboards, { refreshRotationContent: false });
+      if (game.getBuildMode() && game.getBillboardState(game.getSelectedBillboardId() ?? "")?.gameId) showSelected();
     }
     if (msg.type === "voxelTextDelta") {
       voxelTextEditor.applyDelta(msg.roomId, msg.upsert ?? [], msg.remove ?? []);
@@ -8850,6 +8933,10 @@ export function startGame(
       });
       return;
     }
+    if (portalAction?.kind === "game-banner") {
+      communityGames.enterBanner(portalAction.id);
+      return;
+    }
     if (portalAction?.kind === "patrons-board") {
       membership.openPatrons();
       return;
@@ -9051,12 +9138,6 @@ export function startGame(
         !e.repeat
       ) {
         const k = e.key;
-        if (k === "p" || k === "P") {
-          if (game.toggleFirstPersonView()) {
-            e.preventDefault();
-            return;
-          }
-        }
         if (k === "c" || k === "C") {
           hud.toggleOwnPlayerProfile();
           e.preventDefault();
@@ -9266,7 +9347,7 @@ export function startGame(
     }
     const dt = Math.min(0.05, rawMs / 1000);
     last = now;
-    game.tick(dt);
+    if (!communityGames.hidesRoom() && !(game.isLeftAside() && communityGames.covers())) game.tick(dt);
     connected?.frame(now);
     syncPortalEnterButton();
     syncBuildSelectionAnchor();
@@ -9374,10 +9455,4 @@ export function startGame(
     },
     { once: true }
   );
-  signal.addEventListener("abort", () => {
-    if (nimWalletPollTimer !== null) {
-      clearTimeout(nimWalletPollTimer);
-      nimWalletPollTimer = null;
-    }
-  });
 }

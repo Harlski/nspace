@@ -216,16 +216,9 @@ export default defineConfig({
         admin: resolve(__dirname, "admin.html"),
         roomPreview: resolve(__dirname, "roomPreview.html"),
         replay: resolve(__dirname, "replay.html"),
-        adminCosmeticPreview: resolve(__dirname, "adminCosmeticPreview.html"),
         tacs: resolve(__dirname, "tacs.html"),
         privacy: resolve(__dirname, "privacy.html"),
         forum: resolve(__dirname, "forum.html"),
-      },
-      output: {
-        entryFileNames: (chunk) =>
-          chunk.name === "adminCosmeticPreview"
-            ? "assets/admin-cosmetic-preview.js"
-            : "assets/[name]-[hash].js",
       },
     },
   },

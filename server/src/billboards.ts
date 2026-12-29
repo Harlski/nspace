@@ -15,11 +15,15 @@ const BILLBOARDS_FILE = path.join(DATA_DIR, "billboards.json");
 
 export type BillboardOrientation = "horizontal" | "vertical";
 
-/** `patrons`: the client draws the names of all Patrons on it, on a face of 4 by 4 tiles. */
-export type BillboardKind = "rotation_set" | "static_slot" | "patrons";
+/**
+ * `patrons`: the client draws the names of all Patrons on it, on a face of 4 by 4 tiles.
+ * `game`: the way into a community game with a world of its own, see `communityGames/`.
+ */
+export type BillboardKind = "rotation_set" | "static_slot" | "patrons" | "game";
 
 /** A billboard needs a slide; there is no picture behind this one. */
 export const PATRONS_BOARD_SLIDE = "/patrons-board";
+export const GAME_BANNER_SLIDE = "/game-banner";
 
 export type Billboard = {
   id: string;
@@ -59,6 +63,8 @@ export type Billboard = {
   slideCampaignIds?: string[];
   /** Future: user-claimable static billboard slot. */
   billboardKind?: BillboardKind;
+  /** Only for `game`: the id of the addon behind it. */
+  gameId?: string;
   /** Live NIM candlestick chart (client fetches OHLC from nim-chart-service). */
   liveChart?: BillboardLiveChart;
   createdBy: string;
@@ -276,8 +282,10 @@ function normalizeLoaded(raw: unknown): Billboard | null {
   );
   const slideCampaignIds = parseStringArray(o.slideCampaignIds, BILLBOARD_MAX_SLIDES);
   const kindRaw = String(o.billboardKind ?? "").trim();
+  const gameId = kindRaw === "game" ? String(o.gameId ?? "").trim() || undefined : undefined;
+  if (kindRaw === "game" && !gameId) return null;
   const billboardKind =
-    kindRaw === "static_slot" || kindRaw === "patrons"
+    kindRaw === "static_slot" || kindRaw === "patrons" || kindRaw === "game"
       ? kindRaw
       : rotationSetId
         ? "rotation_set"
@@ -306,6 +314,7 @@ function normalizeLoaded(raw: unknown): Billboard | null {
     slideMiniappTargetUrls,
     slideCampaignIds,
     billboardKind,
+    gameId,
     liveChart,
     createdBy,
     createdAt,
@@ -359,6 +368,7 @@ export function createBillboard(
     slideMiniappTargetUrls?: string[];
     slideCampaignIds?: string[];
     billboardKind?: BillboardKind;
+    gameId?: string;
     slideshowEpochMs: number;
     liveChart?: BillboardLiveChart;
   }
@@ -403,6 +413,7 @@ export function createBillboard(
       ? [...visitMeta.slideCampaignIds]
       : undefined,
     billboardKind: visitMeta.billboardKind,
+    gameId: visitMeta.gameId,
     liveChart: visitMeta.liveChart,
     createdBy,
     createdAt: now,
@@ -443,6 +454,7 @@ export function billboardToWire(b: Billboard) {
     slideMiniappTargetUrls: b.slideMiniappTargetUrls ?? [],
     slideCampaignIds: b.slideCampaignIds ?? [],
     billboardKind: b.billboardKind ?? "",
+    ...(b.gameId ? { gameId: b.gameId } : {}),
     liveChart: b.liveChart,
     createdBy: b.createdBy,
     createdAt: b.createdAt,
@@ -466,6 +478,19 @@ export function isManagedCampaignBillboard(b: Billboard): boolean {
   if (b.billboardKind === "static_slot") return true;
   if (String(b.campaignId ?? "").trim()) return true;
   return false;
+}
+
+/** Banners of games in this room. */
+export const gameBannersIn = (roomId: string): Billboard[] => billboards.filter((b) => b.billboardKind === "game" && b.roomId === roomId);
+
+/** Another game behind the same banner. */
+export function setBannerGame(id: string, gameId: string): boolean {
+  const b = billboards.find((x) => x.id === id);
+  if (b?.billboardKind !== "game") return false;
+  b.gameId = gameId;
+  b.updatedAt = Date.now();
+  dirty = true;
+  return true;
 }
 
 export function hasPatronsBoard(): boolean {

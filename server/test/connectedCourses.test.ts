@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { connectedDb } from "../src/connected/database.js";
 import { Courses, type Course, type CoursesHost, type CoursesMessage } from "../src/connected/courses.js";
-import { COURSE_LIMITS, courseProblems, meets, normalizeCourse, platformAt, wallTiles, type PartOf } from "../src/connected/coursesRules.js";
+import { COURSE_LIMITS, choices, courseProblems, emptyCourse, meets, normalizeCourse, platformAt, rollCourse, surePoints, wallTiles, type PartOf } from "../src/connected/coursesRules.js";
 
 const ROOM = "room-1";
 type Tile = { x: number; z: number };
@@ -316,6 +316,95 @@ test("a wall stops a player where no other part makes a hole in it", () => {
   assert.ok(w.walk("ADA", 1, 0) && w.walk("ADA", 4, 0));
   w.wait(2500);
   assert.deepEqual(w.run("ADA").on, ["a"]);
+});
+
+test("a tile falls after somebody stepped on it, takes them back, and is there again", () => {
+  const w = new World();
+  w.enter("OWNER", "ANN", "BEN");
+  w.op("OWNER", "edit");
+  w.publish({
+    parts: [spawn("s", 0, 0), { id: "c", kind: "checkpoint", x: 1, z: 0, n: 1 }, { id: "d", kind: "drop", x: 3, z: 0, after: 1, back: 2 }, finish(6, 0)],
+    maxPlayers: 4,
+  });
+  w.start("ANN", "BEN");
+  // Quick enough, and it falls behind them.
+  assert.ok(w.walk("ANN", 5, 0));
+  assert.equal(Object.keys(w.run("ANN").drops).join(), "d");
+  w.wait(1000);
+  assert.deepEqual([w.at.get("ANN"), w.courses.blocked("BEN")!.gates], [{ x: 5, z: 0 }, ["3,0"]]);
+  // Whoever walks into the hole falls too, back to the last checkpoint.
+  assert.equal(w.walk("BEN", 5, 0), false);
+  assert.deepEqual([w.at.get("BEN"), w.last("BEN", "note").note], [{ x: 1, z: 0 }, "fell"]);
+  w.wait(2000);
+  assert.deepEqual([w.run("BEN").drops, w.courses.blocked("BEN")!.gates], [{}, []]);
+  // Standing still on it is a bad idea.
+  assert.ok(w.walk("BEN", 3, 0));
+  w.wait(800);
+  assert.deepEqual(w.at.get("BEN"), { x: 3, z: 0 });
+  w.wait(300);
+  assert.deepEqual(w.at.get("BEN"), { x: 1, z: 0 });
+  assert.ok(w.walk("ANN", 6, 0));
+  w.wait(200);
+  assert.equal(w.run("ANN").done, true);
+});
+
+const star = (id: string, x: number, points = 1) => ({ id, kind: "coin" as const, x, z: 5, points, shared: false });
+
+test("a random area shows as many parts as it should, others every time, and leaves the rest alone", () => {
+  const parts = [
+    spawn("s", 0, 0), star("a", 1), star("b", 2, 5), star("c", 3), { id: "w", kind: "wall" as const, x: 1, z: 6, dx: 2, dz: 0 },
+    // Half outside, and a part that is never left out.
+    { id: "v", kind: "wall" as const, x: 3, z: 4, dx: 4, dz: 0 }, { id: "n", kind: "checkpoint" as const, x: 4, z: 5, n: 1 }, star("far", 9),
+    { id: "r", kind: "random" as const, x: 4, z: 7, dx: -3, dz: -3, show: 2 },
+  ];
+  const c = { ...emptyCourse(), parts };
+  assert.deepEqual([...choices(c).values()].map((l) => l.map((p) => p.id)), [["a", "b", "c", "w"]]);
+  const seen = new Set<string>();
+  for (let i = 0; i < 200; i++) {
+    const got = rollCourse(c).parts.map((p) => p.id);
+    assert.deepEqual(got.filter((id) => !"abcw".includes(id)), ["s", "v", "n", "far"]);
+    assert.equal(got.length, 6);
+    seen.add(got.join());
+  }
+  assert.equal(seen.size, 6, "every pair comes up");
+  assert.equal(c.parts.length, 9, "what the owner built stays as it is");
+  // Two of four can hide the best star and one more.
+  assert.equal(surePoints(c), 1 + 1 + 0);
+  assert.equal(surePoints({ parts: parts.filter((p) => p.kind !== "random") }), 8);
+  const same = { ...emptyCourse(), parts: [spawn("s", 0, 0)] };
+  assert.equal(rollCourse(same), same);
+});
+
+test("more points than there always are cannot be asked for", () => {
+  const area = { id: "r", kind: "random" as const, x: 0, z: 5, dx: 9, dz: 0, show: 1 };
+  const parts = [spawn("s", 0, 0), star("a", 1, 2), star("b", 2, 5), area];
+  const codes = (target: number) => courseProblems({ ...emptyCourse(), name: "x", win: "score", target, parts }, () => true, () => true).map((p) => p.code);
+  assert.deepEqual([codes(2), codes(3)], [[], ["scoreTooHigh"]]);
+});
+
+test("a run plays what was chosen for it, and starting over chooses again", () => {
+  const w = new World();
+  w.enter("OWNER");
+  w.op("OWNER", "edit");
+  const stars = Array.from({ length: 12 }, (_, i) => star(`c${i}`, i + 1));
+  w.publish({ win: "score", parts: [spawn("s", 0, 0), ...stars, { id: "r", kind: "random", x: 0, z: 5, dx: 14, dz: 0, show: 3 }] });
+  const layouts = new Set<string>();
+  w.start("OWNER");
+  for (let i = 0; i < 6; i++) {
+    const { course } = w.sent.get("OWNER")!.findLast((m) => m.kind === "run" && m.course) as Extract<CoursesMessage, { kind: "run" }>;
+    const coins = course!.parts.filter((p) => p.kind === "coin");
+    assert.deepEqual([course!.parts.length, coins.length], [4, 3]);
+    layouts.add(coins.map((p) => p.x).join());
+    if (i === 5) {
+      w.wait(3100);
+      // All that is there has been collected.
+      for (const p of coins) w.walk("OWNER", p.x, p.z);
+      assert.equal(w.run("OWNER").phase, "over");
+    }
+    w.op("OWNER", "restart");
+  }
+  assert.ok(layouts.size > 1);
+  assert.equal(w.last("OWNER", "room").course!.parts.length, 14);
 });
 
 test("what a gate asks for", () => {

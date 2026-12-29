@@ -42,7 +42,7 @@ export function servedFiles() {
     try {
       const { version } = JSON.parse(fs.readFileSync(path.join(dir, "addon.json"), "utf8"));
       if (!/^\d+\.\d+\.\d+$/.test(version)) continue;
-      add(`${e.name}/${version}`, dir, ["addon.json", ...filesIn(path.join(dir, "frontend")).map((f) => `frontend/${f}`)]);
+      add(`${e.name}/${version}`, dir, ["addon.json", ...(fs.existsSync(path.join(dir, "banner.webp")) ? ["banner.webp"] : []), ...filesIn(path.join(dir, "frontend")).map((f) => `frontend/${f}`)]);
     } catch {
       // The server and `npm run addon:check` say what is wrong with it.
     }

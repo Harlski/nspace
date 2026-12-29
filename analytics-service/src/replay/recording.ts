@@ -136,9 +136,12 @@ const SHOWN: ReadonlySet<string> = new Set([
   "saleDisplays",
   "addonRoom",
   "addonShow",
+  "addonHall",
+  "addonHallNews",
   "landZones",
   "landZone",
   "goldRoom",
+  "hallRun",
 ]);
 /** Everything the Wilds put in a recording is there to be shown. */
 const isShown = (type: string): boolean => SHOWN.has(type) || type.startsWith("wilds");
@@ -417,11 +420,6 @@ export async function compileSegment(seg: SegmentFile): Promise<RecordedSegment 
 }
 
 const compiled = new Map<string, Promise<RecordedSegment | null>>();
-
-/** Test helper. */
-export function clearRecordings(): void {
-  compiled.clear();
-}
 
 /** The recorded stretch of `roomId` that `at` falls into. */
 export async function getRecordedSegment(roomId: string, at: number, momentId?: string): Promise<RecordedSegment | null> {

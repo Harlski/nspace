@@ -18,13 +18,6 @@ export const SCOREBOARD_CHIP_MAX_WIDTH_PX = 720;
 export const SCOREBOARD_CHIP_MEDIA =
   `(max-width: ${SCOREBOARD_CHIP_MAX_WIDTH_PX}px), (pointer: coarse)`;
 
-export function usesScoreboardChip(opts: {
-  viewportWidth: number;
-  coarsePointer: boolean;
-}): boolean {
-  return opts.coarsePointer || opts.viewportWidth <= SCOREBOARD_CHIP_MAX_WIDTH_PX;
-}
-
 export function rankCountryGoals(
   countries: readonly CountryGoals[],
   limit = SCOREBOARD_ROW_LIMIT

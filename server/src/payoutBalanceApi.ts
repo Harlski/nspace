@@ -24,11 +24,6 @@ export type PayoutBalanceApiResult = {
   body: PayoutBalanceApiBody;
 };
 
-export {
-  isDevFakePayoutBalanceEnabled,
-  devFakePayoutBalanceLuna,
-} from "./payoutBalancePull.js";
-
 function formatBalanceNim(luna: bigint): string {
   return (Number(luna) / Number(LUNA_PER_NIM)).toFixed(4);
 }

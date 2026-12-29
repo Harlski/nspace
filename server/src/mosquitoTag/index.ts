@@ -31,5 +31,4 @@ export {
   applyMosquitoTagEvent,
   getMosquitoTag,
   roomsWithMosquitoTag,
-  setMosquitoTag,
 } from "./store.js";

@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-30",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.17.1",
+      "line": ""
+    },
+    {
+      "file": "how-to-play.webp",
+      "title": "How to play",
+      "line": "From the banner into the game"
+    },
+    {
+      "file": "big-bounce.webp",
+      "title": "Big Bounce",
+      "line": "Turn in the air, land on your feet"
+    },
+    {
+      "file": "hush.webp",
+      "title": "Hush",
+      "line": "Find crystals in the dark, and be quiet"
+    },
+    {
+      "file": "color-call.webp",
+      "title": "Color Call",
+      "line": "Find the color before the floor falls"
+    },
+    {
+      "file": "banners.webp",
+      "title": "Banners",
+      "line": "Walk up and press Play"
+    },
+    {
+      "file": "experience-hall.webp",
+      "title": "Experience Hall",
+      "line": "Alone, once a day or with others"
+    },
+    {
+      "file": "falling-tiles.webp",
+      "title": "New parts for your games",
+      "line": "Falling tiles and random stars",
+      "in": "patchnotes"
+    },
+    {
+      "file": "set-up.webp",
+      "title": "Open the new games",
+      "line": "Two pages of switches, then the banners",
+      "in": "patchnotes"
+    }
+  ]
+}

@@ -169,11 +169,6 @@ export function getSignboardById(id: string): Signboard | null {
   return signboards.find((s) => s.id === t) ?? null;
 }
 
-/** Get all signboards */
-export function getAllSignboards(): Signboard[] {
-  return [...signboards];
-}
-
 // Auto-save every 10 seconds if dirty. unref: a test that loads this file must be able to end.
 setInterval(() => {
   if (dirty) saveSignboards();

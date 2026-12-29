@@ -16,6 +16,8 @@ We want to watch how people play so we can see where the game gets in their way.
 
 **Watching.** `replay.html` draws the room with the game's own `Game` class, without a connection to the game server. What you see is the room as players see it, and there is no second renderer to keep up.
 
+**In the world of a game.** A [community game with a world of its own](../process.md#community-games) fills the window of the player, so the room behind it says nothing. There the viewer opens the page of the game itself, in the same closed frame, over the picture of the room (`client/src/replay/gameReplay.ts`). It is fed with what the server said to the hall of the player then ([ADR 0032](0032-room-recording.md)) and runs on the clock of the viewer, so it can stand still, go faster and jump. A page knows that it is watched by `space.replay`: it takes nothing from the keys and draws the player from the news like everybody else. Its calls go nowhere. A line beside it says who is in the hall, how far they got, and when a room begins or is over. The time of a game from start to end counts as play, so **Skip idle time** leaves it in.
+
 **From one player to the next.** Anybody in the room can become the one who is watched, at the same moment and without loading the page again: click them and press **Watch**, or `W`. Their visit is fetched first and swapped in when it can be drawn, so the picture never goes blank. **Visits** lists the other visits of the same player. Each step is in the browser's history, so Back returns to the one before.
 
 ## Considered options
@@ -28,6 +30,7 @@ We want to watch how people play so we can see where the game gets in their way.
 ## Consequences
 
 - Rooms are drawn **as they are now** where they were not recorded ([ADR 0032](0032-room-recording.md)). If a room was rebuilt since, a walk can pass through a wall.
+- What happened in the world of a game is known only where it was recorded. It is drawn with the game **as it is now**, and the viewer says so when it has another version since. Best marks from before, earlier runs and the choice of a way to play are not shown.
 - Walks logged before this change have no route. They are drawn as a dashed best guess. Older visits also have no blocked clicks, arrivals or device type, so do not compare Snag counts across the change.
 - `session_start` keeps a coarse device type (`phone`, `tablet`, `desktop`). The User-Agent itself is not stored.
 - The log grows by roughly 60 bytes per walk.

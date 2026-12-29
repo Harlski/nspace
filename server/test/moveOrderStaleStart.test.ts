@@ -20,7 +20,6 @@ import {
 } from "../src/pathPosition.js";
 import {
   gameplayPoseFromConn,
-  moveOrderStartFromGameplay,
   snapshotPathMoveBegin,
 } from "../src/playerPathPose.js";
 
@@ -52,25 +51,13 @@ test("replacement moveOrder stamps start from analytic pose, not unticked conn.p
     live.x > 4 && live.x < 6,
     `analytic pose after 1s at ${DEFAULT_PATH_MOVE_SPEED} u/s should be ~5, got ${live.x}`
   );
-  const start = moveOrderStartFromGameplay({
-    player,
-    pathQueue,
-    pathMove,
-    nowMs,
-    bounds: OPEN_BOUNDS,
-    waypointY: FLAT_Y,
-  });
-  assert.ok(
-    start.startX > 4 && start.startX < 6,
-    `moveOrder start must be analytic pose (~5), got ${start.startX}`
-  );
   assert.equal(player.x, 0, "conn.player is unchanged until the tick copies analytic pose");
 
   const msg = buildMoveOrderOutMsg({
     address: "NQ97 TEST",
     pathQueue,
-    startX: start.startX,
-    startZ: start.startZ,
+    startX: live.x,
+    startZ: live.z,
     startAtMs: nowMs,
     serverNowMs: nowMs,
     walkId: 2,

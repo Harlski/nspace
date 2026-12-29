@@ -25,6 +25,8 @@ const DOCS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../
 export const DOC_PAGES = [
   { file: "overview", label: "Overview", about: "How games work on Nimiq Space, what is possible and what is not" },
   { file: "making-a-game", label: "Make a game", about: "From nothing to a playable game: files, settings, state, calls" },
+  { file: "worlds", label: "A world of its own", about: "Games that fill the window: how they work, their kinds, their settings" },
+  { file: "open-places", label: "Open places", about: "Games that never wait: jump in, play among whoever is there, go when you like" },
   { file: "for-agents", label: "For agents", about: "A prompt to copy, and the whole contract for an AI agent" },
   { file: "proposing-a-change", label: "Propose a change", about: "Ask for a new setting, kind of game or rule" },
   { file: "guidelines", label: "Rules", about: "What every submitted game is checked against" },

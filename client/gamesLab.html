@@ -13,6 +13,9 @@
       .view { position: relative; height: 560px; border-radius: 12px; background: #7ea88c; overflow: hidden; }
       .view > h3 { margin: 10px 14px; font-size: 13px; color: #16261c; }
       .view .game-panel { right: 50%; bottom: 40px; translate: 50% 0; }
+      /* Two of them beside each other are wide enough for the bar on top. */
+      .view .game-world { position: absolute; }
+      .alone .view .game-world { position: fixed; }
       #log { margin: 0 14px 14px; padding: 10px; height: 200px; overflow: auto; border-radius: 8px; background: #0c0f16; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
       #problems { margin: 0; padding: 0 14px; color: #ffd9a0; white-space: pre-wrap; }
     </style>

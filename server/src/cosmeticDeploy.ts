@@ -1,10 +1,5 @@
 import type { DeployDefaults } from "./cosmeticPresets.js";
-import {
-  getCatalogEntry,
-  getResolvedDeployRules,
-  hasEntitlement,
-  listOwnedDeployables,
-} from "./cosmeticStore.js";
+import { getCatalogEntry, getResolvedDeployRules, hasEntitlement } from "./cosmeticStore.js";
 
 type ActiveDeployable = {
   cosmeticSku: string;
@@ -140,10 +135,6 @@ export function recordCosmeticDeploy(opts: {
   list.push(deploy);
   activeByRoom.set(opts.roomId, list);
   return deploy;
-}
-
-export function listOwnedDeployableSkus(wallet: string): string[] {
-  return listOwnedDeployables(wallet).map((d) => d.cosmeticSku);
 }
 
 export function deployRejectMessage(reason: DeployRejectReason): string {

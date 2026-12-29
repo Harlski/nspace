@@ -9,8 +9,6 @@ export const AMBIENT_CAST_REFRESH_MS = 5 * 60 * 1000;
 export const AMBIENT_CAST_CYCLE_MS = 45_000;
 
 type AmbientCastSnapshot = {
-  day: string;
-  refreshedAt: number;
   faces: { token: string }[];
 };
 
@@ -77,7 +75,6 @@ export type MountAmbientCastOptions = {
 type PlayArea = {
   /** Card center in host coords. */
   cx: number;
-  cy: number;
   cardLeft: number;
   cardTop: number;
   cardRight: number;
@@ -187,7 +184,6 @@ export function mountAmbientCast(opts: MountAmbientCastOptions): () => void {
     const cardRight = cardLeft + cardRect.width;
     const cardBottom = cardTop + cardRect.height;
     const cx = cardLeft + cardRect.width / 2;
-    const cy = cardTop + cardRect.height / 2;
 
     // Tight to the card horizontally; clamp to the viewport on narrow phones.
     let left = cardLeft - AMBIENT_SIDE_PAD;
@@ -205,9 +201,8 @@ export function mountAmbientCast(opts: MountAmbientCastOptions): () => void {
     // shorter of (available height span, available width).
     const heightSpan = bottom - top;
     const widthSpan = right - left;
-    if (widthSpan < heightSpan) {
-      // Already taller than wide (typical phone) - keep sides tight.
-    } else {
+    // Already taller than wide (typical phone): keep sides tight.
+    if (widthSpan >= heightSpan) {
       // Desktop: pull sides in toward a square centered on the card.
       const side = heightSpan;
       const half = side / 2;
@@ -217,7 +212,6 @@ export function mountAmbientCast(opts: MountAmbientCastOptions): () => void {
 
     return {
       cx,
-      cy,
       cardLeft,
       cardTop,
       cardRight,

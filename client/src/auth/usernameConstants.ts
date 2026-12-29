@@ -1,7 +1,6 @@
 /** Matches server `playerProfileStore` username rules. */
 export const USERNAME_MIN_LEN = 1;
 export const USERNAME_MAX_LEN = 12;
-export const USERNAME_PROMPT_MAX_DEFERRALS = 5;
 
 /** The one username with a space; the server gives it to one wallet only. */
 const CREATOR_USERNAME = "the creator";

@@ -17,7 +17,7 @@ function tagStateRetained(state: TagState): boolean {
   return Boolean(state.stungPlayerId);
 }
 
-export function setMosquitoTag(roomId: string, state: TagState): void {
+function setMosquitoTag(roomId: string, state: TagState): void {
   const n = normalizeRoomId(roomId);
   if (!tagStateRetained(state)) byRoom.delete(n);
   else byRoom.set(n, state);

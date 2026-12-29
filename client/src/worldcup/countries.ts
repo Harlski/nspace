@@ -240,7 +240,3 @@ const BY_CODE = new Map(COUNTRIES.map((c) => [c.code, c]));
 export function countryName(code: string): string {
   return BY_CODE.get(code.trim().toUpperCase())?.name ?? code;
 }
-
-export function isKnownCountry(code: string): boolean {
-  return BY_CODE.has(code.trim().toUpperCase());
-}

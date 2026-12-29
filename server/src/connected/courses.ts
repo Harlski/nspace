@@ -1,13 +1,14 @@
 /**
  * Experiences that owners build in their rooms: who edits them, who plays, and what happens on
  * every tile of a run. The room itself stays as it is. A closed gate sends a player of the run a
- * step back, a platform walks them across, and nobody outside a run is ever touched.
+ * step back, a platform walks them across, a falling tile sends them back to the last checkpoint,
+ * and nobody outside a run is ever touched.
  * How it fits together: docs/experiences.md.
  */
 import { CourseStore } from "./coursesStore.js";
 import { keepGoing } from "./database.js";
 import {
-  courseProblems, isKey, meets, normalizeCourse, partTiles, platformAt, teamsOf, wallTiles,
+  courseProblems, dropAt, isKey, meets, normalizeCourse, partTiles, platformAt, rollCourse, teamsOf, wallTiles,
   type Course, type CoursePart, type CourseProblem, type PartOf,
 } from "./coursesRules.js";
 
@@ -15,7 +16,7 @@ export type { Course, CoursePart, CourseProblem } from "./coursesRules.js";
 
 export type CourseNote =
   | "saveFirst" | "notReady" | "busy" | "full" | "cannotStart" | "waiting" | "runsFull" | "alone"
-  | "published" | "unpublished" | "gate" | "order" | "finishNeeds" | "back" | "idle" | "gone" | "slowDown";
+  | "published" | "unpublished" | "gate" | "order" | "finishNeeds" | "back" | "fell" | "idle" | "gone" | "slowDown";
 
 export type CourseBest = { name: string; ms: number; score: number; me: boolean };
 export type CourseLobby = { names: string[]; need: number; max: number; startsInMs: number; joined: boolean };
@@ -38,6 +39,8 @@ export type CourseRunState = {
   taken: string[];
   /** People on each plate that has any. */
   plates: Record<string, number>;
+  /** Falling tiles that somebody stepped on, and when in the run. */
+  drops: Record<string, number>;
   done: boolean;
   riding: boolean;
   team: number;
@@ -147,6 +150,9 @@ type Run = {
   roomId: string;
   test: boolean;
   version: number;
+  /** What the owner built. */
+  plan: Course;
+  /** What of it there is in this run (`rollCourse`). */
   course: Course;
   at: Map<string, CoursePart>;
   walls: Set<string>;
@@ -158,6 +164,8 @@ type Run = {
   sides: Side[];
   shared: Set<string>;
   trips: Map<string, number>;
+  /** Falling tiles that somebody stepped on, and when. */
+  drops: Map<string, number>;
   results: Array<{ side: Side; row: CourseResult }> | null;
   /** Everyone who started, also those who left since. */
   started: Map<Side, string[]>;
@@ -197,12 +205,13 @@ export class Courses {
     return !!run && (run.phase === "ready" || !!run.members.get(address)?.ride);
   }
 
-  /** Tiles a player of a run cannot be sent over: walls, and gates that are shut to them right now. */
+  /** Tiles a player of a run cannot be sent over: walls, gates that are shut to them right now, and tiles that fell. */
   blocked(address: string): { walls: ReadonlySet<string>; gates: string[] } | null {
     const run = this.runOf.get(address);
     const m = run?.members.get(address);
     if (!run || !m || m.doneMs !== null || run.phase !== "go") return null;
-    const shut = run.course.parts.filter((p) => p.kind === "gate" && !meets(p.needs, m.side.on, m.side.score));
+    const now = this.host.now();
+    const shut = run.course.parts.filter((p) => (p.kind === "gate" ? !meets(p.needs, m.side.on, m.side.score) : p.kind === "drop" && this.fell(run, p, now)));
     return { walls: run.walls, gates: shut.map(key) };
   }
 
@@ -344,7 +353,7 @@ export class Courses {
       case "restart": {
         const run = this.runOf.get(address);
         if (!run) return;
-        const { course, version, test } = run;
+        const { plan: course, version, test } = run;
         if (run.members.size > 1 || (!test && course.minPlayers > 1)) return this.note(address, "alone");
         if (!test && version !== this.store.get(roomId).version) return this.note(address, "gone");
         const from = run.members.get(address)!.from;
@@ -420,14 +429,15 @@ export class Courses {
 
   /* ---------------- a run ---------------- */
 
-  private begin(roomId: string, course: Course, version: number, addresses: string[], test: boolean, cameFrom?: Tile): void {
+  private begin(roomId: string, plan: Course, version: number, addresses: string[], test: boolean, cameFrom?: Tile): void {
     const now = this.host.now();
     const fail = (list: string[]): void => list.forEach((a) => this.note(a, "cannotStart"));
     if (test && (this.runsIn(roomId) >= RUNS_PER_ROOM + 1 || this.runs.size >= RUNS_MAX)) return this.note(addresses[0]!, "runsFull");
     // The owner may have built on it since.
-    const broken = this.problems(roomId, course).some((p) => p.code === "badTile" || p.code === "badPlatform");
+    const broken = this.problems(roomId, plan).some((p) => p.code === "badTile" || p.code === "badPlatform");
     if (broken) return fail(addresses);
 
+    const course = rollCourse(plan);
     const spawns = course.parts.filter((p) => p.kind === "spawn");
     const own = course.mode === "teams" ? teamsOf(course) : [0];
     const teams = own.length ? own : [1];
@@ -467,10 +477,10 @@ export class Courses {
     for (const p of course.parts) for (const t of partTiles(p)) walls.delete(key(t)) && at.delete(key(t));
     for (const p of course.parts) if (p.kind !== "platform" && p.kind !== "wall") at.set(key(p), p);
     const run: Run = {
-      id: this.nextId++, roomId, test, version, course, at, walls, phase: "ready",
+      id: this.nextId++, roomId, test, version, plan, course, at, walls, phase: "ready",
       startsAt: now + READY_MS, endsAt: now + READY_MS + course.seconds * 1000, overAt: 0,
       members, sides: sides.filter((s) => [...members.values()].some((m) => m.side === s)),
-      shared: new Set(), trips: new Map(), results: null, started: new Map(), dirty: false, sentAt: now,
+      shared: new Set(), trips: new Map(), drops: new Map(), results: null, started: new Map(), dirty: false, sentAt: now,
     };
     for (const m of members.values()) {
       const names = run.started.get(m.side);
@@ -560,6 +570,7 @@ export class Courses {
 
     for (const m of run.members.values()) if (m.away === null) this.follow(run, m, now);
     this.platforms(run, now);
+    this.fallingTiles(run, now);
     for (const s of run.sides) this.keys(run, s, now);
     // The finish can open while somebody is standing on it.
     for (const m of run.members.values()) {
@@ -636,6 +647,16 @@ export class Courses {
         run.dirty = true;
         return true;
       }
+      case "drop":
+        if (this.fell(run, p, now)) {
+          this.fallDown(run, m);
+          return false;
+        }
+        if (!run.drops.has(p.id)) {
+          run.drops.set(p.id, now);
+          run.dirty = true;
+        }
+        return true;
       case "switch":
         if (!s.switches.has(p.id)) s.switches.add(p.id);
         else if (p.flip) s.switches.delete(p.id);
@@ -658,6 +679,31 @@ export class Courses {
         return true;
       default:
         return true;
+    }
+  }
+
+  private fell(run: Run, p: PartOf<"drop">, now: number): boolean {
+    const since = run.drops.get(p.id);
+    return since !== undefined && dropAt(p, now - since) === "gone";
+  }
+
+  private fallDown(run: Run, m: Member): void {
+    this.note(m.address, "fell");
+    this.putBack(run, m);
+    run.dirty = true;
+  }
+
+  private fallingTiles(run: Run, now: number): void {
+    for (const p of run.course.parts) {
+      const since = p.kind === "drop" ? run.drops.get(p.id) : undefined;
+      if (p.kind !== "drop" || since === undefined) continue;
+      const how = dropAt(p, now - since);
+      if (how === "shakes") continue;
+      for (const m of run.members.values()) if (m.away === null && m.doneMs === null && !m.ride && same(m.tile, p)) this.fallDown(run, m);
+      if (how === "back") {
+        run.drops.delete(p.id);
+        run.dirty = true;
+      }
     }
   }
 
@@ -805,6 +851,7 @@ export class Courses {
         id: run.id, test: run.test, phase: run.phase,
         elapsedMs: now - run.startsAt, leftMs: Math.max(0, run.endsAt - Math.max(now, run.startsAt)),
         on: [...s.on], score: s.score, step: s.step, taken: [...s.coins, ...run.shared], plates,
+        drops: Object.fromEntries([...run.drops].map(([id, at]) => [id, at - run.startsAt])),
         done: m.doneMs !== null, riding: !!m.ride, team: s.team,
         players: [...run.members.values()].map((o) => ({
           name: this.host.name(o.address), team: o.side.team, score: o.side.score, step: o.side.step, done: o.doneMs !== null, me: o === m,

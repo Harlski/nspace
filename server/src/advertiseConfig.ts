@@ -1,42 +1,14 @@
-import { HUB_ROOM_ID } from "./roomLayouts.js";
-import { isCampaignSlideDwellSec } from "./campaignVisibilityEconomics.js";
 
 export {
-  CAMPAIGN_REFERENCE_DWELL_SEC,
-  CAMPAIGN_SLIDE_DWELL_TIERS,
-  CAMPAIGN_NIM_PER_24H_VISIBLE_DEFAULT,
-  CAMPAIGN_VISIBILITY_NIM_PER_MINUTE_DEFAULT,
-  campaignNimPer24hVisible,
   campaignSlideDwellTiersForApi,
   campaignVisibilityEconomicsForApi,
   campaignPrepaidDisplayForApi,
-  campaignVisibilityLunaPerSecond,
   estimateCampaignDurationForApi,
-  estimateVisibilityMinutesFromFund,
-  estimateVisibilityMinutesFromLuna,
-  estimateVisibilityMsFromLuna,
-  formatVisibilityDuration,
   isCampaignSlideDwellSec,
-  lunaDrainForSlideDisplay,
   lunaDrainForVisibleMs,
   nimFor24hVisibility,
-  nimFor24hVisibilityAtReferenceDwell,
   type CampaignPrepaidDisplay,
 } from "./campaignVisibilityEconomics.js";
-
-/** Predefined Hub billboard anchors for paid mini-app campaigns (horizontal 4×1). */
-export const HUB_COMPETITION_BILLBOARD_SLOTS: ReadonlyArray<{
-  anchorX: number;
-  anchorZ: number;
-}> = [
-  { anchorX: -9, anchorZ: 7 },
-  { anchorX: -2, anchorZ: 7 },
-  { anchorX: 5, anchorZ: 7 },
-  { anchorX: -9, anchorZ: -8 },
-  { anchorX: 5, anchorZ: -8 },
-];
-
-export const COMPETITION_BILLBOARD_ROOM_ID = HUB_ROOM_ID;
 
 /** Shared Hub rotation - all approved campaigns in this mode loop together. */
 export const CAMPAIGN_PLACEMENT_ACTIVE_CAROUSEL = "active_carousel" as const;
@@ -47,11 +19,6 @@ export const CAMPAIGN_PLACEMENT_DEDICATED = "dedicated_anchor" as const;
 export type CampaignPlacementMode =
   | typeof CAMPAIGN_PLACEMENT_ACTIVE_CAROUSEL
   | typeof CAMPAIGN_PLACEMENT_DEDICATED;
-
-/** @deprecated use isCampaignSlideDwellSec */
-export function isCampaignDisplayIntervalSec(sec: number): boolean {
-  return isCampaignSlideDwellSec(sec);
-}
 
 export function campaignPlacementModesForApi(): Array<{
   id: CampaignPlacementMode;

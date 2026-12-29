@@ -1,5 +1,5 @@
 /** Both players choose in secret, then the server shows both choices at once. */
-import { fieldProblems, oneOf, other, whole, wholeArgs, type GameKind, type MoveRefusal, type Outcome, type Ref, type Round, type WorldShow } from "./types.js";
+import { fieldProblems, oneOf, other, whole, wholeArgs, type RoundKind, type MoveRefusal, type Outcome, type Ref, type Round, type WorldShow } from "./types.js";
 
 type SealedRules = {
   sealed: {
@@ -173,7 +173,7 @@ const amounts = (max: number) => (v: unknown): string | null => {
   return wrong ? `has a number that ${wrong}` : null;
 };
 
-export const sealedKind: GameKind = {
+export const sealedKind: RoundKind = {
   capability: "sealed",
   calls: ["sealed.submit"],
   parts: ["sealed"],

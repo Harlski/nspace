@@ -13,6 +13,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 | [friends.md](friends.md) | Friends, availability, requests, parties and travel |
 | [homes.md](homes.md) | Personal rooms, door permissions, displays and guestbook |
 | [experiences.md](experiences.md) | Building and playing an experience in a player room |
+| [experience-hall.md](experience-hall.md) | Games of the server itself: lines, runs, leaderboards, how to add one |
 | [world-map.md](world-map.md) | World map, previews, live activities and bookmarks |
 | [build.md](build.md) | Stack, world model, authority, rendering, high-level message flow |
 | [build_menu.md](build_menu.md) | **Build bottom dock** — component names, selection vs placement, how to reference UI in feedback |
@@ -75,6 +76,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 | [addons/overview.md](addons/overview.md) | **Games on Nimiq Space** - how they work, what is possible and what is not. Everything in `addons/` listed here is also public at **`/docs`** |
 | [addons/for-agents.md](addons/for-agents.md) | The same for AI agents: a prompt to copy, the contract, how to test |
 | [addons/making-a-game.md](addons/making-a-game.md) | **Make a game for Nimiq Space** - template, lab, `addon.json`, `space.js`, sending it in |
+| [addons/worlds.md](addons/worlds.md), [addons/open-places.md](addons/open-places.md) | Games with a world of their own: halls, rooms on the clock, ways to play, banners, state and calls |
 | [addons/proposing-a-change.md](addons/proposing-a-change.md) | Ask for a new setting, kind of game, limit or rule; [template](addons/proposals/template.md) |
 | [addons/guidelines.md](addons/guidelines.md) | **Addon submissions** - rules (valid, faithful, not malicious), how a review is done, dependency check |
 | [patchnote/README.md](../patchnote/README.md) | **Patch notes** per version: `versions/<version>/reasons.md` + `public/` (brief, players, operators, developers; optional **hotfix**); start from `versions/UNRELEASED/` |

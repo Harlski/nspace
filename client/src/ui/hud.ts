@@ -11,7 +11,6 @@ import {
   isPlainCubeTerrain,
   normalizeBlockPrismParts,
   resolveBlockColorRgb,
-  resolveTeleporterPillarColorRgb,
   TELEPORTER_DEFAULT_PILLAR_COLOR_RGB,
 } from "../game/blockStyle.js";
 // worldcup: seasonal soccer (feature-flagged, deletable). Country names also label the year-round profile flag chip.
@@ -130,22 +129,13 @@ import { quietRefresh } from "./quietRefresh.js";
 import { createOnlinePlayersMenu } from "./onlinePlayersMenu.js";
 import type { OnlinePlayerWire } from "../net/ws.js";
 import { answerLimit } from "../net/answerLimit.js";
-import {
-  createObjectPrefabAuthoringUi,
-  nimToLunaString,
-  type ObjectPrefabAuthoringUi,
-  type PrefabBbox,
-} from "./objectPrefabAuthoring.js";
+import { createObjectPrefabAuthoringUi, type ObjectPrefabAuthoringUi } from "./objectPrefabAuthoring.js";
 import { createPrefabDockPickerUi } from "./prefabDockPicker.js";
 import {
   navigateAwayConfirmCopy,
   type NavigateAwayConfirmRequest,
 } from "./navigateAwayConfirm.js";
-import {
-  buildDockContextParamVisible,
-  type BuildDockContextParamId,
-  type BuildDockContextTool,
-} from "./buildDockContextParams.js";
+import { buildDockContextParamVisible, type BuildDockContextTool } from "./buildDockContextParams.js";
 import { createColorField, type ColorField } from "./colorField.js";
 import { mountHeaderMarquee } from "./headerMarquee.js";
 import { createForumPanel, type ForumPanel } from "../forum/panel.js";
@@ -410,8 +400,6 @@ export function createHud(
   }) => HTMLElement;
   /** Active sticky whisper target (chip) that plain chat-input messages are sent to, or null. */
   getWhisperTarget: () => { address: string; name: string } | null;
-  /** Clear the active whisper target chip (back to public chat). */
-  clearWhisperTarget: () => void;
   /**
    * Supplies the current room roster + self address to the whisper recipient typeahead
    * (the `/w` picker and `/r` fallback). Recent whisper partners are tracked internally.
@@ -460,7 +448,6 @@ export function createHud(
   onTeleporterSetClick: (fn: (() => void) | null) => void;
   triggerTeleporterDestinationOpen: () => void;
   getTeleporterConfigureTile: () => { x: number; z: number; y: number } | null;
-  onTeleporterDestinationSummaryClick: (fn: (() => void) | null) => void;
   /** Action Wheel: radial self-menu around the player (right-click / long-press self). */
   showActionWheel: (
     anchorX: number,
@@ -500,7 +487,7 @@ export function createHud(
         ) => void;
       };
       /** Community games that can be started here. */
-      communityGames?: readonly { id: string; icon: string; title: string }[];
+      communityGames?: readonly { id: string; icon: string; title: string; world: boolean; playing: number }[];
       onStartGame?: (id: string) => void;
     },
     /** Snapped floor tile when opened; wheel closes after the player walks to another tile. */
@@ -544,15 +531,10 @@ export function createHud(
       onFreeze?: (address: string, freeze: boolean) => void;
     }
   ) => void;
-  hideOtherPlayerContextMenu: () => void;
   /** Close other-player context menu and profile overlay (e.g. before local move). */
   dismissOtherPlayerOverlays: () => void;
-  /** Open the in-game profile card for the signed-in wallet (top bar identicon / address). */
-  openOwnPlayerProfile: () => void;
   /** Open or close the signed-in player's profile card (`C`). */
   toggleOwnPlayerProfile: () => void;
-  /** Open the achievements window (signed-in players). */
-  openAchievementsPanel: () => void;
   /** Open or close the achievements window (`Y`). */
   toggleAchievementsPanel: () => void;
   /** Long-press on the bottom-right Player Menu opens the avatar-centred Action Wheel. */
@@ -611,20 +593,18 @@ export function createHud(
   isWorldcupBallModeActive: () => boolean;
   onBuildToolSelect: (
     fn: (
-      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
+      tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "game-banner" | "dice" | "prefab"
     ) => void
   ) => void;
   deactivateTeleporterMode: () => void;
   isGateModeActive: () => boolean;
   deactivateGateMode: () => void;
   isUnlockPadModeActive: () => boolean;
-  deactivateUnlockPadMode: () => void;
   isAttentionMarkerModeActive: () => boolean;
-  deactivateAttentionMarkerMode: () => void;
   isSaleDisplayModeActive: () => boolean;
   isPatronsBoardModeActive: () => boolean;
+  isGameBannerModeActive: () => boolean;
   isDiceModeActive: () => boolean;
-  deactivateSaleDisplayMode: () => void;
   getAttentionMarkerHoverHeight: () => number;
   setAttentionMarkerHoverHeight: (h: number) => void;
   onAttentionMarkerHoverHeightChange: (fn: ((h: number) => void) | null) => void;
@@ -646,19 +626,15 @@ export function createHud(
   setRoomDeployablesAllowedUi: (visible: boolean, allowed: boolean) => void;
   clearRoomEntrySpawnPickUi: () => void;
   isRoomEntrySpawnPickArmed: () => boolean;
-  isDeployableArmed: () => boolean;
-  getArmedDeployableSku: () => string | null;
   /** Docked Bag of owned Deployables (opened with I or Player Menu → Bag). */
   usableBag: UsableBag;
   /** I key: false when the Bag is unavailable (guest session). */
   toggleUsableBag: () => boolean;
-  clearDeployableArm: () => void;
   showGateContextMenu: (
     clientX: number,
     clientY: number,
     opts: { onOpen: () => void }
   ) => void;
-  hideGateContextMenu: () => void;
   /** Walk mode: right-click / long-press walkable tile or mineable block (uses unified world context menu). */
   showWorldTileContextMenu: (
     clientX: number,
@@ -852,11 +828,6 @@ export function createHud(
             onOpenDestinationPicker: () => void;
             onRecolor?: (colorRgb: number) => void;
             colorRgb: number;
-            onCommitDestination: (
-              destRoomId: string,
-              destX: number,
-              destZ: number
-            ) => void;
           };
           onRemove: () => void;
           onMove: () => void;
@@ -873,6 +844,8 @@ export function createHud(
             title?: string;
             /** Left out when there is nothing to edit. */
             onEdit?: () => void;
+            /** Instead of "Edit". */
+            editLabel?: string;
             /** Shows the two turn buttons. */
             onRotate?: (delta: -1 | 1) => void;
             onMove: () => void;
@@ -921,7 +894,6 @@ export function createHud(
     players: readonly PlayerState[];
     onSave: (addresses: string[]) => void;
   }) => void;
-  hideGateAclEditor: () => void;
   setTeleporterEditFields: (p: {
     destRoomId: string;
     destX: number;
@@ -1127,12 +1099,6 @@ export function createHud(
   showNavigateAwayConfirm: (p: import("./navigateAwayConfirm.js").NavigateAwayConfirmRequest) => void;
   /** Reusable yes/no confirm dialog; resolves true when confirmed, false otherwise. */
   showConfirm: (p: import("./confirmDialog.js").ConfirmRequest) => Promise<boolean>;
-  /** @deprecated Use {@link showNavigateAwayConfirm} with `kind: "external"`. */
-  showBillboardExternalVisitConfirm: (p: {
-    url: string;
-    displayName: string;
-    onConfirm: () => void;
-  }) => void;
   /** Tile of the sign whose bubble is showing, or null. */
   getSignBubbleTile: () => { x: number; z: number } | null;
   /** Viewport point just above that sign; positions the bubble (null hides it off-screen). */
@@ -1147,10 +1113,8 @@ export function createHud(
   } | null) => void;
   setDebugText: (text: string) => void;
   isDebugPanelVisible: () => boolean;
-  setDebugPanelVisible: (visible: boolean) => void;
   /** Feed one server round-trip-time sample (ms) into the debug latency graph. */
   pushLatencySample: (ms: number) => void;
-  clearLatencySamples: () => void;
   setCanvasLeaderboardVisible: (visible: boolean) => void;
   updateCanvasLeaderboard: (leaders: Array<{ address: string; bestMs: number }>) => void;
   setCanvasTimer: (timeRemaining: number) => void;
@@ -1809,7 +1773,7 @@ export function createHud(
     e.preventDefault();
     setNimTipVisible(nimTip.hidden);
   });
-  let worldFeatures: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false };
+  let worldFeatures: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false, hall: false };
   let worldPanelHandler: (id: WorldPanel, player?: string) => void = () => {};
   let membershipOpenHandler: () => void = () => {};
   let onlineMenuHandlers = {
@@ -2199,6 +2163,15 @@ export function createHud(
       '<path d="M22 14.5h20" stroke="#f6c445" stroke-width="3" stroke-linecap="round"/>' +
       '<path d="M30 26h17M30 37h12M30 48h15" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>' +
       '<circle cx="20" cy="26" r="4.4" fill="#ff8ad4"/><circle cx="20" cy="37" r="4.4" fill="#5eead4"/><circle cx="20" cy="48" r="4.4" fill="#fde047"/>' +
+    "</svg>"
+  )}`;
+  /** Build hotbar slot icon for the banner of a game: a golden frame with a hexagon in it. */
+  const GAME_BANNER_SLOT_ICON_URL = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<rect x="6" y="11" width="52" height="42" rx="2" fill="#7cc7f2" stroke="#d99a1e" stroke-width="6"/>' +
+      '<path d="M9 44q10-9 20-3t26-2v11H9z" fill="#3f8f5f"/>' +
+      '<path d="M26 20.5h12l6 10.5-6 10.5H26L20 31z" fill="#f6ae2d" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>' +
+      '<path d="M29.5 26.5v9l7-4.5z" fill="#1f2348"/>' +
     "</svg>"
   )}`;
   /** Build hotbar slot icon for the dice: one die, seen from a corner like the room. */
@@ -2735,75 +2708,8 @@ export function createHud(
   const topActions = document.createElement("div");
   topActions.className = "hud-top-actions";
 
-  const buildEditKindWrap = document.createElement("div");
-  buildEditKindWrap.className = "hud-build-bottom-dock__edit-scope";
-  buildEditKindWrap.hidden = true;
-  const BUILD_EDIT_KIND_OVERLAY_MQ = window.matchMedia(
-    "(pointer: coarse) and (max-width: 960px)"
-  );
-  const buildEditKindPicker = document.createElement("div");
-  buildEditKindPicker.className = "hud-build-bottom-dock__edit-kind-picker";
-  const buildEditKindTrigger = document.createElement("button");
-  buildEditKindTrigger.type = "button";
-  buildEditKindTrigger.className = "hud-build-bottom-dock__edit-kind-trigger";
-  buildEditKindTrigger.id = "hud-build-edit-kind-trigger";
-  buildEditKindTrigger.setAttribute("aria-haspopup", "listbox");
-  buildEditKindTrigger.setAttribute("aria-expanded", "false");
-  buildEditKindTrigger.setAttribute(
-    "aria-controls",
-    "hud-build-edit-kind-popover"
-  );
-  const buildEditKindTriggerLabel = document.createElement("span");
-  buildEditKindTriggerLabel.className =
-    "hud-build-bottom-dock__edit-kind-trigger-label";
-  buildEditKindTriggerLabel.textContent = "Objects";
-  const buildEditKindTriggerCaret = document.createElement("span");
-  buildEditKindTriggerCaret.className =
-    "hud-build-bottom-dock__edit-kind-trigger-caret";
-  buildEditKindTriggerCaret.setAttribute("aria-hidden", "true");
-  buildEditKindTriggerCaret.textContent = "▾";
-  buildEditKindTrigger.append(
-    buildEditKindTriggerLabel,
-    buildEditKindTriggerCaret
-  );
-  const buildEditKindSelect = document.createElement("select");
-  buildEditKindSelect.className = "hud-build-bottom-dock__edit-kind-select";
-  buildEditKindSelect.id = "hud-build-edit-kind";
-  buildEditKindSelect.setAttribute("aria-label", "What to edit");
-  const buildEditOptObjects = document.createElement("option");
-  buildEditOptObjects.value = "objects";
-  buildEditOptObjects.textContent = "Objects";
-  const buildEditOptRoom = document.createElement("option");
-  buildEditOptRoom.value = "room";
-  buildEditOptRoom.textContent = "Room";
-  buildEditKindSelect.appendChild(buildEditOptObjects);
-  buildEditKindSelect.appendChild(buildEditOptRoom);
-  const buildEditKindPopover = document.createElement("div");
-  buildEditKindPopover.className =
-    "hud-build-bottom-dock__edit-kind-popover";
-  buildEditKindPopover.id = "hud-build-edit-kind-popover";
-  buildEditKindPopover.hidden = true;
-  buildEditKindPopover.setAttribute("role", "listbox");
-  buildEditKindPopover.setAttribute("aria-label", "What to edit");
-  const buildEditKindOptObjectsBtn = document.createElement("button");
-  buildEditKindOptObjectsBtn.type = "button";
-  buildEditKindOptObjectsBtn.className =
-    "hud-build-bottom-dock__edit-kind-popover-option";
-  buildEditKindOptObjectsBtn.dataset.value = "objects";
-  buildEditKindOptObjectsBtn.setAttribute("role", "option");
-  buildEditKindOptObjectsBtn.textContent = "Objects";
-  const buildEditKindOptRoomBtn = document.createElement("button");
-  buildEditKindOptRoomBtn.type = "button";
-  buildEditKindOptRoomBtn.className =
-    "hud-build-bottom-dock__edit-kind-popover-option";
-  buildEditKindOptRoomBtn.dataset.value = "room";
-  buildEditKindOptRoomBtn.setAttribute("role", "option");
-  buildEditKindOptRoomBtn.textContent = "Room";
-  buildEditKindPopover.append(
-    buildEditKindOptObjectsBtn,
-    buildEditKindOptRoomBtn
-  );
-  buildEditKindPicker.append(buildEditKindTrigger, buildEditKindSelect);
+  /** What the build bar edits: objects, or the room itself (floor and settings). */
+  let buildEditKind: "objects" | "room" = "objects";
   const buildDockRotateScope = document.createElement("div");
   buildDockRotateScope.className = "hud-build-bottom-dock__rotate-scope";
   buildDockRotateScope.hidden = true;
@@ -2919,7 +2825,6 @@ export function createHud(
   buildDockClaimToggle.setAttribute("aria-pressed", "false");
   buildDockClaimToggle.title = "Place gold, mineable blocks (admin)";
   buildDockClaimToggle.setAttribute("aria-label", "Place gold mineable blocks");
-  buildEditKindWrap.append(buildEditKindPicker);
   /**
    * Build hotbar selection toolbar: rotate / walk-through / gate ACL / delete / prefab
    * Place+Cancel / admin Gold, plus Deselect. Floats next to the selected object when an
@@ -3038,16 +2943,11 @@ export function createHud(
     const objectsOk = roomAllowPlaceBlocks;
     /* Phones have no B key, so there a guest who may build here gets the button too. */
     buildQuickBtn.hidden = !roomBuildable() || (buildQuickGuestMode && !mobilePlayHost);
-    buildEditOptObjects.disabled = !objectsOk;
-    buildEditOptRoom.disabled = !roomAllowExtraFloor;
     if (objectsOk && !roomAllowExtraFloor) {
-      buildEditKindSelect.value = "objects";
+      buildEditKind = "objects";
     } else if (!objectsOk && roomAllowExtraFloor) {
-      buildEditKindSelect.value = "room";
+      buildEditKind = "room";
     }
-    buildEditKindOptObjectsBtn.disabled = !objectsOk;
-    buildEditKindOptRoomBtn.disabled = !roomAllowExtraFloor;
-    syncBuildEditKindTriggerFromSelect();
   }
 
   ui.appendChild(signboardTooltip);
@@ -3327,12 +3227,11 @@ export function createHud(
       action: "raise" | "cancel" | "join" | "leave" | "start"
     ) => void;
   } | null = null;
-  let actionWheelCommunityGames: readonly { id: string; icon: string; title: string }[] = [];
+  let actionWheelCommunityGames: readonly { id: string; icon: string; title: string; world: boolean; playing: number }[] = [];
   let actionWheelStartGame: ((id: string) => void) | null = null;
   let actionWheelGamesPage = 0;
   let actionWheelDeployables: Array<{ sku: string; label: string; glyph: string }> = [];
   let actionWheelArmDeployHandler: ((sku: string) => void) | null = null;
-  let deployableArmSku: string | null = null;
   let actionWheelOpenedFloor: FloorTile | null = null;
   let actionWheelOutsideBound = false;
   /** Ignore dismiss taps briefly after open (Pay WebView can redispatch pointerdown). */
@@ -3485,10 +3384,11 @@ export function createHud(
       },
     };
   }
-  const communityGameSlices = (): ActionWheelSlice[] =>
-    actionWheelCommunityGames.map((g) => ({
+  /** `world`: the ones with a world of their own. The others are played here. */
+  const communityGameSlices = (world: boolean): ActionWheelSlice[] =>
+    actionWheelCommunityGames.filter((g) => g.world === world).map((g) => ({
       glyph: g.icon,
-      label: g.title,
+      label: g.playing > 0 ? `${g.title} · ${g.playing}` : g.title,
       ariaLabel: g.title,
       activate: () => {
         actionWheelStartGame?.(g.id);
@@ -3600,7 +3500,6 @@ export function createHud(
           label: item.label.slice(0, 8),
           ariaLabel: `Deploy ${item.label}`,
           activate: () => {
-            deployableArmSku = item.sku;
             actionWheelArmDeployHandler?.(item.sku);
             closeActionWheel();
           },
@@ -3654,7 +3553,9 @@ export function createHud(
       if (tag?.available) {
         items.push(mosquitoTagGamesSlice(tag));
       }
-      items.push(...communityGameSlices());
+      items.push(...communityGameSlices(false));
+      // Somebody may be there already.
+      items.unshift(...communityGameSlices(true));
       return fillHexSlots(back, placeSlices(gamesWheelPage(items)));
     }
     if (actionWheelLevel === "mosquitoTag") {
@@ -3710,7 +3611,7 @@ export function createHud(
         ariaLabel: "Soccer 1v1",
         activate: () => pushActionWheelLevel("soccer1v1"),
       };
-      return fillHexSlots(back, placeSlices(gamesWheelPage([soccer, ...communityGameSlices()])));
+      return fillHexSlots(back, placeSlices(gamesWheelPage([soccer, ...communityGameSlices(false)])));
     }
     // Soccer 1v1 leaf: raise a Challenge in this room, or open your Play Space.
     if (actionWheelLevel === "soccer1v1") {
@@ -4081,10 +3982,6 @@ export function createHud(
     "other-player-profile__username-input other-player-profile__username-input--inline";
   oppUsernameInput.maxLength = USERNAME_MAX_LEN;
   oppUsernameInput.size = USERNAME_MAX_LEN;
-  oppUsernameInput.style.setProperty(
-    "--profile-username-max-ch",
-    String(USERNAME_MAX_LEN)
-  );
   oppUsernameInput.autocomplete = "off";
   oppUsernameInput.setAttribute("aria-label", "Username");
   oppUsernameInput.hidden = true;
@@ -5213,6 +5110,7 @@ export function createHud(
       (otherPlayerCtxTarget?.displayName.trim() ||
         walletDisplayName(otherPlayerCtxTarget?.address ?? ""));
 
+    otherPlayerCtxBody.classList.toggle("other-player-ctx__body--many", panel.rows.length > 5);
     for (const row of panel.rows) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -6821,6 +6719,7 @@ export function createHud(
             <option value="attention-marker">Attention Marker</option>
             <option value="sale-display">Sale Display</option>
             <option value="patrons-board">Patrons board</option>
+            <option value="game-banner">Game banner</option>
             <option value="dice">Dice</option>
             <option value="prefab">Prefab</option>
           </select>
@@ -7520,7 +7419,7 @@ export function createHud(
   function syncBuildDockRotateChrome(): void {
     const roomEdit =
       hudPlayMode === "floor" ||
-      (hudPlayMode === "build" && buildEditKindSelect.value === "room");
+      (hudPlayMode === "build" && buildEditKind === "room");
     const selection = isBuildObjectSelectionActive();
     const rotate = buildDockRotateApplicable() && !voxelTextModeActive;
     const prefabTouchPlace =
@@ -7638,6 +7537,7 @@ export function createHud(
           | "attention-marker"
           | "sale-display"
           | "patrons-board"
+          | "game-banner"
           | "dice"
           | "prefab"
       ) => void)
@@ -7692,7 +7592,7 @@ export function createHud(
   function syncBuildDockClaimToggle(): void {
     const roomEdit =
       hudPlayMode === "floor" ||
-      (hudPlayMode === "build" && buildEditKindSelect.value === "room");
+      (hudPlayMode === "build" && buildEditKind === "room");
     const selection = buildDockClaimSelectionApplicable();
     const blockTool =
       !signpostModeActive &&
@@ -7705,7 +7605,7 @@ export function createHud(
       tileInspectorToolSelect.value === "block";
     const placementContext =
       buildModeOn() &&
-      buildEditKindSelect.value !== "room" &&
+      buildEditKind !== "room" &&
       blockTool;
     const show =
       placementIsAdmin && !roomEdit && (selection || placementContext);
@@ -7855,6 +7755,7 @@ export function createHud(
   let saleDisplayModeActive = false;
   /** Patrons board tool (admin-only). */
   let patronsBoardModeActive = false;
+  let gameBannerModeActive = false;
   let diceModeActive = false;
   let attentionMarkerHoverHeight = 1;
   let attentionMarkerHoverHeightHandler: ((h: number) => void) | null = null;
@@ -7922,11 +7823,11 @@ export function createHud(
   };
   const BUILD_DOCK_TOOLS: Record<
     BuildDockCategoryId,
-    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab">
+    Array<"block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "game-banner" | "dice" | "prefab">
   > = {
     terrain: ["block"],
     buildings: ["teleporter", "gate", "dice", "unlock-pad", "attention-marker"],
-    props: ["signpost", "voxel-text", "billboard", "sale-display", "patrons-board"],
+    props: ["signpost", "voxel-text", "billboard", "sale-display", "patrons-board", "game-banner"],
     prefab: [],
   };
   let buildDockCategory: BuildDockCategoryId = "terrain";
@@ -8058,35 +7959,16 @@ export function createHud(
   const bhbLeaveBtn = bhbCross("Close build menu", "Close build");
   /** Lets go of the selected object: on its toolbar. */
   const bhbDeselectBtn = bhbCross("Deselect object", "Deselect");
-  const buildBottomDockTabs = document.createElement("div");
-  /* Legacy tab rows stay in the DOM as state holders; the hotbar category menu drives them. */
-  buildBottomDockTabs.className = "bhb-legacy-tabs";
-  buildBottomDockTabs.setAttribute("role", "toolbar");
-  buildBottomDockTabs.setAttribute("aria-label", "Build toolbar");
-  const buildBottomDockCategoryTabs = document.createElement("div");
-  buildBottomDockCategoryTabs.className = "hud-build-bottom-dock__category-tabs";
-  buildBottomDockCategoryTabs.setAttribute("role", "tablist");
-  buildBottomDockCategoryTabs.setAttribute("aria-label", "Build categories");
-  const buildDockTabByCategory = new Map<
-    BuildDockCategoryId,
-    HTMLButtonElement
-  >();
-  /** Objects-scope category tabs: Terrain / Props / Buildings / Prefab (keys 1–4 while dock open). */
+  /** Object categories: Blocks, Interactive, Display, Prefabs (Shift and 1–4). */
   function applyBuildDockCategory(cat: BuildDockCategoryId): boolean {
     if (buildBottomDock.hidden) return false;
     if (!roomAllowPlaceBlocks) return false;
     bhbPinnedCategory = null;
-    if (buildEditKindSelect.value !== "objects") {
-      buildEditKindSelect.value = "objects";
-      syncBuildEditKindTriggerFromSelect();
+    if (buildEditKind !== "objects") {
+      buildEditKind = "objects";
       onBuildEditKindChanged();
     }
     buildDockCategory = cat;
-    for (const [c, b] of buildDockTabByCategory) {
-      const on = c === cat;
-      b.setAttribute("aria-selected", on ? "true" : "false");
-      b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-    }
     if (cat === "prefab") {
       if (tileInspectorToolSelect.value !== "prefab") {
         tileInspectorToolSelect.value = "prefab";
@@ -8111,6 +7993,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "game-banner"
       | "dice"
       | "prefab";
     if (
@@ -8127,27 +8010,6 @@ export function createHud(
     }
     return true;
   }
-  for (const cat of BUILD_DOCK_CATEGORY_ORDER) {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "hud-build-bottom-dock__tab";
-    tab.setAttribute("role", "tab");
-    tab.dataset.category = cat;
-    tab.textContent = BUILD_DOCK_CATEGORY_LABEL[cat].toUpperCase();
-    const hotkey = String(BUILD_DOCK_CATEGORY_ORDER.indexOf(cat) + 1);
-    tab.title = `${BUILD_DOCK_CATEGORY_LABEL[cat]} (${hotkey})`;
-    tab.setAttribute("aria-keyshortcuts", hotkey);
-    tab.setAttribute("aria-selected", cat === buildDockCategory ? "true" : "false");
-    if (cat === buildDockCategory) {
-      tab.classList.add("hud-build-bottom-dock__tab--active");
-    }
-    tab.addEventListener("click", () => {
-      applyBuildDockCategory(cat);
-    });
-    buildDockTabByCategory.set(cat, tab);
-    buildBottomDockCategoryTabs.appendChild(tab);
-  }
-  buildBottomDockTabs.appendChild(buildBottomDockCategoryTabs);
 
   type BuildDockRoomCategoryId = "floor" | "roomSettings";
   const BUILD_DOCK_ROOM_CATEGORY_ORDER: BuildDockRoomCategoryId[] = [
@@ -8160,49 +8022,12 @@ export function createHud(
       roomSettings: "Room settings",
     };
   let buildDockRoomCategory: BuildDockRoomCategoryId = "floor";
-  const buildBottomDockRoomCategoryTabs = document.createElement("div");
-  buildBottomDockRoomCategoryTabs.className =
-    "hud-build-bottom-dock__category-tabs hud-build-bottom-dock__category-tabs--room";
-  buildBottomDockRoomCategoryTabs.setAttribute("role", "tablist");
-  buildBottomDockRoomCategoryTabs.setAttribute(
-    "aria-label",
-    "Room build categories"
-  );
-  buildBottomDockRoomCategoryTabs.hidden = true;
-  const buildDockRoomTabByCategory = new Map<
-    BuildDockRoomCategoryId,
-    HTMLButtonElement
-  >();
-  for (const cat of BUILD_DOCK_ROOM_CATEGORY_ORDER) {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "hud-build-bottom-dock__tab";
-    tab.setAttribute("role", "tab");
-    tab.dataset.roomCategory = cat;
-    tab.textContent = BUILD_DOCK_ROOM_CATEGORY_LABEL[cat].toUpperCase();
-    tab.setAttribute(
-      "aria-selected",
-      cat === buildDockRoomCategory ? "true" : "false"
-    );
-    if (cat === buildDockRoomCategory) {
-      tab.classList.add("hud-build-bottom-dock__tab--active");
-    }
-    tab.addEventListener("click", () => {
-      buildDockRoomCategory = cat;
-      for (const [c, b] of buildDockRoomTabByCategory) {
-        const on = c === cat;
-        b.setAttribute("aria-selected", on ? "true" : "false");
-        b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-      }
-      syncBuildDockRoomCategoryChrome();
-      syncBuildDockToolStrip();
-      requestAnimationFrame(() => updateBuildBottomDockInset());
-    });
-    buildDockRoomTabByCategory.set(cat, tab);
-    buildBottomDockRoomCategoryTabs.appendChild(tab);
+  function applyBuildDockRoomCategory(cat: BuildDockRoomCategoryId): void {
+    buildDockRoomCategory = cat;
+    syncBuildDockRoomCategoryChrome();
+    syncBuildDockToolStrip();
+    requestAnimationFrame(() => updateBuildBottomDockInset());
   }
-  buildBottomDockTabs.appendChild(buildBottomDockRoomCategoryTabs);
-  buildBottomDockTabs.appendChild(buildEditKindWrap);
 
   const buildBottomDockRowA = document.createElement("div");
   buildBottomDockRowA.className = "bhb-row";
@@ -8452,9 +8277,6 @@ export function createHud(
     if (buildDockPrefabCancelBtn.hidden) return;
     prefabPlaceCancelHandler?.();
   });
-  const buildDockContextGrid = buildBottomDockContext.querySelector(
-    ".bhb-context-grid"
-  ) as HTMLElement;
   const buildDockContextColor = buildBottomDockContext.querySelector(
     ".bhb-context-color"
   ) as HTMLElement;
@@ -8523,8 +8345,7 @@ export function createHud(
     bhbUndoBtn,
     bhbColorBtn,
     bhbMoreBtn,
-    bhbLeaveBtn,
-    buildBottomDockTabs
+    bhbLeaveBtn
   );
   buildBottomDockStack.appendChild(buildBottomDockPreviewSatellite);
   buildBottomDockStack.appendChild(bhbOptions);
@@ -8553,6 +8374,7 @@ export function createHud(
     | "attention-marker"
     | "sale-display"
     | "patrons-board"
+    | "game-banner"
     | "dice"
     | "prefab";
   let buildRooms: { label: string; open: () => void } | null = null;
@@ -8700,12 +8522,11 @@ export function createHud(
       if (!applyBuildDockCategory(entry.cat)) return false;
     } else {
       if (!buildDockRoomEditActive()) {
-        buildEditKindSelect.value = "room";
-        syncBuildEditKindTriggerFromSelect();
+        buildEditKind = "room";
         onBuildEditKindChanged();
       }
       if (!buildDockRoomEditActive()) return false;
-      buildDockRoomTabByCategory.get(entry.cat)?.click();
+      applyBuildDockRoomCategory(entry.cat);
     }
     setBhbCatMenuOpen(false);
     if (bhbOptionsSticky()) setBhbOptionsOpen(true);
@@ -8807,6 +8628,8 @@ export function createHud(
           img.src = VOXEL_TEXT_SLOT_ICON_URL;
         } else if (r.tool === "patrons-board") {
           img.src = PATRONS_BOARD_SLOT_ICON_URL;
+        } else if (r.tool === "game-banner") {
+          img.src = GAME_BANNER_SLOT_ICON_URL;
         } else if (r.tool === "dice") {
           img.src = DICE_SLOT_ICON_URL;
         } else if (g && r.tool === "block" && r.shape) {
@@ -8912,6 +8735,7 @@ export function createHud(
     );
     bhbCatBtn.classList.remove("bhb-cat--icon");
     bhbExperienceBtn.classList.remove("bhb-cat--icon");
+    buildBottomDock.classList.remove("bhb--small");
     for (const slot of [...recents, ...prefabs]) slot.hidden = false;
     bhbRecent.hidden = recents.length === 0;
     buildBottomDock.classList.add("bhb--measure");
@@ -8948,6 +8772,8 @@ export function createHud(
       bhbCatBtn.classList.add("bhb-cat--icon");
       if (tooWide(bhbCats)) bhbCatBtn.classList.remove("bhb-cat--icon");
     }
+    // An admin has the most tools, on a narrow phone.
+    if (tooWide(buildBottomDockRowA)) buildBottomDock.classList.add("bhb--small");
     buildBottomDock.classList.remove("bhb--measure");
   }
 
@@ -9012,7 +8838,7 @@ export function createHud(
       roomAllowExtraFloor
     ) {
       /* Permission went away while this tab was open: fall back to Floor. */
-      buildDockRoomTabByCategory.get("floor")?.click();
+      applyBuildDockRoomCategory("floor");
       return;
     }
     bhbCatLabel.textContent = bhbEntryLabel(entry);
@@ -9216,111 +9042,14 @@ export function createHud(
   buildDockCubeRotPopover.appendChild(buildDockCubeRotPopoverInner);
   ui.appendChild(buildDockCubeRotPopover);
 
-  ui.appendChild(buildEditKindPopover);
-
-  function syncBuildEditKindTriggerFromSelect(): void {
-    const room = buildEditKindSelect.value === "room";
-    buildEditKindTriggerLabel.textContent = room ? "Room" : "Objects";
-    buildEditKindOptObjectsBtn.setAttribute(
-      "aria-selected",
-      room ? "false" : "true"
-    );
-    buildEditKindOptRoomBtn.setAttribute(
-      "aria-selected",
-      room ? "true" : "false"
-    );
-  }
-
-  function layoutBuildEditKindPopover(): void {
-    if (buildEditKindPopover.hidden) return;
-    const margin = 8;
-    const ar = buildEditKindTrigger.getBoundingClientRect();
-    const pr = buildEditKindPopover.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let left = ar.left;
-    left = Math.max(margin, Math.min(left, vw - margin - pr.width));
-    let top = ar.bottom + margin;
-    if (top + pr.height > vh - margin) {
-      top = ar.top - pr.height - margin;
-    }
-    top = Math.max(margin, Math.min(top, vh - margin - pr.height));
-    buildEditKindPopover.style.left = `${left}px`;
-    buildEditKindPopover.style.top = `${top}px`;
-  }
-
-  function setBuildEditKindOverlayOpen(open: boolean): void {
-    if (!BUILD_EDIT_KIND_OVERLAY_MQ.matches) {
-      buildEditKindPopover.hidden = true;
-      buildEditKindTrigger.setAttribute("aria-expanded", "false");
-      buildEditKindTrigger.classList.remove(
-        "hud-build-bottom-dock__edit-kind-trigger--open"
-      );
-      return;
-    }
-    if (!open) {
-      buildEditKindPopover.hidden = true;
-      buildEditKindTrigger.setAttribute("aria-expanded", "false");
-      buildEditKindTrigger.classList.remove(
-        "hud-build-bottom-dock__edit-kind-trigger--open"
-      );
-      return;
-    }
-    setBuildDockCubeRotPopoverOpen(false);
-    buildEditKindPopover.hidden = false;
-    buildEditKindTrigger.setAttribute("aria-expanded", "true");
-    buildEditKindTrigger.classList.add(
-      "hud-build-bottom-dock__edit-kind-trigger--open"
-    );
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => layoutBuildEditKindPopover());
-    });
-  }
-
-  watchLayer(buildEditKindPopover, "build-edit-kind", () => setBuildEditKindOverlayOpen(false));
-
-  buildEditKindTrigger.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!BUILD_EDIT_KIND_OVERLAY_MQ.matches) return;
-    setBuildEditKindOverlayOpen(buildEditKindPopover.hidden);
-  });
-
-  for (const btn of [buildEditKindOptObjectsBtn, buildEditKindOptRoomBtn]) {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (btn.disabled) return;
-      const value = btn.dataset.value === "room" ? "room" : "objects";
-      if (buildEditKindSelect.value !== value) {
-        buildEditKindSelect.value = value;
-        syncBuildEditKindTriggerFromSelect();
-        onBuildEditKindChanged();
-      }
-      setBuildEditKindOverlayOpen(false);
-    });
-  }
-
-  BUILD_EDIT_KIND_OVERLAY_MQ.addEventListener("change", () => {
-    setBuildEditKindOverlayOpen(false);
-  });
-
   function resetBuildDockRoomCategoryToFloor(): void {
     buildDockRoomCategory = "floor";
-    for (const [c, b] of buildDockRoomTabByCategory) {
-      const on = c === "floor";
-      b.setAttribute("aria-selected", on ? "true" : "false");
-      b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-    }
   }
 
   /** Terrain tab + block tool - used when closing build so reopening does not stay on Prefab. */
   function resetBuildDockCategoryToTerrain(): void {
     bhbPinnedCategory = null;
     buildDockCategory = "terrain";
-    for (const [c, b] of buildDockTabByCategory) {
-      const on = c === "terrain";
-      b.setAttribute("aria-selected", on ? "true" : "false");
-      b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-    }
     if (objectPrefabAuthoring.isSaveModeActive()) {
       objectPrefabAuthoring.setMode("place");
     }
@@ -9337,11 +9066,9 @@ export function createHud(
 
   /** Objects scope + Floor tab - used when closing build or opening it fresh. */
   function resetBuildEditScopeToObjects(): void {
-    buildEditKindSelect.value = "objects";
-    syncBuildEditKindTriggerFromSelect();
+    buildEditKind = "objects";
     resetBuildDockRoomCategoryToFloor();
     resetBuildDockCategoryToTerrain();
-    setBuildEditKindOverlayOpen(false);
   }
 
   function hueDockPanelShapeInsertRef(): ChildNode {
@@ -9412,7 +9139,7 @@ export function createHud(
   }
 
   function toolLabelDock(
-    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
+    t: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "game-banner" | "dice" | "prefab"
   ): string {
     if (t === "block") return "Cube";
     if (t === "signpost") return "Signpost";
@@ -9423,6 +9150,7 @@ export function createHud(
     if (t === "attention-marker") return "Attention Marker";
     if (t === "sale-display") return "Sale Display";
     if (t === "patrons-board") return "Patrons board";
+    if (t === "game-banner") return "Game banner";
     if (t === "dice") return diceToolLabel();
     if (t === "prefab") return "Prefab";
     return "Billboard";
@@ -9448,6 +9176,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "game-banner"
       | "dice"
       | "prefab";
     if (tool === "block" && buildDockCategory !== "prefab") {
@@ -9463,7 +9192,7 @@ export function createHud(
   }
 
   function categoryForToolDock(
-    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "game-banner" | "dice" | "prefab"
   ): BuildDockCategoryId {
     if (tool === "prefab") return "prefab";
     for (const c of BUILD_DOCK_CATEGORY_ORDER) {
@@ -9563,22 +9292,10 @@ export function createHud(
     const allowSave = objectPrefabAuthoring.getAllowPublish();
     const saveMode = objectPrefabAuthoring.isSaveModeActive();
     const selectedId = objectPrefabAuthoring.getSelectedDesignId();
-    const showPrefabCreate = allowSave;
-    /* Library is always offered so players can browse and pin prefabs, even before any exist. */
-    const showPrefabLibrary = true;
-    buildBottomDockToolsEmpty.textContent = allowSave
-      ? designs.length === 0
-        ? "Open Library to choose prefabs for the build menu."
-        : "No prefabs yet - use Create to capture one."
-      : designs.length === 0
-        ? "Open Library to choose prefabs for the build menu."
-        : "No prefabs yet.";
-    buildBottomDockToolsEmpty.hidden =
-      showPrefabCreate || showPrefabLibrary || designs.length > 0;
+    buildBottomDockToolsEmpty.hidden = true;
 
     const mkCard = (
       label: string,
-      sublabel: string,
       active: boolean,
       onClick: () => void,
       extraClass?: string
@@ -9598,58 +9315,40 @@ export function createHud(
       lab.className = "hud-build-bottom-dock__tool-card-label";
       lab.textContent = label;
       card.appendChild(lab);
-      if (sublabel) {
-        const sub = document.createElement("span");
-        sub.className = "hud-build-bottom-dock__tool-card-sublabel";
-        sub.textContent = sublabel;
-        card.appendChild(sub);
-      }
       card.addEventListener("click", onClick);
       return card;
     };
 
-    if (showPrefabCreate || showPrefabLibrary) {
-      const prefabActions = document.createElement("div");
-      prefabActions.className = "hud-build-bottom-dock__prefab-actions";
-      if (showPrefabCreate) {
-        const createCard = mkCard(
-          "CREATE",
-          "",
-          saveMode,
-          () => activatePrefabDockSelection("save"),
-          "hud-build-bottom-dock__prefab-save-card"
-        );
-        createCard.querySelector(".hud-build-bottom-dock__tool-card-icon")!.innerHTML =
-          '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
-        createCard.setAttribute("aria-label", "Create prefab");
-        createCard.title = "Create prefab: capture blocks from this room";
-        prefabActions.appendChild(createCard);
-      }
-      if (showPrefabLibrary) {
-        const libraryCard = mkCard(
-          "LIBRARY",
-          "",
-          prefabDockPicker.isOpen(),
-          () => openPrefabLibraryPicker(),
-          "hud-build-bottom-dock__prefab-library-card"
-        );
-        libraryCard.querySelector(
-          ".hud-build-bottom-dock__tool-card-icon"
-        )!.innerHTML =
-          '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>';
-        libraryCard.setAttribute("aria-label", "Prefab library");
-        libraryCard.title = "Prefab library: pick prefabs to place";
-        prefabActions.appendChild(libraryCard);
-      }
-      const firstDesignCard = buildBottomDockTools.querySelector(
-        ".hud-build-bottom-dock__prefab-design-card"
+    const prefabActions = document.createElement("div");
+    prefabActions.className = "hud-build-bottom-dock__prefab-actions";
+    if (allowSave) {
+      const createCard = mkCard(
+        "CREATE",
+        saveMode,
+        () => activatePrefabDockSelection("save"),
+        "hud-build-bottom-dock__prefab-save-card"
       );
-      if (firstDesignCard) {
-        buildBottomDockTools.insertBefore(prefabActions, firstDesignCard);
-      } else {
-        buildBottomDockTools.appendChild(prefabActions);
-      }
+      createCard.querySelector(".hud-build-bottom-dock__tool-card-icon")!.innerHTML =
+        '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+      createCard.setAttribute("aria-label", "Create prefab");
+      createCard.title = "Create prefab: capture blocks from this room";
+      prefabActions.appendChild(createCard);
     }
+    /* Library is always offered so players can browse and pin prefabs, even before any exist. */
+    const libraryCard = mkCard(
+      "LIBRARY",
+      prefabDockPicker.isOpen(),
+      () => openPrefabLibraryPicker(),
+      "hud-build-bottom-dock__prefab-library-card"
+    );
+    libraryCard.querySelector(
+      ".hud-build-bottom-dock__tool-card-icon"
+    )!.innerHTML =
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>';
+    libraryCard.setAttribute("aria-label", "Prefab library");
+    libraryCard.title = "Prefab library: pick prefabs to place";
+    prefabActions.appendChild(libraryCard);
+    buildBottomDockTools.appendChild(prefabActions);
 
     const prefabThumbRows: { id: string; img: HTMLImageElement }[] = [];
     for (const d of designs) {
@@ -9782,7 +9481,7 @@ export function createHud(
   function buildDockRoomEditActive(): boolean {
     return (
       hudPlayMode === "floor" ||
-      (hudPlayMode === "build" && buildEditKindSelect.value === "room")
+      (hudPlayMode === "build" && buildEditKind === "room")
     );
   }
 
@@ -9797,17 +9496,11 @@ export function createHud(
     roomFloorTool = tool;
     if (!buildModeOn()) return;
     if (!buildDockRoomEditActive()) {
-      buildEditKindSelect.value = "room";
-      syncBuildEditKindTriggerFromSelect();
+      buildEditKind = "room";
       onBuildEditKindChanged();
     }
     if (buildDockRoomCategory !== "floor") {
       buildDockRoomCategory = "floor";
-      for (const [c, b] of buildDockRoomTabByCategory) {
-        const on = c === "floor";
-        b.setAttribute("aria-selected", on ? "true" : "false");
-        b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-      }
       syncBuildDockRoomCategoryChrome();
     }
     if (tool === "noWalk") {
@@ -9878,7 +9571,6 @@ export function createHud(
       label: string;
       aria: string;
       title: string;
-      disabled?: boolean;
     }> = [
       {
         id: "floor",
@@ -9917,10 +9609,6 @@ export function createHud(
         "hud-build-bottom-dock__tool-card hud-build-bottom-dock__room-floor-card";
       if (tool.id === roomFloorTool) {
         card.classList.add("hud-build-bottom-dock__tool-card--active");
-      }
-      if (tool.disabled) {
-        card.classList.add("hud-build-bottom-dock__tool-card--disabled");
-        card.disabled = true;
       }
       card.dataset.roomFloorTool = tool.id;
       card.setAttribute(
@@ -10059,7 +9747,8 @@ export function createHud(
         tid === "unlock-pad" ||
         tid === "attention-marker" ||
         tid === "sale-display" ||
-        tid === "patrons-board"
+        tid === "patrons-board" ||
+        tid === "game-banner"
       ) {
         return admin;
       }
@@ -10076,6 +9765,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "game-banner"
       | "dice"
       | "prefab";
     const terrainBlockOnly =
@@ -10211,6 +9901,7 @@ export function createHud(
         tid === "signpost" ||
         tid === "voxel-text" ||
         tid === "patrons-board" ||
+        tid === "game-banner" ||
         tid === "dice" ||
         tid === "attention-marker";
       if (isDockPreviewTool) {
@@ -10296,11 +9987,6 @@ export function createHud(
         }
         worldcupBallModeActive = true;
         buildDockCategory = "props";
-        for (const [c, b] of buildDockTabByCategory) {
-          const on = c === "props";
-          b.setAttribute("aria-selected", on ? "true" : "false");
-          b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-        }
         syncBuildDockToolStrip();
         syncBuildDockContextParams();
       });
@@ -10323,6 +10009,7 @@ export function createHud(
         tid !== "signpost" &&
         tid !== "voxel-text" &&
         tid !== "patrons-board" &&
+        tid !== "game-banner" &&
         tid !== "dice" &&
         tid !== "attention-marker"
       ) {
@@ -10341,9 +10028,11 @@ export function createHud(
         img.src = VOXEL_TEXT_SLOT_ICON_URL;
       } else if (img && tid === "patrons-board") {
         img.src = PATRONS_BOARD_SLOT_ICON_URL;
+      } else if (img && tid === "game-banner") {
+        img.src = GAME_BANNER_SLOT_ICON_URL;
       } else if (img && tid === "dice") {
         img.src = DICE_SLOT_ICON_URL;
-      } else if (img && tid !== "signpost" && tid !== "voxel-text" && tid !== "patrons-board" && tid !== "dice") {
+      } else if (img && tid !== "signpost" && tid !== "voxel-text" && tid !== "patrons-board" && tid !== "game-banner" && tid !== "dice") {
         thumbRows.push({ tid, img });
       }
     }
@@ -10383,6 +10072,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "game-banner"
       | "dice"
       | "prefab";
     const homeCategory = categoryForToolDock(tool);
@@ -10391,11 +10081,6 @@ export function createHud(
         ? bhbPinnedCategory
         : homeCategory;
     if (homeCategory === "prefab") bhbPinnedCategory = null;
-    for (const [c, b] of buildDockTabByCategory) {
-      const on = c === buildDockCategory;
-      b.setAttribute("aria-selected", on ? "true" : "false");
-      b.classList.toggle("hud-build-bottom-dock__tab--active", on);
-    }
     syncBuildDockToolStrip();
     syncBuildDockPlaceLabel();
     applyDockTerrainBlockPlacementChrome();
@@ -10403,11 +10088,6 @@ export function createHud(
 
   function syncBuildBottomDockLayoutMode(): void {
     const roomEdit = buildDockRoomEditActive();
-    buildBottomDockCategoryTabs.hidden = roomEdit;
-    buildBottomDockRoomCategoryTabs.hidden = !roomEdit;
-    buildBottomDockRowA.classList.remove(
-      "hud-build-bottom-dock__row--picker-hidden"
-    );
     if (roomEdit) {
       syncBuildDockRoomCategoryChrome();
     } else {
@@ -10425,109 +10105,20 @@ export function createHud(
     requestAnimationFrame(() => updateBuildBottomDockInset());
   }
 
-  function updateBuildBottomDockToolsRowHeight(): void {
-    if (buildBottomDock.hidden || buildBottomDockRowA.classList.contains(
-      "hud-build-bottom-dock__row--picker-hidden"
-    )) {
-      buildBottomDockRowA.style.removeProperty("--hud-build-dock-tools-row-height");
-      return;
-    }
-    const toolsH = Math.ceil(buildBottomDockTools.getBoundingClientRect().height);
-    buildBottomDockRowA.style.setProperty(
-      "--hud-build-dock-tools-row-height",
-      `${toolsH}px`
-    );
-  }
-
-  /**
-   * Portrait Pay: reparent the color column out of the parameters panel so `position: fixed`
-   * is not trapped by the panel's `backdrop-filter` / `overflow` containing block.
-   */
-  function mountBuildDockContextColorSpread(): void {
-    /* Hotbar: color always stays inside the options popover (no portrait spread). */
-    const colorHome = buildDockContextGrid;
-    if (buildDockContextColor.parentElement !== colorHome) {
-      colorHome.appendChild(buildDockContextColor);
-    }
-  }
-
-  /** Portrait Pay spread layout: measure params (left) and preview + color stack (right). */
-  function applyBuildDockSpreadFloatVars(): void {
-    if (mobilePlayLayoutMode !== "portrait" || buildBottomDock.hidden) {
-      ui.style.removeProperty("--hud-build-dock-context-height");
-      ui.style.removeProperty("--hud-build-dock-preview-height");
-      ui.style.removeProperty("--hud-build-dock-color-stack-height");
-      ui.style.removeProperty("--hud-build-dock-preview-color-gap");
-      return;
-    }
-
-    const floorShell =
-      buildBottomDockContext.classList.contains(
-        "hud-build-bottom-dock__context--floor"
-      ) && !buildBottomDockContext.hidden;
-
-    let contextH = 0;
-    if (!buildBottomDockContext.hidden && !floorShell) {
-      const h = Math.ceil(buildBottomDockContext.getBoundingClientRect().height);
-      if (h > 0) contextH = h;
-    }
-
-    let previewH = 0;
-    if (!buildBottomDockPreviewSatellite.hidden) {
-      const h = Math.ceil(
-        buildBottomDockPreviewSatellite.getBoundingClientRect().height
-      );
-      if (h > 0) previewH = h;
-    }
-
-    let colorStackH = 0;
-    if (!buildDockContextColor.hidden) {
-      const colorH = Math.ceil(
-        buildDockContextColor.getBoundingClientRect().height
-      );
-      if (colorH > 0) colorStackH = colorH;
-    }
-
-    const previewColorGap = previewH > 0 && colorStackH > 0 ? 6 : 0;
-    ui.style.setProperty("--hud-build-dock-context-height", `${contextH}px`);
-    ui.style.setProperty("--hud-build-dock-preview-height", `${previewH}px`);
-    ui.style.setProperty("--hud-build-dock-color-stack-height", `${colorStackH}px`);
-    ui.style.setProperty("--hud-build-dock-preview-color-gap", `${previewColorGap}px`);
-  }
-
-  function syncBuildDockSpreadFloatVars(): void {
-    mountBuildDockContextColorSpread();
-    applyBuildDockSpreadFloatVars();
-    requestAnimationFrame(() => applyBuildDockSpreadFloatVars());
-  }
-
   function updateBuildBottomDockInset(): void {
     if (buildBottomDock.hidden) {
       ui.style.setProperty("--hud-build-dock-height", "0px");
-      buildBottomDockRowA.style.removeProperty("--hud-build-dock-tools-row-height");
-      ui.style.removeProperty("--hud-build-dock-context-height");
-      ui.style.removeProperty("--hud-build-dock-preview-height");
-      ui.style.removeProperty("--hud-build-dock-color-stack-height");
-      ui.style.removeProperty("--hud-build-dock-preview-color-gap");
       syncHudAboveBottomBand();
       return;
     }
-    updateBuildBottomDockToolsRowHeight();
     const panelH = Math.ceil(buildBottomDockPanel.getBoundingClientRect().height);
     /* Hotbar: the preview satellite floats above the bar and never pushes the inset. */
-    const satelliteH = 0;
-    ui.style.setProperty(
-      "--hud-build-dock-height",
-      `${panelH + satelliteH}px`
-    );
-    syncBuildDockSpreadFloatVars();
+    ui.style.setProperty("--hud-build-dock-height", `${panelH}px`);
     syncHudAboveBottomBand();
   }
 
   function syncBuildBottomDockVisibility(): void {
     const show = buildModeOn() && roomBuildable();
-    if (!show) {
-    }
     buildBottomDock.hidden = !show;
     ui.classList.toggle("hud--build-bottom-dock-visible", show);
     syncBuildBottomDockLayoutMode();
@@ -10603,7 +10194,6 @@ export function createHud(
     if (buildDockRoomEditActive()) return;
     const { pyramid, hex, sphere, ramp } = buildDockContextShapeState();
     if (hex || pyramid || sphere || ramp) return;
-    setBuildEditKindOverlayOpen(false);
     buildDockCubeRotPopover.hidden = false;
     buildDockCubeRotTrigger.setAttribute("aria-expanded", "true");
     buildDockCubeRotTrigger.classList.add(
@@ -10638,14 +10228,6 @@ export function createHud(
           !buildDockCubeRotTrigger.contains(t)
         ) {
           setBuildDockCubeRotPopoverOpen(false);
-        }
-      }
-      if (!buildEditKindPopover.hidden) {
-        if (
-          !buildEditKindPopover.contains(t) &&
-          !buildEditKindTrigger.contains(t)
-        ) {
-          setBuildEditKindOverlayOpen(false);
         }
       }
     },
@@ -10830,9 +10412,6 @@ export function createHud(
     { capture: true }
   );
 
-  const tileInspectorPyramidBaseRow = tileInspectorRoot.querySelector(
-    "#tile-inspector-pyramid-base-row"
-  ) as HTMLElement | null;
   const tileInspectorPyramidBaseInput = tileInspectorRoot.querySelector(
     "#tile-inspector-pyramid-base"
   ) as HTMLInputElement | null;
@@ -10845,9 +10424,6 @@ export function createHud(
   const tileInspectorPyramidBaseInc = tileInspectorRoot.querySelector(
     "#tile-inspector-pyramid-base-inc"
   ) as HTMLButtonElement | null;
-  const tileInspectorHexWidthRow = tileInspectorRoot.querySelector(
-    "#tile-inspector-hex-width-row"
-  ) as HTMLElement | null;
   const tileInspectorHexWidthInput = tileInspectorRoot.querySelector(
     "#tile-inspector-hex-width"
   ) as HTMLInputElement | null;
@@ -10860,9 +10436,6 @@ export function createHud(
   const tileInspectorHexWidthInc = tileInspectorRoot.querySelector(
     "#tile-inspector-hex-width-inc"
   ) as HTMLButtonElement | null;
-  const tileInspectorSphereSizeRow = tileInspectorRoot.querySelector(
-    "#tile-inspector-sphere-size-row"
-  ) as HTMLElement | null;
   const tileInspectorSphereSizeInput = tileInspectorRoot.querySelector(
     "#tile-inspector-sphere-size"
   ) as HTMLInputElement | null;
@@ -11345,7 +10918,6 @@ export function createHud(
     objectPrefabAuthoring.setPrefabToolActive(prefabTool);
     syncPrefabDockChrome();
     syncBuildDockContextParamVisibility();
-    syncBuildDockSpreadFloatVars();
   }
 
   function syncPlacementPyramidBaseSectionVisibility(): void {
@@ -11365,7 +10937,7 @@ export function createHud(
     const editRoomTab =
       hudPlayMode === "floor" ||
       (buildModeOn() &&
-        buildEditKindSelect.value === "room");
+        buildEditKind === "room");
     syncBuildDockFloorHueRowVisibility();
     if (panelShapeColorRow !== null) {
       barShapeColorRow.hidden = true;
@@ -11391,7 +10963,7 @@ export function createHud(
   let signpostPlaceHandler: ((x: number, z: number, message: string) => void) | null = null;
 
   function activateBuildTool(
-    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
+    tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "game-banner" | "dice" | "prefab"
   ): void {
     const toolChanging = tileInspectorToolSelect.value !== tool;
     if (toolChanging && isBuildObjectSelectionActive()) {
@@ -11408,6 +10980,7 @@ export function createHud(
     attentionMarkerModeActive = tool === "attention-marker";
     saleDisplayModeActive = tool === "sale-display";
     patronsBoardModeActive = tool === "patrons-board";
+    gameBannerModeActive = tool === "game-banner";
     diceModeActive = tool === "dice";
     billboardModeActive = tool === "billboard";
     prefabToolActive = tool === "prefab";
@@ -11437,6 +11010,7 @@ export function createHud(
           attentionMarkerModeActive ||
           saleDisplayModeActive ||
           patronsBoardModeActive ||
+          gameBannerModeActive ||
           diceModeActive ||
           billboardModeActive ||
           prefabToolActive
@@ -12251,9 +11825,12 @@ export function createHud(
         break;
       case "friends":
       case "homes":
-      case "courses":
       case "atlas":
         worldPanelHandler(id);
+        break;
+      case "courses":
+        // The games of the Experience Hall come first, and lead on to those that players build.
+        worldPanelHandler(worldFeatures.hall ? "hall" : "courses");
         break;
       case "membership":
         membershipOpenHandler();
@@ -12384,6 +11961,7 @@ export function createHud(
       | "attention-marker"
           | "sale-display"
       | "patrons-board"
+      | "game-banner"
       | "dice"
       | "prefab" =
       raw === "signpost" || raw === "voxel-text" || raw === "dice"
@@ -12398,8 +11976,8 @@ export function createHud(
                 ? "attention-marker"
                 : raw === "sale-display"
                   ? "sale-display"
-                  : raw === "patrons-board"
-                    ? "patrons-board"
+                  : raw === "patrons-board" || raw === "game-banner"
+                    ? raw
             : raw === "billboard"
               ? "billboard"
               : raw === "prefab"
@@ -13288,28 +12866,21 @@ export function createHud(
     } else {
       resetBuildDockRoomCategoryToFloor();
       setBuildDockCubeRotPopoverOpen(false);
-      setBuildEditKindOverlayOpen(false);
       playModeHandler("floor");
     }
   }
 
   function onBuildEditKindChanged(): void {
     if (!buildModeOn()) return;
-    const wantRoom = buildEditKindSelect.value === "room";
+    const wantRoom = buildEditKind === "room";
     if (wantRoom && !roomAllowExtraFloor) return;
     if (!wantRoom && !roomAllowPlaceBlocks) return;
     setBuildDockCubeRotPopoverOpen(false);
-    setBuildEditKindOverlayOpen(false);
     playModeHandler(wantRoom ? "floor" : "build");
     syncHueDockVisibility();
     syncBlockPreviewDockSlots();
     syncBuildBottomDockVisibility();
   }
-
-  buildEditKindSelect.addEventListener("change", () => {
-    syncBuildEditKindTriggerFromSelect();
-    onBuildEditKindChanged();
-  });
 
   /** Pixel height of `.hud-top-wrap` (strip + status); drives `--hud-below-top-wrap` so the mode rail meets the chrome. */
   function syncHudBelowTopWrap(): void {
@@ -13512,7 +13083,6 @@ export function createHud(
   let panelLockedState = false;
   let panelHexCb: HTMLInputElement | null = null;
   let panelSphereCb: HTMLInputElement | null = null;
-  let panelHeightBtns: HTMLButtonElement[] = [];
   let panelShapeBtns: HTMLButtonElement[] = [];
   let rampDirRow: HTMLElement | null = null;
   let panelRampRotCCW: HTMLButtonElement | null = null;
@@ -13547,21 +13117,13 @@ export function createHud(
   let panelUnlockPadRecipientInput: HTMLInputElement | null = null;
   let panelUnlockPadButtonLabelInput: HTMLInputElement | null = null;
   let panelUnlockPadProofModeSelect: HTMLSelectElement | null = null;
-  let panelUnlockPadApplyBtn: HTMLButtonElement | null = null;
   let panelContextHeightRow: HTMLElement | null = null;
   let panelAdvancedToggle: HTMLButtonElement | null = null;
   let panelSelectedColorRgb = DEFAULT_BLOCK_COLOR_RGB;
   let panelClaimable = false;
   let panelClaimableActive = false;
   let panelColor: ColorField | null = null;
-  let panelTileInspectorHeightInput: HTMLInputElement | null = null;
-  let panelTileInspectorHeightVal: HTMLElement | null = null;
   let panelTileInspectorResetBtn: HTMLButtonElement | null = null;
-  let panelPyramidBaseRow: HTMLElement | null = null;
-  let panelPyramidBaseInput: HTMLInputElement | null = null;
-  let panelPyramidBaseVal: HTMLElement | null = null;
-  /** Debounced commit so `change` + `pointerup` + `blur` do not race or duplicate spam. */
-  let panelPyramidBaseCommitTimer: ReturnType<typeof setTimeout> | null = null;
   let teleporterPanelCleanup: (() => void) | null = null;
   const TELEPORTER_THIS_ROOM_VALUE = "__THIS_ROOM_PAIR__";
   /** The server does not say which room it is: a private one of somebody else. */
@@ -13576,23 +13138,14 @@ export function createHud(
   };
   let panelTeleporterRoomRows: TeleporterRoomPickerRow[] | null = null;
   let panelTeleporterSelectedRoomId: string | null = null;
-  let panelTeleporterRoomNameEl: HTMLElement | null = null;
-  let panelTeleporterRoomPicker: HTMLElement | null = null;
-  let panelTeleporterRoomPickerDocDown: ((ev: MouseEvent) => void) | null =
-    null;
-  let panelTeleporterRoomPickerKeydown: ((ev: KeyboardEvent) => void) | null =
-    null;
   let panelTeleporterDestX = 0;
   let panelTeleporterDestZ = 0;
-  let panelTeleporterCurrentRoomId = "";
   let panelTeleporterDraftRoom = "";
   let panelTeleporterSummaryBtn: HTMLButtonElement | null = null;
   let panelTeleporterTileX = 0;
   let panelTeleporterTileZ = 0;
   let panelTeleporterTileY = 0;
   let panelTeleporterCommittedRoom = "";
-  let panelTeleporterCommittedX = 0;
-  let panelTeleporterCommittedZ = 0;
   let teleporterOpenDestinationPicker: (() => void) | null = null;
   let teleporterSetClickHandler: (() => void) | null = null;
   let teleporterSetLastOpenAt = 0;
@@ -13605,12 +13158,10 @@ export function createHud(
     teleporterSetLastOpenAt = now;
     opener();
   }
-  let teleporterSummaryClickHandler: (() => void) | null = null;
   let teleporterPanelEnsureRowForId: ((id: string) => void) | null = null;
   let panelTeleporterStatusEl: HTMLElement | null = null;
   let panelTeleporterLeadEl: HTMLElement | null = null;
   let panelTeleporterEditPending = false;
-  let panelTeleporterEditBidirectional = false;
 
   function teleporterDestinationSummaryLabel(): string {
     if (panelTeleporterEditPending) return "Not set";
@@ -13639,7 +13190,6 @@ export function createHud(
     isBidirectionalPair = false
   ): void {
     panelTeleporterEditPending = pending;
-    panelTeleporterEditBidirectional = isBidirectionalPair;
     if (panelTeleporterStatusEl) {
       panelTeleporterStatusEl.textContent = pending ? "Inactive" : "Active";
       panelTeleporterStatusEl.classList.toggle(
@@ -13667,8 +13217,6 @@ export function createHud(
 
   function syncTeleporterCommittedFromDraft(): void {
     panelTeleporterCommittedRoom = teleporterDraftRoomId();
-    panelTeleporterCommittedX = panelTeleporterDestX;
-    panelTeleporterCommittedZ = panelTeleporterDestZ;
     syncTeleporterDockSummary();
   }
 
@@ -13784,53 +13332,8 @@ export function createHud(
   };
   document.addEventListener("pointerdown", closeHudAdvancedPopoversOnOutside);
 
-  function syncPanelPyramidBaseSliderFromScale(scale: number): void {
-    if (panelPyramidBaseInput && panelPyramidBaseVal) {
-      const pct = pyramidBasePercentFromScale(scale);
-      const stepped = Math.round((pct - 100) / 5) * 5 + 100;
-      const v = Math.min(165, Math.max(100, stepped));
-      panelPyramidBaseInput.value = String(v);
-      panelPyramidBaseVal.textContent = `${v}%`;
-      panelPyramidBaseInput.setAttribute("aria-valuetext", `${v}%`);
-    }
-    syncBarPyramidBaseSliderFromScale(scale);
-  }
-
   function syncPanelPyramidBaseRowVisibility(): void {
     syncBuildDockContextParamVisibility();
-  }
-
-  function syncPanelTileHeightLabel(): void {
-    if (!panelTileInspectorHeightInput || !panelTileInspectorHeightVal) return;
-    const v = Math.min(
-      2,
-      Math.max(0, Math.floor(Number(panelTileInspectorHeightInput.value)))
-    );
-    const labelsM = ["0.25 m", "0.5 m", "1.0 m"] as const;
-    const labelsShort = ["¼", "Half", "Full"] as const;
-    panelTileInspectorHeightVal.textContent = labelsM[v] ?? "1.0 m";
-    panelTileInspectorHeightInput.setAttribute(
-      "aria-valuetext",
-      labelsShort[v] ?? "Full"
-    );
-  }
-
-  function syncPanelHeightButtons(quarter: boolean, half: boolean): void {
-    for (const b of panelHeightBtns) {
-      const h = b.dataset.height;
-      const on =
-        (h === "quarter" && quarter) ||
-        (h === "half" && !quarter && half) ||
-        (h === "full" && !quarter && !half);
-      b.classList.toggle("build-block-bar__height-btn--active", !!on);
-      b.setAttribute("aria-checked", on ? "true" : "false");
-    }
-    if (panelTileInspectorHeightInput) {
-      const v = quarter ? 0 : half ? 1 : 2;
-      panelTileInspectorHeightInput.value = String(v);
-      syncPanelTileHeightLabel();
-    }
-    syncDockHeightFromQuarterHalf(quarter, half);
   }
 
   function refreshPanelWireframe(): void {
@@ -14255,33 +13758,13 @@ export function createHud(
         editorTileZ: panelObjectTileZ,
       };
     }
-    let quarter = false;
-    let half = false;
-    const heightInput = buildDockBlockSelectionParamsActive()
-      ? tileInspectorHeightInput
-      : panelTileInspectorHeightInput ?? tileInspectorHeightInput;
-    if (heightInput) {
-      const v = Math.min(
-        2,
-        Math.max(0, Math.floor(Number(heightInput.value)))
-      );
-      quarter = v <= 0;
-      half = v === 1;
-    } else if (panelHeightBtns.length > 0) {
-      quarter = panelHeightBtns.some(
-        (b) =>
-          b.dataset.height === "quarter" &&
-          b.classList.contains("build-block-bar__height-btn--active")
-      );
-      const halfMode = panelHeightBtns.some(
-        (b) =>
-          b.dataset.height === "half" &&
-          b.classList.contains("build-block-bar__height-btn--active")
-      );
-      half = quarter ? false : halfMode;
-    } else {
-      return null;
-    }
+    if (!tileInspectorHeightInput) return null;
+    const heightStep = Math.min(
+      2,
+      Math.max(0, Math.floor(Number(tileInspectorHeightInput.value)))
+    );
+    const quarter = heightStep <= 0;
+    const half = heightStep === 1;
     const ramp = panelRampCb.checked;
     const rampDir = Math.max(0, Math.min(3, Math.floor(panelRampDir)));
     const prism = normalizeBlockPrismParts({
@@ -14290,19 +13773,13 @@ export function createHud(
       sphere: panelSphereCb.checked,
       ramp,
     });
-    const pyramidBaseInput = buildDockBlockSelectionParamsActive()
-      ? tileInspectorPyramidBaseInput
-      : panelPyramidBaseInput ?? tileInspectorPyramidBaseInput;
     const pyramidBaseScale = prism.pyramid
       ? clampPyramidBaseScale(
-          Number(pyramidBaseInput?.value ?? 100) / 100
+          Number(tileInspectorPyramidBaseInput?.value ?? 100) / 100
         )
       : 1;
-    const hexWidthInput = buildDockBlockSelectionParamsActive()
-      ? tileInspectorHexWidthInput
-      : tileInspectorHexWidthInput;
     const hexRadiusScale = prism.hex
-      ? clampHexRadiusScale(Number(hexWidthInput?.value ?? 100) / 100)
+      ? clampHexRadiusScale(Number(tileInspectorHexWidthInput?.value ?? 100) / 100)
       : 1;
     const sphereRadiusScale = prism.sphere
       ? clampSphereRadiusScale(
@@ -14350,27 +13827,14 @@ export function createHud(
     syncBuildDockPreviewCaption();
   }
 
-  function previewInspectorSelectionFromPanel(): void {
-    const next = buildLivePanelObstacleProps();
-    if (next) {
-      inspectorPreviewGameRef?.syncInspectorSelectionTilePreview(next);
-      inspectorPreviewGameRef?.refreshGateRepositionPreviewsFromStoredPointer();
-    }
-    syncBuildDockPreviewCaption();
-  }
-
   function panelPyramidBaseSliderUiBusy(): boolean {
-    const input = buildDockBlockSelectionParamsActive()
-      ? tileInspectorPyramidBaseInput
-      : panelPyramidBaseInput;
+    if (!buildDockBlockSelectionParamsActive()) return false;
+    const input = tileInspectorPyramidBaseInput;
     if (input && document.activeElement === input) return true;
-    const dec = buildDockBlockSelectionParamsActive()
-      ? tileInspectorPyramidBaseDec
-      : null;
-    const inc = buildDockBlockSelectionParamsActive()
-      ? tileInspectorPyramidBaseInc
-      : null;
-    return Boolean(dec?.matches(":active") || inc?.matches(":active"));
+    return Boolean(
+      tileInspectorPyramidBaseDec?.matches(":active") ||
+        tileInspectorPyramidBaseInc?.matches(":active")
+    );
   }
 
   /** While ± is held on dock prism size rows, ignore stale server echoes. */
@@ -14387,16 +13851,6 @@ export function createHud(
         tileInspectorCubeRotZDec?.matches(":active") ||
         tileInspectorCubeRotZInc?.matches(":active")
     );
-  }
-
-  function schedulePanelPyramidBaseCommit(): void {
-    if (panelPyramidBaseCommitTimer !== null) {
-      clearTimeout(panelPyramidBaseCommitTimer);
-    }
-    panelPyramidBaseCommitTimer = setTimeout(() => {
-      panelPyramidBaseCommitTimer = null;
-      emitPanelProps();
-    }, 50);
   }
 
   objectPanelAdvancedPopover.addEventListener("click", (e) => {
@@ -14450,13 +13904,6 @@ export function createHud(
     inspectorPreviewGameRef?.syncInspectorSelectionAttentionMarkerPreview(null);
     inspectorPreviewGameRef?.syncInspectorSelectionTilePreview(null);
     inspectorPreviewGameRef?.setTeleporterDestinationDraftHighlight(null);
-    if (panelPyramidBaseCommitTimer !== null) {
-      clearTimeout(panelPyramidBaseCommitTimer);
-      panelPyramidBaseCommitTimer = null;
-      if (panelOnPropsChange && (panelPyramidBaseInput || tileInspectorPyramidBaseInput)) {
-        emitPanelProps();
-      }
-    }
     setPanelAdvancedOpen(false);
     objectPanelAdvancedPopover.replaceChildren();
     objectPanelAdvancedPopover.hidden = true;
@@ -14471,19 +13918,12 @@ export function createHud(
     teleporterPanelCleanup = null;
     panelTeleporterRoomRows = null;
     panelTeleporterSelectedRoomId = null;
-    panelTeleporterRoomNameEl = null;
-    panelTeleporterRoomPicker = null;
-    panelTeleporterRoomPickerDocDown = null;
-    panelTeleporterRoomPickerKeydown = null;
     panelTeleporterSummaryBtn = null;
     panelTeleporterTileX = 0;
     panelTeleporterTileZ = 0;
     panelTeleporterTileY = 0;
     panelTeleporterDraftRoom = "";
-    panelTeleporterCurrentRoomId = "";
     panelTeleporterCommittedRoom = "";
-    panelTeleporterCommittedX = 0;
-    panelTeleporterCommittedZ = 0;
     panelTeleporterDestX = 0;
     panelTeleporterDestZ = 0;
     teleporterOpenDestinationPicker = null;
@@ -14492,7 +13932,6 @@ export function createHud(
     panelTeleporterStatusEl = null;
     panelTeleporterLeadEl = null;
     panelTeleporterEditPending = false;
-    panelTeleporterEditBidirectional = false;
     if (objectPanel) {
       objectPanel.remove();
       objectPanel = null;
@@ -14501,12 +13940,7 @@ export function createHud(
       panelShapeColorRow.remove();
       panelShapeColorRow = null;
     }
-    panelTileInspectorHeightInput = null;
-    panelTileInspectorHeightVal = null;
     panelTileInspectorResetBtn = null;
-    panelPyramidBaseRow = null;
-    panelPyramidBaseInput = null;
-    panelPyramidBaseVal = null;
     syncHueDockVisibility();
     panelCollisionToggle = null;
     panelLockToggle = null;
@@ -14515,7 +13949,6 @@ export function createHud(
     panelPyramidCb = null;
     panelSphereCb = null;
     panelRampCb = null;
-    panelHeightBtns = [];
     panelShapeBtns = [];
     rampDirRow = null;
     panelRampRotCCW = null;
@@ -14534,7 +13967,6 @@ export function createHud(
     panelUnlockPadRecipientInput = null;
     panelUnlockPadButtonLabelInput = null;
     panelUnlockPadProofModeSelect = null;
-    panelUnlockPadApplyBtn = null;
     billboardSelectionEditHandler = null;
     selectionMoveHandler = null;
     billboardSelectionRotateHandler = null;
@@ -14749,7 +14181,7 @@ export function createHud(
     syncPanelLockToggle(panelLockedState);
     const live = buildLivePanelObstacleProps();
     if (!live || obstacleHeightMatches(p, live)) {
-      syncPanelHeightButtons(p.quarter, p.quarter ? false : p.half);
+      syncDockHeightFromQuarterHalf(p.quarter, p.quarter ? false : p.half);
     }
     if (panelHexCb) panelHexCb.checked = p.ramp ? false : p.hex;
     if (panelPyramidCb) {
@@ -14762,7 +14194,7 @@ export function createHud(
     if (!panelPyramidBaseSliderUiBusy()) {
       const serverBase = p.pyramidBaseScale ?? 1;
       if (!live || obstaclePyramidBaseMatches(serverBase, live.pyramidBaseScale)) {
-        syncPanelPyramidBaseSliderFromScale(serverBase);
+        syncBarPyramidBaseSliderFromScale(serverBase);
       }
     }
     if (!tileInspectorPrismSizeStepperUiBusy()) {
@@ -14982,9 +14414,6 @@ export function createHud(
     },
     getWhisperTarget: () =>
       whisperTarget ? { ...whisperTarget } : null,
-    clearWhisperTarget() {
-      applyDestination(null);
-    },
     setWhisperRosterProvider(fn) {
       whisperRosterProvider = fn;
     },
@@ -15050,9 +14479,6 @@ export function createHud(
         y: panelTeleporterTileY,
       };
     },
-    onTeleporterDestinationSummaryClick(fn: (() => void) | null) {
-      teleporterSummaryClickHandler = fn;
-    },
     showActionWheel(
       anchorX: number,
       anchorY: number,
@@ -15080,7 +14506,7 @@ export function createHud(
           ) => void;
         };
         onArmDeployable?: (cosmeticSku: string) => void;
-        communityGames?: readonly { id: string; icon: string; title: string }[];
+        communityGames?: readonly { id: string; icon: string; title: string; world: boolean; playing: number }[];
         onStartGame?: (id: string) => void;
       },
       openedAtFloor: FloorTile | null = null
@@ -15223,20 +14649,11 @@ export function createHud(
         onBack: otherPlayerCtxBack,
       });
     },
-    hideOtherPlayerContextMenu() {
-      closeOtherPlayerContextMenu();
-    },
     dismissOtherPlayerOverlays() {
       closeOtherPlayerUiOverlays();
     },
-    openOwnPlayerProfile() {
-      openOwnPlayerProfileFromBar();
-    },
     toggleOwnPlayerProfile() {
       toggleOwnPlayerProfileFromBar();
-    },
-    openAchievementsPanel() {
-      achievementPanel.open();
     },
     toggleAchievementsPanel() {
       toggleAchievementsPanelOpen();
@@ -15544,20 +14961,11 @@ export function createHud(
     isRoomEntrySpawnPickArmed(): boolean {
       return roomEntrySpawnPickArmed;
     },
-    isDeployableArmed(): boolean {
-      return deployableArmSku != null;
-    },
-    getArmedDeployableSku(): string | null {
-      return deployableArmSku;
-    },
     usableBag,
     toggleUsableBag(): boolean {
       if (usableBagGuestMode) return false;
       usableBag.toggle();
       return true;
-    },
-    clearDeployableArm(): void {
-      deployableArmSku = null;
     },
     showRoomColor: (rgb) => roomColor.set(rgb),
     onRoomColor(preview, commit) {
@@ -15572,15 +14980,10 @@ export function createHud(
       if (mode === "walk") {
         resetBuildEditScopeToObjects();
       } else if (mode === "floor") {
-        buildEditKindSelect.value = "room";
-        syncBuildEditKindTriggerFromSelect();
+        buildEditKind = "room";
       } else if (mode === "build") {
-        buildEditKindSelect.value = "objects";
-        syncBuildEditKindTriggerFromSelect();
+        buildEditKind = "objects";
       }
-      const showKindPicker =
-        editOn && roomAllowPlaceBlocks && roomAllowExtraFloor;
-      buildEditKindWrap.hidden = !showKindPicker;
       syncHueDockVisibility();
     },
     showObjectEditPanel(opts) {
@@ -15629,7 +15032,6 @@ export function createHud(
         panelTeleporterTileX = opts.x;
         panelTeleporterTileZ = opts.z;
         panelTeleporterTileY = te.y;
-        panelTeleporterCurrentRoomId = normalizeRoomId(te.currentRoomId);
         panelTeleporterSummaryBtn = teleporterSection?.querySelector(
           "#dock-tp-summary"
         ) as HTMLButtonElement | null;
@@ -15737,6 +15139,7 @@ export function createHud(
         const bs = opts.billboardSelection;
         panelOnPropsChange = null;
         billboardSelectionEditHandler = (bs.canModify && bs.onEdit) || null;
+        if (buildDockBillboardEditBtn) buildDockBillboardEditBtn.textContent = bs.editLabel ?? "Edit";
         selectionMoveHandler = bs.canModify ? bs.onMove : null;
         billboardSelectionRotateHandler = (bs.canModify && bs.onRotate) || null;
         objectPanel = document.createElement("div");
@@ -15768,8 +15171,7 @@ export function createHud(
               <button type="button" class="build-object-panel__dismiss build-object-panel-context__dismiss build-object-panel-context__dismiss--inline" aria-label="${bs.title ? "Close" : "Close billboard menu"}">${dismissMarkup}</button>
             </div>
 ${bs.onEdit ? `            <div class="build-object-panel-context__advanced build-object-panel-context__advanced--row">
-              <button type="button" class="build-object-panel__btn build-object-panel-context__edit-billboard nq-button-pill light-blue">Edit</button>
-              <button type="button" class="build-object-panel__advanced-toggle build-block-bar__advanced-toggle tile-inspector__advanced-link" hidden disabled aria-hidden="true">Advanced…</button>
+              <button type="button" class="build-object-panel__btn build-object-panel-context__edit-billboard nq-button-pill light-blue">${bs.editLabel ?? "Edit"}</button>
             </div>` : ""}
             <div class="build-object-panel-context__actions">
               <button type="button" class="build-object-panel__btn build-object-panel__move nq-button-pill light-blue">Move</button>
@@ -15851,7 +15253,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
             </div>
             <div class="build-object-panel-context__advanced build-object-panel-context__advanced--row">
               <button type="button" class="build-object-panel__btn build-object-panel-context__edit-billboard nq-button-pill light-blue">Edit bind</button>
-              <button type="button" class="build-object-panel__advanced-toggle build-block-bar__advanced-toggle tile-inspector__advanced-link" hidden disabled aria-hidden="true">Advanced…</button>
             </div>
             <div class="build-object-panel-context__actions">
               <button type="button" class="build-object-panel__btn build-object-panel__move nq-button-pill light-blue">Move</button>
@@ -16217,9 +15618,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       panelUnlockPadProofModeSelect = objectPanelContextPopover.querySelector(
         "#panel-unlock-pad-proof-mode"
       ) as HTMLSelectElement | null;
-      panelUnlockPadApplyBtn = objectPanelContextPopover.querySelector(
-        "#panel-unlock-pad-apply"
-      ) as HTMLButtonElement | null;
       if (gateEdit) {
         if (panelContextHeightRow) panelContextHeightRow.hidden = true;
         if (panelGateEditBlock) panelGateEditBlock.hidden = false;
@@ -16247,7 +15645,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         if (panelGateAclBar) panelGateAclBar.hidden = true;
         if (panelUnlockPadEditBlock) panelUnlockPadEditBlock.hidden = true;
       }
-      panelHeightBtns = [];
       panelShapeBtns = Array.from(
         objectPanelAdvancedPopover.querySelectorAll(".tile-inspector__shape-btn")
       ) as HTMLButtonElement[];
@@ -16266,17 +15663,12 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       panelAdvancedToggle = objectPanelContextPopover.querySelector(
         ".build-object-panel__advanced-toggle"
       ) as HTMLButtonElement;
-      panelTileInspectorHeightInput = null;
-      panelTileInspectorHeightVal = null;
       panelTileInspectorResetBtn = objectPanel.querySelector(
         "#panel-tile-inspector-reset"
       ) as HTMLButtonElement;
       if (specialBlockEdit) {
         panelTileInspectorResetBtn.hidden = true;
       }
-      panelPyramidBaseRow = null;
-      panelPyramidBaseInput = null;
-      panelPyramidBaseVal = null;
       syncPanelCollisionToggle(specialBlockEdit ? false : opts.passable);
       if (specialBlockEdit && panelCollisionToggle) {
         panelCollisionToggle.hidden = true;
@@ -16287,14 +15679,14 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         lockOptionBlock.hidden = !opts.isAdmin;
       }
       if (!specialBlockEdit) {
-        syncPanelHeightButtons(opts.quarter, opts.quarter ? false : opts.half);
+        syncDockHeightFromQuarterHalf(opts.quarter, opts.quarter ? false : opts.half);
       }
       panelHexCb.checked = opts.ramp ? false : opts.hex;
       panelPyramidCb.checked = opts.ramp ? false : opts.pyramid;
       panelSphereCb.checked = opts.ramp ? false : opts.sphere;
       panelRampCb.checked = opts.ramp;
       rampDirRow.hidden = !opts.ramp || specialBlockEdit;
-      syncPanelPyramidBaseSliderFromScale(opts.pyramidBaseScale ?? 1);
+      syncBarPyramidBaseSliderFromScale(opts.pyramidBaseScale ?? 1);
       syncTileInspectorHexWidthSliderFromScale(opts.hexRadiusScale ?? 1);
       syncTileInspectorSphereSizeSliderFromScale(opts.sphereRadiusScale ?? 1);
       syncPanelShapeButtons();
@@ -16339,11 +15731,11 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         syncTileInspectorCubeRotFromSteps(0, 0, 0);
         if (rampDirRow) rampDirRow.hidden = true;
         panelSelectedColorRgb = DEFAULT_BLOCK_COLOR_RGB;
-        syncPanelHeightButtons(false, false);
+        syncDockHeightFromQuarterHalf(false, false);
         syncPanelShapeButtons();
         syncPanelCollisionToggle(false);
         syncPanelHueVisualFromColorRgb(DEFAULT_BLOCK_COLOR_RGB);
-        syncPanelPyramidBaseSliderFromScale(1);
+        syncBarPyramidBaseSliderFromScale(1);
         emitPanelProps();
       });
       const rotatePanelRamp = (delta: -1 | 1): void => {
@@ -16387,9 +15779,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     },
     showGateAclEditor(opts) {
       gateWindow.open(opts);
-    },
-    hideGateAclEditor() {
-      gateWindow.close();
     },
     setTeleporterEditFields(p: {
       destRoomId: string;
@@ -16675,29 +16064,17 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     isUnlockPadModeActive(): boolean {
       return unlockPadModeActive;
     },
-    deactivateUnlockPadMode() {
-      if (!unlockPadModeActive) return;
-      unlockPadModeActive = false;
-      activateBuildTool("block");
-    },
     isAttentionMarkerModeActive(): boolean {
       return attentionMarkerModeActive;
-    },
-    deactivateAttentionMarkerMode() {
-      if (!attentionMarkerModeActive) return;
-      attentionMarkerModeActive = false;
-      activateBuildTool("block");
     },
     isSaleDisplayModeActive(): boolean {
       return saleDisplayModeActive;
     },
-    deactivateSaleDisplayMode() {
-      if (!saleDisplayModeActive) return;
-      saleDisplayModeActive = false;
-      activateBuildTool("block");
-    },
     isPatronsBoardModeActive(): boolean {
       return patronsBoardModeActive;
+    },
+    isGameBannerModeActive(): boolean {
+      return gameBannerModeActive;
     },
     isDiceModeActive(): boolean {
       return diceModeActive;
@@ -16790,9 +16167,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         ],
       });
     },
-    hideGateContextMenu() {
-      worldCtx.close();
-    },
     showWorldTileContextMenu(
       clientX: number,
       clientY: number,
@@ -16840,7 +16214,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     },
     onBuildToolSelect(
       fn: (
-        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "dice" | "prefab"
+        tool: "block" | "signpost" | "voxel-text" | "teleporter" | "billboard" | "gate" | "unlock-pad" | "attention-marker" | "sale-display" | "patrons-board" | "game-banner" | "dice" | "prefab"
       ) => void
     ) {
       buildToolChangeHandler = fn;
@@ -17101,18 +16475,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     ): Promise<boolean> {
       return presentConfirmDialog(p);
     },
-    showBillboardExternalVisitConfirm(p: {
-      url: string;
-      displayName: string;
-      onConfirm: () => void;
-    }): void {
-      presentNavigateAwayConfirm({
-        kind: "external",
-        url: p.url,
-        displayName: p.displayName,
-        onConfirm: p.onConfirm,
-      });
-    },
     setDebugText(text: string) {
       debugPanelText = text;
       if (debugPanelVisible) {
@@ -17122,9 +16484,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     isDebugPanelVisible() {
       return debugPanelVisible;
     },
-    setDebugPanelVisible(visible: boolean) {
-      applyDebugPanelVisible(visible);
-    },
     /** Feed one server round-trip-time sample (ms) into the debug latency graph. */
     pushLatencySample(ms: number) {
       if (!Number.isFinite(ms)) return;
@@ -17132,10 +16491,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       if (latencySamples.length > LATENCY_GRAPH_CAP) {
         latencySamples.splice(0, latencySamples.length - LATENCY_GRAPH_CAP);
       }
-      if (!latencyGraph.hidden) requestLatencyGraphDraw();
-    },
-    clearLatencySamples() {
-      latencySamples.length = 0;
       if (!latencyGraph.hidden) requestLatencyGraphDraw();
     },
     setCanvasLeaderboardVisible(visible: boolean) {
@@ -17165,8 +16520,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       for (let i = 0; i < leaders.length; i++) {
         const leader = leaders[i]!;
         let entry = existingEntries.get(leader.address);
-        let isNew = false;
-        
+
         if (entry) {
           // Reuse existing entry - update rank/time
           const rank = entry.querySelector(".canvas-leaderboard__rank");
@@ -17175,7 +16529,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
           if (count) count.textContent = `${(leader.bestMs / 1000).toFixed(2)}s`;
         } else {
           // Create new entry
-          isNew = true;
           entry = document.createElement("div");
           entry.className = "canvas-leaderboard__entry";
           
@@ -17682,7 +17035,6 @@ function layoutLetterbox(
   if (fillViewport || payMode === "portrait") {
     letter.style.width = `${fw}px`;
     letter.style.height = `${fh}px`;
-    letter.style.removeProperty("--hud-letterbox-crop-x");
     return;
   }
   const targetAspect = DESIGN_WIDTH / DESIGN_HEIGHT;
@@ -17701,5 +17053,4 @@ function layoutLetterbox(
   }
   letter.style.width = `${w}px`;
   letter.style.height = `${h}px`;
-  letter.style.removeProperty("--hud-letterbox-crop-x");
 }

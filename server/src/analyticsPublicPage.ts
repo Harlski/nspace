@@ -30,7 +30,6 @@ export function analyticsPublicPageHtml(): string {
     .row { display: grid; grid-template-columns: 2.2rem 1fr auto; gap: 0.6rem; align-items: center; margin: 0.2rem 0; }
     .barWrap { height: 0.8rem; background: #202a3a; border-radius: 999px; overflow: hidden; }
     .bar { height: 100%; background: linear-gradient(90deg, #5aa0ff, #7dd3fc); }
-    .bar.bar--logout { background: linear-gradient(90deg, #a855f7, #f472b6); }
     table { width: 100%; border-collapse: collapse; margin-top: 0.2rem; font-size: 0.86rem; }
     th, td { text-align: left; padding: 0.42rem 0.3rem; border-bottom: 1px solid #263041; }
     th { color: #8b9cb3; font-size: 0.73rem; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -424,11 +423,6 @@ export function analyticsPublicPageHtml(): string {
         });
       });
     }
-    function toB64(u8) {
-      var s = "";
-      for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
-      return btoa(s);
-    }
     var signingDotsTimer = null;
     function walletSigningMarkup() {
       return (
@@ -490,15 +484,6 @@ export function analyticsPublicPageHtml(): string {
           window.__nsSaveMainSiteAuth(t, addr);
         }
       }
-      function clearSiteSession() {
-        if (typeof window.__nsClearMainSiteAuth === "function") {
-          window.__nsClearMainSiteAuth();
-        } else {
-          sessionStorage.removeItem(AUTH_KEY);
-          sessionStorage.removeItem(AUTH_PENDING);
-          sessionStorage.removeItem(AUTH_ADDR_KEY);
-        }
-      }
       function beaconAnalyticsPageView() {
         var tok = readSiteToken();
         var hdr = {};
@@ -530,16 +515,6 @@ export function analyticsPublicPageHtml(): string {
           return "";
         }
       }
-      async function fetchIdenticon(wallet) {
-        try {
-          var r = await fetch("/api/identicon/" + encodeURIComponent(wallet));
-          if (!r.ok) return "";
-          var j = await r.json();
-          return String(j.identicon || "");
-        } catch {
-          return "";
-        }
-      }
       async function refreshAuthTopbar() {
         if (typeof window.__nsRenderMainSiteAuthTopbar === "function") {
           await window.__nsRenderMainSiteAuthTopbar();
@@ -554,16 +529,6 @@ export function analyticsPublicPageHtml(): string {
         authGateEl.className = standalone ? "ms-panel ms-mono" : "auth-gate mono";
         authGateEl.innerHTML =
           "<div class='ms-auth-gate" + extra + "'><div class='ms-auth-gate-msg'>" + esc(msg) + "</div></div>";
-      }
-      async function canManageWallets(token) {
-        try {
-          var r = await fetch("/api/analytics/authorized-wallets", {
-            headers: { authorization: "Bearer " + token },
-          });
-          return r.ok;
-        } catch {
-          return false;
-        }
       }
       async function runAnalyticsLogin() {
         try {
@@ -617,6 +582,9 @@ export function analyticsPublicPageHtml(): string {
           }
         }
       }
+      window.__nsMainSiteLoginClick = function () {
+        void runAnalyticsLogin();
+      };
 
       var token = readSiteToken();
       var params = new URLSearchParams(location.search);
@@ -683,7 +651,6 @@ export function analyticsPublicPageHtml(): string {
       }
       var stTok = document.getElementById("status");
       if (stTok) stTok.style.display = "";
-      var canManage = await canManageWallets(token);
       if (signedAddress) await refreshAuthTopbar();
 
       if (!params.get("days")) params.set("days", "7");
@@ -743,9 +710,6 @@ export function analyticsPublicPageHtml(): string {
           var mo = SHORT_MO[dt.getUTCMonth()];
           var yy = String(dt.getUTCFullYear()).slice(-2);
           return wd + " " + d + " " + mo + ", " + yy;
-        }
-        function formatDayNavLabel(ymd) {
-          return formatShortYmd(ymd);
         }
         function formatRollingRangeLabel(nRaw) {
           var n = Math.min(30, Math.max(1, Number(nRaw) || 7));
@@ -902,7 +866,7 @@ export function analyticsPublicPageHtml(): string {
               else tfDayPicker.value = currentUtcYmd();
             }
             if (tfDayDisplay) {
-              if (hasDay) tfDayDisplay.textContent = formatDayNavLabel(dayVal || "");
+              if (hasDay) tfDayDisplay.textContent = formatShortYmd(dayVal || "");
               else tfDayDisplay.textContent = formatRollingRangeLabel(daysSel ? daysSel.value : String(days));
             }
             if (tfDayPrev) tfDayPrev.disabled = !hasDay;
@@ -1111,16 +1075,6 @@ export function analyticsPublicPageHtml(): string {
       var loginChartRows = chartDayMode ? (data.loginByDayUtc || []) : (data.loginByHourUtc || []);
       var payoutChartRows = chartDayMode ? (data.payoutByDayUtc || []) : (data.payoutByHourUtc || []);
 
-      var maxStarts = 1;
-      var maxEnds = 1;
-      for (var i = 0; i < loginChartRows.length; i++) {
-        maxStarts = Math.max(maxStarts, Number(loginChartRows[i].starts || 0));
-        maxEnds = Math.max(maxEnds, Number(loginChartRows[i].ends || 0));
-      }
-      var maxPayout = 1;
-      for (var j = 0; j < payoutChartRows.length; j++) {
-        maxPayout = Math.max(maxPayout, Number(String(payoutChartRows[j].totalNim || "0").replace(/,/g, "")));
-      }
       var selectedPayoutHour = null;
       var selectedLoginHour = null;
       var selectedRecentPayoutHour = null;
@@ -2688,9 +2642,6 @@ export function analyticsPublicPageHtml(): string {
       })();
 
     }
-    window.__nsMainSiteLoginClick = function () {
-      void runAnalyticsLogin();
-    };
     load().catch(function (err) {
       document.getElementById("status").innerHTML = "<span class='err'>" + esc(err && err.message ? err.message : String(err)) + "</span>";
     });

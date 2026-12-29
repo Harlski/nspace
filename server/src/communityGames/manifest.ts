@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GAME_KINDS } from "./kinds/index.js";
-import { fieldProblems, oneOf, whole, type GameKind } from "./kinds/types.js";
+import { fieldProblems, isPlaceKind, oneOf, whole, type GameKind } from "./kinds/types.js";
 
 export const API_VERSION = "1";
 /** Folders in `addons/` that hold parts of the platform. */
@@ -18,7 +18,14 @@ export type AddonManifest = {
   calls: string[];
   rules: Record<string, unknown>;
   strings: Record<string, Record<string, string>>;
+  banner?: Banner;
 };
+
+/**
+ * What moves on the banner of a game with a world of its own: `banner.webp` holds 16 pictures of 384 by 288
+ * pixels, four in a row. `floor`: how far down the picture people stand, from 0 to 1.
+ */
+export type Banner = { fps: number; floor?: number };
 
 export type Addon = AddonManifest & { game: GameKind };
 
@@ -57,9 +64,12 @@ export function manifestProblems(value: unknown, folder: string): string[] {
     rules: (v) => (v && typeof v === "object" ? null : "must be an object"),
     storage: oneOf("none"),
     budgets: (v) =>
-      fieldProblems("", v, { callsPerSecond: whole(1, 5), bundleKB: whole(1, 200), memoryMB: whole(1, 50) })[0]?.trim() ?? null,
+      fieldProblems("", v, { callsPerSecond: whole(1, 12), bundleKB: whole(1, 200), memoryMB: whole(1, 50) })[0]?.trim() ?? null,
     strings: stringsProblem,
     dependencies: (v) => (v && typeof v === "object" && !Array.isArray(v) ? null : "must be an object"),
+  }, {
+    banner: (v) =>
+      fieldProblems("", v, { fps: whole(1, 15) }, { floor: (f) => (typeof f === "number" && f >= 0.4 && f <= 1 ? null : "must be a number from 0.4 to 1") })[0]?.trim() ?? null,
   });
   if (out.length > 0) return out;
   const m = value as Record<string, unknown>;
@@ -68,13 +78,19 @@ export function manifestProblems(value: unknown, folder: string): string[] {
   if (!same(m.capabilities, ["session", kind.capability])) out.push(`addon.json.capabilities must be ["session", "${kind.capability}"] for this kind`);
   if (!same(m.calls, kind.calls)) out.push(`addon.json.calls must be ${JSON.stringify(kind.calls)} for this kind`);
   const { lobby, ...rules } = m.rules as Record<string, unknown>;
+  const place = isPlaceKind(kind) ? kind.place : null;
+  const mode = (name: string) => (v: unknown) => (v === "hosted" ? '"hosted" is not available yet' : oneOf(name)(v));
   out.push(
-    ...fieldProblems("rules.lobby", lobby, {
-      mode: (v) => (v === "hosted" ? '"hosted" is not available yet' : oneOf("1v1")(v)),
-    })
+    ...(place
+      ? fieldProblems("rules.lobby", lobby, { mode: mode(place.rooms ? "rooms" : "open"), most: whole(2, place.most) })
+      : fieldProblems("rules.lobby", lobby, { mode: mode("1v1") }))
   );
+  const { callsPerSecond } = m.budgets as { callsPerSecond: number };
+  if (!place && callsPerSecond > 5) out.push("addon.json.budgets.callsPerSecond must be a whole number from 1 to 5 for this kind");
   for (const k of Object.keys(rules)) if (!kind.parts.includes(k)) out.push(`rules.${k} is not a known setting`);
   out.push(...kind.problems(rules));
+  if (m.banner && !place) out.push("addon.json.banner is only for games with a world of their own");
+  if (!m.banner && place) out.push("addon.json.banner is missing: players jump into a game with a world of its own through its banner");
   return out;
 }
 

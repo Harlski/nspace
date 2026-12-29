@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import type { Game } from "../game/Game.js";
 import type { SkyLayer } from "./layer.js";
-import { phaseAfter, skyAt, skyPreviewOverride, type DayNightState } from "./sky.js";
+import { mixLooks, phaseAfter, skyAt, skyPreviewOverride, type DayNightState, type SkyLook } from "./sky.js";
+
+/** From the colors of one room to those of the next. */
+const CHANGE_MS = 1200;
 
 /**
  * Day and night behind a room. Built to be removable, like Holiday Dressing: it reads the
@@ -26,6 +29,9 @@ export function mountDayNight(game: Game): {
   /** The new room has no sky of its own, but the old one is still warping away. */
   let leaving = false;
   let nextFrameMs = 0;
+  /** The colors on screen, and those the sky had before it got others. */
+  let shown: { look: SkyLook; of: DayNightState["look"] } | null = null;
+  let changed: { from: SkyLook; at: number } | null = null;
   let before: { layer: () => SkyLayer | null } | null = null;
   let whole = false;
   let loading: Promise<void> | null = null;
@@ -36,6 +42,7 @@ export function mountDayNight(game: Game): {
     unhook();
     unhook = () => {};
     leaving = false;
+    shown = changed = null;
     const l = layer;
     layer = null;
     try {
@@ -66,12 +73,18 @@ export function mountDayNight(game: Game): {
       if (from) layer.continueFrom(from);
       else if (whole) layer.appear();
       whole = false;
+      const { state } = wanted;
+      if (shown && shown.of !== state.look) changed = { from: shown.look, at: nowMs };
+      const now = skyAt(phaseAfter(state, nowMs - wanted.atMs), state.look);
+      const look = changed ? mixLooks(changed.from, now, (nowMs - changed.at) / CHANGE_MS) : now;
+      if (look === now) changed = null;
+      shown = { look, of: state.look };
       const moving = layer.update({
         dtSec,
         camera: v.camera,
         center: v.lookAt,
         bufferHeight: v.bufferHeight,
-        look: skyAt(phaseAfter(wanted.state, nowMs - wanted.atMs)),
+        look,
         background: v.scene.background instanceof THREE.Color ? v.scene.background : BLACK,
         reducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true,
         leaving,

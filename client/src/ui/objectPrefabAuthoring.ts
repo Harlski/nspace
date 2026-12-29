@@ -35,9 +35,7 @@ export type ObjectPrefabAuthoringUi = {
   setMode: (mode: PrefabAuthoringMode) => void;
   getMode: () => PrefabAuthoringMode;
   onModeChange: (cb: (mode: PrefabAuthoringMode) => void) => void;
-  setSaveModeActive: (active: boolean) => void;
   isSaveModeActive: () => boolean;
-  setPlaceModeActive: (active: boolean) => void;
   isPlaceModeActive: () => boolean;
   setPlaceableDesigns: (designs: DesignWire[]) => void;
   getPlaceableDesigns: () => readonly DesignWire[];
@@ -62,15 +60,12 @@ export type ObjectPrefabAuthoringUi = {
   onPublishModalClose: (cb: (() => void) | null) => void;
   setPublishBusy: (busy: boolean) => void;
   showPublishError: (message: string) => void;
-  setMobilePresetSize: (size: 3 | 4 | 6) => void;
-  getMobilePresetSize: () => 3 | 4 | 6;
 };
 
 export function createObjectPrefabAuthoringUi(parent: HTMLElement): ObjectPrefabAuthoringUi {
   let prefabToolActive = false;
   let allowPublish = false;
   let mode: PrefabAuthoringMode = "place";
-  let mobilePresetSize: 3 | 4 | 6 = 3;
   let pendingSubmit: ((payload: PrefabPublishPayload) => void) | null = null;
   let pendingBbox: PrefabBbox | null = null;
   let placeableDesigns: DesignWire[] = [];
@@ -263,11 +258,6 @@ export function createObjectPrefabAuthoringUi(parent: HTMLElement): ObjectPrefab
     },
     setAllowPublish(allow: boolean) {
       allowPublish = allow;
-      if (allow && mode === "save") {
-        /* keep */
-      } else if (!allow && mode === "save") {
-        mode = "place";
-      }
       syncModeChrome();
     },
     setMode(next: PrefabAuthoringMode) {
@@ -282,15 +272,7 @@ export function createObjectPrefabAuthoringUi(parent: HTMLElement): ObjectPrefab
     onModeChange(cb) {
       modeChangeCb = cb;
     },
-    setSaveModeActive(active: boolean) {
-      if (active) this.setMode("save");
-      else if (mode === "save") this.setMode("place");
-    },
     isSaveModeActive: () => prefabToolActive && mode === "save",
-    setPlaceModeActive(active: boolean) {
-      if (active) this.setMode("place");
-      else if (mode === "place" && allowPublish) this.setMode("save");
-    },
     isPlaceModeActive: () => prefabToolActive && mode === "place",
     setPlaceableDesigns(designs: DesignWire[]) {
       placeableDesigns = designs.filter((d) => d.kind === "object");
@@ -360,10 +342,6 @@ export function createObjectPrefabAuthoringUi(parent: HTMLElement): ObjectPrefab
       publishBtn.disabled = false;
       publishBtn.textContent = "Save";
     },
-    setMobilePresetSize(size: 3 | 4 | 6) {
-      mobilePresetSize = size;
-    },
-    getMobilePresetSize: () => mobilePresetSize,
   };
 }
 

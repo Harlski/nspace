@@ -1017,10 +1017,8 @@ export class WorldcupCrowd {
       }
     }
 
-    let bubblesActive = false;
     for (const b of this.bubbles) {
       if (b.life <= 0) continue;
-      bubblesActive = true;
       b.life -= dt;
       b.sprite.position.y += b.vy * dt;
       b.mat.opacity = Math.max(0, b.life / b.maxLife);
@@ -1029,8 +1027,6 @@ export class WorldcupCrowd {
         b.mat.opacity = 0;
       }
     }
-    void env;
-    void bubblesActive;
     // The crowd bobs continuously, so keep the field room rendering while it exists.
     return true;
   }

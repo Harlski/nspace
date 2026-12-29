@@ -200,11 +200,13 @@ describe("createPlayerMenu in the Bottom Bar", () => {
     menu.open();
     const world = () => listed().filter((id) => ["friends", "homes", "atlas", "courses"].includes(id!));
     expect(world()).toEqual([]);
-    menu.setWorldFeatures({ friends: true, homes: false, atlas: true, courses: true });
+    menu.setWorldFeatures({ friends: true, homes: false, atlas: true, courses: true, hall: false });
     expect(world()).toEqual(["friends", "atlas", "courses"]);
     menu.setFriendRequests(1);
-    menu.setWorldFeatures({ friends: false, homes: true, atlas: false, courses: false });
+    menu.setWorldFeatures({ friends: false, homes: true, atlas: false, courses: false, hall: false });
     expect(world()).toEqual(["homes"]);
+    menu.setWorldFeatures({ friends: false, homes: true, atlas: false, courses: false, hall: true });
+    expect(world(), "the hall is behind the same button").toEqual(["homes", "courses"]);
     expect(menu.root.classList.contains("player-menu--requests")).toBe(false);
     cleanup();
   });
@@ -212,7 +214,7 @@ describe("createPlayerMenu in the Bottom Bar", () => {
   it("shows a pending friend request count and clears it independently of Forum", () => {
     const { menu, cleanup } = mount();
     menu.setDensity("full");
-    menu.setWorldFeatures({ friends: true, homes: true, atlas: true, courses: true });
+    menu.setWorldFeatures({ friends: true, homes: true, atlas: true, courses: true, hall: false });
     menu.setFriendRequests(2);
     menu.open();
     expect(menu.root.querySelector("[data-player-menu-item=friends]")?.textContent).toBe("Friends (2)");

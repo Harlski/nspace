@@ -104,6 +104,7 @@ import {
   connectedFeaturesChanged,
   applyPlayerBlocksSetting,
   getLandLateOrders,
+  isClosedHall,
   isClosedLand,
   markLandOrderRefunded,
   getRoomLayoutSnapshot,
@@ -126,6 +127,7 @@ import {
 } from "./rooms.js";
 import { startGameWsMetricsFlushTimer } from "./gameWsMetrics.js";
 import { flushPersistWorldStateSync } from "./worldPersistence.js";
+import { flushWildsPersistNow } from "./wilds/store.js";
 import { flushEventLogSync } from "./eventLog.js";
 import {
   buildAmbientCastSnapshot,
@@ -247,7 +249,7 @@ import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
 import { adminGamesPageHtml } from "./adminGamesPage.js";
 import { adminSoundPageHtml } from "./adminSoundPage.js";
-import { communityGameStates, registerCommunityGameRoutes, serveAddonFiles } from "./communityGames/index.js";
+import { communityGameStates, flushPlaceStore, registerCommunityGameRoutes, serveAddonFiles } from "./communityGames/index.js";
 import { SoundFeedbackStore } from "./sound/feedbackStore.js";
 import { registerSoundFeedbackRoutes } from "./sound/routes.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
@@ -454,6 +456,7 @@ import {
   type ShaperModeSetting,
   getMembershipModeSetting,
   CONNECTED_MODES,
+  type ConnectedModeKey,
   PLAIN_SWITCHES,
 } from "./adminRuntimeSettingsStore.js";
 import {
@@ -3123,10 +3126,6 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     shaperMode?: ShaperModeSetting | null;
     landMode?: LandModeSetting;
     membershipMode?: ShaperModeSetting;
-    friendsMode?: ShaperModeSetting;
-    homesMode?: ShaperModeSetting;
-    coursesMode?: ShaperModeSetting;
-    atlasMode?: ShaperModeSetting;
     buildUndoMode?: BuildUndoModeSetting;
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
@@ -3135,7 +3134,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     playTraceEnabled?: boolean;
     aiReviewEnabled?: boolean;
     playerBlocksEnabled?: boolean;
-  } = {};
+  } & Partial<Record<ConnectedModeKey, ShaperModeSetting>> = {};
   for (const key of PLAIN_SWITCHES) {
     if (body && Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key] === true;
   }
@@ -4022,9 +4021,6 @@ app.get("/api/admin/feedback", requireSystemAdminWallet, (req, res) => {
         profilePath: id.profilePath,
       };
     }),
-    _filterStatus: status ?? "",
-    _filterKind: kind ?? "",
-    _filterWallet: wallet ?? "",
   });
 });
 
@@ -5071,7 +5067,7 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
     spawnHint = undefined;
     explorationDoorSpawn = false;
   }
-  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address)) {
+  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address) || isClosedHall(roomId, address)) {
     roomId = HUB_ROOM_ID;
     spawnHint = undefined;
     explorationDoorSpawn = false;
@@ -5160,6 +5156,7 @@ function shutdown(signal: string): void {
   rememberEveryPlace();
   flushPersistWorldStateSync();
   flushPendingProgress();
+  flushWildsPersistNow();
   flushEventLogSync();
   roomRecorder.flushSync();
   traceWriter.flushSync();
@@ -5172,6 +5169,7 @@ function shutdown(signal: string): void {
   flushRoomThumbsUpSync();
   flushPublicDemotionNoticesSync();
   flushPlayerLastSessionSync();
+  flushPlaceStore();
   flushLoginStreaksSync();
   closeConnectedDb();
   process.exit(0);

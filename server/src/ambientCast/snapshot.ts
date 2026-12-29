@@ -1,4 +1,6 @@
 import { isInviteLobbyRoomId } from "../directInvite/config.js";
+import { isGameWorldRoomId } from "../gameWorlds.js";
+import { isHallRunRoomId } from "../hall/rooms.js";
 import { faceTokenForWallet } from "./faceToken.js";
 
 export type AmbientCastJoinRecord = {
@@ -26,7 +28,7 @@ export function utcDayKey(tsMs: number = Date.now()): string {
 }
 
 export function isPublicSharedAmbientRoom(roomId: string): boolean {
-  return !isInviteLobbyRoomId(roomId);
+  return !isInviteLobbyRoomId(roomId) && !isGameWorldRoomId(roomId) && !isHallRunRoomId(roomId);
 }
 
 /**

@@ -21,13 +21,6 @@ export type MainSiteHeaderPage =
   | "forum"
   | "docs";
 
-export type MainSiteNavAuthStatus = {
-  signedIn: boolean;
-  analyticsAuthorized: boolean;
-  analyticsManager: boolean;
-  systemAdmin: boolean;
-};
-
 type MainSiteNavAuthKey = "advertise" | "analytics" | "admin" | "systemAdmin";
 
 type MainSiteNavItem = {
@@ -105,18 +98,6 @@ export const ADMIN_NAV_GROUPS: MainSiteNavGroup[] = [
 /** Header dropdown label: the current site page, or "Navigate" on admin pages (the admin bar marks those). */
 export function mainSiteNavLabelForPage(page: MainSiteHeaderPage): string {
   return SITE_NAV_ITEMS.find((item) => item.page === page)?.label ?? "Navigate";
-}
-
-export function isMainSiteNavItemVisible(
-  authKey: string | undefined,
-  status: MainSiteNavAuthStatus
-): boolean {
-  if (!authKey) return true;
-  if (authKey === "advertise") return status.signedIn;
-  if (authKey === "analytics") return status.analyticsAuthorized;
-  if (authKey === "admin") return status.analyticsManager;
-  if (authKey === "systemAdmin") return status.systemAdmin;
-  return false;
 }
 
 function navItemHtml(item: MainSiteNavItem, currentPage: MainSiteHeaderPage): string {

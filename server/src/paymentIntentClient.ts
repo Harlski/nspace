@@ -358,45 +358,6 @@ export async function checkPaymentIntent(
   };
 }
 
-export async function verifyPaymentIntentTx(
-  intentId: string,
-  txHash: string
-): Promise<
-  | { ok: true; intent: PublicPaymentIntent; chainOk: boolean }
-  | { ok: false; error: string; intent?: PublicPaymentIntent; status?: number }
-> {
-  const r = await piFetch(
-    `/v1/intents/${encodeURIComponent(intentId.trim())}/verify`,
-    {
-      method: "POST",
-      body: JSON.stringify({ txHash }),
-    }
-  );
-  if (!r.json || typeof r.json !== "object") {
-    const error = r.text || `HTTP ${r.status}`;
-    observe((ob) => ob.callFailed("verify", intentId.trim(), error, r.status || undefined));
-    return { ok: false, error, status: r.status };
-  }
-  const o = r.json as Record<string, unknown>;
-  const intent = parseIntentPayload({ intent: o.intent });
-  if (!intent) {
-    const error = r.text || "invalid_response";
-    observe((ob) => ob.callFailed("verify", intentId.trim(), error, r.status || undefined));
-    return { ok: false, error, status: r.status };
-  }
-  observe((ob) => ob.intent(intent, "verify"));
-  const chainOk = o.ok === true;
-  if (!chainOk) {
-    return {
-      ok: false,
-      error: String(o.chainMessage ?? intent.failureReason ?? "verify_failed"),
-      intent,
-      status: r.status,
-    };
-  }
-  return { ok: true, intent, chainOk: true };
-}
-
 /** What the service can take payments for, with the address each goes to. Null without a usable answer. */
 export async function getPaymentRecipients(): Promise<Record<string, string> | null> {
   const r = await piFetch("/v1/meta/features", { method: "GET" });

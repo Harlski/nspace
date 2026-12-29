@@ -15,7 +15,6 @@ import {
   clampHexRadiusScale,
   clampPyramidBaseScale,
   clampSphereRadiusScale,
-  isPlainCubeTerrain,
   DEFAULT_BLOCK_COLOR_RGB,
   DEFAULT_GATE_BLOCK_COLOR_RGB,
   resolveBlockColorRgb,
@@ -141,12 +140,6 @@ export type ObstacleProps = {
   active?: boolean;
 };
 
-export type ObstacleRef = {
-  x: number;
-  z: number;
-  y: number;
-};
-
 export type ExtraFloorTile = { x: number; z: number; colorRgb?: number };
 export type BillboardState = {
   id: string;
@@ -174,6 +167,8 @@ export type BillboardState = {
   slideMiniappTargetUrls?: string[];
   slideCampaignIds?: string[];
   billboardKind?: string;
+  /** Only for the banner of a game: the id of its addon. */
+  gameId?: string;
   /** Live NIM OHLC chart; client loads data from nim-chart-service. */
   liveChart?: {
     range: "24h" | "7d";
@@ -278,10 +273,11 @@ export type MosquitoTagWire = {
 
 export type ServerMessage =
   | import("../connected/atlas.js").AtlasMessage
-  | ({ type: "connectedFeatures" } & import("../connected/shared.js").WorldFeatures)
+  | import("../connected/shared.js").WorldFeaturesMsg
   | import("../connected/friends.js").FriendsMessage
   | import("../connected/homes.js").HomesMessage
   | import("../connected/courses.js").CoursesMessage
+  | import("../connected/hall.js").HallMessage
   // wilds: dev gathering / combat room messages (see client/src/wilds)
   | WildsServerMsg
   // land: shared map of player-owned zones (see client/src/land)
@@ -1571,11 +1567,6 @@ export function sendDeleteRoom(ws: WebSocket, roomId: string): void {
   ws.send(JSON.stringify({ type: "deleteRoom", roomId }));
 }
 
-export function sendRestoreRoom(ws: WebSocket, roomId: string): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "restoreRoom", roomId }));
-}
-
 export function sendThumbRoom(ws: WebSocket, roomId: string): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "thumbRoom", roomId }));
@@ -1733,6 +1724,18 @@ export function sendPlacePatronsBoard(ws: WebSocket, x: number, z: number): void
   ws.send(JSON.stringify({ type: "placeBillboard", kind: "patrons", x, z, orientation: "horizontal" }));
 }
 
+/** The way into a game with a world of its own. */
+export function sendPlaceGameBanner(ws: WebSocket, x: number, z: number, gameId: string): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "placeBillboard", kind: "game", gameId, x, z, orientation: "horizontal" }));
+}
+
+/** Another game behind the same banner. */
+export function sendBannerGame(ws: WebSocket, billboardId: string, gameId: string): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "updateBillboard", billboardId, gameId }));
+}
+
 export function sendPlaceBillboard(
   ws: WebSocket,
   payload: {
@@ -1875,11 +1878,6 @@ export function obstaclePropsBody(
         }
       : {}),
   };
-}
-
-export function sendRemoveObstacle(ws: WebSocket, x: number, z: number): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "removeObstacle", x, z, y: 0 }));
 }
 
 export function sendRemoveObstacleAt(
@@ -2158,12 +2156,6 @@ export function sendDeployCosmetic(
 export function sendPlaceBall(ws: WebSocket, x: number, z: number): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "placeBall", x, z }));
-}
-
-/** worldcup: remove a player-placed soccer ball by id (builders). */
-export function sendRemoveBall(ws: WebSocket, ballId: string): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "removeBall", ballId }));
 }
 
 /** worldcup: raise (or cancel) an open 1v1 Challenge above the player. */

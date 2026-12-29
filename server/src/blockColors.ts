@@ -32,8 +32,6 @@ export const PIXEL_SPAWN_SQUARE_COLOR_RGB = 0x000000;
 export const PIXEL_SPAWN_SQUARE_HALF = 16;
 /** @deprecated Legacy central disc color - cleaned up by checkerboard migration. */
 export const DEFAULT_PIXEL_CENTRAL_DARK_COLOR_RGB = 0x2a2a2a;
-/** @deprecated Legacy central disc radius. */
-export const PIXEL_CENTRAL_DARK_RADIUS = 16;
 
 export function isPixelSpawnSquareTile(tileX: number, tileZ: number): boolean {
   return (
@@ -113,11 +111,4 @@ export function resolveExtraFloorColorRgb(raw: unknown): number {
     return Math.max(0, Math.min(0xffffff, n));
   }
   return DEFAULT_EXTRA_FLOOR_COLOR_RGB;
-}
-
-/**
- * Neutral RGB for Pixel room base tiles on first seed (uniform canvas).
- */
-export function pixelSeedColorForTile(tileX: number, tileZ: number): number {
-  return pixelImplicitFloorColorRgb(tileX, tileZ);
 }

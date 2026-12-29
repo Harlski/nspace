@@ -1,5 +1,5 @@
 /** Each player has one piece. The square a piece leaves is gone, and whoever cannot move loses. */
-import { fieldProblems, oneOf, other, turnsProblems, whole, wholeArgs, type GameKind, type MoveRefusal, type Outcome, type Ref, type Round, type Turns } from "./types.js";
+import { fieldProblems, oneOf, other, turnsProblems, whole, wholeArgs, type RoundKind, type MoveRefusal, type Outcome, type Ref, type Round, type Turns } from "./types.js";
 
 type MoveRules = {
   move: { width: number; height: number; directions: "all" | "straight"; reach: number; behind: "gone"; win: "last-to-move" };
@@ -114,7 +114,7 @@ class MoveRound implements Round {
   }
 }
 
-export const moveKind: GameKind = {
+export const moveKind: RoundKind = {
   capability: "move",
   calls: ["move.to"],
   parts: ["move", "turns"],

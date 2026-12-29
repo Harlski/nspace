@@ -287,24 +287,6 @@ html.nspace-pseudo-fs #app {
   padding: 0 4px 2px;
 }
 
-.player-menu__language-actions {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-}
-
-.player-menu__language-actions .player-menu__confirm-btn--confirm {
-  background: rgba(30, 36, 51, 0.95);
-  border-color: #3d465a;
-  color: #e8eaef;
-  text-align: left;
-}
-
-.player-menu__language-actions .player-menu__item--current {
-  border-color: #38bdf8;
-  color: #e0f2fe;
-}
-
 .language-modal .language-modal__list {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1370,7 +1352,6 @@ html.nspace-mobile-landscape .hud-restart-banner:not([hidden]) {
   /* Fallback until JS sets `--hud-below-top-wrap` from measured `.hud-top-wrap` height */
   --hud-below-top-wrap: calc(52px + env(safe-area-inset-top, 0px));
   /* Legacy right rail removed; layout inset is always 0 */
-  --hud-mode-sidebar-panel-width: 0px;
   --hud-mode-sidebar-width: 0px;
   /* Bottom build palette height; updated from JS when the dock is visible */
   --hud-build-dock-height: 0px;
@@ -1381,8 +1362,6 @@ html.nspace-mobile-landscape .hud-restart-banner:not([hidden]) {
     10px + env(safe-area-inset-bottom, 0px) + var(--hud-build-dock-height, 0px) + 120px +
       var(--hud-bottom-band-gap, 8px)
   );
-  /* Cap build menu growth; extra placement controls scroll in context mods */
-  --hud-build-dock-panel-max-height: min(40vh, 164px);
 }
 
 /* Stream / OBS capture: canvas only; optional chat via hud--stream-cinema-chat */
@@ -1633,17 +1612,6 @@ html.nspace-mobile-play-host .hud.hud--mobile-play-host {
   --hud-below-top-wrap: 44px;
 }
 
-html.nspace-mobile-landscape .hud,
-html.nspace-mobile-landscape .hud.hud--mobile-play-host {
-  --hud-build-dock-panel-max-height: min(38vh, 156px);
-}
-
-html.nspace-mobile-portrait .hud,
-html.nspace-mobile-portrait .hud.hud--mobile-play-host,
-html.nspace-mobile-portrait .hud.hud--mobile-portrait {
-  --hud-build-dock-panel-max-height: min(52vh, 240px);
-}
-
 html.nspace-mobile-play-host .game-frame {
   overflow: hidden;
 }
@@ -1828,32 +1796,6 @@ html.nspace-mobile-portrait .hud-top-strip__main > .hud-nim-balance {
   html.nspace-mobile-portrait .hud-player-bar__addr {
     display: none;
   }
-}
-
-/* Portrait Pay: spread build dock - params (left); color wheel + preview stacked (right). */
-html.nspace-mobile-portrait .hud.hud--build-bottom-dock-visible {
-  --hud-build-dock-float-top: calc(var(--hud-below-top-wrap, 44px) + 6px);
-  --hud-build-dock-float-bottom: calc(
-    env(safe-area-inset-bottom, 0px) + var(--hud-build-dock-height, 0px)
-  );
-  --hud-build-dock-context-max-height: max(
-    80px,
-    calc(
-      100dvh - var(--hud-below-top-wrap, 44px) - var(--hud-build-dock-float-bottom) - 6px
-    )
-  );
-  --hud-build-dock-float-side: max(8px, env(safe-area-inset-right, 0px));
-  --hud-build-dock-float-left: max(8px, env(safe-area-inset-left, 0px));
-  --hud-build-dock-context-height: 0px;
-  --hud-build-dock-preview-height: 0px;
-  --hud-build-dock-color-stack-height: 0px;
-  --hud-build-dock-preview-color-gap: 0px;
-  --hud-build-dock-panel-max-height: none;
-}
-
-html.nspace-mobile-portrait .hud-build-bottom-dock__tab {
-  padding: 3px 6px;
-  font-size: 9px;
 }
 
 .hud-top-strip__main {
@@ -2368,8 +2310,6 @@ button.hud-brand:focus-visible {
 .signboard-tooltip__author {
   cursor: help;
 }
-
-/* `[hidden]` must win: our flex rule otherwise keeps both tab panels in layout. */
 
 /* Who is online (`onlinePlayersMenu.ts`). */
 .online-menu {
@@ -2967,17 +2907,6 @@ button.hud-brand:focus-visible {
     gap: 8px;
     width: auto;
   }
-  .hud-build-bottom-dock__edit-kind-select {
-    padding: 5px 8px;
-    font-size: 10px;
-    min-width: 8.5rem;
-  }
-
-  .hud-build-bottom-dock__edit-kind-trigger {
-    padding: 5px 10px 5px 8px;
-    font-size: 10px;
-    min-width: 8.5rem;
-  }
 }
 
 .hud-fs,
@@ -3068,10 +2997,6 @@ button.hud-brand:focus-visible {
 .hud-playspace-share[hidden] {
   display: none;
 }
-
-/* Feedback - centered modal (~75% width); same chrome as signpost overlay dialog. */
-
-/* Sign read modal - profile card layout; lighter scrim so the world stays visible. */
 
 .hud-leave-shaper.nq-button-pill {
   align-self: center;
@@ -3865,7 +3790,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   }
 }
 
-/* Quick emoji - right-click self (desktop) or long-press own avatar (touch) */
 /* Pay WebView: tap-outside catcher on body (above #app fixed z-index 5). */
 .action-wheel-backdrop {
   position: fixed;
@@ -4084,6 +4008,14 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   flex-direction: column;
 }
 
+/* A phone held sideways is not high enough for a long list. */
+@media (max-height: 480px) {
+  .other-player-ctx__body--many {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 .other-player-ctx__item {
   display: block;
   width: 100%;
@@ -4245,20 +4177,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   white-space: nowrap;
 }
 
-/* Bottom-anchored sheet: docks flush to the viewport bottom, rounds only its top corners, and lets
-   the inner zones own their padding so the tab bar spans the full width at the bottom. */
-
-@keyframes opp-sheet-rise {
-  from {
-    transform: translateY(16px);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
 /* Flag rendered as a Twemoji image (Windows has no flag glyphs). Sized in `em` so it tracks
    the surrounding font-size; the asset is square with the flag centered, like an emoji. */
 .flag-emoji {
@@ -4269,24 +4187,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   object-fit: contain;
   user-select: none;
 }
-
-/* Narrow / portrait viewports (e.g. the Nimiq Pay webview): keep the desktop "flanking" layout
-   so the cosmetic slots sit on either side of the avatar preview, laid out as:
-
-       C P P C
-       C P P C
-
-   A left cosmetic column (Nameplate over Aura), the square avatar preview spanning the middle
-   (2 cosmetic squares wide and tall), and a right cosmetic column (Chat Bubble over Trail).
-   Unlike the desktop grid (`minmax(0,1fr)` center, uncapped canvas) we size the centre column to
-   a fixed two-square width so the whole row stays inside the narrow dialog instead of overflowing.
-
-   The breakpoint is generous (≤560px) so every portrait phone uses this compact layout. */
-
-/* Nimiq Pay webview: force the compact flanking layout regardless of the reported viewport width.
-   The in-app webview can report a CSS width above the 560px breakpoint, which would otherwise drop
-   the wardrobe back to the wide desktop grid (uncapped centre) and push the side cosmetic columns
-   off the dialog edge. Pinning the two-square centre column here keeps the "C P P C" rows intact. */
 
 .wardrobe-doll__canvas {
   display: block;
@@ -4301,74 +4201,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
 
 .wardrobe-doll--mini .wardrobe-doll__canvas {
   max-width: 7rem;
-}
-
-.wardrobe-doll__vfx {
-  position: relative;
-  display: inline-flex;
-  border-radius: 50%;
-  padding: 3px;
-}
-
-.wardrobe-doll__vfx--aura-cyan {
-  box-shadow: 0 0 0 3px rgba(68, 212, 255, 0.6);
-}
-
-.wardrobe-doll__vfx--aura-gold {
-  box-shadow: 0 0 0 3px rgba(255, 204, 68, 0.6);
-}
-
-.wardrobe-doll__vfx--aura-rose {
-  box-shadow: 0 0 0 3px rgba(255, 102, 153, 0.6);
-}
-
-.wardrobe-doll__vfx--aura-violet {
-  box-shadow: 0 0 0 3px rgba(170, 119, 255, 0.6);
-}
-
-.wardrobe-doll__vfx--aura-lime {
-  box-shadow: 0 0 0 3px rgba(136, 238, 85, 0.6);
-}
-
-.wardrobe-doll__vfx--bubble-pastel::after,
-.wardrobe-doll__vfx--bubble-dark::after {
-  content: "";
-  position: absolute;
-  bottom: -4px;
-  right: -2px;
-  width: 14px;
-  height: 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.5);
-}
-
-.wardrobe-doll__vfx--bubble-pastel::after {
-  background: rgba(255, 210, 230, 0.85);
-}
-
-.wardrobe-doll__vfx--bubble-dark::after {
-  background: rgba(20, 24, 36, 0.92);
-}
-
-.wardrobe-doll__vfx--trail-sparkle::before,
-.wardrobe-doll__vfx--trail-smoke::before {
-  content: "";
-  position: absolute;
-  bottom: -6px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  opacity: 0.65;
-}
-
-.wardrobe-doll__vfx--trail-sparkle::before {
-  background: #ffffff;
-}
-
-.wardrobe-doll__vfx--trail-smoke::before {
-  background: #888888;
 }
 
 .wardrobe-swatch {
@@ -4447,88 +4279,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
     rgba(30, 41, 59, 0.5) 2px,
     rgba(30, 41, 59, 0.5) 4px
   );
-}
-
-.wardrobe-doll__vfx--trail-ref-spark-path::before {
-  content: "";
-  position: absolute;
-  inset: 18% 8% 8% 8%;
-  background: radial-gradient(circle at 50% 80%, rgba(255, 204, 68, 0.55), transparent 70%);
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--trail-ref-spark-cyan::before {
-  content: "";
-  position: absolute;
-  inset: 18% 8% 8% 8%;
-  background: radial-gradient(circle at 50% 80%, rgba(68, 212, 255, 0.55), transparent 70%);
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--trail-ref-spark-rose::before {
-  content: "";
-  position: absolute;
-  inset: 18% 8% 8% 8%;
-  background: radial-gradient(circle at 50% 80%, rgba(255, 102, 153, 0.55), transparent 70%);
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--trail-ref-spark-violet::before {
-  content: "";
-  position: absolute;
-  inset: 18% 8% 8% 8%;
-  background: radial-gradient(circle at 50% 80%, rgba(170, 119, 255, 0.55), transparent 70%);
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--trail-ref-spark-lime::before {
-  content: "";
-  position: absolute;
-  inset: 18% 8% 8% 8%;
-  background: radial-gradient(circle at 50% 80%, rgba(136, 238, 85, 0.55), transparent 70%);
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--aura-ref-magic-ring::after {
-  content: "";
-  position: absolute;
-  inset: 22% 6% 2% 6%;
-  border-radius: 50%;
-  box-shadow: 0 0 28px rgba(170, 119, 255, 0.75), 0 0 48px rgba(200, 160, 255, 0.45);
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--trail-linger-cyan::before,
-.wardrobe-doll__vfx--trail-linger-gold::before,
-.wardrobe-doll__vfx--trail-linger-rose::before,
-.wardrobe-doll__vfx--trail-linger-violet::before,
-.wardrobe-doll__vfx--trail-linger-lime::before {
-  content: "";
-  position: absolute;
-  inset: -6px -18px -10px;
-  border-radius: 999px;
-  opacity: 0.55;
-  pointer-events: none;
-}
-
-.wardrobe-doll__vfx--trail-linger-cyan::before {
-  background: radial-gradient(ellipse at 50% 80%, rgba(68, 212, 255, 0.55), transparent 70%);
-}
-
-.wardrobe-doll__vfx--trail-linger-gold::before {
-  background: radial-gradient(ellipse at 50% 80%, rgba(255, 204, 68, 0.55), transparent 70%);
-}
-
-.wardrobe-doll__vfx--trail-linger-rose::before {
-  background: radial-gradient(ellipse at 50% 80%, rgba(255, 102, 153, 0.55), transparent 70%);
-}
-
-.wardrobe-doll__vfx--trail-linger-violet::before {
-  background: radial-gradient(ellipse at 50% 80%, rgba(170, 119, 255, 0.55), transparent 70%);
-}
-
-.wardrobe-doll__vfx--trail-linger-lime::before {
-  background: radial-gradient(ellipse at 50% 80%, rgba(136, 238, 85, 0.55), transparent 70%);
 }
 
 .wardrobe-variant-tile__lock {
@@ -4790,9 +4540,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   pointer-events: none;
 }
 
-/* Bottom build palette: minimal strip; grid workspace avoids flex “warping” --- */
-/* Placement tile inspector + teleporter/gate hints live in the dock context column (no separate strip above the panel). */
-
 .tile-inspector__unlock-pad-summary-row {
   display: flex;
   flex-direction: row;
@@ -4850,7 +4597,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   --hud-build-chrome-blur: blur(10px);
   --hud-build-chrome-surface: rgba(255, 255, 255, 0.1);
   --hud-build-chrome-surface-hover: rgba(255, 255, 255, 0.15);
-  --hud-build-chrome-surface-strong: rgba(255, 255, 255, 0.18);
   --hud-build-chrome-control-bg: rgba(22, 26, 36, 0.92);
   --hud-build-chrome-control-border: rgba(61, 70, 90, 0.85);
   --hud-build-chrome-text: rgba(226, 232, 240, 0.92);
@@ -4874,17 +4620,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
     env(safe-area-inset-bottom, 0px) max(4px, env(safe-area-inset-right, 0px));
   box-sizing: border-box;
   color: var(--hud-build-chrome-text);
-}
-
-@keyframes hud-build-bottom-dock-rise {
-  from {
-    transform: translateY(100%);
-    opacity: 0.92;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
 }
 
 .hud-build-bottom-dock__preview-satellite-inner {
@@ -4951,35 +4686,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
 .hud-build-bottom-dock__deselect-icon {
   display: block;
   pointer-events: none;
-}
-
-.hud-build-bottom-dock__category-tabs {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  flex: 1 1 auto;
-  min-width: 0;
-  gap: 2px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.hud-build-bottom-dock__category-tabs[hidden] {
-  display: none !important;
-}
-
-.hud-build-bottom-dock__edit-scope {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.hud-build-bottom-dock__edit-scope[hidden] {
-  display: none !important;
 }
 
 .hud-build-bottom-dock__rotate-scope {
@@ -5110,207 +4816,7 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   font-weight: 600;
 }
 
-.hud-build-bottom-dock__edit-kind-select {
-  box-sizing: border-box;
-  margin: 0;
-  min-width: 7.5rem;
-  max-width: 42vw;
-  padding: 2px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--hud-build-chrome-control-border);
-  background: var(--hud-build-chrome-control-bg);
-  color: var(--hud-build-chrome-text);
-  font-size: 8px;
-  font-weight: 700;
-  font-family: inherit;
-  letter-spacing: 0.04em;
-  line-height: 1.35;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.hud-build-bottom-dock__edit-kind-select:hover {
-  border-color: rgba(255, 255, 255, 0.18);
-  background: rgba(30, 36, 51, 0.96);
-}
-
-.hud-build-bottom-dock__edit-kind-select:focus {
-  outline: 2px solid rgba(56, 189, 248, 0.45);
-  outline-offset: 1px;
-}
-
-.hud-build-bottom-dock__edit-kind-select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.hud-build-bottom-dock__edit-kind-picker {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-
-.hud-build-bottom-dock__edit-kind-trigger {
-  display: none;
-  box-sizing: border-box;
-  margin: 0;
-  min-width: 7.5rem;
-  max-width: 42vw;
-  padding: 2px 8px 2px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--hud-build-chrome-control-border);
-  background: var(--hud-build-chrome-control-bg);
-  color: var(--hud-build-chrome-text);
-  font-size: 8px;
-  font-weight: 700;
-  font-family: inherit;
-  letter-spacing: 0.04em;
-  line-height: 1.35;
-  cursor: pointer;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.hud-build-bottom-dock__edit-kind-trigger-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.hud-build-bottom-dock__edit-kind-trigger-caret {
-  flex: 0 0 auto;
-  font-size: 9px;
-  line-height: 1;
-  opacity: 0.85;
-}
-
-.hud-build-bottom-dock__edit-kind-trigger:hover {
-  border-color: rgba(255, 255, 255, 0.18);
-  background: rgba(30, 36, 51, 0.96);
-}
-
-.hud-build-bottom-dock__edit-kind-trigger:focus {
-  outline: 2px solid rgba(56, 189, 248, 0.45);
-  outline-offset: 1px;
-}
-
-.hud-build-bottom-dock__edit-kind-trigger--open {
-  border-color: rgba(56, 189, 248, 0.55);
-}
-
-.hud-build-bottom-dock__edit-kind-popover {
-  position: fixed;
-  z-index: 23;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 8.5rem;
-  max-width: calc(100vw - 24px);
-  padding: 4px;
-  border-radius: 8px;
-  border: 1px solid var(--hud-build-chrome-control-border);
-  background: rgb(15, 17, 23);
-  box-shadow: var(--hud-build-chrome-shadow);
-  box-sizing: border-box;
-  pointer-events: auto;
-}
-
-.hud-build-bottom-dock__edit-kind-popover[hidden] {
-  display: none !important;
-}
-
-.hud-build-bottom-dock__edit-kind-popover-option {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 8px 10px;
-  border: none;
-  border-radius: 5px;
-  background: rgb(22, 26, 36);
-  color: var(--hud-build-chrome-text);
-  font-size: 10px;
-  font-weight: 700;
-  font-family: inherit;
-  letter-spacing: 0.04em;
-  text-align: left;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.hud-build-bottom-dock__edit-kind-popover-option:hover {
-  background: rgb(30, 36, 51);
-}
-
-.hud-build-bottom-dock__edit-kind-popover-option[aria-selected="true"] {
-  background: rgb(24, 40, 54);
-  color: #e0f2fe;
-}
-
-.hud-build-bottom-dock__edit-kind-popover-option:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-@media (pointer: coarse) and (max-width: 960px) {
-  .hud-build-bottom-dock__edit-kind-picker .hud-build-bottom-dock__edit-kind-select {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    border: 0;
-    clip: rect(0 0 0 0);
-    overflow: hidden;
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .hud-build-bottom-dock__edit-kind-trigger {
-    display: inline-flex;
-  }
-}
-
-.hud-build-bottom-dock__tab {
-  flex: 0 0 auto;
-  min-height: 20px;
-  padding: 1px 5px;
-  margin: 0;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: var(--hud-build-chrome-surface);
-  color: var(--hud-build-chrome-text-muted);
-  font-family: inherit;
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.hud-build-bottom-dock__tab:hover {
-  background: var(--hud-build-chrome-surface-hover);
-  color: var(--hud-build-chrome-text);
-}
-
-.hud-build-bottom-dock__tab--active {
-  background: var(--hud-build-accent-soft);
-  border-color: var(--hud-build-accent-border);
-  color: var(--hud-build-accent-text);
-}
-
 /* Prefab tab: object carousel uses the full picker row (no parameters column). */
-
-.hud-build-bottom-dock__category-tabs--room[hidden] {
-  display: none !important;
-}
 
 .hud-build-bottom-dock__room-settings {
   flex: 0 0 auto;
@@ -5376,7 +4882,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   display: none !important;
 }
 
-.hud-build-bottom-dock__tool-card--disabled,
 .hud-build-bottom-dock__tool-card:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -5548,38 +5053,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
 
 .hud-build-bottom-dock__cube-rot-axis input[type="hidden"] {
   display: none;
-}
-
-/* Themed scrollbars for build dock scroll regions (Firefox). */
-.hud-build-bottom-dock__category-tabs {
-  scrollbar-width: thin;
-  scrollbar-color: var(--hud-build-scrollbar-thumb) var(--hud-build-scrollbar-track);
-}
-
-/* Themed scrollbars for build dock scroll regions (WebKit / Blink). */
-.hud-build-bottom-dock__category-tabs::-webkit-scrollbar {
-  height: var(--hud-build-scrollbar-size);
-}
-
-.hud-build-bottom-dock__category-tabs::-webkit-scrollbar-track {
-  background: var(--hud-build-scrollbar-track);
-  border-radius: 99px;
-}
-
-.hud-build-bottom-dock__category-tabs::-webkit-scrollbar-thumb {
-  background: var(--hud-build-scrollbar-thumb);
-  border-radius: 99px;
-  border: 1px solid var(--hud-build-chrome-border-subtle);
-}
-
-.hud-build-bottom-dock__category-tabs::-webkit-scrollbar-thumb:hover {
-  background: var(--hud-build-scrollbar-thumb-hover);
-}
-
-.hud-build-bottom-dock__category-tabs::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .hud-build-bottom-dock__tools-empty {
@@ -5762,18 +5235,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   text-overflow: ellipsis;
 }
 
-.hud-build-bottom-dock__tool-card-sublabel {
-  font-size: 6px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-align: center;
-  line-height: 1.1;
-  max-width: 100%;
-  opacity: 0.72;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .hud-build-bottom-dock__prefab-actions {
   flex: 0 0 auto;
   align-self: stretch;
@@ -5898,20 +5359,13 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
 
 /* Object selection / placement GL preview: half desktop footprint at ≤1000px. */
 @media (max-width: 1000px) {
-
   .hud-build-bottom-dock__preview-satellite-inner {
     padding: 3px;
     border-radius: 6px;
   }
-
 }
 
 @media (pointer: coarse) {
-  .hud-build-bottom-dock__tab {
-    min-height: 30px;
-    padding: 4px 8px;
-  }
-
   .hud-build-bottom-dock__terrain-preview-host {
     width: 96px;
     padding: 4px 6px 5px;
@@ -6553,12 +6007,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
   margin-bottom: 6px;
 }
 
-.build-block-bar__height-btn--active {
-  border-color: #38bdf8;
-  color: #e0f2fe;
-  background: rgba(14, 116, 144, 0.42);
-}
-
 .build-block-bar__popover-divider {
   height: 1px;
   margin: 10px 0 8px;
@@ -6680,7 +6128,6 @@ html.nspace-mobile-play-host .hud--game-on-phone .fm-nudge {
     padding: 6px 8px;
     z-index: 7;
   }
-
 }
 
 /* Author `display: flex` beats `[hidden]`’s default; keep full palette collapsible */
@@ -7485,16 +6932,13 @@ html:has(.wilds-buildbar.on) .admin-overlay-wrap {
   --menu-bg: #0f1419;
   --menu-bg-mid: #121a26;
   --menu-surface: #131b27;
-  --menu-surface-raised: #161d2a;
   --menu-border: #283244;
   --menu-border-soft: #2a394f;
   --menu-text: #e6edf3;
   --menu-muted: #6b7d95;
   --menu-muted-bright: #9fb0c7;
-  --menu-accent: #2b5ea7;
   --menu-accent-border: #4d83d0;
   --menu-orange: #fc8702;
-  --menu-orange-soft: #ffa64d;
   --menu-link: #79b8ff;
   --menu-err: #f87171;
   --menu-tint-orange: rgba(252, 135, 2, 0.1);
@@ -8375,10 +7819,6 @@ a.main-menu__version:focus-visible {
 
 .main-menu__wallet-signin-hex-wrap--cached-add {
   width: auto;
-  margin-block: 0;
-}
-
-.main-menu__wallet-signin-hex {
   margin-block: 0;
 }
 
@@ -9381,7 +8821,6 @@ html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .loading-overlay:not(
   align-self: flex-start;
   margin-top: 2px;
 }
-
 
 .hud-build-bottom-dock__prefab-library-card .hud-build-bottom-dock__tool-card-icon {
   font-size: 14px;
@@ -10622,18 +10061,8 @@ html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .loading-overlay:not(
 }
 
 .qr-pay-login-phone__ident[hidden],
-.qr-pay-login-phone__accent[hidden],
-.qr-pay-login-phone__account-label[hidden] {
+.qr-pay-login-phone__accent[hidden] {
   display: none !important;
-}
-
-.qr-pay-login-phone__account-label {
-  margin: 0.15rem 0 0;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(187, 247, 208, 0.85);
 }
 
 .qr-pay-login-phone__address {
@@ -10741,7 +10170,6 @@ html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .loading-overlay:not(
   color: rgba(148, 163, 184, 0.95);
 }
 
-.qr-pay-login-phone__status--done,
 .qr-pay-login-phone__card--paper .qr-pay-login-phone__status {
   display: inline-block;
   width: auto;
@@ -10984,8 +10412,6 @@ html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .loading-overlay:not(
   color: #a7f3d0;
 }
 
-/* ==== The Shaper checkout: Reveal ========================================================== */
-/* Reveal (shared) ------------------------------------------------------------------------- */
 /* Phone checkout page (/pay/shaper/:intent, /pay/membership/:intent) — reuses the QR login phone card. */
 .shaper-phonepay__art {
   width: 7rem;
@@ -11159,10 +10585,6 @@ html:not(.nspace-mobile-play-host) .hud:has(.fm-window:not([hidden])) .room-mini
   pointer-events: auto;
 }
 
-.bhb-legacy-tabs {
-  display: none !important;
-}
-
 .bhb-row {
   display: flex;
   flex: 0 1 auto;
@@ -11267,22 +10689,12 @@ html:not(.nspace-mobile-play-host) .hud:has(.fm-window:not([hidden])) .room-mini
   box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.6);
 }
 
-.bhb .bhb-tools .hud-build-bottom-dock__tool-card:disabled,
-.bhb .bhb-tools .hud-build-bottom-dock__tool-card--disabled {
+.bhb .bhb-tools .hud-build-bottom-dock__tool-card:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
 
-.bhb .bhb-tools .hud-build-bottom-dock__tool-card--disabled::before {
-  content: "🔒";
-  position: absolute;
-  top: 1px;
-  right: 2px;
-  font-size: 9px;
-}
-
 .bhb .bhb-tools .hud-build-bottom-dock__tool-card-label,
-.bhb .bhb-tools .hud-build-bottom-dock__tool-card-sublabel,
 .bhb .bhb-recent .hud-build-bottom-dock__tool-card-label {
   display: none !important;
 }
@@ -12011,6 +11423,12 @@ html:not(.nspace-mobile-play-host) .hud:has(.fm-window:not([hidden])) .room-mini
     --bhb-thumb: 38px;
   }
 
+  /* More tools than fit into the row at that size. */
+  .hud .hud-build-bottom-dock.bhb.bhb--small {
+    --bhb-slot: 44px;
+    --bhb-thumb: 34px;
+  }
+
   .bhb .bhb-tools .hud-build-bottom-dock__tool-card[data-slot]::after {
     display: none;
   }
@@ -12078,7 +11496,6 @@ html:not(.nspace-mobile-play-host) .hud:has(.fm-window:not([hidden])) .room-mini
     height: 38px;
     font-size: 16px;
   }
-
 }
 
 /* Upright phones and very narrow windows: the slots and recents on one row, the controls below. */
@@ -12384,16 +11801,6 @@ html.nspace-mobile-landscape .hud .bhb-options .hud-build-bottom-dock__floor-bru
     margin-top: 0;
   }
 }
-
-/* ================= Prefab library (matches hotbar + signpost card) ================= */
-
-/* Short screens (small laptop windows, phones held sideways): four stacked slots would be tiny,
-   so the slots go two abreast in two rows and the preview stretches to fill the width. */
-
-/* --- Tablets and landscape phones (sheet mode, wide screen): a centred window like desktop. -- */
-
-/* --- Portrait phones: the Wardrobe card on top (under the HUD), the Bag window filling the rest
-   of the screen below it. */
 
 /* --- Bag (usable items): beside the player, only as wide as it needs ----------------------- */
 .usable-bag {

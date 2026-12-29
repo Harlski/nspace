@@ -31,7 +31,7 @@ export const ROUND_BREATH_MS = 800;
 /** Between dusk and dawn, see the timeline in `dayNight/sky.ts`. */
 export function isNight(sky: DayNightState, elapsedMs: number): boolean {
   const p = phaseAfter(sky, elapsedMs);
-  return p >= 0.64 && p < 0.92;
+  return !sky.look && p >= 0.64 && p < 0.92;
 }
 
 export function trackForRoom(roomId: string, night: boolean): TrackId {

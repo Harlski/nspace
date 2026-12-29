@@ -1,21 +1,16 @@
 import {
-  billboardToWire,
   getBillboardById,
-  getBillboardsForRoom,
   listBillboardsWithRotationSet,
   setBillboardRotationContent,
-  type Billboard,
 } from "./billboards.js";
 import { compileRotationSet, type CompiledRotationSet } from "./rotationSetCompile.js";
 
 export function applyCompiledRotationToBillboard(
   billboardId: string,
-  compiled: CompiledRotationSet,
-  opts?: { bumpEpoch?: boolean }
+  compiled: CompiledRotationSet
 ): boolean {
   const bb = getBillboardById(billboardId);
   if (!bb || !bb.rotationSetId) return false;
-  const now = Date.now();
   return setBillboardRotationContent(billboardId, {
     slides: compiled.slides,
     intervalMs: compiled.intervalMs,
@@ -29,7 +24,7 @@ export function applyCompiledRotationToBillboard(
     visitUrl: compiled.visitUrl,
     miniappTargetUrl: compiled.miniappTargetUrl,
     rotationRevision: compiled.revision,
-    slideshowEpochMs: opts?.bumpEpoch ? now : bb.slideshowEpochMs ?? bb.createdAt,
+    slideshowEpochMs: bb.slideshowEpochMs ?? bb.createdAt,
   });
 }
 
@@ -54,19 +49,4 @@ export function rebuildAllRotationBillboards(): number {
     total += rebuildBillboardsForRotationSet(setId);
   }
   return total;
-}
-
-export function broadcastRotationBillboardsInRoom(
-  roomId: string,
-  broadcast: (roomId: string, payload: unknown) => void
-): void {
-  broadcast(roomId, {
-    type: "billboards",
-    roomId,
-    billboards: getBillboardsForRoom(roomId).map(billboardToWire),
-  });
-}
-
-export function isRotationManagedBillboard(bb: Billboard): boolean {
-  return Boolean(String(bb.rotationSetId ?? "").trim());
 }

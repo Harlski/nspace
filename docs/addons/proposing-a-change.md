@@ -7,7 +7,7 @@ The [guidelines](guidelines.md) and the kinds of games are a first version. **If
 | You want | Example | Say |
 |----------|---------|-----|
 | A new setting | Boards that wrap around the edge | Which game needs it, its allowed values, and what the server decides with it |
-| A new kind of game | Quizzes, battleships, more than two players | One round step by step, what each player sees and when, what happens on a timeout or when somebody leaves |
+| A new kind of game | Quizzes, battleships, a new world | One round step by step, what each player sees and when, what happens on a timeout or when somebody leaves |
 | More in `space.js` | A card hand like `grid()` | Two games that would use it |
 | Another limit | 200 KB is too small | What you measured, on what device |
 | A looser or different rule | "No library, ever" | What the rule protects, and how that stays protected without it |
@@ -27,7 +27,7 @@ Keep the three apart: **proposal, platform change, game**. A game's pull request
 
 The lab runs the server's own engine from [server/src/communityGames/kinds/](../../server/src/communityGames/kinds/). Add a setting to `board.ts` or `sealed.ts`, or a new kind next to them in `index.ts`, and `npm run addon:dev` plays it. A recording of that says more than a page of text.
 
-A kind is one file with an interface of a few functions (`Round` and `GameKind` in `types.ts`): check a move, name who is next, say what each player may see. Tests go in `server/test/communityGames.test.ts`.
+A kind is one file with an interface of a few functions, in `types.ts`. A game for two is a `RoundKind`: check a move, name who is next, say what each player may see. A [world of its own](worlds.md) is a `PlaceKind`: let people in and out, check what they do, say what has happened. Tests go in `server/test/`, beside `communityGames.test.ts` and `openPlaces.test.ts`.
 
 ## What we look at
 

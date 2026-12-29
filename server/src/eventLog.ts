@@ -1,4 +1,3 @@
-import { reportSlowWork } from "./adminSystemMonitor.js";
 import { appendLine } from "./appendLine.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -153,20 +152,6 @@ function listEventFiles(maxDays: number): string[] {
   return files.slice(-Math.max(1, maxDays)).map((f) => path.join(getLogDir(), f));
 }
 
-function parseLines(filePath: string): EventRecord[] {
-  const started = performance.now();
-  try {
-    return readEventRecords(filePath);
-  } finally {
-    reportSlowWork("event log scan", started);
-  }
-}
-
-function readEventRecords(filePath: string): EventRecord[] {
-  if (!fs.existsSync(filePath)) return [];
-  return parseEventRecords(fs.readFileSync(filePath, "utf8"));
-}
-
 /** The last records of the newest event file, oldest first; reads at most `maxBytes`. */
 export function readNewestEventRecords(maxBytes: number): EventRecord[] {
   const file = listEventFiles(1)[0];
@@ -241,139 +226,6 @@ function formatLunaToNim(amountLuna: string): string | null {
   const whole = luna / 100000n;
   const frac = (luna % 100000n).toString().padStart(5, "0");
   return `${whole.toString()}.${frac}`;
-}
-
-/** One successful on-chain payout as recorded in gameplay event logs. */
-export type NimPayoutSentEventRow = {
-  sentAt: number;
-  enqueuedAt: number;
-  recipient: string;
-  txHash: string;
-  claimId: string;
-  /** Present on events logged after `amountLuna` was added to the payload. */
-  amountLuna?: string;
-};
-
-/**
- * Recent `nim_payout_sent` events for public payout history (backfill before
- * `nim-payout-sent.jsonl` existed). Deduped by `txHash`; newest wins.
- */
-export function listRecentNimPayoutSentFromEventLog(
-  maxDays: number,
-  limit: number
-): NimPayoutSentEventRow[] {
-  const files = listEventFiles(maxDays);
-  const byTx = new Map<string, NimPayoutSentEventRow>();
-  for (const fp of files) {
-    for (const rec of parseLines(fp)) {
-      if (rec.kind !== "nim_payout_sent") continue;
-      const p = rec.payload || {};
-      const txHash = typeof p.txHash === "string" ? p.txHash : "";
-      if (!txHash) continue;
-      const sentAt = typeof p.sentAt === "number" ? p.sentAt : rec.ts;
-      const enqueuedAt = typeof p.enqueuedAt === "number" ? p.enqueuedAt : sentAt;
-      const amountLuna =
-        typeof p.amountLuna === "string" && /^\d+$/.test(p.amountLuna)
-          ? p.amountLuna
-          : undefined;
-      byTx.set(txHash, {
-        sentAt,
-        enqueuedAt,
-        recipient: rec.address,
-        txHash,
-        claimId: typeof p.claimId === "string" ? p.claimId : "",
-        amountLuna,
-      });
-    }
-  }
-  const merged = [...byTx.values()].sort((a, b) => b.sentAt - a.sentAt);
-  return merged.slice(0, Math.max(0, limit));
-}
-
-/** One combined manual payout (aggregated from multiple `nim_payout_sent` rows sharing `txHash`). */
-export type ManualBulkEventHistoryAgg = {
-  sentAt: number;
-  walletId: string;
-  txHash: string;
-  totalLuna: string;
-  jobsCleared: number;
-  state: string;
-};
-
-/**
- * Manager "payout in full" leaves one `nim_payout_sent` per cleared job (`payload.manualBulk`),
- * same `txHash`. Used to populate admin manual payout history when JSONL is empty or older.
- */
-export function listRecentManualBulkAggregatesFromEventLog(
-  maxDays: number,
-  limit: number
-): ManualBulkEventHistoryAgg[] {
-  const files = listEventFiles(maxDays);
-  type Agg = {
-    sentAt: number;
-    walletId: string;
-    totalLuna: string;
-    state: string;
-    jobs: number;
-    sumLuna: bigint;
-    txHash: string;
-  };
-  const byTx = new Map<string, Agg>();
-  for (const fp of files) {
-    for (const rec of parseLines(fp)) {
-      if (rec.kind !== "nim_payout_sent") continue;
-      const p = rec.payload || {};
-      if (p.manualBulk !== true) continue;
-      const txHashRaw = typeof p.txHash === "string" ? p.txHash.trim() : "";
-      if (!txHashRaw) continue;
-      const txKey = txHashRaw.toLowerCase();
-      const sentAt = typeof p.sentAt === "number" ? p.sentAt : rec.ts;
-      const state = typeof p.state === "string" ? p.state : "";
-      const walletId = String(rec.address || "").trim();
-      const bulkStr =
-        typeof p.bulkTotalLuna === "string" && /^\d+$/.test(p.bulkTotalLuna)
-          ? p.bulkTotalLuna
-          : "";
-      const amtStr =
-        typeof p.amountLuna === "string" && /^\d+$/.test(p.amountLuna)
-          ? p.amountLuna
-          : "0";
-
-      const prev = byTx.get(txKey);
-      if (prev) {
-        prev.jobs += 1;
-        if (sentAt > prev.sentAt) prev.sentAt = sentAt;
-        if (state && !prev.state) prev.state = state;
-        prev.sumLuna += BigInt(amtStr);
-      } else {
-        byTx.set(txKey, {
-          sentAt,
-          walletId,
-          totalLuna: bulkStr,
-          state,
-          jobs: 1,
-          sumLuna: BigInt(amtStr),
-          txHash: txHashRaw,
-        });
-      }
-    }
-  }
-  const out: ManualBulkEventHistoryAgg[] = [];
-  for (const v of byTx.values()) {
-    const totalLuna =
-      v.totalLuna && /^\d+$/.test(v.totalLuna) ? v.totalLuna : v.sumLuna.toString();
-    if (!/^\d+$/.test(totalLuna) || v.jobs < 1) continue;
-    out.push({
-      sentAt: v.sentAt,
-      walletId: v.walletId,
-      txHash: v.txHash,
-      totalLuna,
-      jobsCleared: v.jobs,
-      state: v.state || "-",
-    });
-  }
-  out.sort((a, b) => b.sentAt - a.sentAt);
-  return out.slice(0, Math.max(0, limit));
 }
 
 export type ConnectNoticeVisitStats = {

@@ -14,6 +14,7 @@ import {
   listReplaySessions,
   type SessionQuery,
 } from "../src/replay/replayIndex.js";
+import { stretchesOf } from "../src/replay/stretches.js";
 
 const ANN = `NQ11${"A".repeat(32)}`;
 const BOB = `NQ22${"B".repeat(32)}`;
@@ -201,6 +202,26 @@ test("a door, a reload and a short drop stay one visit; coming back later is ano
   }
 });
 
+test("a game in a world of its own is one run, from the way in to its end", async (t) => {
+  const a = D1_MS + 10 * HOUR;
+  const world = "game-world-o1";
+  useLog(t, [
+    ...visit("s1", ANN, "hub", [
+      { ts: a, kind: "session_start", payload: { entryX: 0, entryZ: 0, entryLayer: 0 } },
+      { ts: a + 5000, kind: "community_game_start", payload: { addonId: "hush", gameId: "o1-h1" } },
+    ]),
+    ...visit("s1", ANN, world, [
+      { ts: a + 6000, kind: "player_arrive", payload: { x: 0, z: 0, fromRoomId: "hub" } },
+      { ts: a + 126_000, kind: "community_game_end", payload: { addonId: "hush", gameId: "o1-h1", why: "over", points: 31, seconds: 121 } },
+    ]),
+    ...visit("s1", ANN, "hub", [{ ts: a + 130_000, kind: "player_arrive", payload: { x: 0, z: 0, fromRoomId: world } }, { ts: a + 131_000, kind: "session_end", payload: {} }]),
+  ]);
+  const { rooms, walks, marks } = (await getSessionReplay("s1", D1))!;
+  const runs = stretchesOf(rooms, walks, marks).filter((s) => s.roomId === world);
+  assert.deepEqual(runs.map((s) => [s.k, s.t0 - a, s.t1 - a]), [["play", 6000, 126_000]]);
+  assert.match(marks.find((m) => m.kind === "community_game_end")!.text!, /31 points/);
+});
+
 test("a door taken at midnight UTC does not split the visit", async (t) => {
   const M = D1_MS + DAY;
   useLog(t, [
@@ -297,6 +318,8 @@ test("room heat adds up over days, and matches are counted together", async (t) 
     ...visit("b", BOB, "hub", walk(D1_MS + DAY)),
     ...visit("c", CAT, "wc-match-1", walk(D1_MS)),
     ...visit("d", BOB, "wc-match-2", walk(D1_MS)),
+    ...visit("e", CAT, "xp-0a1b", walk(D1_MS + DAY / 2)),
+    ...visit("f", CAT, "xp-2c3d", walk(D1_MS + DAY)),
   ]);
   const to = day(D1_MS + DAY);
   assert.deepEqual((await getRoomHeat("hub", D1, to)).cells.walk, [1, 0, 2, 2, 2, 0, 2, 2]);
@@ -304,7 +327,7 @@ test("room heat adds up over days, and matches are counted together", async (t) 
   assert.equal((await getRoomHeat("wc-match-*", D1, to)).walks, 2);
   assert.deepEqual(
     (await listReplayRooms(D1, to)).map((r) => [r.roomId, r.players, r.sessions, r.walks]).sort(),
-    [["hub", 2, 2, 2], ["wc-match-*", 2, 2, 2]]
+    [["hub", 2, 2, 2], ["wc-match-*", 2, 2, 2], ["xp-*", 1, 2, 2]]
   );
 });
 

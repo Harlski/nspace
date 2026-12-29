@@ -148,10 +148,6 @@ export function listRoomNoWalkFloorKeys(roomId: string): string[] {
   return listNoWalkFloorKeys(globalStore, roomId);
 }
 
-export function hasRoomNoWalkFloor(roomId: string, x: number, z: number): boolean {
-  return hasNoWalkFloor(globalStore, roomId, x, z);
-}
-
 export function addRoomNoWalkFloor(roomId: string, x: number, z: number): boolean {
   return addNoWalkFloor(globalStore, roomId, x, z);
 }
@@ -178,9 +174,4 @@ export function clearRoomNoWalkFloorGlobal(roomId: string): void {
 export function noWalkFloorReadonly(roomId: string): ReadonlySet<string> | null {
   const s = globalStore.get(roomId);
   return s && s.size > 0 ? s : null;
-}
-
-/** Test helper — wipe the process-global store. */
-export function _resetNoWalkFloorStoreForTests(): void {
-  globalStore = createNoWalkFloorStore();
 }

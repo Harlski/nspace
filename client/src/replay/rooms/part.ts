@@ -24,6 +24,8 @@ export interface RoomPart {
   draw(t: number, eye: Eye): void;
   /** What a player reads on top of the picture, or "". */
   board?(t: number, eye: Eye): string;
+  /** What lies over the picture of the room, for a Clip. */
+  drawOver?(g: CanvasRenderingContext2D, w: number, h: number): void;
 }
 
 /** Seconds on the clock of the recording since the last call; none while it stands still. */

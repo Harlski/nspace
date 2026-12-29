@@ -20,7 +20,6 @@ export {
   claimInvite,
   closeInvite,
   createInvite,
-  getInviteByGuestId,
   getInviteByHost,
   getInviteBySlug,
   markGuestJoinedLobby,
@@ -31,7 +30,6 @@ export {
   generateGuestId,
   joinInviteAsWallet,
   listOpenInvites,
-  tickInvites,
 } from "./store.js";
 export type {
   DirectInviteRecord,

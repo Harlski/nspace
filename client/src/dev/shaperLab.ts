@@ -134,7 +134,7 @@ function runAuras(): void {
     const g = makeAvatar(AVATAR_COLORS[i % AVATAR_COLORS.length]!);
     g.position.copy(lab.cell(i));
     lab.scene.add(g);
-    syncCosmeticLoadoutVfx(g, { cosmeticAura: def.presetId }, false);
+    syncCosmeticLoadoutVfx(g, { cosmeticAura: def.presetId });
     const [n, r] = NAMES[def.presetId] ?? [def.presetId, ""];
     lab.addLabel(g, n, r);
     return g;
@@ -155,7 +155,7 @@ function runTrails(): void {
     const g = makeAvatar(AVATAR_COLORS[i % AVATAR_COLORS.length]!);
     const center = lab.cell(i);
     lab.scene.add(g);
-    syncCosmeticLoadoutVfx(g, { cosmeticTrail: def.presetId }, false);
+    syncCosmeticLoadoutVfx(g, { cosmeticTrail: def.presetId });
     const [n, r] = NAMES[def.presetId] ?? [def.presetId, ""];
     const anchor = new THREE.Object3D();
     anchor.position.copy(center);

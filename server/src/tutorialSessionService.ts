@@ -173,22 +173,6 @@ export function ensureTutorialMineSlot(
   return fallback;
 }
 
-export function canClaimTutorialMineSlot(
-  wallet: string,
-  tileKey: string,
-  roomId: string,
-  availableSlots: readonly string[]
-): boolean {
-  if (isTutorialStagingRoomId(roomId)) return false;
-  // Step 1: any Tutorial Mine Slot (or listed gold mine) is claimable.
-  if (availableSlots.length > 0) {
-    return availableSlots.includes(tileKey);
-  }
-  // Fallback: keep assigned-slot check if no slot list was provided.
-  const assigned = ensureTutorialMineSlot(wallet, availableSlots);
-  return assigned === tileKey;
-}
-
 export function isTutorialMineAlreadyClaimed(wallet: string): boolean {
   const row = getTutorialProfileRow(normalizeWallet(wallet));
   return typeof row.tutorialSession?.mineCompletedAt === "number";

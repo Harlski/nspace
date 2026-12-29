@@ -9,10 +9,6 @@ export type MosquitoTagAchievementFire = {
   event: AchievementEventKey;
 };
 
-function participantSet(ids: readonly string[]): Set<string> {
-  return new Set(ids);
-}
-
 /**
  * Pure Tag-state delta → achievement events.
  * Wallet eligibility and Completing live in the achievement store.
@@ -45,7 +41,7 @@ export function evaluateMosquitoTagAchievementEvents(
       prevHolder &&
       nextHolder &&
       prevHolder !== nextHolder &&
-      participantSet(next.participantIds).has(prevHolder)
+      next.participantIds.includes(prevHolder)
     ) {
       out.push({ playerId: prevHolder, event: "mosquito_passed" });
       const remaining = next.roundEndsAtMs - nowMs;

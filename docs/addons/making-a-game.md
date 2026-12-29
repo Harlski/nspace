@@ -2,6 +2,8 @@
 
 Players start your game from the Games Wheel, or by tapping somebody, and play it in a small panel while both stay in the world. You write what the board looks like. Nimiq Space does the rest: invitations, names, turns, clocks, reconnecting, watching, the result, showing the room who won, and Rematch.
 
+Does your game need the whole window, more than two players or one alone? Read this page, then [Games with a world of their own](worlds.md). People go there one by one, without an invitation. If everybody plays for themselves among the others, make it an [open place](open-places.md): nobody has to wait there.
+
 Five games to read first, all made with nothing but what is on this page:
 
 | Game | Kind | Shows |
@@ -58,7 +60,7 @@ Start from the template. `npm run addon:check` names every field that is wrong.
 | `kind`, `rules` | The kind of game and its settings, below |
 | `capabilities`, `calls` | What the kind uses. Fixed for each kind |
 | `strings` | All text, by language. `en` with a `title` (at most 24 characters) is needed; other languages fall back to it |
-| `budgets` | `callsPerSecond` (1 to 5), `bundleKB` (up to 200), `memoryMB` (up to 50) |
+| `budgets` | `callsPerSecond` (1 to 5; up to 12 with a [world](worlds.md#addonjson)), `bundleKB` (up to 200), `memoryMB` (up to 50) |
 | `apiVersion`, `frontend`, `storage`, `dependencies` | `"1"`, your page, `"none"`, `{}` |
 
 ### Kind `board`: take turns placing pieces
@@ -107,6 +109,11 @@ An option beats only what `beats` lists. To make a block stop a strike, leave th
 | `move.behind` | `"gone"`: nobody can use the square again |
 | `move.win` | `"last-to-move"`: whoever cannot move on their turn loses. There is no draw |
 | `turns` | As for `board` |
+
+### Kinds with a world of their own
+
+- **`dark`:** caves without light, for up to four together. A new room begins every minute. [Games with a world of their own](worlds.md#addonjson)
+- **`bounce`:** one great cloth that throws everybody up, always open, for up to 24 at a time. [Open places](open-places.md#addonjson)
 
 **Need a setting or a kind that is not here?** [Propose it](proposing-a-change.md). You can build and try it in the lab first.
 
@@ -200,4 +207,4 @@ Files that are served: `.html .js .css .json .svg .png .webp .mp3 .woff2`. No bu
 2. Open a pull request with `?template=addon.md` in the address. It asks what your game does; the [rules](guidelines.md) say what we check.
 3. A person reviews and merges it. Your game arrives switched off, runs in a test room first, and then for everyone.
 
-Version one has no payments and no NIM, no games for more than two, and no quizzes yet.
+There are no payments, no NIM and no quizzes yet. More than two can play in a [world of its own](worlds.md).

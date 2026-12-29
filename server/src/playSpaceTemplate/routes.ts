@@ -174,5 +174,3 @@ export function registerPlaySpaceTemplateAdminRoutes(
     }
   );
 }
-
-export { resolveTemplateIdForPlaySpaceCreate } from "./store.js";

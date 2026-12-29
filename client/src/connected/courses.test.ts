@@ -8,7 +8,7 @@ import type { ServerMessage } from "../net/ws.js";
 import en from "../../../packages/i18n/src/locales/en.json";
 import { createCourses } from "./courses.js";
 import { EXAMPLES, courseTips, wayAround, placeExample, tourSpots, tourStep, type ExampleId, type TourStep } from "./coursesPlan.js";
-import { COURSE_LIMITS, PART_KINDS, clock, meets, partTiles, platformAt, wallKeys, wallTiles, type Course, type CoursePart, type CourseRunState } from "./coursesTypes.js";
+import { COURSE_LIMITS, PART_KINDS, choices, clock, dropAt, meets, partTiles, platformAt, surePoints, wallKeys, wallTiles, type Course, type CoursePart, type CourseRunState } from "./coursesTypes.js";
 
 vi.mock("@nspace/i18n", () => ({
   t: (k: string, v?: object) => (v ? `${k} ${JSON.stringify(v)}` : k),
@@ -28,7 +28,7 @@ const course: Course = {
   ],
 };
 const state = (more: Partial<CourseRunState> = {}): CourseRunState => ({
-  id: 1, test: false, phase: "go", elapsedMs: 0, leftMs: 60_000, on: [], score: 0, step: 0, taken: [], plates: {},
+  id: 1, test: false, phase: "go", elapsedMs: 0, leftMs: 60_000, on: [], score: 0, step: 0, taken: [], plates: {}, drops: {},
   done: false, riding: false, team: 0, players: [{ name: "Ada", team: 0, score: 0, step: 0, done: false, me: true }], ...more,
 });
 
@@ -92,6 +92,11 @@ describe("experiences", () => {
       expect(partTiles(part)).toEqual(rules.partTiles(part));
       if (part.kind === "wall") expect(wallTiles(part)).toEqual(rules.wallTiles(part));
     }
+    const drop = { id: "d", kind: "drop", x: 0, z: 0, after: 2, back: 3 } as const;
+    expect([0, 1999, 2000, 4999, 5000].map((ms) => dropAt(drop, ms))).toEqual([0, 1999, 2000, 4999, 5000].map((ms) => rules.dropAt(drop, ms)));
+    const mixed = { parts: [drop, { id: "a", kind: "random", x: 2, z: 2, dx: -2, dz: -2, show: 1 }, { id: "c", kind: "coin", x: 1, z: 1, points: 4, shared: false }, { id: "e", kind: "coin", x: 5, z: 1, points: 2, shared: false }] as CoursePart[] };
+    expect([...choices(mixed).values()]).toEqual([...rules.choices(mixed).values()]);
+    expect([surePoints(mixed), rules.surePoints(mixed)]).toEqual([2, 2]);
     expect([clock(65_000), clock(64_001), clock(1_250, true)]).toEqual(["1:05", "1:05", "0:01.2"]);
   });
 
@@ -109,7 +114,7 @@ describe("experiences", () => {
       expect(keys).toContain(`courses.about.${k}`);
       if (k !== "spawn") expect(keys).toContain(`courses.play.${k}`);
     }
-    for (const c of ["wayAround", "notNeeded", "noWay", "opensNothing"]) expect(keys).toContain(`courses.tip.${c}`);
+    for (const c of ["wayAround", "notNeeded", "noWay", "opensNothing", "allShown"]) expect(keys).toContain(`courses.tip.${c}`);
     for (const e of Object.keys(EXAMPLES)) for (const k of [e, `${e}About`]) expect(keys).toContain(`courses.guide.${k}`);
   });
 
@@ -313,6 +318,35 @@ describe("experiences", () => {
     expect(c.parts[2]).toMatchObject({ x: 5, z: 2, dx: 4, dz: 0 });
   });
 
+  it("puts a frame around parts, of which only some are there", () => {
+    const coins = [1, 2, 3, 4].map((x) => ({ id: `c${x}`, kind: "coin", x, z: 2, points: 1, shared: false }) as CoursePart);
+    const w = begin([{ id: "s", kind: "spawn", x: 0, z: 0, team: 0 }, ...coins]);
+    w.press("kind-random");
+    // Over parts that are there: the frame takes no floor.
+    w.tap(4, 1);
+    w.tap(1, 3);
+    const saved = (): CoursePart[] => {
+      now += 1000;
+      w.ui.frame(now);
+      return w.sent.filter((m) => m.op === "save").at(-1)!.course.parts;
+    };
+    expect(saved().at(-1)).toMatchObject({ kind: "random", x: 4, z: 1, dx: -3, dz: 2, show: 2 });
+    expect($(".cwc-editor").textContent).toContain('courses.prop.someOf {"n":2,"of":4}');
+    w.press("show1");
+    w.get({ kind: "draft", rev: 9, course: { ...course, parts: saved() }, problems: [], live: false, changed: false, doorOnly: false });
+    expect(saved().at(-1)).toMatchObject({ show: 3 });
+    // A tap on a star in it means the star.
+    w.press("done");
+    w.tap(2, 2);
+    expect($(".cwc-editor").textContent).toContain("courses.about.coin");
+    // The run already has what was chosen, and shows a tile that falls.
+    const drop = { id: "d", kind: "drop", x: 2, z: 0, after: 1, back: 5 } as CoursePart;
+    w.get({ kind: "run", run: state({ elapsedMs: 2500, drops: { d: 1000 } }), course: { ...course, parts: [...course.parts.filter((p) => p.id !== "c"), drop] } });
+    w.ui.frame(now);
+    const tile = w.world.children[0]!.children.find((g) => g.position.x === 2 && g.position.z === 0 && g.children.some((c) => c instanceof THREE.Group))!;
+    expect(tile.children.find((c) => c instanceof THREE.Group)!.position.y).toBeLessThan(-1);
+  });
+
   it("asks for what is missing and for a name, then publishes and says how it goes on", () => {
     const w = begin();
     w.press("tab-parts");
@@ -442,6 +476,22 @@ describe("help with the plan", () => {
     // A platform carries players over the wall, so the gate is not needed any more.
     expect(courseTips(plan([...behind, wall, { id: "t", kind: "timer", x: 7, z: 7, on: 1, off: 1 }, { id: "p", kind: "platform", x: 2, z: 2, dx: 4, dz: 0, speed: 1, wait: 1 }]), free))
       .toEqual([{ code: "opensNothing", part: "t" }, { code: "notNeeded", part: "g" }]);
+  });
+
+  it("looks at every way that a random area can turn out", () => {
+    // Two rooms with one wall of three pieces between them.
+    const wall = (id: string, z: number): CoursePart => ({ id, kind: "wall", x: 4, z, dx: 0, dz: 0 });
+    const plan = (show: number): Course => ({
+      ...course,
+      parts: [
+        { id: "box", kind: "wall", x: 0, z: 0, dx: 8, dz: 4 }, { id: "s", kind: "spawn", x: 1, z: 1, team: 0 },
+        { id: "f", kind: "finish", x: 7, z: 3, needs: { by: [], any: false, open: false, score: 0 } },
+        wall("1", 1), wall("2", 2), wall("3", 3), { id: "r", kind: "random", x: 4, z: 1, dx: 0, dz: 2, show },
+      ],
+    });
+    const free = (t: { x: number; z: number }): boolean => Math.abs(t.x) < 20 && Math.abs(t.z) < 20;
+    expect(courseTips(plan(2), free), "always one way through").toEqual([]);
+    expect(courseTips(plan(3), free)).toEqual([{ code: "noWay", part: "f" }, { code: "allShown", part: "r" }]);
   });
 
   it("has examples that can be played as they are", () => {

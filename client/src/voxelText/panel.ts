@@ -353,8 +353,6 @@ function authorLabel(row: VoxelTextListRow): string {
   return a ? `${a.slice(0, 4)}…${a.slice(-4)}` : t("voxelText.list.unknownAuthor");
 }
 
-export type VoxelTextPanel = ReturnType<typeof createVoxelTextPanel>;
-
 export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandlers) {
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   /** Same limits as the phone layouts in style.css. */

@@ -1142,20 +1142,6 @@ export function fireAchievementEvent(
   if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
 }
 
-/** Increment streak on win; reset to zero on loss or draw. */
-export function setMatchWinStreak(
-  wallet: string,
-  won: boolean,
-  onUnlock?: AchievementUnlockCallback
-): void {
-  if (!isWorldCupAchievementProgressEnabled() || !isAchievementEligibleWallet(wallet)) return;
-  const w = normalizeWallet(wallet);
-  const next = won ? getCounterValue(w, "match_win_streak") + 1 : 0;
-  const unlocks: AchievementUnlockWire[] = [];
-  setCounterCollecting(w, "match_win_streak", next, unlocks);
-  if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
-}
-
 export function recordMatchEnd(
   sideA: MatchEndParticipantInput,
   sideB: MatchEndParticipantInput,
@@ -1420,34 +1406,6 @@ export function recordPixelPaintAchievements(
   recordPixelMonochromePaint(wallet, colorRgb, onUnlock);
 }
 
-export function recordDistinctTileWalked(
-  wallet: string,
-  roomId: string,
-  pathTiles: ReadonlyArray<{ x: number; z: number }>,
-  onUnlock?: AchievementUnlockCallback
-): number {
-  if (!isAchievementEligibleWallet(wallet) || pathTiles.length === 0) return 0;
-  const w = normalizeWallet(wallet);
-  const seenInBatch = new Set<string>();
-  const isAlreadySeen = (seenKey: string) =>
-    seenInBatch.has(seenKey) || hasSeenKey(w, seenKey);
-  const credits = computeDistinctTileCredits(roomId, pathTiles, isAlreadySeen);
-  if (credits.length === 0) return 0;
-  const unlocks: AchievementUnlockWire[] = [];
-  let inserted = 0;
-  for (const seenKey of credits) {
-    if (recordAchievementSeen(w, seenKey)) {
-      seenInBatch.add(seenKey);
-      inserted += 1;
-    }
-  }
-  if (inserted > 0) {
-    evaluateDedupePrefixAchievements(w, MARATHON_TILE_SEEN_PREFIX, unlocks);
-  }
-  if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
-  return inserted;
-}
-
 /**
  * Progress from the game tick, saved for everyone together a few seconds later. Saving it on
  * every tick made the tick wait for the disk: each save adds to SQLite's log, and about every
@@ -1502,7 +1460,7 @@ function queueSeen(
   for (const key of keys) set.add(key);
 }
 
-/** {@link recordDistinctTileWalked} for the game tick. Saved by {@link flushPendingProgress}. */
+/** Distinct tiles walked, from the game tick. Saved by {@link flushPendingProgress}. */
 export function queueDistinctTilesWalked(
   wallet: string,
   roomId: string,

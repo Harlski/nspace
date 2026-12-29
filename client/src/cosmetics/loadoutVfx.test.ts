@@ -108,7 +108,7 @@ describe("movement-gated trail spawn", () => {
   it("does not spawn decals when stationary", () => {
     const scene = new THREE.Scene();
     const group = new THREE.Group();
-    syncCosmeticLoadoutVfx(group, { cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId }, false);
+    syncCosmeticLoadoutVfx(group, { cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId });
     tickCosmeticTrailSpawn(
       scene,
       group,
@@ -125,7 +125,7 @@ describe("movement-gated trail spawn", () => {
   it("lays ground decals when moving", () => {
     const scene = new THREE.Scene();
     const group = new THREE.Group();
-    syncCosmeticLoadoutVfx(group, { cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId }, true);
+    syncCosmeticLoadoutVfx(group, { cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId });
     tickCosmeticTrailSpawn(
       scene,
       group,
@@ -160,7 +160,7 @@ describe("trail puff TTL cleanup", () => {
   it("removes expired decals on tick", () => {
     const scene = new THREE.Scene();
     const group = new THREE.Group();
-    syncCosmeticLoadoutVfx(group, { cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId }, true);
+    syncCosmeticLoadoutVfx(group, { cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId });
     tickCosmeticTrailSpawn(scene, group, TRAIL_REF_SPARK_PATH.presetId, 0, 0, 0, true, 0);
     tickCosmeticTrailSpawn(scene, group, TRAIL_REF_SPARK_PATH.presetId, 2, 0, 0, true, 100);
     const before = scene.children.length;
@@ -185,8 +185,7 @@ describe("disposeCosmeticPrefab", () => {
       {
         cosmeticAura: AURA_REF_MAGIC_RING.presetId,
         cosmeticTrail: TRAIL_REF_SPARK_PATH.presetId,
-      },
-      true
+      }
     );
     tickCosmeticTrailSpawn(scene, group, TRAIL_REF_SPARK_PATH.presetId, 0, 0, 0, true, 0);
     tickCosmeticTrailSpawn(scene, group, TRAIL_REF_SPARK_PATH.presetId, 2, 0, 0, true, 100);

@@ -11,7 +11,6 @@ import {
   listUndeliveredOutboxForTests,
   outboxFileSizeForTests,
   reloadOutboxFromDiskForTests,
-  clearDeliveredClaimIdsForTests,
 } from "../src/payoutOutbox.js";
 import type { PayIntentDeliverer, PayIntentPayload } from "../src/payoutServiceClient.js";
 

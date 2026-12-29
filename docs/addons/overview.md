@@ -1,6 +1,6 @@
 # Games on Nimiq Space
 
-Anyone can make a small game that players start in the world, against somebody standing next to them. You make the board. Nimiq Space brings the players, runs the rules and shows the result.
+Anyone can make a small game that players start in the world, against somebody standing next to them, or that takes them to a world of its own. You make the board. Nimiq Space brings the players, runs the rules and shows the result.
 
 ![Two players in a room, with a four in a row board in a panel beside them](../../client/public/assets/docs/four-in-a-row.webp)
 
@@ -34,12 +34,17 @@ A game is a small folder of web files: a page, a script, a stylesheet and a list
 | Hearts and energy: choices that hurt, and choices that you save up for | Yes |
 | One piece each that moves, on a floor that falls away behind it | Yes |
 | Your own look, pictures and animation | Yes |
-| Other players watch | Yes |
+| A world of its own: the whole window, entered through a banner, and back to where they stood | Yes, with [two kinds](worlds.md) |
+| A place that is always open: jump in, play among up to 24 others, go when you like | Yes, on a [great cloth](open-places.md) |
+| Rooms that begin every minute, for up to four together | Yes, in [caves without light](worlds.md#always-open-or-on-the-clock) |
+| Several ways to play the same game, each with its own best marks | Yes, in a world of its own |
+| The best of today and ever, for everybody | Yes, in a world of its own |
+| Other players watch | Yes, not in a world of its own |
 | Many pieces that move, or capturing pieces: chess, checkers | Not yet |
 | Dice, cards and other chance | Not yet |
 | Quizzes | Not yet |
-| More than two players | Not yet |
-| Saved progress and leaderboards | Not yet |
+| More than two players in a panel beside the world | Not yet |
+| Saved progress, and leaderboards for other games | Not yet |
 | Things in the world itself: blocks, zones, walking to a spot | Not yet |
 | Playing for NIM | Not yet |
 | Fast action games, where every fraction of a second counts | No |
@@ -60,5 +65,7 @@ A game is a small folder of web files: a page, a script, a stylesheet and a list
 ## Start
 
 - **You write code:** [Make a game](making-a-game.md) takes you from nothing to a playable board.
+- **Your game needs the whole window:** [Games with a world of their own](worlds.md).
+- **Nobody should have to wait in it:** [Open places](open-places.md).
 - **You use an AI agent:** [For agents](for-agents.md) has a prompt to copy and everything the agent needs.
 - **You miss something:** [Propose a change](proposing-a-change.md).

@@ -54,7 +54,6 @@ const CSS = `
 @media (max-height:500px){.wilds-buildbar{top:auto;max-height:none;bottom:var(--wilds-bottom,10px);right:calc(84px + env(safe-area-inset-right,0px));max-width:calc(100% - 320px);flex-direction:row}.wilds-blocks{flex-flow:row wrap;height:52px}.wilds-bb{height:52px}}
 @keyframes wilds-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 .wilds-abilities{pointer-events:auto;display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
-@keyframes wilds-glow{0%,100%{box-shadow:0 0 0 0 rgba(250,204,21,.7)}50%{box-shadow:0 0 0 6px rgba(250,204,21,0)}}
 .wilds-hint{margin:0}
 .wilds-window .gw__body{display:flex;flex-direction:column;gap:10px;font-size:14px}
 .wilds-label{margin:0 0 -4px;font-size:13px;font-weight:700;color:#94a3b8}
@@ -151,8 +150,6 @@ const CSS = `
 .wilds-ab::after{content:"";position:absolute;inset:1.5px;z-index:-1;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:linear-gradient(#2d3375,#1F2348)}
 .wilds-ab sup{position:absolute;left:0;right:0;bottom:3px;text-align:center;font:900 8.5px/1 Muli,Mulish,system-ui,sans-serif;color:#E9B213}
 @media (pointer:coarse){.wilds-ab{width:38px;height:42px;font-size:18px}}
-.wilds-ab.new::after{background:linear-gradient(135deg,#f59e0b,#facc15)}
-.wilds-ab.new{animation:wilds-glow 1.1s ease-in-out infinite}
 .wilds-rail{position:absolute;right:calc(10px + env(safe-area-inset-right,0px));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:22px}
 .wilds-btn{pointer-events:auto;position:relative;isolation:isolate;width:58px;height:64px;border:0;padding:0;background:none;color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wilds-btn::before,.wilds-btn::after{content:"";position:absolute;z-index:-1;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}

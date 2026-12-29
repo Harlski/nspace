@@ -7,17 +7,6 @@ export function prefabPlaceSnapshotMatchesDesign(
   return designId === snapshotDesignId;
 }
 
-/** Clear snapshot binding when the selected design id changes. */
-export function prefabPlaceSnapshotAfterDesignChange(
-  prevDesignId: string | null | undefined,
-  nextDesignId: string | null | undefined,
-  snapshotDesignId: string | null | undefined
-): string | null | undefined {
-  if (!nextDesignId) return null;
-  if (prevDesignId !== nextDesignId) return null;
-  return snapshotDesignId;
-}
-
 /** Ignore async snapshot loads that completed after the user picked another prefab. */
 export function shouldApplyPrefabPlaceSnapshot(
   currentDesignId: string | null | undefined,

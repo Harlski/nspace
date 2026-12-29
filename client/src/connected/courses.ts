@@ -8,10 +8,11 @@ import type { WorldController, WorldHost } from "./shared.js";
 import { button, el, icon, redraw, type Child } from "./coursesDom.js";
 import { notes } from "../ui/notes.js";
 import { CLOSE_ICON, gameWindow, layerOpened } from "../ui/window.js";
+import { tilePx } from "./sign.js";
 import { CourseEditor } from "./coursesEditor.js";
 import { CourseScene, type CourseLook } from "./coursesScene.js";
 import {
-  PART_KINDS, TEAM_COLORS, clock, isKey, keyMark, lastStep, meets, points, wallKeys,
+  PART_KINDS, TEAM_COLORS, clock, isKey, keyMark, lastStep, meets, surePoints, wallKeys,
   type Course, type CourseBest, type CourseListing, type CoursePart, type CourseRunState, type CoursesMessage, type Needs, type PartOf,
 } from "./coursesTypes.js";
 import "./courses.css";
@@ -294,22 +295,15 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
     const at = s && run && s.phase !== "ready" ? s.elapsedMs + (s.phase === "go" ? since : 0) : s ? -1 : null;
     const best = room?.best[0];
     return {
-      px: tilePx(), at, on: run?.on ?? (editor.isOpen ? timersOn(shown, now) : NONE), score: s?.score ?? 0, step: s?.step ?? 0,
+      px: tilePx(game), at, on: run?.on ?? (editor.isOpen ? timersOn(shown, now) : NONE), score: s?.score ?? 0, step: s?.step ?? 0,
       taken: s ? new Set(s.taken) : NONE,
       plates: s?.plates ?? {},
+      drops: s?.drops ?? {},
       counter: (what) =>
         what === "score" ? `★ ${s?.score ?? 0}`
         : what === "time" ? clock(run ? leftMs(now) : (shown?.seconds ?? 0) * 1000)
         : best ? `♛ ${bestValue(best)}` : "♛ –",
     };
-  }
-
-  /** Pixels per tile, whatever the zoom. */
-  function tilePx(): number {
-    const a = game.getWorldScreenPosition(0, 0, 0);
-    const b = game.getWorldScreenPosition(1, 0, 1);
-    const c = game.getWorldScreenPosition(1, 0, -1);
-    return a && b && c ? Math.max(Math.hypot(a.x - b.x, a.y - b.y), Math.hypot(a.x - c.x, a.y - c.y)) / Math.SQRT2 : 60;
   }
 
   const leftMs = (now: number): number => (run ? Math.max(0, run.state.leftMs - (run.state.phase === "go" ? now - run.at : 0)) : 0);
@@ -507,7 +501,7 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
     const { state: s, course: c } = run;
     if (over) return renderResults(run);
     const steps = lastStep(c);
-    const total = points(c);
+    const total = surePoints(c);
     const counts = c.win === "score" || total > 0;
     const time = el("strong", "cwc-hud__time", clock(leftMs(performance.now())));
     const facts = el("div", "cwc-hud__facts", time,

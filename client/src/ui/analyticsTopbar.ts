@@ -364,11 +364,3 @@ export async function renderMainSiteTopbar(
     });
   }
 }
-
-/** @deprecated Use {@link renderMainSiteTopbar} */
-export async function renderAnalyticsTopbar(
-  currentPage: "analytics" | "admin",
-  opts?: RenderMainSiteTopbarOpts
-): Promise<void> {
-  return renderMainSiteTopbar(currentPage, opts);
-}

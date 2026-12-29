@@ -17,7 +17,6 @@ import type {
 
 const invitesBySlug = new Map<string, DirectInviteRecord>();
 const slugByHost = new Map<string, string>();
-const slugByGuestId = new Map<string, string>();
 
 export function generateInviteSlug(): string {
   for (let attempt = 0; attempt < 400; attempt++) {
@@ -37,13 +36,9 @@ export function generateGuestId(): string {
 function dispatch(slug: string, event: InviteEvent): DirectInviteRecord | null {
   const prev = invitesBySlug.get(slug) ?? null;
   const next = reduceInvite(prev, event, INVITE_CONFIG);
-  if (event.type === "removeParticipant") {
-    slugByGuestId.delete(event.guestId);
-  }
   if (next) {
     invitesBySlug.set(slug, next);
     slugByHost.set(next.hostWallet, slug);
-    for (const p of next.participants) slugByGuestId.set(p.guestId, slug);
   } else {
     invitesBySlug.delete(slug);
   }
@@ -56,11 +51,6 @@ export function getInviteBySlug(slug: string): DirectInviteRecord | null {
 
 export function getInviteByHost(hostWallet: string): DirectInviteRecord | null {
   const slug = slugByHost.get(hostWallet);
-  return slug ? invitesBySlug.get(slug) ?? null : null;
-}
-
-export function getInviteByGuestId(guestId: string): DirectInviteRecord | null {
-  const slug = slugByGuestId.get(guestId);
   return slug ? invitesBySlug.get(slug) ?? null : null;
 }
 
@@ -195,22 +185,10 @@ export function expireInvitePastTtl(slug: string): DirectInviteRecord | null {
   return dispatch(slug, { type: "tick", nowMs: invite.expiresAtMs });
 }
 
-/** Tick all non-terminal invites; returns slugs that transitioned to expired. */
-export function tickInvites(nowMs: number): string[] {
-  const expired: string[] = [];
-  for (const [slug, invite] of [...invitesBySlug]) {
-    if (invite.phase === "closed" || invite.phase === "expired") continue;
-    const next = dispatch(slug, { type: "tick", nowMs });
-    if (next?.phase === "expired") expired.push(slug);
-  }
-  return expired;
-}
-
 /** Test-only reset. */
 export function _resetInviteStoreForTests(): void {
   invitesBySlug.clear();
   slugByHost.clear();
-  slugByGuestId.clear();
 }
 
 export { evaluatePeek, evaluateRedeem } from "./reducer.js";

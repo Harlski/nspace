@@ -10,13 +10,14 @@ import type {
   SignedPayoutTx,
   TxLifecycleState,
 } from "./chain/types.js";
-import { isDeadState, isValueMovingState } from "./chain/types.js";
+import { isDeadState } from "./chain/types.js";
 import { adjustBalanceCacheAfterPayout } from "./balance.js";
 import {
   appendManualBulkPayoutLogEntry,
   appendSentHistoryLine,
   canonicalizeNimAddress,
   filterPayablePendingJobs,
+  formatLunaAsNim4,
   getPendingPayoutQueueTotals as computePendingQueueTotals,
   getPendingPayoutSnapshotForWallet,
   getPublicPendingPayoutAdminPanelSnapshot,
@@ -866,10 +867,6 @@ export function listPendingJobsForTests(): readonly PayoutJob[] {
   return jobs.filter((j) => j.status === "pending" || j.status === "processing");
 }
 
-export function getSendCountForTests(): number {
-  return jobs.filter((j) => j.status === "completed").length;
-}
-
 export async function runProcessorTickForTests(now?: number): Promise<void> {
   await tick(now);
 }
@@ -921,10 +918,6 @@ export type FlushAllPendingPayoutsResult = {
   failures: { walletId: string; error: string }[];
   skippedNotConfigured: boolean;
 };
-
-function formatLunaAsNim4(luna: bigint): string {
-  return (Number(luna) / 100_000).toFixed(4);
-}
 
 export function getPendingQueueTotals() {
   return computePendingQueueTotals(jobs);

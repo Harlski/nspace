@@ -8,6 +8,8 @@ import {
   type RoomLayout,
   type SessionReplay,
 } from "./api.js";
+import { isGameWorldRoomId } from "../communityGames/types.js";
+import { isHallRunRoom } from "../connected/hallTypes.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import { isFieldLikeRoomId } from "../worldcup/config.js";
 import { boundsOf } from "./heatScale.js";
@@ -177,6 +179,8 @@ export class Scenes {
           ? "Dashed lines are from before routes were logged: only where each walk started and ended is known."
           : "",
         isWildsRoomId(roomId) ? "Trees and enemies are only known where the room was recorded." : "",
+        isGameWorldRoomId(roomId) ? "What happened in the game is only known where the room was recorded." : "",
+        isHallRunRoom(roomId) ? "What the game showed is only known where the room was recorded." : "",
         isFieldLikeRoomId(roomId) ? "Where the ball was is only known where the room was recorded." : "",
         !this.visit ? "Nobody else is shown where the room was not recorded." : this.aroundFailed ? "The other players could not be loaded." : !around ? "Loading the other players…" : around.around.truncated ? "Too many players for one replay: some are missing." : "",
       ].filter(Boolean),

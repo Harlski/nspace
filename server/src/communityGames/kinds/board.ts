@@ -1,5 +1,5 @@
 /** Two players take turns placing pieces; a line of one player's pieces wins. */
-import { fieldProblems, oneOf, other, turnsProblems, whole, wholeArgs, type GameKind, type MoveRefusal, type Outcome, type Ref, type Round, type Turns } from "./types.js";
+import { fieldProblems, oneOf, other, turnsProblems, whole, wholeArgs, type RoundKind, type MoveRefusal, type Outcome, type Ref, type Round, type Turns } from "./types.js";
 
 type BoardRules = {
   board: { width: number; height: number; place: "any-empty" | "drop"; win: { line: number }; full: "draw"; keep?: number };
@@ -135,7 +135,7 @@ class BoardRound implements Round {
   }
 }
 
-export const boardKind: GameKind = {
+export const boardKind: RoundKind = {
   capability: "board",
   calls: ["board.place"],
   parts: ["board", "turns"],

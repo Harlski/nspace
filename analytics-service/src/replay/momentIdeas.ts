@@ -39,11 +39,6 @@ type Found = Omit<MomentIdea, "roomId" | "sessionId" | "day">;
 
 const byFile = new Map<string, MomentIdea[]>();
 
-/** Test helper. */
-export function clearIdeas(): void {
-  byFile.clear();
-}
-
 /** Each kind's best first, and never two for the same few seconds. */
 function best(list: Found[], keep: number): Found[] {
   const out: Found[] = [];

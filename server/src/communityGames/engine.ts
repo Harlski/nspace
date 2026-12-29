@@ -1,10 +1,14 @@
 /**
  * Quick games between two players in the same room: invitations, seats, clocks, watching and
- * rematches. The rules of a game are in `kinds/`; everything about rooms and sockets is behind
- * {@link GamesHost}. Who asks always comes from the connection, never from the message.
+ * rematches. Games in a world of their own have none of that, see `places.ts`. The rules of a game are
+ * in `kinds/`; everything about rooms and sockets is behind {@link GamesHost}. Who asks always comes
+ * from the connection, never from the message.
  */
-import type { Addon } from "./manifest.js";
-import { FINISHES, other, type Finish, type FinishShow, type MoveRefusal, type Outcome, type Ref, type Round, type WorldShow } from "./kinds/types.js";
+import { behindHallBanner } from "../hall/catalog.js";
+import type { Addon, Banner } from "./manifest.js";
+import { PlaceBook } from "./placeBook.js";
+import { OpenPlaces, type HallMsg, type PlaceBoard, type PlacesMsg } from "./places.js";
+import { FINISHES, isPlaceKind, other, type PlaceKind, type RoundKind, type Finish, type FinishShow, type MoveRefusal, type Outcome, type Ref, type Round, type WorldShow } from "./kinds/types.js";
 
 export const GAMES_LIMITS = {
   inviteMs: 60_000,
@@ -22,13 +26,23 @@ export const GAMES_LIMITS = {
   finishMs: 5000,
   /** Two players keep their running score until they have not played this game for so long. */
   scoreMs: 12 * 60 * 60_000,
+
+  // Only for games in a world of their own.
+  /** The screen of a player is covered for so long before they leave the room. */
+  curtainMs: 700,
+  /** The same for somebody who jumps into a banner. The room sees them jump. */
+  leapMs: 1000,
+  /** Holding and letting go of a button counts as two. */
+  worldCallsPerSecond: 12,
+  worldCallBurst: 24,
 } as const;
 
 export type Refusal = MoveRefusal | "off" | "busy" | "not-here" | "asked-recently" | "rate" | "undeclared" | "blocked";
 
 export type GameSeat = { ref: Ref; address: string; name: string; here: boolean };
 
-export type AddonListEntry = { id: string; version: string; icon: string; frontend: string; titles: Record<string, string> };
+/** `most`: only for a game in a world of its own, for so many people at a time. `tenths`: its points are tenths. */
+export type AddonListEntry = { id: string; version: string; icon: string; frontend: string; titles: Record<string, string>; most?: number; tenths?: true; banner?: Banner };
 
 /** What everyone in the room knows about a game. A personal invitation is not in here. */
 export type RoomGame = { gameId: string; addonId: string; phase: GamePhase; players: string[] };
@@ -68,12 +82,17 @@ export type GamesMsg =
   | { type: "addonResult"; seq: number; ok: boolean; reason?: Refusal }
   | { type: "addonRoom"; roomId: string; games: RoomGame[] }
   | ({ type: "addonShow"; roomId: string } & GameShow)
-  | { type: "addonList"; roomId: string; addons: AddonListEntry[] };
+  | { type: "addonList"; roomId: string; addons: AddonListEntry[] }
+  | LeapMsg
+  | PlacesMsg;
+
+/** Somebody jumps into the banner of a game, or with `out` comes back out of it. */
+export type LeapMsg = { type: "addonLeap"; roomId: string; address: string; banner: string; out: boolean };
 
 /** `mine`: the game this player is in. Its state follows on its own. */
-export type GamesWelcome = { list: AddonListEntry[]; games: RoomGame[]; shows: GameShow[]; mine: string | null };
+export type GamesWelcome = { list: AddonListEntry[]; games: RoomGame[]; shows: GameShow[]; mine: string | null; away: Extract<PlacesMsg, { type: "addonAway" }> };
 
-export type GameLogEntry = { address: string; roomId: string; event: "start" | "end"; addonId: string; gameId: string; why?: string; seconds?: number };
+export type GameLogEntry = { address: string; roomId: string; event: "start" | "end"; addonId: string; gameId: string; mode?: string; why?: string; seconds?: number; points?: number };
 
 export type GamesHost = {
   now(): number;
@@ -90,6 +109,34 @@ export type GamesHost = {
   blocked(by: string, who: string): boolean;
   /** Whether this addon may run in this room: the kind of room, and the operator switch. */
   allowed(addonId: string, roomId: string): boolean;
+  /** Bring this player from the room they are in to the world of their game. Opens it when needed. */
+  toWorld(worldId: string, from: string, address: string): void;
+  /** Bring this player back to where they stood in `from`. */
+  fromWorld(worldId: string, from: string, address: string): void;
+  /** Nobody is left in it. */
+  closeWorld(worldId: string): void;
+  /** Where somebody in a world stood in the room they came from. */
+  stood(address: string): { x: number; z: number; y?: number } | null;
+  /** The game behind this banner. Null unless the banner is in this room and they stand in front of it. */
+  bannerGame(roomId: string, address: string, banner: string): string | null;
+  /** The games with a banner in this room, by addon. */
+  bannersIn(roomId: string): string[];
+  /** Rooms with people in them and a banner of this game. */
+  bannerRooms(addonId: string): string[];
+  /** The name of anybody who has ever played, here or not. Null for somebody who is not to be shown. */
+  nameOf(address: string): string | null;
+  /** Rooms with people in them, without the worlds. */
+  liveRooms(): Iterable<string>;
+  /** The games of the Experience Hall (`hall/`), which can stand behind a banner as well. `id` is what the banner has. */
+  hall: {
+    /** They jump in now, and are taken to it a moment later. */
+    enter(address: string, id: string, banner: string): Refusal | null;
+    board(id: string): PlaceBoard;
+    /** Without that its banner stays dark. */
+    open(viewer: string, id: string): boolean;
+  };
+  /** What happens in a world, for its Room Recording. */
+  record(worldId: string, msg: HallMsg): void;
   log(entry: GameLogEntry): void;
 };
 
@@ -119,6 +166,9 @@ type Game = {
   startedAt: number;
 };
 
+/** Checked with the manifest. */
+export const mostOf = (a: Addon): number => (a.rules.lobby as { most: number }).most;
+
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 export class CommunityGames {
@@ -135,36 +185,53 @@ export class CommunityGames {
   private nextSweep = 0;
   private serial = 0;
   readonly counts = new Map<string, { started: number; finished: number; refused: number }>();
+  private readonly places: OpenPlaces;
 
   constructor(
     private readonly host: GamesHost,
-    private readonly addons: ReadonlyMap<string, Addon>
-  ) {}
+    private readonly addons: ReadonlyMap<string, Addon>,
+    book: PlaceBook = new PlaceBook()
+  ) {
+    const kindOf = (id: string): PlaceKind | null => {
+      const kind = addons.get(id)?.game;
+      return kind && isPlaceKind(kind) ? kind : null;
+    };
+    this.places = new OpenPlaces(host, book, (id) => this.count(id), kindOf);
+  }
 
   // ---- what the room server asks -------------------------------------------------------------
 
   /** Playing, or about to. Soccer and Mosquito Tag refuse such a player. */
   isPlaying(address: string): boolean {
+    if (this.places.has(address)) return true;
     const g = this.gameOf(address);
     return !!g && (g.phase === "starting" || g.phase === "playing");
   }
 
+  /** The world of the game this player is in, when it has one. */
+  worldOf(address: string): string | null {
+    return this.places.worldOf(address);
+  }
+
   list(roomId: string): AddonListEntry[] {
     return [...this.addons.values()]
-      .filter((a) => this.host.allowed(a.id, roomId))
+      .filter((a) => this.host.allowed(a.id, roomId) || this.places.addonIn(roomId) === a.id)
       .map((a) => ({
         id: a.id,
         version: a.version,
         icon: a.icon,
         frontend: a.frontend,
         titles: Object.fromEntries(Object.entries(a.strings).flatMap(([lang, s]) => (s.title ? [[lang, s.title]] : []))),
+        ...(isPlaceKind(a.game) ? { most: mostOf(a), ...(a.game.place.tenths ? { tenths: true as const } : {}) } : {}),
+        ...(a.banner ? { banner: a.banner } : {}),
       }));
   }
 
   /** A player came into a room, also after a lost connection. Call {@link resume} once the welcome is sent. */
   arrive(address: string, roomId: string): GamesWelcome {
     const g = this.gameOf(address);
-    if (g && g.roomId !== roomId) this.depart(address);
+    if (g && g.roomId !== roomId) this.depart(address, roomId);
+    this.places.depart(address, roomId);
     this.unwatch(address);
     const here = this.inRoom(roomId);
     return {
@@ -174,7 +241,8 @@ export class CommunityGames {
         const show = this.showOf(x);
         return show?.show ? [show] : [];
       }),
-      mine: this.gameOf(address)?.id ?? null,
+      mine: this.gameOf(address)?.id ?? this.places.gameOf(address),
+      away: this.places.forRoom(address, this.places.roomMsg(roomId)),
     };
   }
 
@@ -205,9 +273,10 @@ export class CommunityGames {
   }
 
   /** For a Room Recording: the games going on in a room, as the messages that say so. */
-  recording(roomId: string): Extract<GamesMsg, { type: "addonRoom" | "addonShow" }>[] {
+  recording(roomId: string): (Extract<GamesMsg, { type: "addonRoom" | "addonShow" }> | HallMsg)[] {
     const here = this.inRoom(roomId);
     return [
+      ...this.places.recording(roomId),
       ...(here.length > 0 ? [{ type: "addonRoom" as const, roomId, games: here.flatMap((g) => this.roomGame(g) ?? []) }] : []),
       ...here.flatMap((g) => {
         const show = this.showOf(g);
@@ -216,8 +285,35 @@ export class CommunityGames {
     ];
   }
 
+  /** The people in other worlds, as one viewer in the room may see them. */
+  awayFor(viewer: string, msg: Extract<GamesMsg, { type: "addonAway" }>): Extract<GamesMsg, { type: "addonAway" }> {
+    return this.places.forRoom(viewer, msg);
+  }
+
+  /** What can be behind a banner. */
+  behindBanner(id: string): boolean {
+    const addon = this.addons.get(id);
+    return behindHallBanner(id) !== null || (!!addon && isPlaceKind(addon.game));
+  }
+
+  /** The banners in this room have changed. */
+  bannersChanged(roomId: string): void {
+    this.places.tellRoom(roomId);
+  }
+
+  /** What the banners of a game show has changed, wherever they are. */
+  boardChanged(id: string): void {
+    this.places.boardChanged(id);
+  }
+
+  /** On the banners of a game somebody jumps up, who is in it. */
+  hopOnBanners(id: string, address: string, hop: { height: number; ms: number; turns: number }): void {
+    for (const roomId of this.host.bannerRooms(id)) this.host.broadcast(roomId, { type: "addonHop", roomId, address, ...hop });
+  }
+
   /** Give a player who came back their seat and the state of their game. */
   resume(address: string): void {
+    this.places.resume(address);
     const g = this.gameOf(address);
     if (!g) return;
     const seat = this.seat(g, address);
@@ -225,10 +321,11 @@ export class CommunityGames {
     this.publish(g);
   }
 
-  /** Left the room for another one. */
-  depart(address: string): void {
+  /** Left the room for `to`. Not given: is still there, but cannot play any more. */
+  depart(address: string, to?: string): void {
     this.unwatch(address);
     this.endUnheard(address, "cancelled");
+    this.places.depart(address, to);
     const g = this.gameOf(address);
     if (g) this.leave(g, address);
   }
@@ -238,6 +335,7 @@ export class CommunityGames {
     this.unwatch(address);
     this.calls.delete(address);
     this.endUnheard(address, "cancelled");
+    this.places.disconnect(address);
     const g = this.gameOf(address);
     if (!g) return;
     const seat = this.seat(g, address);
@@ -249,15 +347,17 @@ export class CommunityGames {
   /** The switch of an addon changed: end what is no longer allowed, and tell the rooms. */
   switched(roomIds: Iterable<string>): void {
     for (const g of [...this.games.values()]) if (!this.host.allowed(g.addon.id, g.roomId)) this.remove(g, "stopped");
+    this.places.stop((id, from) => this.host.allowed(id, from));
     for (const roomId of roomIds) this.host.broadcast(roomId, { type: "addonList", roomId, addons: this.list(roomId) });
   }
 
   running(): { addonId: string; phase: GamePhase }[] {
-    return [...this.games.values()].map((g) => ({ addonId: g.addon.id, phase: g.phase }));
+    return [...[...this.games.values()].map((g) => ({ addonId: g.addon.id, phase: g.phase })), ...this.places.running().map((p) => ({ ...p, phase: "playing" as const }))];
   }
 
   tick(): void {
     const now = this.host.now();
+    this.places.tick(now);
     for (const g of [...this.games.values()]) {
       // One broken game must not take the others, or the room, with it.
       try {
@@ -282,13 +382,14 @@ export class CommunityGames {
   call(address: string, roomId: string, msg: Record<string, unknown>): void {
     const seq = Number.isSafeInteger(msg.seq) ? (msg.seq as number) : 0;
     let reason: Refusal | null;
-    const addonId = this.gameOf(address)?.addon.id;
+    const addonId = this.gameOf(address)?.addon.id ?? this.places.playedBy(address);
     try {
       reason = this.allowCall(address) ? this.run(address, roomId, msg) : "rate";
     } catch (e) {
       console.error(`[games] call failed in ${addonId ?? "no game"}`, e);
       const g = this.gameOf(address);
       if (g) this.remove(g, "stopped");
+      this.places.leave(address, true, "stopped");
       reason = "not-now";
     }
     if (reason && addonId) this.count(addonId).refused++;
@@ -297,8 +398,11 @@ export class CommunityGames {
 
   private allowCall(address: string): boolean {
     const now = this.host.now();
-    const c = this.calls.get(address) ?? { tokens: GAMES_LIMITS.callBurst, at: now };
-    c.tokens = Math.min(GAMES_LIMITS.callBurst, c.tokens + ((now - c.at) / 1000) * GAMES_LIMITS.callsPerSecond);
+    const [burst, perSecond] = this.places.has(address)
+      ? [GAMES_LIMITS.worldCallBurst, GAMES_LIMITS.worldCallsPerSecond]
+      : [GAMES_LIMITS.callBurst, GAMES_LIMITS.callsPerSecond];
+    const c = this.calls.get(address) ?? { tokens: burst, at: now };
+    c.tokens = Math.min(burst, c.tokens + ((now - c.at) / 1000) * perSecond);
     c.at = now;
     this.calls.set(address, c);
     if (c.tokens < 1) return false;
@@ -315,9 +419,20 @@ export class CommunityGames {
         return this.invite(address, name, roomId, args.addonId, null);
       case "invite.ask":
         return this.invite(address, name, roomId, args.addonId, args.player);
+      case "place.enter":
+        return this.enterPlace(address, name, roomId, args.addonId);
+      case "banner.enter":
+        return this.enterBanner(address, name, roomId, args.banner);
       case "game.unwatch":
         this.unwatch(address);
         return null;
+    }
+    if (typeof msg.gameId === "string" && this.places.gameOf(address) === msg.gameId) {
+      if (msg.fn === "place.room") return this.places.change(address, args.startsAt);
+      if (msg.fn === "place.mode") return this.places.choose(address, args.mode);
+      if (msg.fn !== "game.leave") return typeof msg.fn === "string" ? this.places.move(address, msg.fn, msg.args) : "undeclared";
+      this.places.leave(address);
+      return null;
     }
     const g = typeof msg.gameId === "string" ? this.games.get(msg.gameId) : undefined;
     if (!g || g.roomId !== roomId) return "not-now";
@@ -360,9 +475,34 @@ export class CommunityGames {
     return null;
   }
 
+  /** Without an invitation. */
+  private enterPlace(address: string, name: string, roomId: string, addonId: unknown, via?: string): Refusal | null {
+    const addon = typeof addonId === "string" ? this.addons.get(addonId) : undefined;
+    if (!addon || !isPlaceKind(addon.game) || !this.host.allowed(addon.id, roomId)) return "off";
+    const own = this.gameOf(address);
+    const inviting = own?.phase === "inviting" && !!this.seat(own, address);
+    if (this.places.has(address) || this.host.busyElsewhere(roomId, address) || (own && own.phase !== "result" && !inviting)) return "busy";
+    this.endUnheard(address, "declined");
+    if (own) this.remove(own, "over");
+    this.unwatch(address);
+    return this.places.enter(addon, address, name, roomId, via);
+  }
+
+  /** The room sees them jump into the banner. */
+  private enterBanner(address: string, name: string, roomId: string, banner: unknown): Refusal | null {
+    const id = typeof banner === "string" ? this.host.bannerGame(roomId, address, banner) : null;
+    if (id === null) return "not-here";
+    const inHall = behindHallBanner(id) !== null;
+    const why = inHall ? this.host.hall.enter(address, id, banner as string) : this.enterPlace(address, name, roomId, id, banner as string);
+    // What they were asked, offered or looked at here is over.
+    if (!why && inHall) this.depart(address);
+    if (!why) this.host.broadcast(roomId, { type: "addonLeap", roomId, address, banner: banner as string, out: false });
+    return why;
+  }
+
   private invite(address: string, name: string, roomId: string, addonId: unknown, player: unknown): Refusal | null {
     const addon = typeof addonId === "string" ? this.addons.get(addonId) : undefined;
-    if (!addon || !this.host.allowed(addon.id, roomId)) return "off";
+    if (!addon || isPlaceKind(addon.game) || !this.host.allowed(addon.id, roomId)) return "off";
     const own = this.gameOf(address);
     // A new invitation replaces an open one.
     const inviting = own?.phase === "inviting" && !!this.seat(own, address);
@@ -465,7 +605,7 @@ export class CommunityGames {
     const now = this.host.now();
     const rematch = g.phase === "result";
     if (rematch) g.first = other(g.first);
-    g.round = g.addon.game.start(g.addon.rules, { first: g.first, now });
+    g.round = (g.addon.game as RoundKind).start(g.addon.rules, { first: g.first, now });
     g.phase = "playing";
     g.result = null;
     g.rematch.clear();
@@ -610,7 +750,7 @@ export class CommunityGames {
   /** Can start or accept something. Looking at an old result does not count. */
   private free(address: string, roomId: string): boolean {
     const g = this.gameOf(address);
-    return (!g || g.phase === "result") && !this.host.busyElsewhere(roomId, address);
+    return !this.places.has(address) && (!g || g.phase === "result") && !this.host.busyElsewhere(roomId, address);
   }
 
   private inRoom(roomId: string): Game[] {

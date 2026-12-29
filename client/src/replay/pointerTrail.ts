@@ -34,9 +34,6 @@ export class TraceView {
     this.quality = new Rows(trace.quality, 4);
   }
 
-  get hasPointer(): boolean {
-    return this.trace.pointer.length > 0;
-  }
   get hasView(): boolean {
     return this.trace.view.length > 0;
   }

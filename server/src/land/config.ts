@@ -40,4 +40,3 @@ export const LAND_SPAWN = { x: 0, z: 0 } as const;
 
 export const LAND_PATH_COLOR_RGB = 0x5b6480;
 export const LAND_PLAZA_COLOR_RGB = 0x7480a0;
-export const LAND_ZONE_COLOR_RGB = 0xa9b4a0;

@@ -96,7 +96,6 @@ export function tickRoomBalls(args: TickRoomBallsArgs): void {
       ball.vz = kicked.vz;
       ball.lastKickByPlayer.set(p.address, now);
       ball.lastKickerAddress = p.address;
-      ball.lastKickAtMs = now;
       // A Goalie touch (kicker-mode pseudo-player) must never become the credited kicker:
       // track the last *human* kicker separately so a deflection/own-goal off the keeper
       // still credits the attacker (worldcup own-goal rule).

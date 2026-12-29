@@ -30,14 +30,6 @@ export type JoinGateResult =
     }
   | { ok: false; error: string };
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function joinGateTitle(hostDisplayName: string): string {
   return `Join ${hostDisplayName}'s Nimiq Space`;
 }
@@ -56,8 +48,6 @@ function peekErrorMessage(peek: PeekInviteResponse): string {
       return "This play space is full.";
     case "closed":
       return "This play space has closed.";
-    case "not_found":
-      return "This invite link has expired or is no longer valid.";
     default:
       return "This invite link has expired or is no longer valid.";
   }

@@ -29,22 +29,9 @@ export type OpenTeleporterDestinationPickerOpts = {
   apiBase?: string;
 };
 
-/** @deprecated Use {@link OpenTeleporterDestinationPickerOpts} */
-export type TeleporterDestPreviewResult = TeleporterDestinationPickerResult;
-
-/** @deprecated Use {@link OpenTeleporterDestinationPickerOpts} */
-export type TeleporterDestPreviewOpts = {
-  roomId: string;
-  displayName: string;
-  token: string;
-  initialX: number;
-  initialZ: number;
-  apiBase?: string;
-};
-
 let activeCleanup: (() => void) | null = null;
 
-export function closeTeleporterDestPreview(): void {
+function closeTeleporterDestPreview(): void {
   activeCleanup?.();
   activeCleanup = null;
 }
@@ -56,23 +43,6 @@ export async function openTeleporterDestinationPicker(
 
   return new Promise((resolve) => {
     void runTeleporterDestinationPicker(opts, resolve);
-  });
-}
-
-/** @deprecated Use {@link openTeleporterDestinationPicker} */
-export async function openTeleporterDestPreview(
-  opts: TeleporterDestPreviewOpts
-): Promise<TeleporterDestPreviewResult> {
-  return openTeleporterDestinationPicker({
-    rooms: [{ id: opts.roomId, displayName: opts.displayName }],
-    hubRoomId: "",
-    currentRoomId: opts.roomId,
-    initialRoomId: opts.roomId,
-    initialX: opts.initialX,
-    initialZ: opts.initialZ,
-    lockToPairOnly: false,
-    token: opts.token,
-    apiBase: opts.apiBase,
   });
 }
 
@@ -97,7 +67,6 @@ async function runTeleporterDestinationPicker(
   resolve: (result: TeleporterDestinationPickerResult) => void
 ): Promise<void> {
   const base = (opts.apiBase ?? "").replace(/\/$/, "");
-  const currentRoomId = normalizeId(opts.currentRoomId);
 
   const cancel = (): void => finish({ ok: false, reason: "cancelled" });
   const w = gameWindow({ parent: document.body, id: "teleporter-destination", className: "teleporter-window", onClose: cancel });

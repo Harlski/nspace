@@ -276,22 +276,6 @@ function listEventFiles(maxDays: number): string[] {
   return files.slice(-Math.max(1, maxDays)).map((f) => path.join(getEventLogDir(), f));
 }
 
-function parseLines(filePath: string): EventRecord[] {
-  if (!fs.existsSync(filePath)) return [];
-  const raw = fs.readFileSync(filePath, "utf8");
-  const out: EventRecord[] = [];
-  for (const line of raw.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      out.push(JSON.parse(t) as EventRecord);
-    } catch {
-      /* skip corrupt */
-    }
-  }
-  return out;
-}
-
 /**
  * Extra calendar days of event files scanned *before* the analytics window so
  * first-time / returning detection can see prior `session_start`s.

@@ -1,11 +1,8 @@
 import * as THREE from "three";
 import {
-  attachCosmeticPrefabSafe,
   auraEffectsActive,
-  avatarTrailMoving,
   buildStaticPreviewTrail,
   cosmeticTrailPresetForGroup,
-  disposeCosmeticPrefab,
   disposeCosmeticTrailPuffs,
   orientStaticPreviewTrail,
   syncCosmeticLoadoutVfx,
@@ -27,11 +24,8 @@ import {
 } from "./deployableFx.js";
 
 export {
-  attachCosmeticPrefabSafe,
-  avatarTrailMoving,
   buildStaticPreviewTrail,
   cosmeticTrailPresetForGroup,
-  disposeCosmeticPrefab,
   disposeCosmeticTrailPuffs,
   orientStaticPreviewTrail,
   syncCosmeticLoadoutVfx,
@@ -86,15 +80,6 @@ export function attachPersistentDeployableVfx(
   z: number
 ): PersistentDeployableFx {
   return startDeployableEffect(scene, presetId, x, z, { loop: true });
-}
-
-export function spawnDeployablePreviewBurst(
-  scene: THREE.Scene,
-  presetId: string,
-  x: number,
-  z: number
-): PersistentDeployableFx {
-  return attachPersistentDeployableVfx(scene, presetId, x, z);
 }
 
 export { tickDeployableEffects };

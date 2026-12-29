@@ -28,7 +28,7 @@ export function redraw(box: HTMLElement, ...children: Child[]): void {
   if (id) box.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 
-const PATHS: Record<CoursePartKind | "undo" | "share" | "run" | "guide", string> = {
+const PATHS: Record<CoursePartKind | "undo" | "share" | "run" | "guide" | "people", string> = {
   spawn: '<circle cx="12" cy="12" r="8"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/>',
   checkpoint: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
   finish: '<path d="M5 21V4h14v9H5M9.7 4v9M14.3 4v9M5 8.5h14"/>',
@@ -39,11 +39,14 @@ const PATHS: Record<CoursePartKind | "undo" | "share" | "run" | "guide", string>
   timer: '<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/>',
   gate: '<path d="M4 21V5h16v16M8 5v16M12 5v16M16 5v16M4 11h16"/>',
   platform: '<path d="M5 14h14v4H5zM3 9h18M6 6 3 9l3 3M18 6l3 3-3 3"/>',
+  drop: '<path d="M4 5h16v5H4zM12 13v7m-3.500-3.500L12 20l3.500-3.500M9 5l1.500 2.500L9 10"/>',
+  random: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01" stroke-width="3"/>',
   counter: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v5M8 21h8M8 8v4M12 8v4M16 8v4"/>',
   undo: '<path d="M9 7H15a5 5 0 0 1 0 10H8M9 3 5 7l4 4"/>',
   share: '<path d="M12 15V4m-4 4 4-4 4 4M5 13v7h14v-7"/>',
   guide: '<path d="M12 6.500C10 5 7 4.500 3.500 5v13c3.500-.5 6.500 0 8.500 1.500 2-1.500 5-2 8.500-1.500V5C17 4.500 14 5 12 6.500zM12 6.500v13"/>',
   run: '<path d="M7 5v14l12-7z" fill="currentColor"/>',
+  people: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.500-6.500 6.500-6.500s6.500 2.500 6.500 6.500M16 5a3.500 3.500 0 0 1 0 6.500M18 14.300c2.200.9 3.500 2.900 3.500 5.700"/>',
 };
 
 export function icon(name: keyof typeof PATHS): SVGSVGElement {

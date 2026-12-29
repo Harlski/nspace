@@ -13,7 +13,6 @@ import {
   signTutorialDoorUnlock,
   shouldOfferTutorialUnlockGate,
   shouldShowFinishTutorialMenu,
-  resolveTutorialAttentionTarget,
   resolveTutorialAttentionTargets,
   withTutorialMineCompleted,
   shouldShowTutorialMineHighlight,

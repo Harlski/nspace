@@ -11,7 +11,7 @@ import { button, el, icon, redraw, type Child } from "./coursesDom.js";
 import { EXAMPLES, TOUR, courseTips, placeExample, tourSpots, tourStep, wayAround, type ExampleId, type Tip, type TourStep } from "./coursesPlan.js";
 import type { CourseScene } from "./coursesScene.js";
 import {
-  COURSE_LIMITS, PART_GROUPS, TEAM_COLORS, clock, isKey, isLock, keyMark, partTiles, points, tileKey, wallKeys, wallTiles,
+  COURSE_LIMITS, PART_GROUPS, TEAM_COLORS, choices, clock, isKey, isLock, keyMark, partTiles, surePoints, tileKey, wallKeys, wallTiles,
   type Course, type CoursePart, type CoursePartKind, type CourseProblem, type CoursesMessage, type KeyPart, type LockPart, type Needs, type Tile,
 } from "./coursesTypes.js";
 
@@ -42,7 +42,11 @@ const TAP_PX = 12;
 const NOTE_MS = 4000;
 const UNDO_STEPS = 40;
 /** These are placed several at a time. The others are set up right after. */
-const MANY: readonly CoursePartKind[] = ["coin", "checkpoint", "spawn", "wall"];
+const MANY: readonly CoursePartKind[] = ["coin", "checkpoint", "spawn", "wall", "drop"];
+/** These have two ends. */
+const LONG: readonly CoursePartKind[] = ["wall", "platform", "random"];
+/** These stand on the floor without taking it, so they go anywhere. */
+const LOOSE: readonly CoursePartKind[] = ["wall", "random"];
 /** What does not matter while trying it out alone. */
 const LATER: readonly CourseProblem["code"][] = ["noName", "tooManyPeople", "fewTeams"];
 const FOR_STEP: Partial<Record<TourStep, CoursePartKind>> = { start: "spawn", finish: "finish", wall: "wall", gate: "gate", switch: "switch" };
@@ -70,7 +74,7 @@ export class CourseEditor {
   private opens: string | null = null;
   private placed = 0;
   private selected: string | null = null;
-  /** First end of a wall or platform that still needs its other end. */
+  /** First end of a wall, platform or area that still needs its other end. */
   private from: Tile | null = null;
   private press: { x: number; y: number; tile: Tile; part: CoursePart | null; moved: boolean } | null = null;
   private undo: string[] = [];
@@ -382,12 +386,12 @@ export class CourseEditor {
     return this.course!.parts.some((p) => p.id !== except && partTiles(p).some((q) => same(q, tile))) ? "courses.edit.partThere" : null;
   }
 
-  /** What stands on a tile. A wall comes last, because other parts stand in it. */
+  /** What stands on a tile. Walls and then areas come last, because other parts stand in them. */
   private at(tile: Tile): CoursePart | null {
     const { parts } = this.course!;
     return (
       parts.find((p) => partTiles(p).some((q) => same(q, tile))) ??
-      parts.find((p) => p.kind === "wall" && wallTiles(p).some((q) => same(q, tile))) ??
+      LOOSE.map((kind) => parts.find((p) => p.kind === kind && (p.kind === "wall" || p.kind === "random") && wallTiles(p).some((q) => same(q, tile)))).find((p) => p) ??
       null
     );
   }
@@ -398,12 +402,12 @@ export class CourseEditor {
     return this.course!.parts.find((p) => p.id === id) ?? this.at(tile);
   }
 
-  /** The other end of a wall or platform: straight ahead of its first one, or for a wall the corner of a room. */
+  /** The other end of what has two: straight ahead of its first one, or for a wall the corner of a room. An area is any rectangle. */
   private farEnd(kind: CoursePartKind, from: Tile, to: Tile): Tile {
-    const max = kind === "wall" ? COURSE_LIMITS.wallLength : COURSE_LIMITS.platformLength;
+    const max = kind === "platform" ? COURSE_LIMITS.platformLength : COURSE_LIMITS.wallLength;
     const cap = (n: number): number => Math.max(-max, Math.min(max, n));
     const [dx, dz] = [cap(to.x - from.x), cap(to.z - from.z)];
-    if (kind === "wall" && Math.min(Math.abs(dx), Math.abs(dz)) >= 2) return { x: from.x + dx, z: from.z + dz };
+    if (kind === "random" || (kind === "wall" && Math.min(Math.abs(dx), Math.abs(dz)) >= 2)) return { x: from.x + dx, z: from.z + dz };
     return Math.abs(dx) >= Math.abs(dz) ? { x: from.x + dx, z: from.z } : { x: from.x, z: from.z + dz };
   }
 
@@ -430,6 +434,13 @@ export class CourseEditor {
       }
       case "wall": return { ...base, kind, dx: far.x - at.x, dz: far.z - at.z };
       case "platform": return { ...base, kind, dx: far.x - at.x, dz: far.z - at.z, speed: 2, wait: 2 };
+      case "drop": return { ...base, kind, after: 1, back: 5 };
+      case "random": {
+        const area = { ...base, kind, dx: far.x - at.x, dz: far.z - at.z, show: 0 };
+        const inside = choices({ parts: [...parts, area] }).get(area)!.length;
+        // Half of what is there already, or a few of what may still come.
+        return { ...area, show: inside ? Math.ceil(inside / 2) : 3 };
+      }
       case "counter": return { ...base, kind, show: this.course!.win === "score" ? "score" : "time" };
     }
   }
@@ -469,10 +480,10 @@ export class CourseEditor {
       if (near && far(near) <= 2) tile = pressed = near;
     }
     if (this.course!.parts.length >= COURSE_LIMITS.parts) return this.say(t("courses.edit.full", { n: COURSE_LIMITS.parts }));
-    const long = kind === "wall" || kind === "platform";
+    const long = LONG.includes(kind);
     // Two taps, or one pull from end to end.
     const start = this.from ?? (long && !same(pressed, tile) ? pressed : tile);
-    const bad = !this.from && kind !== "wall" ? this.refusal(start, kind) : null;
+    const bad = !this.from && !LOOSE.includes(kind) ? this.refusal(start, kind) : null;
     if (bad) return refuse(bad);
     if (long && !this.from && same(start, tile)) {
       this.from = tile;
@@ -509,16 +520,16 @@ export class CourseEditor {
     const moving = this.press?.moved ? this.press.part : null;
     if (moving) return scene.aim(movedTiles(moving, this.press!.tile, tile), this.canMove(moving, this.press!.tile, tile));
     const kind = this.armed!;
-    const long = kind === "wall" || kind === "platform";
+    const long = LONG.includes(kind);
     const from = this.from ?? (long && this.press?.moved ? this.press.tile : null);
-    if (!from) return scene.aim([tile], kind === "wall" || !this.refusal(tile, kind));
+    if (!from) return scene.aim([tile], LOOSE.includes(kind) || !this.refusal(tile, kind));
     const far = this.farEnd(kind, from, tile);
     const line = wallTiles({ ...from, dx: far.x - from.x, dz: far.z - from.z });
-    scene.aim(line, kind === "wall" || (line.length > 2 && !this.refusal(far, kind) && line.every((q) => !this.built(q))));
+    scene.aim(line, LOOSE.includes(kind) || (line.length > 2 && !this.refusal(far, kind) && line.every((q) => !this.built(q))));
   }
 
   private canMove(part: CoursePart, grab: Tile, to: Tile): boolean {
-    return part.kind === "wall" || movedTiles(part, grab, to).every((q) => !this.refusal(q, part.kind, part.id));
+    return LOOSE.includes(part.kind) || movedTiles(part, grab, to).every((q) => !this.refusal(q, part.kind, part.id));
   }
 
   private readonly tool: CanvasPointerTool = {
@@ -760,9 +771,9 @@ export class CourseEditor {
   }
 
   private placingHint(kind: CoursePartKind): string {
-    if (this.from) return t(kind === "wall" ? "courses.edit.wallEnd" : "courses.edit.platformEnd");
+    if (this.from) return t(kind === "wall" ? "courses.edit.wallEnd" : kind === "random" ? "courses.edit.areaEnd" : "courses.edit.platformEnd");
     if (this.placed) return t("courses.edit.another");
-    const how = kind === "wall" ? "courses.edit.wallStart" : kind === "platform" ? "courses.edit.platformStart" : kind === "gate" ? (this.course!.parts.some((p) => p.kind === "wall") ? "courses.edit.tapWall" : "courses.edit.tapGate") : "courses.edit.tapFloor";
+    const how = kind === "wall" ? "courses.edit.wallStart" : kind === "platform" ? "courses.edit.platformStart" : kind === "random" ? "courses.edit.areaStart" : kind === "gate" ? (this.course!.parts.some((p) => p.kind === "wall") ? "courses.edit.tapWall" : "courses.edit.tapGate") : "courses.edit.tapFloor";
     return `${t(`courses.about.${kind}`)} ${t(how)}`;
   }
 
@@ -814,6 +825,17 @@ export class CourseEditor {
           stepper("wait", t("courses.prop.wait"), p.wait, 1, 10, 1, (wait) => set({ wait }), seconds)
         );
         break;
+      case "drop":
+        rows.push(
+          stepper("after", t("courses.prop.fallsAfter"), p.after, 1, 5, 1, (after) => set({ after }), seconds),
+          stepper("back", t("courses.prop.comesBack"), p.back, 1, 60, 1, (back) => set({ back }), seconds)
+        );
+        break;
+      case "random": {
+        const inside = choices(c).get(p)?.length ?? 0;
+        rows.push(stepper("show", t("courses.prop.showSome"), Math.min(p.show, inside), 0, inside, 1, (show) => set({ show }), (n) => t("courses.prop.someOf", { n, of: inside })));
+        break;
+      }
       case "counter":
         rows.push(choice("show", t("courses.prop.shows"), (["score", "time", "best"] as const).map((s) => [s, t(`courses.prop.show.${s}`)] as const), p.show, (show) => set({ show })));
     }
@@ -852,7 +874,7 @@ export class CourseEditor {
     const gate = p.kind === "gate";
     const set = (change: Partial<Needs>): void => this.setPart(p.id, { needs: { ...n, ...change } } as Partial<CoursePart>);
     const keys = c.parts.filter(isKey);
-    const total = points(c);
+    const total = surePoints(c);
     if (!gate && !keys.length && !total) return [];
     return [
       row(t(n.open ? "courses.prop.shutBy" : gate ? "courses.prop.openedBy" : "courses.prop.finishNeeds"), keys.length ? t(n.by.length ? "courses.prop.connected" : "courses.prop.connect") : "",
@@ -879,7 +901,7 @@ export class CourseEditor {
 
   private rules(c: Course): Child[] {
     const set = (change: Partial<Course>): void => this.change((d) => Object.assign(d, change));
-    const total = points(c);
+    const total = surePoints(c);
     return [
       el("div", "cwc-rows",
         this.text("name", COURSE_LIMITS.name),
@@ -972,7 +994,7 @@ export class CourseEditor {
 const same = (a: Tile, b: Tile): boolean => tileKey(a) === tileKey(b);
 /** Where a part ends up when it is dragged: a platform by the end that was grabbed. */
 const movedTiles = (part: CoursePart, grab: Tile, to: Tile): Tile[] =>
-  (part.kind === "wall" ? wallTiles(part) : partTiles(part)).map((q) => ({ x: q.x + to.x - grab.x, z: q.z + to.z - grab.z }));
+  (part.kind === "wall" || part.kind === "random" ? wallTiles(part) : partTiles(part)).map((q) => ({ x: q.x + to.x - grab.x, z: q.z + to.z - grab.z }));
 const seconds = (n: number): string => t("courses.seconds", { n });
 
 function newId(parts: readonly CoursePart[]): string {

@@ -833,14 +833,3 @@ export function tickDeployableEffects(): boolean {
   }
   return true;
 }
-
-export function activeDeployableEffectCountForTests(): number {
-  return active.size;
-}
-
-export function clearDeployableEffectsForTests(): void {
-  for (const e of [...active]) {
-    active.delete(e);
-    disposeRig(e.rig);
-  }
-}

@@ -93,22 +93,12 @@ export function markMobileBrowserPlayHostDocument(): void {
   markMobilePlayHostDocument();
 }
 
-export function isMobileBrowserPlayHostDocument(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.classList.contains(MOBILE_BROWSER_HOST_CLASS);
-}
-
 /** Tag `<html>` when running inside Nimiq Pay (call once at startup). */
 export function markNimiqPayHostDocument(): void {
   if (typeof document === "undefined") return;
   if (!isNimiqPayWebViewHost()) return;
   document.documentElement.classList.add(NIMIQ_PAY_HOST_CLASS);
   markMobilePlayHostDocument();
-}
-
-export function isNimiqPayHostDocument(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.classList.contains(NIMIQ_PAY_HOST_CLASS);
 }
 
 export function isMobilePortraitViewport(width: number, height: number): boolean {
@@ -136,9 +126,6 @@ export function isViewportPortrait(width: number, height: number): boolean {
   return isMobilePortraitViewport(width, height);
 }
 
-/** @deprecated Use `isMobilePortraitViewport`. */
-export const isNimiqPayPortraitViewport = isMobilePortraitViewport;
-
 /** Visible viewport inside mobile hosts (preferred over layout/frame size for orientation). */
 export function getMobilePlayViewportSize(): { width: number; height: number } {
   const vv = window.visualViewport;
@@ -148,16 +135,10 @@ export function getMobilePlayViewportSize(): { width: number; height: number } {
   };
 }
 
-/** @deprecated Use `getMobilePlayViewportSize`. */
-export const getNimiqPayViewportSize = getMobilePlayViewportSize;
-
 export function isMobilePortraitDocument(): boolean {
   if (typeof document === "undefined") return false;
   return document.documentElement.classList.contains(MOBILE_PORTRAIT_CLASS);
 }
-
-/** @deprecated Use `isMobilePortraitDocument`. */
-export const isNimiqPayPortraitDocument = isMobilePortraitDocument;
 
 /**
  * Toggles portrait/landscape classes on `<html>`.
@@ -188,9 +169,6 @@ export function syncMobileOrientationClasses(
   root.classList.toggle(MOBILE_LANDSCAPE_CLASS, !portrait);
   return portrait;
 }
-
-/** @deprecated Use `syncMobileOrientationClasses`. */
-export const syncNimiqPayOrientationClasses = syncMobileOrientationClasses;
 
 let mobilePlayLayoutLifecycleBound = false;
 
@@ -257,9 +235,6 @@ export function scheduleMobilePlayLayoutResync(): void {
     document.dispatchEvent(new Event("nspace-pseudo-fullscreen-change"));
   });
 }
-
-/** @deprecated Use `scheduleMobilePlayLayoutResync`. */
-export const scheduleNimiqPayLayoutResync = scheduleMobilePlayLayoutResync;
 
 /** Fill the Pay WebView visible viewport (no Fullscreen API); safe to call repeatedly. */
 export function enableNimiqPayViewportLayout(): void {

@@ -261,38 +261,6 @@ test("resetTutorialProgress clears session and completion", async () => {
   assert.ok(getTutorialDoorQuote(wallet));
 });
 
-test("tutorial welcome does not inject a virtual Hub exit door (Exit Teleporter is authored)", async () => {
-  const { findTutorialHubExitDoor, doorsForWelcomeWithTutorialExit } =
-    await import("../src/tutorial/roomsIntegration.js");
-  const { ackTutorialDoorSent } = await import(
-    "../src/tutorialSessionService.js"
-  );
-  const { TUTORIAL_ROOM_ID } = await import("../src/tutorial/config.js");
-  const wallet = "NQ07 PAY000000000000000000000000000081";
-  const placed = new Map([
-    [
-      "0,0,0",
-      {
-        unlockPad: { instanceId: "tutorial-path-unlock-pad-v1" },
-      },
-    ],
-  ]);
-
-  ackTutorialDoorSent(wallet, 9_000);
-  assert.equal(
-    findTutorialHubExitDoor({
-      roomId: TUTORIAL_ROOM_ID,
-      wallet,
-      placed,
-    }),
-    null
-  );
-  assert.deepEqual(
-    doorsForWelcomeWithTutorialExit(TUTORIAL_ROOM_ID, wallet, [], placed),
-    []
-  );
-});
-
 test("admin runtime toggle disables tutorial when env allows", async () => {
   const { patchAdminRuntimeSettings } = await import(
     "../src/adminRuntimeSettingsStore.js"

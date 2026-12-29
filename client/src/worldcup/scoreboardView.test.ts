@@ -1,27 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  leadingCountryChip,
-  rankCountryGoals,
-  usesScoreboardChip,
-} from "./scoreboardView.js";
-
-describe("usesScoreboardChip", () => {
-  it("uses the chip on a narrow viewport", () => {
-    expect(
-      usesScoreboardChip({ viewportWidth: 720, coarsePointer: false })
-    ).toBe(true);
-    expect(
-      usesScoreboardChip({ viewportWidth: 721, coarsePointer: false })
-    ).toBe(false);
-  });
-
-  it("uses the chip on a coarse pointer even when the viewport is wide", () => {
-    expect(
-      usesScoreboardChip({ viewportWidth: 1280, coarsePointer: true })
-    ).toBe(true);
-  });
-});
+import { leadingCountryChip, rankCountryGoals } from "./scoreboardView.js";
 
 describe("rankCountryGoals", () => {
   it("orders by goals descending and caps at eight", () => {

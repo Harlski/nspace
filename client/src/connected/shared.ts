@@ -1,10 +1,12 @@
 import type { Game } from "../game/Game.js";
 import type { ServerMessage } from "../net/ws.js";
+import type { HallCue, HallGameId } from "./hallTypes.js";
 
-export type WorldPanel = "friends" | "homes" | "atlas" | "courses";
+export type WorldPanel = "friends" | "homes" | "atlas" | "courses" | "hall";
 
 /** Which of them are open to this player. The server says so on arrival and when a switch changes. */
 export type WorldFeatures = Record<WorldPanel, boolean>;
+export type WorldFeaturesMsg = { type: "connectedFeatures"; /** Games of the hall that are open to this player. */ hallGames?: HallGameId[] } & WorldFeatures;
 
 export interface WorldHost {
   parent: HTMLElement;
@@ -28,6 +30,16 @@ export interface WorldHost {
   friendsOpen?(): boolean;
   /** Missing while homes are closed. */
   readonly visitHome?: ((address: string) => void) | undefined;
+  /** To the experiences that players build. Missing while those are closed. */
+  readonly playerMade?: (() => void) | undefined;
+  /** Sounds of a game in the Experience Hall. */
+  cue?(what: HallCue): void;
+  /** 3, 2, 1, go. `key` is for this one count, and null calls it off. */
+  countIn?(key: string, leftMs: number | null): void;
+  /** Out of the room of a game, through the banner that this player came in by. `over`: what lies over the room. */
+  outOf?(banner: string, over: HTMLCanvasElement | null): void;
+  /** The way into a room, or out of it, covers the window. */
+  covered?(): boolean;
   opened(close: () => void): void;
   closed(): void;
 }

@@ -1,9 +1,3 @@
-/** Nimiq Pay mini-app deeplink for *external* entry (tap link → open Pay). Not for in-WebView hops. */
-export function buildNimiqPayMiniappDeepLink(targetHostOrUrl: string): string {
-  const t = targetHostOrUrl.trim();
-  return `nimiqpay://miniapp?url=${encodeURIComponent(t)}`;
-}
-
 /** Normalize a host or URL to HTTPS. */
 export function miniappTargetToHttpsUrl(targetHostOrUrl: string): string {
   const t = targetHostOrUrl.trim();

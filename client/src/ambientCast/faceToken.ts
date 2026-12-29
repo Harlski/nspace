@@ -2,11 +2,7 @@
  * Decode Ambient Cast Face Tokens and render the same SVG pipeline as
  * `@nimiq/identicons` (without wallet address formatting).
  */
-import Identicons, {
-  IdenticonsAssets,
-  makeHash,
-  hashToIndices,
-} from "@nimiq/identicons/dist/identicons.bundle.min.js";
+import Identicons, { IdenticonsAssets } from "@nimiq/identicons/dist/identicons.bundle.min.js";
 
 type IdenticonsGlobal = typeof globalThis & { IdenticonsAssets?: string };
 const identiconsGlobal = globalThis as IdenticonsGlobal;
@@ -106,23 +102,4 @@ export async function dataUrlFromFaceToken(token: string): Promise<string> {
     String(features.accent)
   );
   return `data:image/svg+xml;base64,${IdenticonsX._btoa(svg)}`;
-}
-
-/** Exported for tests that compare wallet vs token faces in the browser. */
-export function featuresFromIdenticonInput(input: string): FaceFeatures {
-  const h = makeHash(input);
-  const colors = hashToIndices(
-    Number.parseInt(h[0]!, 10),
-    Number.parseInt(h[2]!, 10),
-    Number.parseInt(h[11]!, 10)
-  );
-  return {
-    main: colors.main,
-    background: colors.background,
-    accent: colors.accent,
-    face: (Number(h[3]! + h[4]!) % 21) + 1,
-    top: (Number(h[5]! + h[6]!) % 21) + 1,
-    side: (Number(h[7]! + h[8]!) % 21) + 1,
-    bottom: (Number(h[9]! + h[10]!) % 21) + 1,
-  };
 }

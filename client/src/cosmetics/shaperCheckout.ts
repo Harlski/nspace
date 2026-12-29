@@ -113,7 +113,6 @@ export type ShaperCheckout = {
   /** Dev / screenshots: jump straight to a phase with fake data. */
   showPhase: (phase: CheckoutPhase, failure?: CosmeticUnlockFailure["reason"]) => void;
   close: () => void;
-  isOpenFor: (cosmeticSku: string) => boolean;
 };
 
 let current: { sku: string; close: () => void } | null = null;
@@ -397,6 +396,5 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
       }
     },
     close,
-    isOpenFor: (sku) => !closed && sku.toLowerCase() === item.cosmeticSku.toLowerCase(),
   };
 }

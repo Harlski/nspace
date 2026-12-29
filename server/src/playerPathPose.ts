@@ -215,14 +215,6 @@ export function overlayGameplayPose<
   };
 }
 
-/** Wire `moveOrder` start xz from analytic pose, never lagged `conn.player`. */
-export function moveOrderStartFromGameplay(
-  args: Parameters<typeof gameplayPoseFromConn>[0]
-): { startX: number; startZ: number } {
-  const pose = gameplayPoseFromConn(args);
-  return { startX: pose.x, startZ: pose.z };
-}
-
 /**
  * Apply analytic path pose to live player state; returns tile crossings not yet emitted.
  * Used when {@link ANALYTIC_PATH_SKIP_STEPPING} replaces stepped simulation.

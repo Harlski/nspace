@@ -4,11 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import {
-  buildCosmeticGalleryPayload,
   COSMETIC_GALLERY_JOIN_CODE,
   COSMETIC_GALLERY_ROOM_ID,
   cosmeticGalleryWelcomeExtras,
-  galleryFakeAddress,
   isCosmeticGalleryEnabled,
   isCosmeticGalleryRoom,
   canEnterShaper,
@@ -19,7 +17,6 @@ import {
 import { ADMIN_ADDRESSES } from "../src/config.js";
 import { isShopPubliclyOpen } from "../src/shopAccess.js";
 import { patchAdminRuntimeSettings } from "../src/adminRuntimeSettingsStore.js";
-import { listCosmeticPresets } from "../src/cosmeticPresets.js";
 import { getDoorsForRoom } from "../src/roomLayouts.js";
 
 const adminDir = fs.mkdtempSync(path.join(os.tmpdir(), "nspace-gallery-shop-"));
@@ -132,11 +129,6 @@ describe("cosmeticGallery", () => {
     assert.deepEqual(cosmeticGalleryWelcomeExtras("hub"), {});
   });
 
-  it("keeps buildCosmeticGalleryPayload for offline layout reference only", () => {
-    const { showcases } = buildCosmeticGalleryPayload();
-    assert.equal(showcases.length, listCosmeticPresets().length);
-  });
-
   it("adds a Hub door to The Shaper (and an Atelier door back) only while reachable", () => {
     const toShaper = () =>
       getDoorsForRoom("chamber").filter((d) => d.targetRoomId === COSMETIC_GALLERY_ROOM_ID);
@@ -155,13 +147,5 @@ describe("cosmeticGallery", () => {
     process.env.SHAPER_ENABLED = "1";
     assert.equal(isCosmeticGalleryRoom(COSMETIC_GALLERY_ROOM_ID), true);
     assert.equal(isCosmeticGalleryRoom("hub"), false);
-  });
-
-  it("uses deterministic fake addresses per preset", () => {
-    const a = galleryFakeAddress("test-trail", 0);
-    const b = galleryFakeAddress("test-trail", 0);
-    const c = galleryFakeAddress("test-aura", 1);
-    assert.equal(a, b);
-    assert.notEqual(a, c);
   });
 });

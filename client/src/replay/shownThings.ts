@@ -1,5 +1,6 @@
 import type { Game } from "../game/Game.js";
 import { Basics } from "./rooms/basics.js";
+import { HallPart } from "./rooms/hall.js";
 import { LandPart } from "./rooms/land.js";
 import { MatchPart } from "./rooms/match.js";
 import { MazePart } from "./rooms/maze.js";
@@ -19,8 +20,9 @@ export class ShownThings {
   private scene: Scene | null = null;
   private at = -1;
 
-  constructor(game: Game) {
-    this.parts = [new Basics(game), new MatchPart(game), new MazePart(game), new ShowdownsPart(game), new LandPart(game), new WildsPart(game), new OverspacePart(game)];
+  /** `host`: where the picture is, for what lies over it. */
+  constructor(game: Game, host: HTMLElement) {
+    this.parts = [new Basics(game), new MatchPart(game), new MazePart(game), new ShowdownsPart(game), new LandPart(game), new WildsPart(game), new OverspacePart(game), new HallPart(game, host)];
   }
 
   show(scene: Scene, t: number, eye: Eye): void {
@@ -36,6 +38,11 @@ export class ShownThings {
     this.scene = scene;
     this.at = i;
     for (const p of this.parts) p.draw(t, eye);
+  }
+
+  /** Into a Clip, over the picture of the room. */
+  drawOver(g: CanvasRenderingContext2D, w: number, h: number): void {
+    for (const p of this.parts) p.drawOver?.(g, w, h);
   }
 
   /** What players read on top of the picture: a score, a clock. */

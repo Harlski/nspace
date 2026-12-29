@@ -739,7 +739,7 @@ export class WildsEngine {
         const x = Math.round(Number(msg.x));
         const z = Math.round(Number(msg.z));
         if (!isRecipeId(recipe) || !Number.isFinite(x) || !Number.isFinite(z)) return;
-        const why = this.placeBlockedReason(address, p, recipe, x, z, now);
+        const why = this.placeBlockedReason(address, p, recipe, x, z);
         if (why) {
           this.notice(address, why, "warn");
           return;
@@ -983,7 +983,7 @@ export class WildsEngine {
           if (!view.moving) this.approach(address, p, view, e.x, e.z, false, now);
           return;
         }
-        const why = this.placeBlockedReason(address, p, e.recipe, e.x, e.z, now);
+        const why = this.placeBlockedReason(address, p, e.recipe, e.x, e.z);
         if (why) {
           this.notice(address, why, "warn");
           return this.clearEngage(address, p);
@@ -1041,7 +1041,7 @@ export class WildsEngine {
         const z = tz + dz;
         if (dist(x, z, tx, tz) > maxDist) continue;
         if (avoidSafe && this.inSafe(x, z)) continue;
-        if (!this.playerStandable(x, z, address)) continue;
+        if (!this.playerStandable(x, z)) continue;
         // Orthogonal neighbours first: diagonal reach is fine, but it reads oddly on screen.
         const diag = dx !== 0 && dz !== 0 ? 0.35 : 0;
         candidates.push({ x, z, d: dist(here.x, here.z, x, z) + diag });
@@ -1653,8 +1653,7 @@ export class WildsEngine {
     p: PlayerRec,
     recipe: RecipeId,
     x: number,
-    z: number,
-    now: number
+    z: number
   ): Notice | NoticeKey | null {
     const r = RECIPES[recipe];
     if (!canAfford(p.prof.inv, r.cost)) {
@@ -1670,7 +1669,6 @@ export class WildsEngine {
         return addr === address ? "stepOff" : "someoneThere";
       }
     }
-    void now;
     return null;
   }
 
@@ -2018,7 +2016,7 @@ export class WildsEngine {
     return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
   }
 
-  private playerStandable(x: number, z: number, _address?: string): boolean {
+  private playerStandable(x: number, z: number): boolean {
     return (
       this.inBounds(x, z) &&
       this.host.isFloorWalkable(x, z) &&

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Big Bounce</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="game.js"></script>
+  </head>
+  <body>
+    <canvas id="sky" tabindex="0"></canvas>
+    <button id="swap" type="button" hidden>
+      <svg viewBox="0 0 40 36" aria-hidden="true">
+        <clipPath id="six"><path d="M11 2h18l9 16-9 16H11L2 18z" /></clipPath>
+        <g clip-path="url(#six)">
+          <path fill="#5db4ee" d="M0 0h40v36H0z" />
+          <path fill="#fff" d="M7 13l2-3h5l2 3-2 3H9z" />
+          <path fill="#f58b3d" d="M0 25h24v11H0z" />
+          <path fill="#f2b632" d="M4 25h7v11H4z" />
+          <path fill="#17113f" d="M26-2h16v40H14z" />
+          <path fill="#ecd08c" d="M25 13h6l3 5-3 5h-6l-3-5z" />
+          <path fill="none" stroke="#fff" stroke-width="1.8" d="M18 21l20-7" />
+        </g>
+        <path fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round" d="M11 2h18l9 16-9 16H11L2 18z" />
+      </svg>
+    </button>
+    <div id="choose" role="group" hidden></div>
+  </body>
+</html>

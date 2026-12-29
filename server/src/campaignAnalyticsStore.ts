@@ -189,23 +189,3 @@ export function getCampaignAnalyticsSummary(
   if (!row) return emptySummary();
   return rowToSummary(row);
 }
-
-export function getCampaignAnalyticsSummaries(
-  campaignIds: string[]
-): Record<string, CampaignAnalyticsSummary> {
-  const out: Record<string, CampaignAnalyticsSummary> = {};
-  const ids = [
-    ...new Set(
-      campaignIds.map((x) => String(x ?? "").trim()).filter(Boolean)
-    ),
-  ];
-  for (const id of ids) {
-    out[id] = getCampaignAnalyticsSummary(id);
-  }
-  return out;
-}
-
-/** @internal test helper */
-export function _resetCampaignAnalyticsForTests(): void {
-  getCampaignDatabase().exec(`DELETE FROM campaign_viewer_stats`);
-}

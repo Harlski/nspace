@@ -1,9 +1,10 @@
 /** The parts of an experience as they stand in the room. Draws only: the server decides everything. */
 import * as THREE from "three";
 import {
-  TEAM_COLORS, isLock, keyMark, meets, partTiles, platformAt, tileKey, wallKeys, wallTiles,
+  TEAM_COLORS, choices, dropAt, isLock, keyMark, meets, partTiles, platformAt, tileKey, wallKeys, wallTiles,
   type Course, type CoursePart, type Needs, type PartOf, type Tile,
 } from "./coursesTypes.js";
+import { Sign, type Token } from "./sign.js";
 
 /** What a run changes about them. `at`: ms into the run, or null when nobody plays. */
 export type CourseLook = {
@@ -16,100 +17,18 @@ export type CourseLook = {
   step: number;
   taken: ReadonlySet<string>;
   plates: Readonly<Record<string, number>>;
+  /** Falling tiles that somebody stepped on, and when in the run. */
+  drops: Readonly<Record<string, number>>;
   counter(show: PartOf<"counter">["show"]): string;
 };
 /** `gate`: what a gate is called while it is being built, if there are several. */
 export type CourseWords = { start: string; finish: string; gate(id: string): string };
 
-type Token = { text: string; color?: string; off?: boolean };
 type Piece = { part: CoursePart; group: THREE.Group; update(look: CourseLook, now: number): boolean };
 
-const INK = "#0d1524";
-const LABEL_PX = 64;
 /** How tall a letter's sign is on screen at least, unless that takes more than so many times its size. */
 const SIGN_PX = 19;
 const SIGN_GROWS = 2.1;
-
-/** A small sign that always faces the player. Redrawn only when it says something else. */
-class Sign {
-  readonly sprite: THREE.Sprite;
-  private readonly canvas = document.createElement("canvas");
-  private texture: THREE.CanvasTexture;
-  private said = "";
-  private wide = 1;
-  private grown = 1;
-  constructor(private readonly height: number, y: number) {
-    this.texture = this.newTexture();
-    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthWrite: false }));
-    this.sprite.position.y = y;
-    // It grows upwards, away from what it stands on.
-    this.sprite.center.set(0.5, 0.25);
-    this.sprite.renderOrder = 12;
-  }
-  private newTexture(): THREE.CanvasTexture {
-    const t = new THREE.CanvasTexture(this.canvas);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.generateMipmaps = false;
-    t.minFilter = THREE.LinearFilter;
-    return t;
-  }
-  say(tokens: readonly Token[]): void {
-    const key = JSON.stringify(tokens);
-    if (key === this.said) return;
-    this.said = key;
-    this.sprite.visible = tokens.length > 0;
-    const ctx = this.canvas.getContext("2d");
-    if (!ctx || !tokens.length) return;
-    const font = `700 ${LABEL_PX * 0.56}px system-ui, sans-serif`;
-    ctx.font = font;
-    const widths = tokens.map((t) => Math.max(t.color ? LABEL_PX * 0.62 : 0, ctx.measureText(t.text).width + (t.color ? 16 : 0)));
-    const gap = 8;
-    const width = Math.ceil(widths.reduce((a, b) => a + b, 0) + gap * (tokens.length - 1) + 28);
-    // A texture keeps the size it was first sent to the graphics card with.
-    if (this.canvas.width !== width) {
-      this.canvas.width = width;
-      this.canvas.height = LABEL_PX;
-      this.texture.dispose();
-      this.texture = this.newTexture();
-      this.sprite.material.map = this.texture;
-      this.sprite.material.needsUpdate = true;
-    }
-    ctx.clearRect(0, 0, width, LABEL_PX);
-    ctx.font = font;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(13, 21, 36, .88)";
-    ctx.beginPath();
-    ctx.roundRect(1, 1, width - 2, LABEL_PX - 2, 20);
-    ctx.fill();
-    let x = 14;
-    tokens.forEach((t, i) => {
-      const w = widths[i]!;
-      if (t.color) {
-        ctx.fillStyle = ctx.strokeStyle = t.color;
-        ctx.beginPath();
-        ctx.roundRect(x + 2, 11, w - 4, LABEL_PX - 22, 10);
-        ctx.lineWidth = 4;
-        if (t.off) ctx.stroke();
-        else ctx.fill();
-      }
-      ctx.fillStyle = t.color ? (t.off ? t.color : INK) : "#f4f8ff";
-      ctx.fillText(t.text, x + w / 2, LABEL_PX / 2 + 2);
-      x += w + gap;
-    });
-    this.texture.needsUpdate = true;
-    this.wide = width / LABEL_PX;
-    this.grow(this.grown);
-  }
-  grow(by: number): void {
-    this.grown = by;
-    this.sprite.scale.set(this.height * by * this.wide, this.height * by, 1);
-  }
-  dispose(): void {
-    this.texture.dispose();
-    this.sprite.material.dispose();
-  }
-}
 
 const OPEN = "#4be38a";
 const WALL_IN_RUN = 0.62;
@@ -262,8 +181,8 @@ export class CourseScene {
     let best: { id: string; distance: number } | null = null;
     for (const { part, group } of this.pieces) {
       const [first] = ray.intersectObject(group, true).filter((h) => h.object.visible);
-      // Something standing in a wall is easier to miss than the wall.
-      const distance = (first?.distance ?? Infinity) + (part.kind === "wall" ? 1 : 0);
+      // Something standing in a wall or an area is easier to miss than those.
+      const distance = (first?.distance ?? Infinity) + (part.kind === "wall" ? 1 : part.kind === "random" ? 2 : 0);
       if (first && distance < (best?.distance ?? Infinity)) best = { id: part.id, distance };
     }
     return best?.id ?? null;
@@ -545,6 +464,52 @@ export class CourseScene {
           slab.position.set(part.dx * t, 0.02, part.dz * t);
           return false;
         });
+      }
+      case "drop": {
+        // The hole is only seen while it is one: the floor of the room stays.
+        const hole = new THREE.MeshBasicMaterial({ color: 0x0b0f1a });
+        this.owned.push(hole);
+        const below = add("tile", hole, 0, 0.03);
+        const slab = new THREE.Group();
+        slab.add(new THREE.Mesh(this.geo("slab"), this.mat("#e8964a", 0.2)));
+        // Cracks, so that nobody takes it for a platform.
+        for (const [x, z, turn, long] of [[-0.12, 0.05, 0.6, 5], [0.14, -0.12, -0.5, 4], [0.1, 0.2, 1.9, 3]] as const) {
+          const crack = new THREE.Mesh(this.geo("line"), this.mat("#5b2f12"));
+          crack.position.set(x, 0.04, z);
+          crack.rotation.y = turn;
+          crack.scale.x = long * 0.09;
+          slab.add(crack);
+        }
+        group.add(slab);
+        return piece((look, now) => {
+          const since = look.at === null || look.drops[part.id] === undefined ? -1 : look.at - look.drops[part.id]!;
+          const how = since < 0 ? "back" : dropAt(part, since);
+          const falls = how === "gone" ? (since - part.after * 1000) / 1000 : 0;
+          slab.visible = falls < 0.7;
+          below.visible = how === "gone";
+          slab.position.set(how === "shakes" ? Math.sin(now / 18) * 0.03 : 0, 0.02 - 6 * falls * falls, how === "shakes" ? Math.cos(now / 23) * 0.03 : 0);
+          slab.scale.setScalar(Math.max(0.01, 1 - falls * 1.2));
+          return since >= 0 && how !== "back";
+        });
+      }
+      case "random": {
+        // Only the owner sees it: during a run it has chosen already.
+        if (!this.editing) return piece(still);
+        group.position.set(0, 0, 0);
+        const color = this.mat("#c9a6ff", 0.5);
+        const [x0, z0] = [Math.min(part.x, part.x + part.dx) - 0.5, Math.min(part.z, part.z + part.dz) - 0.5];
+        const [w, d] = [Math.abs(part.dx) + 1, Math.abs(part.dz) + 1];
+        for (const [x, z, long, turned] of [[x0 + w / 2, z0, w, 0], [x0 + w / 2, z0 + d, w, 0], [x0, z0 + d / 2, d, 1], [x0 + w, z0 + d / 2, d, 1]] as const) {
+          const side = add("line", color, x, 0.06, z);
+          side.scale.x = long;
+          side.rotation.y = (turned * Math.PI) / 2;
+        }
+        const label = sign(0.36, 0.55);
+        label.sprite.position.x = x0 + w / 2;
+        label.sprite.position.z = z0;
+        const inside = choices(course).get(part)?.length ?? 0;
+        label.say([{ text: `? ${Math.min(part.show, inside)}/${inside}`, color: "#c9a6ff" }]);
+        return piece(still);
       }
       case "counter": {
         add("stand", this.mat("#c9d3e6"));

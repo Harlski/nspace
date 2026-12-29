@@ -168,3 +168,51 @@ describe("a room that stays up over a lost connection", () => {
     expect(own.filter(stays)).toEqual([]);
   });
 });
+
+describe("a room that waits while its player is in a game", () => {
+  const home = { roomId: ROOM, roomBounds, doors: [] };
+
+  it("stays as it was, and what changed meanwhile is put right on the way back", () => {
+    const game = newGame();
+    take(game, before, false);
+    const old = world(game);
+    const two = game["blockMeshes"].get("-5,3,0")!;
+    game.leaveAside("game-world-o123");
+    expect([game.isLeftAside(), game.getRoomId()]).toEqual([true, "game-world-o123"]);
+    // Who is in the game does not show up in the room.
+    game.syncState([{ address: "other", displayName: "Other", x: 0, z: 0, y: 0, vx: 0, vz: 0 } as never]);
+    expect(game["others"].size).toBe(0);
+    expect(world(game)).toEqual(old);
+
+    expect(game.comeBackTo(home)).toBe(true);
+    expect([game.isLeftAside(), game.getRoomId()]).toEqual([false, ROOM]);
+    take(game, after, true);
+    const entered = newGame();
+    take(entered, after, false);
+    expect(world(game)).toEqual(world(entered));
+    expect(game["blockMeshes"].get("-5,3,0")).toBe(two);
+  });
+
+  it("is not built again when nothing changed", () => {
+    const game = newGame();
+    take(game, before, false);
+    game.leaveAside("game-world-o123");
+    game.comeBackTo(home);
+    const floor = vi.spyOn(game as never, "syncWalkableFloorMeshes" as never);
+    const blocks = vi.spyOn(game as never, "syncBlockMeshes" as never);
+    game.stayInRoom();
+    game.applyWelcomeFloorPayload(before.floor);
+    game.setObstacles(before.obstacles);
+    expect(floor).not.toHaveBeenCalled();
+    expect(blocks).not.toHaveBeenCalled();
+  });
+
+  it("is let go when the way leads elsewhere, and is only for whoever left it", () => {
+    const game = newGame();
+    take(game, before, false);
+    expect(game.comeBackTo(home)).toBe(false);
+    game.leaveAside("game-world-o123");
+    expect(game.comeBackTo({ ...home, roomId: "other1" })).toBe(false);
+    expect(game.isLeftAside()).toBe(false);
+  });
+});

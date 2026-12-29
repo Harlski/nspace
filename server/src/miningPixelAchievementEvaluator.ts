@@ -7,9 +7,6 @@ export const PIXEL_CORNER_SEEN_PREFIX = "pixel-corner:";
 export const PIXEL_CORNER_BAND_TILES = 9;
 
 export const BILLBOARD_AUDIENCE_PROXIMITY_BLOCKS = 7;
-export const BILLBOARD_AUDIENCE_DWELL_THRESHOLD_MS = 60_000;
-
-export const MONOCHROME_DISCIPLINE_THRESHOLD = 64;
 
 export type PixelCornerId = "nw" | "ne" | "sw" | "se";
 

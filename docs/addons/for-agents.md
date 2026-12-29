@@ -12,15 +12,22 @@ Play it yourself before you send it in. You answer for what your agent wrote.
 
 ## For the agent: the task
 
-You make one folder, `addons/<id>/`, in the repository `https://github.com/Harlski/nspace`. It is the front end of a 1v1 game that runs in a closed frame. **The server owns the board, turns, clock, score and winner. Your code draws the state it is given and asks for moves.** Everything else (invitations, names, whose turn, countdown, result, rematch, leaving) is drawn around your frame.
+You make one folder, `addons/<id>/`, in the repository `https://github.com/Harlski/nspace`. It is the front end of a game that runs in a closed frame. **The server owns the board, turns, clock, score and winner. Your code draws the state it is given and asks for moves.** Everything else (invitations, names, whose turn, countdown, result, rematch, leaving) is drawn around your frame.
 
-**First decide whether the game fits.** There are three kinds:
+**First decide whether the game fits.** There are three kinds for two players in a small panel beside the world:
 
 - `board`: two players take turns placing one piece each on a grid of 3 to 15 by 3 to 15. A line of 3 to 6 wins, in any direction. Pieces never move or turn over. Placement is on any empty square, or dropping down a column. With `keep`, each player has only their newest pieces on the board, and the oldest goes when they place one more.
 - `sealed`: both choose one of 2 to 6 options in secret, over 1 to 20 rounds. A table says which option beats which. With `hearts`, losing a round costs hearts and the first without any loses; with `energy`, options cost or give energy.
 - `move`: each player has one piece on a grid of 4 to 10 by 4 to 10 and moves it in a line on their turn. The square it leaves is gone. Whoever cannot move loses.
 
-If the game needs anything else (several pieces each, capturing, dice, cards, quizzes, more than two players, saved data, network), **stop and tell the person**. Offer the nearest game that fits, or a [proposal](proposing-a-change.md). Do not imitate the missing rule in the front end: the two players would see different games, and it is refused in review.
+And two that fill the window, in a world of their own that people enter one by one, without an invitation:
+
+- `dark`: up to four in caves without light. A call shows the way and is heard by hunters; crystals keep the fire alive. A room begins every minute.
+- `bounce`: up to 24 at a time on one great cloth that throws everybody up; hold to turn, land on your feet, get higher. Always open. No clock and no result.
+
+For both, read [Games with a world of their own](worlds.md) as well: it has what Space does, the state, the calls and what to test. For `bounce` also [Open places](open-places.md). Every game that fills the window needs a [banner](worlds.md#the-banner).
+
+If the game needs anything else (several pieces each, capturing, dice, cards, quizzes, saved data, network), **stop and tell the person**. Offer the nearest game that fits, or a [proposal](proposing-a-change.md). Do not imitate the missing rule in the front end: the two players would see different games, and it is refused in review.
 
 ## Steps
 
@@ -32,7 +39,7 @@ npm run addon:check -- my-game      # repeat until it says ok
 BROWSER=none npm run addon:dev -- my-game    # lab; keeps running, prints its address
 ```
 
-1. Read `addons/tic-tac-toe/` (kind `board`) `addons/rock-paper-scissors/` or `addons/duel/` (kind `sealed`), or `addons/falling-floor/` (kind `move`) in full. Copy their way of doing things.
+1. Read `addons/tic-tac-toe/` (kind `board`), `addons/rock-paper-scissors/` or `addons/duel/` (kind `sealed`), or `addons/falling-floor/` (kind `move`) in full. For a world: `addons/hush/` (kind `dark`) or `addons/big-bounce/` (kind `bounce`). Copy their way of doing things.
 2. Fill in `addon.json`. Every field and value: [Make a game](making-a-game.md#addonjson).
 3. Write `frontend/`. For the kinds `board` and `move`, `grid()` from `space.js` does the work, and most games need only a stylesheet.
 4. Check, play it in the lab, look at it, fix, repeat.
@@ -107,7 +114,7 @@ type Move = {
 - Text on screen comes from `strings` in `addon.json` through `space.t()`. `en` is complete.
 - Names are written with `textContent`.
 - It works for `space.me === null`, for a state that arrives at any point of a game, and for a refused call.
-- It fits 270 pixels in width and stays under `--max-height`, which is about 220 pixels on a phone held sideways.
+- In the panel it fits 270 pixels in width and stays under `--max-height`, which is about 220 pixels on a phone held sideways.
 - In `result` it shows the last position, without buttons for a choice that is over. The panel folds it away, and players can open it again.
 - Pieces differ in shape, not only in color. Animations respect `prefers-reduced-motion`.
 - Source is readable: no build output, no line over 400 characters.
@@ -138,6 +145,8 @@ Wait until `gamesLab.views[0].state?.phase === "playing"` (about 3 seconds), and
 - **Bo loses the connection**, then **Bo is back**
 - a delay of 1 second, and another language
 - no errors in the console
+
+**A game with a world of its own** opens at `/gamesLab.html?game=<id>&players=1&bots=6`. `players` is 1 to 4 views, `bots` are made-up people. `wait=20` lets a room begin in 20 seconds, and `mode=infinite` chooses a way to play. `gamesLab.views[0].place` holds what Space got. Try it with one view and with four, with a finger and with keys, on the [sizes in the list](worlds.md#make-it-work-on-every-screen), and with "less motion" switched on in the browser.
 
 ## Before the pull request
 

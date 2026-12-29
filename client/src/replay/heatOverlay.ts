@@ -8,7 +8,7 @@ export class HeatOverlay {
   private heat: Heat | null = null;
   private readonly select = $<HTMLSelectElement>("metric");
 
-  constructor(private readonly stage: ReplayStage, private readonly opts: { optional: boolean; onDraw?: () => void }) {
+  constructor(private readonly stage: ReplayStage, private readonly opts: { optional: boolean }) {
     if (opts.optional) this.select.append(el("option", { value: "", textContent: "Off" }));
     for (const m of HEAT_METRICS) this.select.append(el("option", { value: m.id, textContent: m.label }));
     const wanted = params.get("heat") ?? "";

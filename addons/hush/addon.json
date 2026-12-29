@@ -1,0 +1,99 @@
+{
+  "id": "hush",
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "icon": "🦇",
+  "frontend": "frontend/index.html",
+  "kind": "dark",
+  "banner": {
+    "fps": 5
+  },
+  "capabilities": [
+    "session",
+    "game.dark"
+  ],
+  "calls": [
+    "dark.walk",
+    "dark.call"
+  ],
+  "rules": {
+    "lobby": {
+      "mode": "rooms",
+      "most": 4
+    },
+    "cave": {
+      "size": 19,
+      "hunters": 5,
+      "fire": 45
+    }
+  },
+  "storage": "none",
+  "budgets": {
+    "callsPerSecond": 12,
+    "bundleKB": 60,
+    "memoryMB": 50
+  },
+  "strings": {
+    "en": {
+      "title": "Hush",
+      "call": "Call",
+      "walk": "Hold and drag anywhere to walk",
+      "walkKeys": "Walk with the arrow keys or WASD",
+      "callNow": "Tap Call to see the way",
+      "callKeys": "Press Space to call and see the way",
+      "bring": "Bring it to the fire",
+      "more": "More at once counts more"
+    },
+    "es": {
+      "title": "Silencio",
+      "call": "Llamar",
+      "walk": "Mantén y arrastra para caminar",
+      "walkKeys": "Camina con las flechas o WASD",
+      "callNow": "Toca Llamar para ver el camino",
+      "callKeys": "Pulsa Espacio para llamar y ver el camino",
+      "bring": "Llévalo a la hoguera",
+      "more": "Varios a la vez valen más"
+    },
+    "fil": {
+      "title": "Tahimik",
+      "call": "Tawag",
+      "walk": "Pindutin at i-drag para maglakad",
+      "walkKeys": "Maglakad gamit ang mga arrow key o WASD",
+      "callNow": "Pindutin ang Tawag para makita ang daan",
+      "callKeys": "Pindutin ang Space para tumawag at makita ang daan",
+      "bring": "Dalhin ito sa apoy",
+      "more": "Mas marami sabay-sabay, mas malaki ang puntos"
+    },
+    "pt-BR": {
+      "title": "Silêncio",
+      "call": "Chamar",
+      "walk": "Segure e arraste para andar",
+      "walkKeys": "Ande com as setas ou WASD",
+      "callNow": "Toque em Chamar para ver o caminho",
+      "callKeys": "Aperte Espaço para chamar e ver o caminho",
+      "bring": "Leve até a fogueira",
+      "more": "Vários de uma vez valem mais"
+    },
+    "tr": {
+      "title": "Sessiz",
+      "call": "Seslen",
+      "walk": "Yürümek için basılı tutup sürükle",
+      "walkKeys": "Ok tuşları ya da WASD ile yürü",
+      "callNow": "Yolu görmek için Seslen'e dokun",
+      "callKeys": "Seslenip yolu görmek için Boşluk'a bas",
+      "bring": "Ateşe götür",
+      "more": "Bir seferde daha çoğu daha çok puan"
+    },
+    "vi": {
+      "title": "Suỵt",
+      "call": "Gọi",
+      "walk": "Giữ và kéo ở bất kỳ đâu để đi",
+      "walkKeys": "Đi bằng phím mũi tên hoặc WASD",
+      "callNow": "Chạm Gọi để thấy đường",
+      "callKeys": "Nhấn phím cách để gọi và thấy đường",
+      "bring": "Mang về đống lửa",
+      "more": "Mang nhiều cùng lúc được nhiều điểm hơn"
+    }
+  },
+  "dependencies": {}
+}

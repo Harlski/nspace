@@ -3,7 +3,7 @@
  * walk around, examples to begin with, and the next step of the guided tour. No drawing in here.
  */
 import {
-  isKey, partTiles, tileKey, wallKeys, wallTiles,
+  choices, isKey, partTiles, tileKey, wallKeys, wallTiles,
   type Course, type CoursePart, type PartOf, type Tile,
 } from "./coursesTypes.js";
 
@@ -58,17 +58,43 @@ function reachable(c: Course, free: Free, never?: string): Set<string> {
   }
 }
 
-export type Tip = { code: "wayAround" | "notNeeded" | "noWay" | "opensNothing"; part: string };
+export type Tip = { code: "wayAround" | "notNeeded" | "noWay" | "opensNothing" | "allShown"; part: string };
+
+const VARIANTS = 12;
+/** What walls can be there in a run, as random areas choose. Not every combination when there are many. */
+function variants(c: Course): Course[] {
+  let sets: string[][] = [[]];
+  for (const [area, inside] of choices(c)) {
+    const hides = inside.length - area.show;
+    const walls = inside.filter((p) => p.kind === "wall").map((p) => p.id);
+    if (hides <= 0 || !walls.length) continue;
+    // Something else may be hidden instead of a wall, and each wall gets its turn.
+    const others = inside.length - walls.length;
+    const ways = walls.flatMap((_, i) => [Math.max(0, hides - others), Math.min(hides, walls.length)].map((n) => Array.from({ length: n }, (_, k) => walls[(i + k) % walls.length]!)));
+    const distinct = [...new Map(ways.map((w) => [[...w].sort().join(), w])).values()];
+    sets = sets.flatMap((s) => distinct.map((w) => [...s, ...w])).slice(0, VARIANTS);
+  }
+  return sets.map((gone) => (gone.length ? { ...c, parts: c.parts.filter((p) => !gone.includes(p.id)) } : c));
+}
 
 /** Things that may well be a mistake. They do not keep anybody from publishing. */
 export function courseTips(c: Course, free: Free): Tip[] {
+  const all = variants(c).map((v) => variantTips(v, free));
+  const found = new Map(all.flat().map((tip) => [`${tip.code} ${tip.part}`, tip]));
+  // Where the walls are different every time, a gate may not matter in some runs.
+  for (const [k, tip] of found) if (tip.code === "notNeeded" && !all.every((tips) => tips.some((q) => q.code === tip.code && q.part === tip.part))) found.delete(k);
+  const pointless = [...choices(c)].filter(([area, inside]) => inside.length <= area.show).map(([area]): Tip => ({ code: "allShown", part: area.id }));
+  return [...found.values(), ...pointless];
+}
+
+function variantTips(c: Course, free: Free): Tip[] {
   const tips: Tip[] = [];
   const used = new Set(c.parts.flatMap((p) => (p.kind === "gate" || p.kind === "finish" ? p.needs.by : [])));
   for (const p of c.parts) if (isKey(p) && !used.has(p.id)) tips.push({ code: "opensNothing", part: p.id });
   if (!starts(c).length) return tips;
   const got = reachable(c, free);
   for (const p of c.parts) {
-    if (p.kind === "wall" || p.kind === "counter" || p.kind === "timer" || p.kind === "gate" || p.kind === "spawn") continue;
+    if (p.kind === "wall" || p.kind === "random" || p.kind === "counter" || p.kind === "timer" || p.kind === "gate" || p.kind === "spawn") continue;
     if (!partTiles(p).some((t) => got.has(tileKey(t)))) tips.push({ code: "noWay", part: p.id });
   }
   // With every gate shut, are both sides of this one still the same place?

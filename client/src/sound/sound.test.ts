@@ -24,6 +24,7 @@ describe("trackForRoom", () => {
 describe("isNight", () => {
   it("follows the clock of the room", () => {
     expect(isNight({ phase: 0.77, cycleMs: null }, 1e9)).toBe(true);
+    expect(isNight({ phase: 0.77, cycleMs: null, look: "violet" }, 0)).toBe(false);
     expect(isNight({ phase: 0.25, cycleMs: null }, 0)).toBe(false);
     expect(isNight({ phase: 0.6, cycleMs: 60_000 }, 0)).toBe(false);
     expect(isNight({ phase: 0.6, cycleMs: 60_000 }, 6_000)).toBe(true);

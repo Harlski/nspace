@@ -15,11 +15,15 @@ import { isJackpot } from "./mineJackpot.js";
 import { Waves } from "./waves.js";
 import { pickArrivalTile } from "./arrivalSpot.js";
 import { pickFollowLanding } from "./followLanding.js";
-import { featureOpen, featuresFor } from "./connected/access.js";
+import { featureOpen, featuresFor, hallDoorwayStands, hallGameOpen } from "./connected/access.js";
 import { areFriends, createFriendsService } from "./connected/friends.js";
 import { Homes, type HomesHost } from "./connected/homes.js";
 import { homeBlockProps, sceneBlock, type HomeBlock } from "./connected/homesLooks.js";
 import { Courses, COURSES_MESSAGE_MAX_BYTES } from "./connected/courses.js";
+// hall: games of our own, each run in a room of its own (docs/experience-hall.md - grep "hall:")
+import { HALL_GAMES, behindHallBanner, hallBannerId } from "./hall/catalog.js";
+import { ExperienceHall, HALL_MESSAGE_MAX_BYTES } from "./hall/hall.js";
+import { EXPERIENCE_HALL_ROOM_ID, hallLayout, hallSky, isHallRunRoomId, keepHallLayout, type HallBlock, type HallLayout } from "./hall/rooms.js";
 import {
   isEarnedEntryRoom,
   listOnlinePlayersFor,
@@ -403,11 +407,13 @@ import {
   type MosquitoTagWire,
   type TagEvent,
 } from "./mosquitoTag/index.js";
+import { isGameWorldRoomId } from "./gameWorlds.js";
 import {
   ADDON_CALL_MAX_BYTES,
   createCommunityGames,
   type GamesMsg,
   type GamesWelcome,
+  type LeapMsg,
 } from "./communityGames/index.js";
 // wilds: dev gathering / building / PvE room (feature-flagged, deletable - grep "wilds")
 import {
@@ -505,8 +511,6 @@ import {
 } from "./tutorial/config.js";
 import {
   buildTutorialWelcomeForConn,
-  doorsForWelcomeWithTutorialExit,
-  findTutorialHubExitDoor,
   teleporterMayTargetTutorialRoom,
   tutorialBypassBalancePeek,
   tutorialGateMayOpen,
@@ -652,6 +656,8 @@ import {
   createBillboard,
   deleteBillboard,
   footprintTileCoords,
+  GAME_BANNER_SLIDE,
+  gameBannersIn,
   getBillboardAtTile,
   getBillboardById,
   getBillboardsForRoom,
@@ -661,6 +667,7 @@ import {
   PATRONS_BOARD_SLIDE,
   patchBillboardRecord,
   loadBillboards,
+  setBannerGame,
   setBillboardContent,
   type Billboard,
   type BillboardOrientation,
@@ -1864,7 +1871,7 @@ function compactAddress(addr: string): string {
 
 /** Placer or admin may change/remove/move/rotate/update a billboard (managed campaign boards and the Patrons board: admin only). */
 function canModifyOwnBillboard(bb: Billboard, address: string): boolean {
-  if (isManagedCampaignBillboard(bb) || bb.billboardKind === "patrons") return isAdmin(address);
+  if (isManagedCampaignBillboard(bb) || bb.billboardKind === "patrons" || bb.billboardKind === "game") return isAdmin(address);
   if (isAdmin(address)) return true;
   const owner = String(bb.createdBy ?? "").trim();
   if (!owner) return false;
@@ -1891,8 +1898,10 @@ function canPlaceMineableBlocks(address: string): boolean {
 function canEditRoomContent(roomId: string, address: string): boolean {
   const id = normalizeRoomId(roomId);
   // wilds: code-seeded map; only resource-cost blocks (`wildsPlace`) change it.
-  if (isWildsRoomId(id) || isOverspaceRoomId(id)) return false;
+  if (isWildsRoomId(id) || isOverspaceRoomId(id) || isGameWorldRoomId(id)) return false;
   if (id === PUBLIC_DIRECTORY_ROOM_ID) return isAdmin(address);
+  // hall: laid by the server, and never saved.
+  if (hallLayout(id)) return false;
   if (isInviteLobbyRoomId(id)) return true;
   if (id === CANVAS_ROOM_ID) return false;
   if (isTutorialRuntimeRoomId(id) || isTutorialStagingRoomId(id)) {
@@ -2059,6 +2068,7 @@ export function canTeleporterDestinationRoom(
   if (isWildsRoomId(id)) return id === WILDS_ROOM_ID && isAdmin(address);
   if (isOverspaceRoomId(id)) return false;
   if (isClosedLand(id, address)) return false;
+  if (id === EXPERIENCE_HALL_ROOM_ID) return hasRoom(id) && isAdmin(address);
   // A deleted room is for the admins, who can bring it back.
   if (hasDynamicRoomEntry(id) && !hasDynamicRoom(id)) return isAdmin(address);
   if (
@@ -2371,6 +2381,7 @@ type OutMsg =
   | import("./connected/friends.js").FriendsMessage
   | import("./connected/homes.js").HomesMessage
   | import("./connected/courses.js").CoursesMessage
+  | import("./hall/wire.js").HallMessage
   | { type: "membershipChanged"; level: MembershipLevel | null; paid: boolean }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
   /**
@@ -3026,6 +3037,8 @@ function onPlayerEnteredRoom(
     spawnHint?: { x: number; z: number };
     /** True when spawn came from an explicit door transition (not resume reconnect). */
     doorSpawn?: boolean;
+    /** Out of the world of a game, to where they stood: no visit either. */
+    backFromGame?: boolean;
   }
 ): void {
   // goldRoom: the stream shows the banner too.
@@ -3034,8 +3047,11 @@ function onPlayerEnteredRoom(
   if (isWildsRoomId(roomId)) wildsEngineFor(roomId)?.onEnter(conn.player.address);
   if (isOverspaceRoomId(roomId)) wildsOverspace?.onConnect(conn.player.address);
   if (isLandRoomId(roomId)) landWorld(roomId)?.onEnter(conn.player.address);
-  homes.entered(conn.player.address, normalizeRoomId(roomId));
+  if (isGameWorldRoomId(roomId)) homes.playing(conn.player.address);
+  else homes.entered(conn.player.address, normalizeRoomId(roomId), isHallRunRoomId(roomId));
   if (opts?.isRoomChange) friends.moved(conn.player.address);
+  // The world of a game is not a place to have been.
+  if (isGameWorldRoomId(roomId) || opts?.backFromGame) return;
   ensureAchievementRewardEntitlements(conn.player.address);
   const onUnlock = achievementUnlockHandler(conn.ws);
   try {
@@ -3050,7 +3066,8 @@ function onPlayerEnteredRoom(
   if (isCosmeticGalleryRoom(roomId)) {
     fireAchievementEvent(conn.player.address, "enter_the_shaper", onUnlock);
   }
-  recordExplorationRoomEntry(conn.player.address, roomId, onUnlock);
+  // hall: every run has a new room, which is no new place.
+  if (!isHallRunRoomId(roomId)) recordExplorationRoomEntry(conn.player.address, roomId, onUnlock);
   atlas().entered(conn.player.address, normalizeRoomId(roomId));
   noteSeasonalPresence(conn, normalizeRoomId(roomId));
   if (opts?.doorSpawn && opts.spawnHint) {
@@ -3311,14 +3328,6 @@ function migratePixelRoomToImplicitDefaultFloor(): void {
   );
 }
 
-/** Pixel room: only store player-painted tiles (checkerboard + spawn pad are implicit). */
-function ensurePixelRoomCanvasSeeded(): void {
-  const id = normalizeRoomId(PIXEL_ROOM_ID);
-  const colors = baseFloorColorMap(id);
-  if (colors.size > 0) return;
-  // Empty map = full implicit canvas; no 250k persisted defaults.
-}
-
 /** One-time: drop persisted tiles that match checkerboard / spawn-square implicit colors. */
 function migratePixelRoomCheckerboardFloor(): void {
   if (hasPixelCheckerboardFloorMigration()) return;
@@ -3347,7 +3356,6 @@ function migratePixelRoomCheckerboardFloor(): void {
 migratePixelRoomToNeutralBaseFloor();
 migratePixelRoomToImplicitDefaultFloor();
 migratePixelRoomCheckerboardFloor();
-ensurePixelRoomCanvasSeeded();
 
 /** Canvas room timer (in milliseconds) - 1 minute */
 const CANVAS_TIMER_DURATION_MS = 1 * 60 * 1000;
@@ -3501,6 +3509,16 @@ function playSpaceBackgroundState(roomId: string): {
   return { hueDeg: PLAY_SPACE_BACKGROUND_HUE_DEG, neutral: null };
 }
 
+function backgroundOf(roomId: string): { hueDeg: number | null; neutral: RoomBackgroundNeutral | null } {
+  if (isInviteLobbyRoomId(roomId) || isTutorialRuntimeRoomId(roomId) || isTutorialStagingRoomId(roomId)) {
+    return playSpaceBackgroundState(roomId);
+  }
+  if (isPlayerCreatedRoom(roomId)) return getDynamicRoomBackgroundState(roomId);
+  const set = getBuiltinRoomBackgroundState(roomId);
+  const hall = hallLayout(roomId);
+  return hall && set.hueDeg === null && set.neutral === null ? { hueDeg: null, neutral: hall.background } : set;
+}
+
 function templateIdForInviteLobbyRoom(roomId: string): string {
   if (!isInviteLobbyRoomId(roomId)) {
     return getDefaultPlaySpaceTemplate()?.id ?? "";
@@ -3591,15 +3609,6 @@ function listTutorialMineSlotTileKeys(roomId: string): string[] {
   return out;
 }
 
-/** Hub exit door tile for a wallet that has unlocked the tutorial gate (Pay ack or unstick). */
-export function tutorialHubExitDoorForWallet(wallet: string) {
-  return findTutorialHubExitDoor({
-    roomId: TUTORIAL_ROOM_ID,
-    wallet,
-    placed: placedMap(TUTORIAL_ROOM_ID),
-  });
-}
-
 /**
  * wilds: the teleporter tile each wallet entered the Wilds from. Kept across zone travel and
  * reconnects (door transitions reconnect), so the zone 1 door can take them back onto it.
@@ -3676,12 +3685,7 @@ function arrivalTile(
 
 function welcomeDoorsForRoom(roomId: string, wallet: string) {
   const wildsDoor = isWildsRoomId(roomId) ? wildsDoorTargetFor(roomId, wallet) : null;
-  return doorsForWelcomeWithTutorialExit(
-    roomId,
-    wallet,
-    getDoorsForRoom(roomId),
-    placedMap(roomId)
-  )
+  return getDoorsForRoom(roomId)
     .map((d) => {
       if (wildsDoor) return { ...d, ...wildsDoor };
       // The Hub has no door to the Land map or the Wilds, but may have a teleporter there.
@@ -4793,7 +4797,7 @@ export function canPreviewRoomLayout(
   viewerAddress: string
 ): boolean {
   const roomId = normalizeRoomId(roomIdRaw);
-  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, viewerAddress)) return false;
+  if (isClosedRoom(roomId, viewerAddress)) return false;
   const def =
     listRoomDefinitions().find((d) => d.id === roomId) ??
     listDeletedRoomDefinitions().find((d) => d.id === roomId);
@@ -5240,7 +5244,7 @@ function restampConnWalkSpeed(
   }
   beginConnPathMove(conn, nowMs, connPathSpeedForRoom(roomId, conn.address, nowMs));
   logAutoWalk(roomId, conn);
-  maybeBroadcastMoveOrder(roomId, conn.address, conn, nowMs);
+  maybeBroadcastMoveOrder(roomId, conn.address, conn);
 }
 
 function applyMosquitoTagMovementEffects(
@@ -5376,6 +5380,7 @@ export const communityGames = createCommunityGames(
       return (
         Boolean(c?.matchId || c?.pendingMatchId || c?.challengeOpen) ||
         courses.isPlaying(address) ||
+        hall.inRun(address) ||
         (MOSQUITO_TAG_ENABLED && isPlayerInTag(getMosquitoTag(roomId), address))
       );
     },
@@ -5386,13 +5391,86 @@ export const communityGames = createCommunityGames(
     },
     broadcast: (roomId, msg) => broadcast(roomId, msg),
     blocked: hasBlocked,
+    toWorld: bringToGameWorld,
+    fromWorld: bringBackFromGameWorld,
+    closeWorld: closeGameWorld,
+    stood: (address) => {
+      const at = gameWorldOrigins.get(address);
+      return at ? { x: at.x, z: at.z, ...(at.y ? { y: at.y } : {}) } : null;
+    },
+    nameOf: getEffectivePlayerDisplayName,
+    bannerGame: (roomId, address, banner) => {
+      const b = getBillboardById(banner);
+      const c = rooms.get(roomId)?.get(address);
+      if (!c || b?.billboardKind !== "game" || normalizeRoomId(b.roomId) !== normalizeRoomId(roomId)) return null;
+      const { x, z } = c.player;
+      return footprintTileCoords(b).some((t) => Math.hypot(t.x - x, t.z - z) <= BANNER_REACH_TILES) ? (b.gameId ?? null) : null;
+    },
+    bannersIn: (roomId) => gameBannersIn(normalizeRoomId(roomId)).map((b) => b.gameId!),
+    bannerRooms: (addonId) => [...rooms.keys()].filter((roomId) => hasPlayer(roomId) && gameBannersIn(normalizeRoomId(roomId)).some((b) => b.gameId === addonId)),
+    liveRooms: () => [...rooms.keys()].filter((roomId) => hasPlayer(roomId) && !isGameWorldRoomId(roomId)),
+    hall: {
+      enter: (address, id, banner) => hall.enter(address, behindHallBanner(id)!, banner),
+      board: (id) => {
+        const { people, best } = hall.board(behindHallBanner(id)!);
+        return { addonId: id, people: people.filter((p) => !findConnByWallet(p.address)?.adminInvisible), best: best ? [{ ...best, ever: true }] : [] };
+      },
+      open: (viewer, id) => hallGameOpen(behindHallBanner(id)!.id, viewer),
+    },
+    record: (worldId, msg) => roomRecorder.message(worldId, msg),
     log: ({ address, roomId, event, ...rest }) => {
       const c = rooms.get(roomId)?.get(address);
       if (c) logGameplayEvent(c.sessionId, address, roomId, `community_game_${event}`, rest);
     },
   },
+  // Not in the room of a run of the Experience Hall either, as `mosquitoTagAllowedInRoom` says.
   (roomId) => mosquitoTagAllowedInRoom(roomId) && !isWildsRoomId(roomId) && !isOverspaceRoomId(roomId)
 );
+
+/** From so far away somebody can jump into a banner. A little more than the page allows: they may still be walking. */
+const BANNER_REACH_TILES = 4;
+
+/** By address: where each player in the world of a game came from, and comes back to. */
+const gameWorldOrigins = new Map<string, { worldId: string; roomId: string; x: number; z: number; y?: number }>();
+/** Whoever is just going from the world of a game into another room, and not back to where they came from. */
+const goingElsewhere = new Set<string>();
+
+function bringToGameWorld(worldId: string, from: string, address: string): void {
+  const conn = rooms.get(from)?.get(address);
+  if (!conn) return;
+  const { x, z, y } = conn.player;
+  gameWorldOrigins.set(address, { worldId, roomId: from, x, z, y });
+  teleportPlayer(conn, worldId, 0, 0);
+}
+
+function bringBackFromGameWorld(worldId: string, from: string, address: string): void {
+  const conn = rooms.get(worldId)?.get(address);
+  if (!conn) return;
+  const at = gameWorldOrigins.get(address);
+  gameWorldOrigins.delete(address);
+  if (goingElsewhere.has(address)) return;
+  if (isEnterableRoom(from)) {
+    const t = at && snapToTile(at.x, at.z);
+    // Somebody may have built there in the meantime.
+    if (t && isWalkableForRoom(from, t.x, t.z)) teleportPlayer(conn, from, t.x, t.z, at.y);
+    else {
+      const start = resolveStandardJoinSpawn(from);
+      teleportPlayer(conn, from, start.x, start.z);
+    }
+  }
+  // Their room is gone, or closed to them by now.
+  if (rooms.get(worldId)?.has(address)) teleportPlayer(conn, CHAMBER_ROOM_ID, CHAMBER_DEFAULT_SPAWN.x, CHAMBER_DEFAULT_SPAWN.z);
+}
+
+function closeGameWorld(worldId: string): void {
+  for (const [address, at] of gameWorldOrigins) {
+    if (at.worldId !== worldId) continue;
+    bringBackFromGameWorld(worldId, at.roomId, address);
+    gameWorldOrigins.delete(address);
+  }
+  rooms.delete(worldId);
+  chatBacklogByNormalizedRoom.delete(worldId);
+}
 
 /** Half the side of a photo, in tiles. */
 const HOMES_PHOTO_REACH = 9;
@@ -5554,7 +5632,7 @@ const homesHost: HomesHost = {
     if (isTutorialRuntimeRoomId(from) || isTutorialStagingRoomId(from)) return "busy";
     if (isWildsRoomId(from) && wildsEngineFor(from)?.inCombat(c.address)) return "busyFight";
     if (c.matchId || c.pendingMatchId) return "busyMatch";
-    if (communityGames.isPlaying(c.address)) return "busy";
+    if (communityGames.isPlaying(c.address) || hall.isPlaying(c.address)) return "busy";
     if (mosquitoTagBlocksRoomChange(from, c.address)) return "busyTag";
     c.spectatingMatchId = null;
     c.lastTeleporterOrigin = undefined;
@@ -5629,6 +5707,24 @@ function nothingBuiltAt(roomId: string, x: number, z: number): boolean {
   return inTileBounds(x, z) && (!there || Boolean(there.props.die));
 }
 
+/** Put a player on another tile of their room at once. They stop walking. */
+function putInRoom(roomId: string, address: string, x: number, z: number): void {
+  const c = rooms.get(roomId)?.get(address);
+  if (!c) return;
+  const hadPathQueue = c.pathQueue.length > 0;
+  const far = Math.abs(c.player.x - x) + Math.abs(c.player.z - z) > 3;
+  c.player.x = x;
+  c.player.z = z;
+  c.player.y = waypointY(0, x, z, placedMap(roomId));
+  haltConnPath(c);
+  maybeBroadcastMoveAbort(roomId, address, c, { hadPathQueue, poseCorrection: true });
+  if (hadPathQueue) emitMovementWatchClear(roomId, address);
+  if (far) {
+    logArrival(roomId, c, null);
+    broadcastRoomStateFull(roomId);
+  } else pendingTickStateBroadcast.add(roomId);
+}
+
 /** courses: experiences that owners build in their rooms (`connected/courses.ts`). */
 const courses = new Courses({
   now: Date.now,
@@ -5658,22 +5754,7 @@ const courses = new Courses({
   allowed: (roomId, address, x, z) =>
     walkExists(roomId, address, { x, z }) || !walkExists(roomId, address, { x, z }, withoutTolls(placedMap(roomId))),
   canWalk: (roomId, address, x, z) => walkExists(roomId, address, { x, z }),
-  put: (roomId, address, x, z) => {
-    const c = rooms.get(roomId)?.get(address);
-    if (!c) return;
-    const hadPathQueue = c.pathQueue.length > 0;
-    const far = Math.abs(c.player.x - x) + Math.abs(c.player.z - z) > 3;
-    c.player.x = x;
-    c.player.z = z;
-    c.player.y = waypointY(0, x, z, placedMap(roomId));
-    haltConnPath(c);
-    maybeBroadcastMoveAbort(roomId, address, c, { hadPathQueue, poseCorrection: true });
-    if (hadPathQueue) emitMovementWatchClear(roomId, address);
-    if (far) {
-      logArrival(roomId, c, null);
-      broadcastRoomStateFull(roomId);
-    } else pendingTickStateBroadcast.add(roomId);
-  },
+  put: putInRoom,
   carry: (roomId, address, x, z, tilesPerSec) => {
     const c = rooms.get(roomId)?.get(address);
     if (!c || c.frozen) return;
@@ -5682,7 +5763,7 @@ const courses = new Courses({
     c.pathQueue = [{ x, z, layer: 0 }];
     beginConnPathMove(c, now, tilesPerSec);
     logAutoWalk(roomId, c);
-    maybeBroadcastMoveOrder(roomId, address, c, now);
+    maybeBroadcastMoveOrder(roomId, address, c);
   },
   busy: (roomId, address) => {
     const c = courseConn(roomId, address);
@@ -5695,6 +5776,127 @@ const courses = new Courses({
   },
   clean: (text) => censorChat(text).censored,
 });
+
+/** hall: put what a room of the Experience Hall is made of in place. */
+function layHallRoom(roomId: string, layout: HallLayout): void {
+  for (const store of [roomBaseFloorColors, roomExtraFloor, roomPlaced]) store.delete(roomId);
+  const colors = baseFloorColorMap(roomId);
+  const floor = extraFloorMap(roomId);
+  const placed = placedMap(roomId);
+  for (const t of layout.base) colors.set(tileKey(t.x, t.z), t.rgb);
+  for (const t of layout.floor) floor.set(tileKey(t.x, t.z), t.rgb);
+  for (const b of layout.blocks) placed.set(blockKey(b.x, b.z, b.y), hallBlock(b));
+}
+
+const hallBlock = ({ rgb, shape, size = 1 }: HallBlock): PlacedProps => ({
+  passable: false, half: false, quarter: false, ramp: false, rampDir: 0, colorRgb: rgb, locked: true,
+  hex: shape === "hex", hexRadiusScale: clampHexRadiusScale(size),
+  pyramid: shape === "pyramid", pyramidBaseScale: clampPyramidBaseScale(size),
+  sphere: shape === "sphere", sphereRadiusScale: clampSphereRadiusScale(size),
+});
+
+/** hall: the hall itself, before the first one comes in. Rooms of runs are laid when the run starts. */
+function ensureHallLayout(roomId: string): void {
+  if (roomId === EXPERIENCE_HALL_ROOM_ID) hall.layHall();
+}
+
+/** hall: games of our own, alone or with others (`hall/hall.ts`). */
+const hall = new ExperienceHall({
+  now: Date.now,
+  key: () => randomBytes(8).toString("hex"),
+  open: (address, game) => (game ? hallGameOpen(game, address) : featureOpen("hall", address)),
+  doorway: hallDoorwayStands,
+  name: (address) => findConnByWallet(address)?.displayName || getEffectivePlayerDisplayName(compactAddress(address)),
+  send: (address, msg) => {
+    const roomId = findPlayerRoom(address);
+    const c = roomId && rooms.get(roomId)?.get(address);
+    if (c) wsSafeSend(c.ws, msg);
+  },
+  record: (roomId, msg) => roomRecorder.message(roomId, msg),
+  where: (address) => {
+    const roomId = findPlayerRoom(address);
+    const c = roomId && courseConn(roomId, address);
+    return c ? { roomId: normalizeRoomId(roomId), ...snapToTile(c.player.x, c.player.z), y: c.player.y } : null;
+  },
+  busy: (address) => {
+    const roomId = findPlayerRoom(address);
+    const c = roomId && courseConn(roomId, address);
+    if (!roomId || !c) return true;
+    return (
+      Boolean(c.frozen || c.matchId || c.pendingMatchId || c.challengeOpen || c.spectatingMatchId) ||
+      isTutorialRuntimeRoomId(roomId) ||
+      isTutorialStagingRoomId(roomId) ||
+      isWildsRoomId(roomId) ||
+      isOverspaceRoomId(roomId) ||
+      (roomId === CANVAS_ROOM_ID && canvasTimerActive) ||
+      communityGames.isPlaying(address) ||
+      courses.isPlaying(address) ||
+      mosquitoTagBlocksRoomChange(roomId, address)
+    );
+  },
+  people: (roomId) => [...(rooms.get(roomId)?.keys() ?? [])].filter((a) => courseConn(roomId, a)),
+  lay: (roomId, layout) => {
+    keepHallLayout(roomId, layout);
+    layHallRoom(roomId, layout);
+    // Only the hall itself can have people in it already, when a doorway comes or goes.
+    broadcast(roomId, { type: "obstacles", roomId, tiles: obstaclesToList(roomId) });
+    broadcast(roomId, { type: "baseFloorColorDelta", roomId, add: baseFloorColorToList(roomId), remove: [] });
+  },
+  paint: (roomId, tiles) => {
+    const floor = extraFloorMap(roomId);
+    const add: ExtraFloorTile[] = [];
+    const remove: string[] = [];
+    for (const { x, z, rgb } of tiles) {
+      const key = tileKey(x, z);
+      if (rgb === null) {
+        if (floor.delete(key)) remove.push(key);
+      } else if (floor.get(key) !== rgb) {
+        floor.set(key, rgb);
+        add.push({ x, z, colorRgb: rgb });
+      }
+    }
+    if (add.length || remove.length) broadcast(roomId, { type: "extraFloorDelta", roomId, add, remove });
+  },
+  clear: (roomId) => {
+    for (const store of [roomPlaced, roomExtraFloor, roomBaseFloorColors, lastSpawnByRoom]) store.delete(roomId);
+    for (const c of [...(rooms.get(roomId)?.values() ?? [])]) sendToHub(c);
+    if (rooms.get(roomId)?.size === 0) rooms.delete(roomId);
+    keepHallLayout(roomId, null);
+  },
+  bring: (address, to) => {
+    const c = findConnByWallet(address);
+    if (c) teleportPlayer(c, to.roomId, to.x, to.z);
+  },
+  back: (address, to, door) => {
+    const c = findConnByWallet(address);
+    if (!c) return;
+    if (!to || !hasRoom(to.roomId) || isClosedRoom(to.roomId, address) || !homes.mayEnter(to.roomId, address)) return sendToHub(c);
+    const at = resolveReturnSpawn(to.roomId, address, to.x, to.z);
+    // The room hears of the leap before they are there: nobody sees them stand first and then jump.
+    const leap: LeapMsg | null = door ? { type: "addonLeap", roomId: to.roomId, address, banner: door, out: true } : null;
+    if (leap && !c.adminInvisible) broadcast(to.roomId, leap);
+    teleportPlayer(c, to.roomId, at.x, at.z, to.y);
+    if (leap) wsSafeSend(c.ws, leap);
+  },
+  bounceBack: (address, banner) => {
+    const roomId = findPlayerRoom(address);
+    const c = findConnByWallet(address);
+    if (!roomId || !c) return;
+    const leap: LeapMsg = { type: "addonLeap", roomId, address, banner, out: true };
+    if (c.adminInvisible) wsSafeSend(c.ws, leap);
+    else broadcast(roomId, leap);
+  },
+  boardChanged: (game) => communityGames.boardChanged(hallBannerId(game)),
+  scored: (address, game) => communityGames.hopOnBanners(hallBannerId(game), address, { height: 0.3, ms: 620, turns: 1 }),
+  put: (roomId, address, { x, z }) => putInRoom(roomId, address, x, z),
+  log: (address, event, data) => {
+    const roomId = findPlayerRoom(address);
+    const c = roomId && rooms.get(roomId)?.get(address);
+    if (c) logGameplayEvent(c.sessionId, address, roomId, `hall_${event}`, data);
+  },
+});
+
+const sendToHub = (conn: ClientConn): void => teleportPlayer(conn, CHAMBER_ROOM_ID, CHAMBER_DEFAULT_SPAWN.x, CHAMBER_DEFAULT_SPAWN.z);
 
 export function liveRoomIds(): string[] {
   return [...rooms.keys()];
@@ -5805,6 +6007,8 @@ function resolveStandardJoinSpawn(targetRoomId: string): { x: number; z: number 
   } else if (normalizeRoomId(targetRoomId) === PUBLIC_DIRECTORY_ROOM_ID) {
     spawnX = PUBLIC_DIRECTORY_SPAWN.x;
     spawnZ = PUBLIC_DIRECTORY_SPAWN.z;
+  } else if (hallLayout(targetRoomId)) {
+    ({ x: spawnX, z: spawnZ } = hallLayout(targetRoomId)!.spawn);
   } else if (isWildsRoomId(targetRoomId)) {
     ({ x: spawnX, z: spawnZ } = wildsSpawnFor(targetRoomId));
   } else if (isOverspaceRoomId(targetRoomId)) {
@@ -5830,7 +6034,7 @@ function canReturnToLastTeleporterRoom(
   if (!origin) return false;
   const from = normalizeRoomId(origin.roomId);
   if (!from || from === normalizeRoomId(currentRoomId)) return false;
-  if (isClosedPublicRoomsHall(from) || isClosedLand(from, conn.address)) return false;
+  if (isClosedRoom(from, conn.address)) return false;
   return hasRoom(from);
 }
 
@@ -6312,6 +6516,7 @@ function filterPresenceOutMsgForViewer(
   }
 
   if (msg.type === "mosquitoTag") return tagWireFor(roomId, msg, viewer);
+  if (msg.type === "addonAway") return communityGames.awayFor(viewer.address, msg);
   if (msg.type === "addonRoom") return { ...msg, games: communityGames.offersFor(viewer.address, msg.games) };
 
   if (msg.type === "playerJoined") {
@@ -6448,6 +6653,8 @@ function recordingAlso(roomId: string, now: number): RecordedMsg[] {
   const saleDisplays = listSaleDisplaysWire(roomId, { isAdmin: false });
   if (saleDisplays.length > 0) out.push({ type: "saleDisplays", roomId, saleDisplays });
   out.push(...communityGames.recording(roomId));
+  const run = hall.recording(roomId);
+  if (run) out.push(run);
   const land = landWorlds.get(roomId);
   if (land) out.push({ type: "landZones", zones: land.recording() });
   const gold = goldRooms?.recording();
@@ -6647,6 +6854,16 @@ export function applyPublicRoomsHallSetting(): number {
   return moved;
 }
 
+/** hall: the Experience Hall is closed to this wallet. */
+export function isClosedHall(roomId: string, address: string): boolean {
+  return normalizeRoomId(roomId) === EXPERIENCE_HALL_ROOM_ID && !featureOpen("hall", address);
+}
+
+/** One of the rooms with a switch, and it is closed to this wallet. */
+function isClosedRoom(roomId: string, address: string): boolean {
+  return isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address) || isClosedHall(roomId, address);
+}
+
 /** land: this room has land and this wallet may not be there right now. */
 export function isClosedLand(roomId: string, address: string): boolean {
   return isLandRoomId(roomId) && !canEnterLand(address);
@@ -6714,6 +6931,8 @@ export function syncHolidayState(): void {
 const DAY_NIGHT_ROOM_IDS: ReadonlySet<string> = new Set([CHAMBER_ROOM_ID, HUB_ROOM_ID]);
 
 function dayNightStateForRoom(roomId: string): DayNightState | null | undefined {
+  const own = hallSky(normalizeRoomId(roomId), Date.now());
+  if (own) return own;
   return DAY_NIGHT_ROOM_IDS.has(normalizeRoomId(roomId)) ? currentDayNightState() : undefined;
 }
 
@@ -6865,7 +7084,7 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
     }
     // wilds: teleporter-only; admins still get it for the teleporter destination picker
     if (isWildsRoomId(d.id) && !admin) continue;
-    if (isClosedPublicRoomsHall(d.id) || isClosedLand(d.id, forAddress)) continue;
+    if (isClosedRoom(d.id, forAddress)) continue;
     if (d.isBuiltin) {
       if (!d.isPublic && !admin) {
         continue;
@@ -6997,7 +7216,7 @@ function atlas(): Atlas {
     open: (address) => featureOpen("atlas", address),
     rooms: atlasRooms,
     isListed: (roomId) => listRoomDefinitions().some((d) => d.id === roomId && atlasLists(d)),
-    mayFind: (roomId, address) => !isClosedLand(roomId, address),
+    mayFind: (roomId, address) => !isClosedLand(roomId, address) && !isClosedHall(roomId, address),
     exists: hasRoom,
     linksFrom: atlasLinks,
     players: countRealPlayersInRoom,
@@ -7162,6 +7381,7 @@ export function getRoomLayoutSnapshot(roomIdRaw: string): RoomLayoutSnapshot | n
     listDeletedRoomDefinitions().find((d) => d.id === roomId);
   if (!def) return null;
   ensureShaperAtelierLayout(roomId);
+  ensureHallLayout(roomId);
   const rb = getRoomBaseBounds(roomId);
   const doors = getDoorsForRoom(roomId).map((d) => ({
     x: d.x,
@@ -7171,14 +7391,7 @@ export function getRoomLayoutSnapshot(roomIdRaw: string): RoomLayoutSnapshot | n
     spawnZ: d.spawnZ,
   }));
   const spatial = roomUsesSpatialInterest(rb);
-  const bgState =
-    isInviteLobbyRoomId(roomId) ||
-    isTutorialRuntimeRoomId(roomId) ||
-    isTutorialStagingRoomId(roomId)
-      ? playSpaceBackgroundState(roomId)
-      : isPlayerCreatedRoom(roomId)
-        ? getDynamicRoomBackgroundState(roomId)
-        : getBuiltinRoomBackgroundState(roomId);
+  const bgState = backgroundOf(roomId);
   const signboards = getSignboardsForRoom(roomId).map((s) => ({
     id: s.id,
     x: s.x,
@@ -7288,7 +7501,7 @@ function onlineRoomAccess(
     const open = wallet && canEnterShaper(viewer);
     return { roomName: open ? "The Shaper" : null, canJoin: open };
   }
-  if (isInviteLobbyRoomId(roomId) || worldcupIsMatchPitch(roomId)) {
+  if (isInviteLobbyRoomId(roomId) || worldcupIsMatchPitch(roomId) || isGameWorldRoomId(roomId)) {
     return { roomName: null, canJoin: false };
   }
   const def = listRoomDefinitions().find((d) => d.id === roomId);
@@ -7341,6 +7554,8 @@ setInterval(() => friends.sweep(), 5000).unref();
 /** A switch for friends, homes, experiences or the World map was changed: everybody here gets or loses them now. */
 export function connectedFeaturesChanged(): void {
   courses.accessChanged();
+  hall.accessChanged();
+  for (const { id } of HALL_GAMES) communityGames.boardChanged(hallBannerId(id));
   homes.accessChanged();
   friends.accessChanged();
   atlas().accessChanged();
@@ -7349,11 +7564,14 @@ export function connectedFeaturesChanged(): void {
       if (c.streamObserver) continue;
       wsSafeSend(c.ws, featuresFor(c.address));
       atlas().entered(c.address, normalizeRoomId(roomId));
-      homes.entered(c.address, normalizeRoomId(roomId));
+      if (!isGameWorldRoomId(roomId)) homes.entered(c.address, normalizeRoomId(roomId), isHallRunRoomId(roomId));
       if (!courses.isPlaying(c.address)) courses.arrive(c.address, roomId);
+      hall.arrive(c.address, roomId);
       friends.refresh(c.address);
     }
   }
+  // The Experience Hall is in the list of rooms while it is open.
+  broadcastRoomCatalogToAll();
 }
 
 /**
@@ -7370,6 +7588,7 @@ function arrivalSpot(
     id === CHAMBER_ROOM_ID ||
     id === HUB_ROOM_ID ||
     id === PUBLIC_DIRECTORY_ROOM_ID ||
+    id === EXPERIENCE_HALL_ROOM_ID ||
     isInviteLobbyRoomId(id) ||
     (isPlayerCreatedRoom(id) && !isLandRoomId(id));
   if (!meetingPlace) return usual;
@@ -7433,33 +7652,6 @@ export function countOnlineRealPlayers(): number {
     }
   }
   return total;
-}
-
-/** Display labels for other real players currently in the room (excludes self, NPCs, stream observers). */
-export function getCoPresencePlayerLabelsInRoom(
-  roomIdRaw: string,
-  exceptAddress: string,
-  limit = 8
-): string[] {
-  const roomId = normalizeRoomId(roomIdRaw);
-  const r = rooms.get(roomId);
-  if (!r) return [];
-  const except = exceptAddress.trim().toUpperCase();
-  const out: string[] = [];
-  for (const c of r.values()) {
-    if (c.streamObserver) continue;
-    if (c.adminInvisible) continue;
-    if (c.displayName.startsWith("[NPC] ")) continue;
-    const addrKey =
-      c.address.startsWith("guest:") ? c.address : c.address.trim().toUpperCase();
-    const exceptKey =
-      exceptAddress.startsWith("guest:") ? exceptAddress : except;
-    if (addrKey === exceptKey) continue;
-    const label = c.displayName.trim() || walletDisplayName(c.address);
-    out.push(label);
-    if (out.length >= limit) break;
-  }
-  return out;
 }
 
 function broadcastOnlineCount(): void {
@@ -7607,8 +7799,7 @@ function logMovementDebug(phase: string, data: Record<string, unknown>): void {
 function maybeBroadcastMoveOrder(
   roomId: string,
   address: string,
-  conn: ClientConn,
-  _startAtMs: number
+  conn: ClientConn
 ): void {
   if (
     !shouldEmitMoveOrder({
@@ -7897,6 +8088,7 @@ function setConnAdminInvisible(
   conn.adminInvisible = enabled;
   if (enabled) communityGames.depart(conn.address);
   if (enabled) courses.depart(conn.address);
+  if (enabled) hall.depart(conn.address);
   if (enabled) friends.disconnected(conn.address);
   else friends.connected(conn.address);
   console.log(
@@ -8501,6 +8693,7 @@ function broadcastAfterTakeOut(roomId: string, taken: readonly TakenOut[]): void
       roomId,
       billboards: getBillboardsForRoom(roomId).map(billboardToWire),
     });
+    communityGames.bannersChanged(roomId);
   }
   if (taken.some((t) => t.signboard)) {
     broadcast(roomId, {
@@ -9177,7 +9370,6 @@ function placePendingGateAt(
   x: number,
   z: number,
   exitDir: number,
-  _faceDir: number,
   colorRgb: number
 ): boolean {
   const address = conn.address;
@@ -10283,7 +10475,7 @@ function startServerWalk(
   conn.pathQueue = walk;
   beginConnPathMove(conn, now, connPathSpeedForRoom(roomId, address, now));
   logAutoWalk(roomId, conn);
-  maybeBroadcastMoveOrder(roomId, address, conn, now);
+  maybeBroadcastMoveOrder(roomId, address, conn);
   return true;
 }
 
@@ -11034,7 +11226,8 @@ function recordLandProgress(owner: string, what: LandProgress): void {
   }
 }
 
-function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number): void {
+/** `y`: how high they stood there. Without it they stand on the floor. */
+function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number, y?: number): void {
   const address = conn.player.address;
   // Every return path, including a match or Play Space ending, respects the current door.
   if (!homes.mayEnter(normalizeRoomId(targetRoomId), address)) {
@@ -11045,8 +11238,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   // wallets `canEnterShaper` allows (players are kept out while it is admin-only or closed).
   if (
     (isCosmeticGalleryRoom(normalizeRoomId(targetRoomId)) && !canEnterShaper(address)) ||
-    isClosedPublicRoomsHall(targetRoomId) ||
-    isClosedLand(targetRoomId, address)
+    isClosedRoom(targetRoomId, address)
   ) {
     wsSafeSend(conn.ws, {
       type: "joinRoomFailed",
@@ -11079,6 +11271,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   if (isInviteLobbyRoomId(nTarget)) {
     ensurePlaySpaceLayout(nTarget);
   }
+  ensureHallLayout(nTarget);
   const enteringCanvas =
     nTarget === CANVAS_ROOM_ID &&
     (currentRoomId === null ||
@@ -11139,7 +11332,12 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       clearConnFrozenOnLeave(currentRoomId, conn);
       mosquitoTagOnPlayerLeave(currentRoomId, address);
       if (currentRoomId !== targetRoomId) {
-        communityGames.depart(address);
+        goingElsewhere.add(address);
+        try {
+          communityGames.depart(address, targetRoomId);
+        } finally {
+          goingElsewhere.delete(address);
+        }
         courses.depart(address);
       }
       if (isWildsRoomId(currentRoomId)) {
@@ -11176,7 +11374,8 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
 
   conn.player.x = x;
   conn.player.z = z;
-  conn.player.y = 0;
+  conn.player.y = y ?? 0;
+  if (y !== undefined) reconcileSpawnY(conn.player, targetRoomId);
   haltConnPath(conn);
   logArrival(targetRoomId, conn, fromRoomId);
   // The leave-room moveAbort above queued a duplicate carrying the *old* room's pose; it
@@ -11217,14 +11416,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   const allowPlaceBlocks = canPlaceBlocksInRoom(targetRoomId, address);
   const allowFloorRecolor = canRecolorFloorInRoom(targetRoomId, address);
   const nWelcomeRoom = normalizeRoomId(targetRoomId);
-  const welcomeBgState =
-    isInviteLobbyRoomId(nWelcomeRoom) ||
-    isTutorialRuntimeRoomId(nWelcomeRoom) ||
-    isTutorialStagingRoomId(nWelcomeRoom)
-      ? playSpaceBackgroundState(nWelcomeRoom)
-      : isPlayerCreatedRoom(nWelcomeRoom)
-        ? getDynamicRoomBackgroundState(nWelcomeRoom)
-        : getBuiltinRoomBackgroundState(nWelcomeRoom);
+  const welcomeBgState = backgroundOf(nWelcomeRoom);
   const allowRoomBackgroundHueEdit = allowWelcomeRoomBackgroundHueEdit(
     nWelcomeRoom,
     conn.address
@@ -11312,6 +11504,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   logChatBacklogDelivered(conn.sessionId, address, targetRoomId, chatBacklog);
   communityGames.resume(address);
   courses.arrive(address, targetRoomId);
+  hall.arrive(address, targetRoomId);
   worldcupSendGoalieStateToConn(conn, targetRoomId);
   if (conn.movementWatch) {
     broadcastMovementWatchActive(targetRoomId);
@@ -11325,6 +11518,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   sendRoomCatalog(conn.ws, address);
   onPlayerEnteredRoom(conn, targetRoomId, {
     isRoomChange: true,
+    backFromGame: fromRoomId !== null && isGameWorldRoomId(fromRoomId),
     spawnHint: { x, z },
     // Everyone starts the maze on its door tile, so being there does not mean they used the door.
     doorSpawn: nTarget !== CANVAS_ROOM_ID,
@@ -12921,6 +13115,7 @@ export function startRoomTick(): void {
         if (c.pathQueue.length > 0) tickDieContact(roomId, c, placed, now);
         if (result.changed) changed = true;
         courses.walked(c.address, result.arrivedTiles);
+        hall.walked(c.address, result.arrivedTiles);
         if (result.arrivedTiles.length > 0) {
           queueDistinctTilesWalked(
             c.address,
@@ -12961,7 +13156,8 @@ export function startRoomTick(): void {
         }
         // worldcup: on the pitch (field or Match Pitch), free movement rests at the exact
         // float point - skip the grid drift-snap that would pull players to a tile center.
-        if (c.pathQueue.length === 0 && !isFieldFreeMove) {
+        // hall: whoever falls with their tile stays where it was, also when the one next to it holds.
+        if (c.pathQueue.length === 0 && !isFieldFreeMove && !hall.holds(c.address)) {
           const moverCtx: PathfindMoverContext = {
             address: compactAddress(c.address),
             nowMs: now,
@@ -13121,6 +13317,7 @@ export function startRoomTick(): void {
     tickMosquitoTagRooms(now);
     communityGames.tick();
     courses.tick(now);
+    hall.tick(now);
     tickWildsRoom(now);
     for (const world of landWorlds.values()) world.tick(now);
     goldRooms?.tick(now);
@@ -13145,8 +13342,10 @@ export function getHostDisplayNameForInvite(wallet: string): string {
 /** Where this player comes back to, see {@link resolveResumeLogin}. */
 function rememberPlace(conn: ClientConn, roomId: string): void {
   if (conn.streamObserver) return;
-  const { x, y, z } = conn.player;
-  setPlayerLastSession(compactAddress(conn.address), { roomId, x, z, y, disconnectedAt: Date.now() });
+  const at = isGameWorldRoomId(roomId) ? gameWorldOrigins.get(conn.address) : { ...conn.player, roomId };
+  if (!at) return;
+  const { x, y, z } = at;
+  setPlayerLastSession(compactAddress(conn.address), { roomId: at.roomId, x, z, y, disconnectedAt: Date.now() });
 }
 
 /** Before a restart, which ends the process without anybody leaving first. */
@@ -13201,14 +13400,24 @@ export function resolveResumeLogin(address: string): {
     },
   };
   const last = recentPlace(address);
+  // Their game goes on without them: back into it.
+  const world = communityGames.worldOf(address);
+  if (world) {
+    if (last && !gameWorldOrigins.has(address)) gameWorldOrigins.set(address, { ...last, worldId: world });
+    return { roomId: world, spawn: { x: 0, z: 0 } };
+  }
   if (!last) return fallback;
-  const roomId = normalizeRoomId(last.roomId);
+  let roomId = normalizeRoomId(last.roomId);
+  // hall: into the run they were in, or back to where they came from.
+  const hallSpot = hall.comeBack(address, roomId);
+  if (hallSpot && isHallRunRoomId(hallSpot.roomId)) return { roomId: hallSpot.roomId, spawn: { x: hallSpot.x, z: hallSpot.z } };
+  if (hallSpot) ({ roomId } = hallSpot);
   if (!hasRoom(roomId)) return fallback;
   if (isCosmeticGalleryRoom(roomId) && !canEnterShaper(address)) return fallback;
-  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address)) return fallback;
+  if (isClosedRoom(roomId, address)) return fallback;
   // The maze is a race: whoever dropped out of it is outside again, at its door.
   if (roomId === CANVAS_ROOM_ID) return { roomId: HUB_ROOM_ID, spawn: { ...HUB_MAZE_EXIT_SPAWN } };
-  const t = snapToTile(last.x, last.z);
+  const t = hallSpot ?? snapToTile(last.x, last.z);
   if (!isWalkableForRoom(roomId, t.x, t.z)) {
     return { roomId, spawn: resolveStandardJoinSpawn(roomId) };
   }
@@ -13329,8 +13538,17 @@ export function addClient(
     }
   }
 
-  const roomRefused = !isEnterableRoom(roomId);
+  // hall: into the run they were in, or back to where they came from.
+  const hallSpot = streamObserver ? null : hall.comeBack(address, roomId);
+  if (hallSpot) {
+    ({ roomId } = hallSpot);
+    spawnHint = hallSpot;
+  }
+  const ownRun = hallSpot !== null && isHallRunRoomId(roomId);
+  const ownGameWorld = isGameWorldRoomId(roomId) && communityGames.worldOf(address) === roomId;
+  const roomRefused = !ownRun && !ownGameWorld && !isEnterableRoom(roomId);
   if (roomRefused) roomId = HUB_ROOM_ID;
+  if (isClosedHall(roomId, address)) roomId = CHAMBER_ROOM_ID;
 
   if (requestedRoomId === CANVAS_ROOM_ID) {
     if (canvasCooldownActive || canvasTimerActive || canvasRoundEnding) {
@@ -13369,6 +13587,7 @@ export function addClient(
   if (isTutorialRuntimeRoomId(roomId) || isTutorialStagingRoomId(roomId)) {
     ensureTutorialRoomLayout(roomId);
   }
+  ensureHallLayout(roomId);
   if (normalizeRoomId(roomId) === PUBLIC_DIRECTORY_ROOM_ID) {
     syncPublicDirectoryRoom();
   }
@@ -13517,6 +13736,10 @@ export function addClient(
     player.z = sp.z;
     resolvedSpawnTile = true;
   }
+  if (!resolvedSpawnTile && hallLayout(roomId)) {
+    ({ x: player.x, z: player.z } = hallLayout(roomId)!.spawn);
+    resolvedSpawnTile = true;
+  }
   if (!resolvedSpawnTile && isOverspaceRoomId(roomId)) {
     ({ x: player.x, z: player.z } = OVERSPACE_SPAWNS[0]!);
     resolvedSpawnTile = true;
@@ -13629,14 +13852,7 @@ export function addClient(
   const allowFloorRecolor =
     !streamObserver && canRecolorFloorInRoom(roomId, address);
   const nJoinRoom = normalizeRoomId(roomId);
-  const joinWelcomeBgState =
-    isInviteLobbyRoomId(nJoinRoom) ||
-    isTutorialRuntimeRoomId(nJoinRoom) ||
-    isTutorialStagingRoomId(nJoinRoom)
-      ? playSpaceBackgroundState(nJoinRoom)
-      : isPlayerCreatedRoom(nJoinRoom)
-        ? getDynamicRoomBackgroundState(nJoinRoom)
-        : getBuiltinRoomBackgroundState(nJoinRoom);
+  const joinWelcomeBgState = backgroundOf(nJoinRoom);
   const joinAllowRoomBackgroundHueEdit = allowWelcomeRoomBackgroundHueEdit(
     nJoinRoom,
     address
@@ -13756,6 +13972,7 @@ export function addClient(
   communityGames.resume(address);
   if (!streamObserver) wsSafeSend(ws, featuresFor(address));
   courses.arrive(address, roomId);
+  if (!streamObserver) hall.arrive(address, roomId);
   worldcupSendGoalieStateToConn(conn, roomId);
   wsSafeSend(ws, buildMovementWatchActive(roomHasMovementWatchSubscribers(roomId)));
   sendRoomCatalog(ws, address);
@@ -14239,6 +14456,10 @@ export function addClient(
       if (rawInBytes <= COURSES_MESSAGE_MAX_BYTES && !conn.streamObserver && !conn.adminInvisible) {
         courses.message(address, currentRoomId, msg);
       }
+      return;
+    }
+    if (msg.type === "hall") {
+      if (rawInBytes <= HALL_MESSAGE_MAX_BYTES && !conn.streamObserver && !conn.adminInvisible) hall.message(address, msg);
       return;
     }
     if (msg.type === "mosquitoTag") {
@@ -15237,8 +15458,7 @@ export function addClient(
       // The Shaper: closed rooms look missing; admin-only mode (`SHAPER_ENABLED=admin`) lets admins in.
       if (
         (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) ||
-        isClosedPublicRoomsHall(targetRoomId) ||
-        isClosedLand(targetRoomId, address) ||
+        isClosedRoom(targetRoomId, address) ||
         isOverspaceRoomId(targetRoomId)
       ) {
         wsSafeSend(ws, {
@@ -15317,7 +15537,7 @@ export function addClient(
         }
       }
       // worldcup: Match Pitches are server-managed and never directly joinable.
-      if (worldcupIsMatchPitch(normalizeRoomId(targetRoomId))) return;
+      if (worldcupIsMatchPitch(normalizeRoomId(targetRoomId)) || isGameWorldRoomId(normalizeRoomId(targetRoomId))) return;
       const inviteLobby = isInviteLobbyRoomId(targetRoomId);
       if (inviteLobby) {
         const slug = targetRoomId.slice("invite-lobby-".length);
@@ -15484,6 +15704,8 @@ export function addClient(
       if (wildsOverspace?.isLaunching(address)) return;
       // courses: counting down, or being carried by a platform.
       if (courses.holds(address)) return;
+      // hall: the floor falls, or not everybody is there yet.
+      if (hall.holds(address)) return;
       // wilds: a manual walk cancels gathering / fighting / pending builds.
       wildsEngineFor(currentRoomId)?.onManualMove(address);
       // worldcup: during the post-goal kickoff freeze, both players are locked in place until
@@ -15564,7 +15786,7 @@ export function addClient(
           free: true,
           ...walkPayloadForLog(conn.pathMove),
         });
-        maybeBroadcastMoveOrder(currentRoomId, address, conn, now);
+        maybeBroadcastMoveOrder(currentRoomId, address, conn);
         emitMovementWatchAccepted(currentRoomId, address, conn, {
           x: fx,
           z: fz,
@@ -15750,7 +15972,7 @@ export function addClient(
         goalLayer,
         ...walkPayloadForLog(conn.pathMove),
       });
-      maybeBroadcastMoveOrder(currentRoomId, address, conn, now);
+      maybeBroadcastMoveOrder(currentRoomId, address, conn);
       emitMovementWatchAccepted(currentRoomId, address, conn, {
         x: dest.x,
         z: dest.z,
@@ -16282,7 +16504,6 @@ export function addClient(
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const exitDir = Number(msg.exitDir ?? 0);
-      const faceDir = Number(msg.faceDir ?? 0);
       const gateColorRgb = colorRgbFromWire({
         colorRgb: msg.colorRgb,
         colorId: msg.colorId ?? 7,
@@ -16296,7 +16517,6 @@ export function addClient(
         tile.x,
         tile.z,
         exitDir,
-        faceDir,
         gateColorRgb === DEFAULT_BLOCK_COLOR_RGB
           ? DEFAULT_GATE_BLOCK_COLOR_RGB
           : gateColorRgb
@@ -16907,7 +17127,7 @@ export function addClient(
           inHub,
           achievementUnlockHandler(ws)
         );
-        maybeBroadcastMoveOrder(currentRoomId, address, conn, now);
+        maybeBroadcastMoveOrder(currentRoomId, address, conn);
       }
       pendingTickStateBroadcast.add(currentRoomId);
       logGameplayEvent(conn.sessionId, address, currentRoomId, "open_gate", {
@@ -19262,6 +19482,8 @@ export function addClient(
       const liveChart = parseBillboardLiveChartFromMessage(rawMsg);
       const rotationSetId = String(rawMsg.rotationSetId ?? "").trim();
       const patronsBoard = rawMsg.kind === "patrons";
+      const gameId = rawMsg.kind === "game" ? String(rawMsg.gameId ?? "") : null;
+      if (gameId !== null && !communityGames.behindBanner(gameId)) return;
       let advertIds: string[] = [];
       let slides: string[] = [];
       let intervalMs: number;
@@ -19284,6 +19506,11 @@ export function addClient(
 
       if (patronsBoard) {
         slides = [PATRONS_BOARD_SLIDE];
+        intervalMs = 60_000;
+        visitName = "";
+        visitUrl = "";
+      } else if (gameId !== null) {
+        slides = [GAME_BANNER_SLIDE];
         intervalMs = 60_000;
         visitName = "";
         visitUrl = "";
@@ -19437,6 +19664,8 @@ export function addClient(
             }
           : patronsBoard
           ? { visitName, visitUrl, slideshowEpochMs: now, billboardKind: "patrons" }
+          : gameId !== null
+          ? { visitName, visitUrl, slideshowEpochMs: now, billboardKind: "game", gameId }
           : {
               advertId: advertIds[0],
               advertIds,
@@ -19478,6 +19707,7 @@ export function addClient(
         remove: [],
       });
       scheduleRoomSave(currentRoomId, "billboard");
+      if (gameId !== null) communityGames.bannersChanged(currentRoomId);
       logGameplayEvent(conn.sessionId, address, currentRoomId, "place_billboard", {
         anchorX: tile.x,
         anchorZ: tile.z,
@@ -19504,6 +19734,13 @@ export function addClient(
         return;
       }
       if (bb.billboardKind === "patrons") return; // Nothing on it to edit.
+      if (bb.billboardKind === "game") {
+        const gameId = String(msg.gameId ?? "");
+        if (!communityGames.behindBanner(gameId) || !setBannerGame(bb.id, gameId)) return;
+        broadcast(currentRoomId, { type: "billboards", roomId: currentRoomId, billboards: getBillboardsForRoom(currentRoomId).map(billboardToWire) });
+        communityGames.bannersChanged(currentRoomId);
+        return;
+      }
       const orientRaw = String(msg.orientation ?? bb.orientation).toLowerCase();
       const orientation: BillboardOrientation =
         orientRaw === "vertical" ? "vertical" : "horizontal";
@@ -20017,10 +20254,11 @@ export function addClient(
     if (playerCurrentRoom) {
       // Before the place is remembered: a platform may have left them where there is no way back.
       courses.disconnect(address);
+      if (!conn.streamObserver) hall.disconnect(address);
       endSession(conn.sessionId, address, playerCurrentRoom, conn.sessionStartedAt);
       rememberPlace(conn, playerCurrentRoom);
       if (!conn.streamObserver) undoStepsOnDisconnect(address);
-      if (!conn.streamObserver && normalizeRoomId(playerCurrentRoom) !== CHAMBER_ROOM_ID) {
+      if (!conn.streamObserver && normalizeRoomId(playerCurrentRoom) !== CHAMBER_ROOM_ID && !isGameWorldRoomId(playerCurrentRoom) && !isHallRunRoomId(playerCurrentRoom)) {
         const { x, y, z } = conn.player;
         spawnMap(playerCurrentRoom).set(address, { x, z, y });
         schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns", reason: "disconnect" });
@@ -20084,166 +20322,4 @@ export function syncPlayerProfileDisplayNameForWallet(walletRaw: string): void {
       return;
     }
   }
-}
-
-/** Place a paid mini-app campaign billboard (server-side fulfillment; bypasses admin WS gate). */
-export function placePaidCampaignBillboard(opts: {
-  campaignId: string;
-  ownerWallet: string;
-  roomId: string;
-  anchorX: number;
-  anchorZ: number;
-  projectName: string;
-  miniappTargetUrl: string;
-  imageUrl: string;
-  durationMs: number;
-}): { ok: true; billboardId: string } | { ok: false; error: string } {
-  const roomId = normalizeRoomId(opts.roomId);
-  const anchorX = Math.floor(opts.anchorX);
-  const anchorZ = Math.floor(opts.anchorZ);
-  const orientation: BillboardOrientation = "horizontal";
-  const yawSteps = 0;
-  const slides = [opts.imageUrl.trim()];
-  if (!slides[0]) return { ok: false, error: "invalid_image_url" };
-
-  const footprintProbe: Billboard = {
-    id: "_campaign_probe",
-    roomId,
-    anchorX,
-    anchorZ,
-    orientation,
-    yawSteps,
-    slides: ["/"],
-    intervalMs: 8000,
-    visitName: "",
-    visitUrl: "",
-    createdBy: "",
-    createdAt: 0,
-    updatedAt: 0,
-  };
-  const footTiles = footprintTileCoords(footprintProbe);
-  if (
-    normalizeRoomId(roomId) === HUB_ROOM_ID &&
-    footTiles.some((t) => isHubSpawnSafeZone(t.x, t.z))
-  ) {
-    return { ok: false, error: "slot_in_spawn_safe_zone" };
-  }
-  const placed = placedMap(roomId);
-  for (const { x: fx, z: fz } of footTiles) {
-    if (!isWalkableForRoom(roomId, fx, fz)) {
-      return { ok: false, error: "slot_not_walkable" };
-    }
-    if (getPlacedAtLevel(placed, fx, fz, 0)) {
-      return { ok: false, error: "slot_occupied" };
-    }
-    if (getSignboardAt(roomId, fx, fz)) {
-      return { ok: false, error: "slot_occupied" };
-    }
-    if (getBillboardAtTile(roomId, fx, fz)) {
-      return { ok: false, error: "slot_occupied" };
-    }
-  }
-  if (
-    hasBillboardFootprintConflict(
-      roomId,
-      anchorX,
-      anchorZ,
-      orientation,
-      undefined,
-      yawSteps
-    )
-  ) {
-    return { ok: false, error: "slot_footprint_conflict" };
-  }
-
-  const now = Date.now();
-  const visitName = String(opts.projectName ?? "").trim() || "Mini-app";
-  const miniappTargetUrl = String(opts.miniappTargetUrl ?? "").trim();
-  const billboard = createBillboard(
-    roomId,
-    anchorX,
-    anchorZ,
-    orientation,
-    yawSteps,
-    slides,
-    8000,
-    opts.ownerWallet,
-    {
-      visitName,
-      visitUrl: miniappTargetUrl,
-      miniappTargetUrl,
-      campaignId: opts.campaignId,
-      slideshowEpochMs: now,
-    }
-  );
-
-  const addTiles: ObstacleTile[] = [];
-  for (const { x: fx, z: fz } of footTiles) {
-    const k = blockKey(fx, fz, 0);
-    placed.set(k, {
-      passable: true,
-      half: true,
-      quarter: false,
-      hex: false,
-      pyramid: false,
-      pyramidBaseScale: 1,
-      hexRadiusScale: 1,
-      sphere: false,
-      sphereRadiusScale: 1,
-      ramp: false,
-      rampDir: 0,
-      colorRgb: BLOCK_COLOR_BILLBOARD_SLAB_RGB,
-    });
-    const deltaTile = obstacleTileFromPlaced(roomId, k);
-    if (deltaTile) addTiles.push(deltaTile);
-  }
-  broadcast(roomId, {
-    type: "billboards",
-    roomId,
-    billboards: getBillboardsForRoom(roomId).map(billboardToWire),
-  });
-  broadcast(roomId, {
-    type: "obstaclesDelta",
-    roomId,
-    add: addTiles,
-    remove: [],
-  });
-  scheduleRoomSave(roomId, "campaign");
-  return { ok: true, billboardId: billboard.id };
-}
-
-/** Remove a campaign-owned billboard and its floor footprint (expiry / admin). */
-export function removePaidCampaignBillboardById(
-  billboardId: string
-): boolean {
-  const bb = getBillboardById(billboardId);
-  if (!bb) return false;
-  const roomId = bb.roomId;
-  const placed = placedMap(roomId);
-  const footprints = footprintTileCoords(bb);
-  const removeKeys: string[] = [];
-  for (const { x: fx, z: fz } of footprints) {
-    const fk = getFloorLevelPlacedKey(placed, fx, fz);
-    if (fk) {
-      placed.delete(fk);
-      removeKeys.push(fk);
-      const bc = blockKey(fx, fz, 0);
-      if (bc !== fk) removeKeys.push(bc);
-    }
-  }
-  deleteBillboard(bb.id);
-  const uniq = [...new Set(removeKeys)];
-  broadcast(roomId, {
-    type: "obstaclesDelta",
-    roomId,
-    add: [],
-    remove: uniq,
-  });
-  broadcast(roomId, {
-    type: "billboards",
-    roomId,
-    billboards: getBillboardsForRoom(roomId).map(billboardToWire),
-  });
-  scheduleRoomSave(roomId, "campaign");
-  return true;
 }

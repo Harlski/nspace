@@ -1,5 +1,6 @@
+import { isGameWorldRoomId } from "../communityGames/types.js";
 import { openAiPanel } from "./aiPanel.js";
-import { aiIsReady, fetchVisitsOf, ReplayError, type Mark, type Moment, type SessionReplay, type View } from "./api.js";
+import { aiIsReady, fetchIdenticon, fetchVisitsOf, ReplayError, type Mark, type Moment, type SessionReplay, type View } from "./api.js";
 import { openClipPanel } from "./clip/clipPanel.js";
 import { $, el, hint, isTyping, params, press, setParam, setVisitInUrl, status, toggle, utcTime } from "./dom.js";
 import { EventList, type Here } from "./eventList.js";
@@ -9,6 +10,7 @@ import { openMarkPanel } from "./markPanel.js";
 import { CHAT_MS, keyOf } from "./people.js";
 import { closePanel } from "./panel.js";
 import { roomReplay, type RoomTime } from "./roomReplay.js";
+import { GameReplay } from "./gameReplay.js";
 import type { Eye } from "./rooms/part.js";
 import type { Scene } from "./scenes.js";
 import { ShownThings } from "./shownThings.js";
@@ -68,6 +70,8 @@ export type Watching = {
   setSpeed: (n: number) => void;
   /** Draws `t` on the stage. False while something for it still has to load. */
   show: (t: number, realMsPerSecond: number) => Scene | null;
+  /** What `show` put over the picture of the room, into a Clip. */
+  drawOver: ShownThings["drawOver"];
   /** While set, the page leaves time and picture alone. */
   hold: boolean;
   /** While a Clip is made: who is in it, and its camera. */
@@ -92,7 +96,8 @@ export async function showRoomTime(at: RoomTime, moment: Moment | null): Promise
 function watch(visits: Visits, first: Watched): void {
   const stage = new ReplayStage($("canvas"), $("input"));
   const overlay = new HeatOverlay(stage, { optional: true });
-  const things = new ShownThings(stage.game);
+  const things = new ShownThings(stage.game, $("canvas"));
+  const world = new GameReplay($("game"), fetchIdenticon, () => (matchMedia("(max-width: 760px) and (min-height: 481px)").matches ? 78 : 46));
   wireCamera(stage);
 
   /** What is watched now, whose it is, and its timeline and list. */
@@ -179,7 +184,8 @@ function watch(visits: Visits, first: Watched): void {
     theirs.hidden = !next.traced?.hasView;
     if (theirView && theirs.hidden) setTheirView(false);
     $("mark").hidden = moment !== null;
-    $("clip").hidden = !moment;
+    // A video is made of the picture of the room, and a game in a world of its own is not in it.
+    $("clip").hidden = !moment || isGameWorldRoomId(timeline.rooms[0]?.roomId ?? "");
     $("askAi").hidden = !aiReady || !next.id;
   };
 
@@ -389,6 +395,9 @@ function watch(visits: Visits, first: Watched): void {
       stage.lookThrough(screen);
     }
     stage.setPointer(traced?.pointerAt(at) ?? null, traced?.trailAt(at) ?? [], theirView ? null : screen);
+    if (clip) world.hide();
+    else world.show(next, at, playing ? perSecond : 0, [them, me]);
+    $("stage").classList.toggle("is-game", world.visible);
     scene = next;
     return next;
   };
@@ -405,7 +414,8 @@ function watch(visits: Visits, first: Watched): void {
     const notes = [
       now.recorded ? "Recorded: this is what players saw." : "",
       ...now.notes,
-      room || timeline.poseAt(t) ? "" : "They did not walk here, so where they stood is not known.",
+      world.note(),
+      room || world.visible || timeline.poseAt(t) ? "" : "They did not walk here, so where they stood is not known.",
       lost ? "Nothing was written down for a moment here." : "",
       traced?.qualityAt(t) ?? "",
     ].filter(Boolean);
@@ -416,7 +426,7 @@ function watch(visits: Visits, first: Watched): void {
       if (away) $("now").append(el("span", { className: "rp-away", textContent: "Away: the game was in a background tab" }));
       $("now").hidden = false;
     }
-    const board = things.board(t, eyeOf(t, subject, now.people));
+    const board = world.board(t) || things.board(t, eyeOf(t, subject, now.people));
     $("board").hidden = !board;
     $("board").textContent = board;
     const here: Here[] = [];
@@ -448,6 +458,7 @@ function watch(visits: Visits, first: Watched): void {
     setPlaying,
     setSpeed,
     show,
+    drawOver: (g, width, height) => things.drawOver(g, width, height),
     hold: false,
     clip: null,
   };

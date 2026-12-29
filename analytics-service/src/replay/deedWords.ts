@@ -36,7 +36,12 @@ const PLAY: Record<string, (p: Payload) => string> = {
   mosquito_tag_start: () => "Started Mosquito Tag",
   mosquito_tag_leave: () => "Left Mosquito Tag",
   community_game_start: (p) => `Began a game of ${plain(p.addonId)}`,
-  community_game_end: (p) => `Game of ${plain(p.addonId)} over after ${long(num(p.seconds))}${p.why === "left" ? ", somebody left" : ""}`,
+  // With points it was in a world of its own, where only they themselves can leave it early.
+  community_game_end: (p) => `Game of ${plain(p.addonId)} over after ${long(num(p.seconds))}${p.points === undefined ? (p.why === "left" ? ", somebody left" : "") : `, with ${num(p.points)} points`}`,
+  hall_banner: (p) => `Jumped into the banner of ${plain(p.game)}`,
+  hall_line: (p) => `Got in line for a game of ${plain(p.game)}`,
+  hall_start: (p) => `Began a game of ${plain(p.game)} ${p.mode === "together" ? `with ${num(p.players) - 1} more` : p.mode === "daily" ? "on the floor of the day" : "alone"}`,
+  hall_end: (p) => `${p.left ? "Left" : p.mode !== "together" ? "Finished" : num(p.place) === 1 ? "Won" : `Came in place ${num(p.place)} in`} a game of ${plain(p.game)} with ${num(p.points)} points`,
   wilds_gain: (p) => `Got ${Object.entries((p.items ?? {}) as Record<string, number>).map(([id, n]) => `${n} ${plain(id)}`).join(", ")}`,
   wilds_kill: (p) => `Beat ${one(p.enemy)}${p.shared ? " together with others" : ""}`,
   wilds_knockout: (p) => plus("Was knocked out", p.by && `by ${one(p.by)}`),

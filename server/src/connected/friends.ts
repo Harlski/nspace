@@ -137,8 +137,6 @@ function realWallet(key: string): boolean {
   }
 }
 
-export type FriendsService = ReturnType<typeof createFriendsService>;
-
 export function createFriendsService(host: FriendsHost) {
   const now = (): number => host.now?.() ?? Date.now();
   const startedAt = now();

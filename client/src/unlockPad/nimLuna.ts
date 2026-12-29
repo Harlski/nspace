@@ -33,13 +33,3 @@ export function formatLunaAsNimLabel(luna: bigint | string): string {
   const frac = rem.toString().padStart(5, "0").replace(/0+$/, "");
   return `${nimWhole}.${frac}`;
 }
-
-export function shortenWalletForSummary(addr: string): string {
-  const a = String(addr ?? "")
-    .replace(/\s+/g, "")
-    .trim()
-    .toUpperCase();
-  if (!a || a === "SYSTEM") return "";
-  if (a.length <= 12) return a;
-  return `${a.slice(0, 4)}…${a.slice(-4)}`;
-}

@@ -206,24 +206,11 @@ const membershipHandler: PaymentFeatureHandler = {
   },
 };
 
-function notImplemented(kind: string): PaymentFeatureHandler {
-  return {
-    kind,
-    quote() {
-      throw new Error(
-        `Payment feature "${kind}" is reserved but not implemented yet.`
-      );
-    },
-  };
-}
-
 export function registerBuiltinFeatureHandlers(): void {
   registerFeatureHandler(testMinHandler);
-  registerFeatureHandler(notImplemented("nspace.username.exclusive"));
   registerFeatureHandler(billboardSlotHandler);
   registerFeatureHandler(cosmeticUnlockHandler);
   registerFeatureHandler(unlockPadHandler);
-  registerFeatureHandler(notImplemented("nspace.teleporter.purchase"));
   registerFeatureHandler(landGrantHandler);
   registerFeatureHandler(goldRoomGiftHandler);
   registerFeatureHandler(membershipHandler);

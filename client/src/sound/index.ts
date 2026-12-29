@@ -149,12 +149,27 @@ export function mountGameSound(opts: {
       cue("mosquito-pass", 300);
     },
 
+    /** In the world of a game, which has sounds of its own, or back from there. */
+    elsewhere(yes: boolean): void {
+      engine?.hold(yes ? "away" : "full");
+    },
     /** A move in a community game. */
     gameMove(): void {
       cue("block-place", 120, { rate: nextPitch() });
     },
     gameWon(): void {
       cue("goal", 1500);
+    },
+    /** A game in the Experience Hall: a new round, the floor falls, and how that went for this player. */
+    hall(what: "call" | "fall" | "held" | "fell" | "won" | "step" | "land"): void {
+      if (what === "call") cue("countdown-1", 300, { gain: 0.5, rate: 1.2 });
+      else if (what === "fall") cue("block-remove", 300, { rate: 0.6 });
+      else if (what === "held") cue("block-place", 300, { rate: nextPitch(), delayMs: 180 });
+      else if (what === "fell") cue("portal-pull", 300, { rate: 0.7, delayMs: 120 });
+      // The results: a tile on a tower or on a head, and a cloud that catches somebody.
+      else if (what === "step") cue("block-place", 60, { gain: 0.6, rate: nextPitch() });
+      else if (what === "land") cue("ball-kick", 300, { gain: 0.6, rate: 0.7 });
+      else cue("goal", 1500);
     },
     /** Rock paper scissors over the heads of players. */
     gameShow(what: "shake" | "open" | "smash" | "snip" | "wrap" | "clash" | "win"): void {
@@ -283,6 +298,14 @@ export function mountGameSound(opts: {
     },
     portalPop(): void {
       cue("portal-pop", 500);
+    },
+    /** Off the ground, towards the banner of a game. `near`: 0..1. */
+    leapt(near = 1): void {
+      cue("ball-kick", 90, { gain: 0.42 * near, rate: almost(0.82) });
+    },
+    /** Through the picture on the banner, in or out. */
+    splashed(near = 1, out = false): void {
+      cue("portal-pop", 120, { gain: 0.8 * near, rate: almost(out ? 1.16 : 0.92) });
     },
     /** Out of the sky and onto the ground. */
     landed(): void {

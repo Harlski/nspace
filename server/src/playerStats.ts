@@ -176,8 +176,3 @@ export async function getPlayerStats(
   inFlight.set(key, p);
   return p;
 }
-
-export function _resetPlayerStatsCacheForTests(): void {
-  cache.clear();
-  inFlight.clear();
-}

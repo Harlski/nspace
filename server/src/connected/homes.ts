@@ -409,11 +409,15 @@ export class Homes {
 
   // --- Coming and going ---------------------------------------------------------------------------
 
-  /** After every arrival in a room, also the first one and after a reconnect. */
-  entered(addressRaw: string, roomId: string): void {
+  /**
+   * After every arrival in a room, also the first one and after a reconnect. `playing`: they are only
+   * away for a game that brings them back, so a guest is still a guest.
+   */
+  entered(addressRaw: string, roomId: string, playing = false): void {
     const address = compact(addressRaw);
     const pass = this.passes.get(address);
-    if (pass?.inside && pass.roomId !== roomId) this.passes.delete(address);
+    if (pass?.inside && playing) pass.until = Infinity;
+    else if (pass?.inside && pass.roomId !== roomId) this.passes.delete(address);
     const home = this.homeInRoom(roomId);
     const before = this.inHome.get(address);
     if (!home) {
@@ -435,6 +439,12 @@ export class Homes {
     for (const k of this.knocks.values()) {
       if (k.owner === address) this.send(address, { op: "knock", ...this.person(k.visitor), msLeft: k.until - this.host.now() });
     }
+  }
+
+  /** In the world of a game, from which they come back to where they were. A guest is still a guest. */
+  playing(address: string): void {
+    const pass = this.passes.get(compact(address));
+    if (pass?.inside) pass.until = Infinity;
   }
 
   /** The connection is gone. */

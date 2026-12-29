@@ -1,7 +1,5 @@
 /** Pure helpers for Free Play Field achievement extensions (v3). */
 
-export const FIELD_GOAL_DAILY_STREAK_THRESHOLD = 3;
-
 export type FieldGoalDailyStreakUpdate = {
   streak: number;
   /** False when the scorer already credited a goal today (no streak change). */

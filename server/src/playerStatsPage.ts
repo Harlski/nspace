@@ -536,7 +536,7 @@ export function playerShareCardScript(): string {
       ctx.lineWidth = 2;
       for (var gx = -2; gx < 14; gx++) {
         for (var gy = 0; gy < 10; gy++) {
-          var cx = 760 + gx * 70 - gy * 70 + (gy % 2) * 0, cy = -40 + gx * 35 + gy * 35;
+          var cx = 760 + gx * 70 - gy * 70, cy = -40 + gx * 35 + gy * 35;
           if (cx < 640 || cx > W + 80) continue;
           ctx.beginPath();
           ctx.moveTo(cx, cy - 35); ctx.lineTo(cx + 70, cy); ctx.lineTo(cx, cy + 35); ctx.lineTo(cx - 70, cy); ctx.closePath();

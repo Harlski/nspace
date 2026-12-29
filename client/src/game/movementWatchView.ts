@@ -165,10 +165,6 @@ export class MovementWatchView {
     if (!on) this.clearAll();
   }
 
-  isEnabled(): boolean {
-    return this.enabled;
-  }
-
   applySnapshot(walks: MovementWatchWalkEvent[]): void {
     if (!this.enabled) return;
     for (const addr of [...this.paths.keys()]) {

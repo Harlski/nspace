@@ -126,8 +126,6 @@ import { DATA_FOLDER } from "./dataFolder.js";
 
 const dynamicRooms = new Map<string, DynamicRoomEntry>();
 
-export { JOIN_CODE_LENGTH as WALLET_ROOM_CODE_LENGTH };
-
 function ensureDataDir(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -726,13 +724,6 @@ export function allowActorRoomJoinSpawnEdit(
   if (entry.isOfficial) return false;
   if (!entry.ownerAddress) return false;
   return compactAddress(entry.ownerAddress) === actorCompact;
-}
-
-export function getDynamicRoomBackgroundHueDeg(roomId: string): number | null {
-  const id = normalizeRoomIdRaw(roomId);
-  const entry = dynamicRooms.get(id);
-  if (!entry || entry.deletedAt) return null;
-  return entry.backgroundHueDeg;
 }
 
 export function getDynamicRoomBackgroundState(roomId: string): {

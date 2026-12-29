@@ -13,12 +13,6 @@ export const INVITE_LOBBY_PREFIX = "invite-lobby-";
 /** Shared join code length for wallet rooms and Play Spaces (must match server/src/joinCode.ts). */
 export const JOIN_CODE_LENGTH = 6;
 
-/** @deprecated Use JOIN_CODE_LENGTH - kept for call-site clarity. */
-export const PLAY_SPACE_SLUG_LENGTH = JOIN_CODE_LENGTH;
-
-/** @deprecated Use JOIN_CODE_LENGTH - kept for call-site clarity. */
-export const WALLET_ROOM_CODE_LENGTH = JOIN_CODE_LENGTH;
-
 /** Play Space slugs minted before unification (mixed case, 8 chars). */
 export const LEGACY_PLAY_SPACE_SLUG_LENGTH = 8;
 

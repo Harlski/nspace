@@ -122,42 +122,6 @@ export function isOrthogonallyAdjacentToFloorTile(
   return Math.abs(t.x - blockX) + Math.abs(t.y - blockZ) === 1;
 }
 
-/**
- * Orthogonal path along tile centers (horizontal first, then vertical).
- * Same rules as the server when there are no obstacles.
- */
-export function manhattanPathTiles(
-  sx: number,
-  sy: number,
-  tx: number,
-  ty: number
-): FloorTile[] {
-  const path: FloorTile[] = [];
-  let x = sx;
-  let y = sy;
-  path.push({ x, y });
-  while (x !== tx) {
-    x += Math.sign(tx - x);
-    path.push({ x, y });
-  }
-  while (y !== ty) {
-    y += Math.sign(ty - y);
-    path.push({ x, y });
-  }
-  return path;
-}
-
-const DIRS8: readonly [number, number][] = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-  [1, 1],
-  [1, -1],
-  [-1, 1],
-  [-1, -1],
-];
-
 /** Cardinal-only for terrain floor (layer 0); matches server `pathfindTerrain`. */
 const DIRS4: readonly [number, number][] = [
   [1, 0],
@@ -166,109 +130,9 @@ const DIRS4: readonly [number, number][] = [
   [0, -1],
 ];
 
-function isPassableTile(
-  x: number,
-  y: number,
-  blocked: ReadonlySet<string>,
-  extraWalkable: ReadonlySet<string>,
-  roomId: string,
-  baseRemoved?: ReadonlySet<string> | null,
-  noWalkFloor?: ReadonlySet<string> | null
-): boolean {
-  if (!isWalkableTile(x, y, extraWalkable, roomId, baseRemoved, noWalkFloor)) return false;
-  if (blocked.has(tileKey(x, y))) return false;
-  return true;
-}
-
 const PATHFIND_MAX_STEPS = 500_000;
 /** Goal-side probe cap in {@link pathfindTerrain}; pockets larger than this fall back to A*. */
 const PATHFIND_GOAL_PROBE_MAX = 1024;
-
-/**
- * 8-neighbour BFS; diagonal steps require both flanking cardinals passable (no corner cutting).
- */
-export function pathfindTiles(
-  sx: number,
-  sy: number,
-  tx: number,
-  ty: number,
-  blocked: ReadonlySet<string>,
-  extraWalkable: ReadonlySet<string>,
-  roomId: string,
-  baseRemoved?: ReadonlySet<string> | null,
-  noWalkFloor?: ReadonlySet<string> | null
-): FloorTile[] | null {
-  const sk = tileKey(sx, sy);
-  const gk = tileKey(tx, ty);
-  if (
-    !isWalkableTile(sx, sy, extraWalkable, roomId, baseRemoved, noWalkFloor) ||
-    !isWalkableTile(tx, ty, extraWalkable, roomId, baseRemoved, noWalkFloor)
-  ) {
-    return null;
-  }
-  if (blocked.has(gk) || blocked.has(sk)) return null;
-
-  const queue: FloorTile[] = [{ x: sx, y: sy }];
-  const cameFrom = new Map<string, string | null>();
-  cameFrom.set(sk, null);
-  let steps = 0;
-
-  let queueHead = 0;
-  while (queueHead < queue.length) {
-    if (++steps > PATHFIND_MAX_STEPS) {
-      return null;
-    }
-    const cur = queue[queueHead++]!;
-    const ck = tileKey(cur.x, cur.y);
-    if (ck === gk) {
-      const out: FloorTile[] = [];
-      let k: string | null = gk;
-      while (k !== null) {
-        const [x, y] = k.split(",").map(Number);
-        out.unshift({ x: x!, y: y! });
-        k = cameFrom.get(k) ?? null;
-      }
-      return out;
-    }
-    for (const [dx, dy] of DIRS8) {
-      const nx = cur.x + dx;
-      const ny = cur.y + dy;
-      if (!isWalkableTile(nx, ny, extraWalkable, roomId, baseRemoved, noWalkFloor)) continue;
-      const nk = tileKey(nx, ny);
-      if (cameFrom.has(nk)) continue;
-      if (blocked.has(nk)) continue;
-      if (dx !== 0 && dy !== 0) {
-        if (
-          !isPassableTile(
-            cur.x + dx,
-            cur.y,
-            blocked,
-            extraWalkable,
-            roomId,
-            baseRemoved,
-            noWalkFloor
-          )
-        )
-          continue;
-        if (
-          !isPassableTile(
-            cur.x,
-            cur.y + dy,
-            blocked,
-            extraWalkable,
-            roomId,
-            baseRemoved,
-            noWalkFloor
-          )
-        )
-          continue;
-      }
-      cameFrom.set(nk, ck);
-      queue.push({ x: nx, y: ny });
-    }
-  }
-  return null;
-}
 
 /** Match server block vertical extent (world units). */
 const TERRAIN_BLOCK = 0.82;

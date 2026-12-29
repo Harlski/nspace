@@ -56,7 +56,6 @@ const AURA_KEY = "cosmeticAuraMesh";
 const AURA_PRESET_KEY = "cosmeticAuraPreset";
 const TRAIL_PRESET_KEY = "cosmeticTrailPreset";
 const TRAIL_PUFFS_KEY = "cosmeticTrailPuffs";
-const TRAIL_LAST_SPAWN_KEY = "cosmeticTrailLastSpawnAt";
 const TRAIL_GROUND_LAST_POS_KEY = "cosmeticTrailGroundLastPos";
 const TRAIL_LAST_SAMPLE_KEY = "cosmeticTrailLastSample";
 const MAT_BASE_OPACITY_KEY = "trailBaseOpacity";
@@ -447,7 +446,6 @@ export function disposeCosmeticTrailPuffs(group: THREE.Group): void {
     for (const mat of puff.materials) mat.dispose();
   }
   puffs.length = 0;
-  delete group.userData[TRAIL_LAST_SPAWN_KEY];
   delete group.userData[TRAIL_GROUND_LAST_POS_KEY];
   delete group.userData[TRAIL_LAST_SAMPLE_KEY];
   delete group.userData[TRAIL_DECAL_INDEX_KEY];
@@ -518,15 +516,13 @@ export function tickCosmeticTrailSpawn(
   y: number,
   z: number,
   moving: boolean,
-  now: number,
-  opts?: { forceSpawn?: boolean; spawnIntervalMs?: number }
+  now: number
 ): void {
   if (!presetId) return;
   const def = getCosmeticPrefabDef(presetId);
   if (!def || !isTrailPrefabDef(def)) return;
 
-  const alwaysSpawn = opts?.forceSpawn === true;
-  if (!alwaysSpawn && def.movementGated && !moving) return;
+  if (def.movementGated && !moving) return;
 
   layGroundRibbon(scene, group, def, x, y, z, trailPuffs(group), now);
 }
@@ -934,8 +930,7 @@ export function syncCosmeticLoadoutVfx(
     cosmeticAura?: string | null;
     cosmeticTrail?: string | null;
     cosmeticChatBubble?: string | null;
-  },
-  _movedRecently: boolean
+  }
 ): void {
   group.userData.cosmeticChatBubble = loadout.cosmeticChatBubble ?? null;
   ensureAura(group, loadout.cosmeticAura);
@@ -1035,11 +1030,8 @@ export function orientStaticPreviewTrail(group: THREE.Group, cameraYawRad: numbe
   if (stub) stub.rotation.y = PREVIEW_TRAIL_BASE_YAW + cameraYawRad;
 }
 
-export function tickCosmeticPreviewMotion(
-  _scene: THREE.Scene,
-  group: THREE.Group,
-  now: number,
-  _phaseRad: number
+export function tickCosmeticPreviewMotion(group: THREE.Group,
+  now: number
 ): boolean {
   group.position.x = 0;
   group.position.z = 0;

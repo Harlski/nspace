@@ -18,7 +18,7 @@ import {
 import { isBuildKind } from "../statsV2.js";
 import { deedWords } from "./deedWords.js";
 import type { HeatMap } from "./heat.js";
-import { isPitchRoom, Motion, num, tilesOf, type Stand, type Walk } from "./motion.js";
+import { isPitchRoom, Motion, num, tilesOf, type Walk } from "./motion.js";
 
 const REPEAT_CLICKS = 3;
 /** Longest pause between two clicks of the same burst. */
@@ -92,7 +92,6 @@ export type SessionRow = {
 export type ScanOutput = {
   heat?: HeatMap;
   onWalk?: (w: Walk) => void;
-  onStand?: (s: Stand) => void;
   onMark?: (m: Mark) => void;
   onRoom?: (roomId: string, atMs: number) => void;
   /** The room of the session before this one in the same visit. */
@@ -121,7 +120,6 @@ export class SessionScan {
 
   private readonly motion: Motion;
   private readonly rooms = new Set<string>();
-  private roomId = "";
   private startedAt: number;
   private endedAt: number | null = null;
   private lastAt: number;
@@ -159,10 +157,8 @@ export class SessionScan {
       },
       onStand: (s) => {
         out.heat?.stand(s, this.address);
-        out.onStand?.(s);
       },
       onRoom: (roomId, at) => {
-        this.roomId = roomId;
         this.rooms.add(roomId);
         out.onRoom?.(roomId, at);
       },
@@ -341,11 +337,6 @@ export class SessionScan {
       snags: this.blocked + this.repeats + this.mineLeft + this.mineEmpty + this.refused,
       lastSnagAt: this.lastSnagAt === -Infinity ? null : this.lastSnagAt,
     };
-  }
-
-  /** The room the player is in after the records so far. */
-  currentRoom(): string {
-    return this.roomId;
   }
 
   private mark(m: Mark): void {

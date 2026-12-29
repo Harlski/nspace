@@ -5,6 +5,9 @@ import { FIRE, FIRE_HEIGHT, FIRE_WIDTH } from "./voxelFire.js";
 const FACE_HEIGHT_TILES = 3;
 /** `billboardKind` of the Patrons board: a square frame, and room for the flames beside and above it. */
 export const PATRONS_BOARD_KIND = "patrons";
+/** `billboardKind` of the banner of a game, drawn by `communityGames/banner.ts`: a picture of 4 to 3, and the frame around it. */
+export const GAME_BANNER_KIND = "game";
+export const GAME_BANNER_BAR = 0.17;
 
 /**
  * Push the plane slightly along its **world-space** −normal so it sits off the floor /
@@ -32,6 +35,7 @@ export function billboardFaceSize(
     const cube = faceW / FIRE.frame;
     return { faceW: cube * FIRE_WIDTH, faceH: cube * FIRE_HEIGHT };
   }
+  if (kind === GAME_BANNER_KIND) return { faceW, faceH: (faceW - 2 * GAME_BANNER_BAR) * 0.75 + 2 * GAME_BANNER_BAR };
   const faceH = FACE_HEIGHT_TILES * blockSize;
   return { faceW, faceH };
 }
@@ -154,6 +158,7 @@ export function updateBillboardRootPose(
 }
 
 export function disposeBillboardRoot(root: THREE.Group): void {
+  (root.userData["billboardGone"] as (() => void) | undefined)?.();
   root.traverse((child: THREE.Object3D) => {
     if (child instanceof THREE.Mesh) {
       child.geometry.dispose();

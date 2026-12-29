@@ -3,11 +3,13 @@ import {
   PIXEL_ROOM_ID,
   normalizeRoomId,
 } from "../roomLayouts.js";
+import { isGameWorldRoomId } from "../gameWorlds.js";
 import { isTutorialRuntimeRoomId, isTutorialStagingRoomId } from "../tutorial/config.js";
 import {
   FIELD_ROOM_ID,
   isMatchPitchRoomId,
 } from "../worldcup/config.js";
+import { isHallRunRoomId } from "../hall/rooms.js";
 
 /**
  * Occupied (x,z) tile keys from a placed-obstacle map (`tileKey` or `blockKey`).
@@ -29,7 +31,7 @@ export function mosquitoTagOccupiedTileKeys(
 /** Rooms where Mosquito Tag must not run (other sports / lessons / boards). */
 export function mosquitoTagAllowedInRoom(roomId: string): boolean {
   const n = normalizeRoomId(roomId);
-  if (isMatchPitchRoomId(n)) return false;
+  if (isMatchPitchRoomId(n) || isGameWorldRoomId(n) || isHallRunRoomId(n)) return false;
   if (n === FIELD_ROOM_ID) return false;
   if (isTutorialRuntimeRoomId(n) || isTutorialStagingRoomId(n)) return false;
   if (n === PIXEL_ROOM_ID || n === CANVAS_ROOM_ID) return false;

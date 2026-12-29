@@ -2,7 +2,7 @@
 import { windowClosed, windowOpened } from "../ui/oneWindow.js";
 import { createFlagImg } from "../ui/flags.js";
 import { gameWindow, type GameWindow } from "../ui/window.js";
-import { COUNTRIES, countryName, flagEmoji } from "./countries.js";
+import { COUNTRIES } from "./countries.js";
 
 export type CountryPickerOptions = {
   parent: HTMLElement;
@@ -94,5 +94,3 @@ export function showCountryPickerModal(opts: CountryPickerOptions): void {
   // On a phone the keyboard would cover the list before anyone has seen it.
   if (!window.matchMedia("(pointer: coarse)").matches) search.focus();
 }
-
-export { countryName, flagEmoji };

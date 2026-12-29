@@ -7,7 +7,7 @@ import {
   CHAMBER_DEFAULT_SPAWN,
   CHAMBER_ROOM_ID,
 } from "../roomLayouts.js";
-import { TUTORIAL_ROOM_ID, TUTORIAL_STAGING_ROOM_ID } from "../tutorial/roomIds.js";
+import { TUTORIAL_STAGING_ROOM_ID } from "../tutorial/roomIds.js";
 
 /** Stable Unlock Pad instance id for the default Tutorial Path Pay band. */
 export const TUTORIAL_PATH_UNLOCK_PAD_INSTANCE_ID =
@@ -254,9 +254,4 @@ export function buildDefaultTutorialBootstrapShell(): BuildShell {
 export function isValidTutorialTemplateSourceRoom(roomId: string): boolean {
   const id = roomId.trim().toLowerCase();
   return id === TUTORIAL_STAGING_ROOM_ID;
-}
-
-export function isTutorialTemplateRuntimeRoom(roomId: string): boolean {
-  const id = roomId.trim().toLowerCase();
-  return id === TUTORIAL_ROOM_ID || id === TUTORIAL_STAGING_ROOM_ID;
 }

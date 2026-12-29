@@ -115,20 +115,6 @@ export function claimTile(x: number, z: number, address: string): { removedTile:
   return { removedTile };
 }
 
-/** Get the address that owns a tile, or null if unclaimed */
-export function getTileOwner(x: number, z: number): string | null {
-  const key = `${x},${z}`;
-  return claims[key] ?? null;
-}
-
-/** Get all claims as { x, z, address }[] */
-export function getAllClaims(): Array<{ x: number; z: number; address: string }> {
-  return Object.entries(claims).map(([key, address]) => {
-    const [x, z] = key.split(",").map(Number);
-    return { x: x!, z: z!, address };
-  });
-}
-
 /** Get all claims within room bounds */
 export function getClaimsInBounds(
   minX: number,
@@ -145,18 +131,6 @@ export function getClaimsInBounds(
       const [x, z] = key.split(",").map(Number);
       return { x: x!, z: z!, address };
     });
-}
-
-/** Count tiles claimed per player, return top N sorted descending */
-export function getTopPlayers(limit: number): Array<{ address: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const address of Object.values(claims)) {
-    counts.set(address, (counts.get(address) ?? 0) + 1);
-  }
-  return Array.from(counts.entries())
-    .map(([address, count]) => ({ address, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, limit);
 }
 
 /** Clear all claims (reset the canvas) */

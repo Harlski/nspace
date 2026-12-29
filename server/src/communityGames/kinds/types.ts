@@ -39,6 +39,39 @@ export interface Round {
   ownFinish(): boolean;
 }
 
+/** Somebody in a place: `p1`, `p2` and so on. While the place is there nobody else gets it. */
+export type GuestRef = `p${number}`;
+
+/**
+ * A place in a world of its own: people come and go one by one, without an invitation. It has no turns
+ * and no winner. What counts is how far each of them gets, in `points`. Most places have no end. One with
+ * {@link PlaceKind.place `rooms`} begins on the clock, and is over at some time.
+ */
+export interface Place {
+  /** They are here, and not in it yet: their screen may still be dark. */
+  enter(ref: GuestRef, now: number): void;
+  /** Lost the connection. {@link enter} is not called again when they are back. */
+  away(ref: GuestRef, now: number): void;
+  leave(ref: GuestRef, now: number): void;
+  move(ref: GuestRef, fn: string, args: unknown, now: number): MoveRefusal | null;
+  /** Ten times a second. */
+  tick(now: number): void;
+  /** What has happened since the last call, for everybody in it. Null: nothing. */
+  news(): Record<string, unknown> | null;
+  /** All of it, for somebody who comes in, and for a recording. */
+  view(now: number): Record<string, unknown>;
+  /** Only with `rooms`: it has come to its end. What there is to see stays. */
+  over?(): boolean;
+  /** Points made since the last call. `run`: how, once it is over, to be shown to others later on. */
+  runs(): { ref: GuestRef; points: number; run: unknown }[];
+  /** For the room they came from: up to `height` (0 to 1) and back, in `ms`. */
+  hops(): { ref: GuestRef; height: number; ms: number; turns: number }[];
+}
+
+/** `startsAt`: only with `rooms`. People are in it before that, and warm up. `mode`: only with `modes`. */
+export type PlaceOptions = { now: number; random: () => number; startsAt?: number; mode?: string };
+
+/** What every kind has. Each is a {@link RoundKind} or a {@link PlaceKind}. */
 export interface GameKind {
   readonly capability: string;
   readonly calls: readonly string[];
@@ -46,8 +79,25 @@ export interface GameKind {
   readonly parts: readonly string[];
   /** Problems in the `rules` of an addon.json, in words for its maker. Empty when it is fine. */
   problems(rules: Record<string, unknown>): string[];
+}
+
+/** A game for two, beside everybody else in the room they are in. */
+export interface RoundKind extends GameKind {
   start(rules: Record<string, unknown>, o: { first: Ref; now: number }): Round;
 }
+
+/**
+ * A place in a world of its own, for `place.most` people at a time. Without `rooms` it is always open.
+ * With them `count` rooms wait, and one begins every `everyMs`. `tenths`: points are tenths, 342 is 34.2.
+ * `modes`: ways to play it, of which everybody chooses one when they come. Each has people and marks of its
+ * own. The page of the game shows them and calls `place.mode`; until then they are in the first one.
+ */
+export interface PlaceKind extends GameKind {
+  readonly place: { readonly most: number; readonly tenths?: true; readonly modes?: readonly string[]; readonly rooms?: { readonly count: number; readonly everyMs: number } };
+  open(rules: Record<string, unknown>, o: PlaceOptions): Place;
+}
+
+export const isPlaceKind = (kind: GameKind): kind is PlaceKind => "place" in kind;
 
 /** Problems with the fields of `value`: missing (unless `optional`), unknown, or refused by their check. */
 export function fieldProblems(

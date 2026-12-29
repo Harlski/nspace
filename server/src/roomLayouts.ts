@@ -1,5 +1,5 @@
 /** Per-room rectangular base floor (integer tile indices, inclusive). */
-import { isPublicRoomsHallEnabled } from "./adminRuntimeSettingsStore.js";
+import { getConnectedModeSetting, isPublicRoomsHallEnabled } from "./adminRuntimeSettingsStore.js";
 import {
   getBuiltinRoomDisplayName,
   getBuiltinRoomIsPublic,
@@ -15,7 +15,6 @@ import {
   loadRoomRegistry,
   type RoomBackgroundNeutral,
 } from "./roomRegistry.js";
-import { walletDisplayName } from "./walletDisplayName.js";
 import {
   HUB_TO_DIRECTORY_DOOR,
   PUBLIC_DIRECTORY_DOOR,
@@ -31,6 +30,7 @@ import {
   FIELD_HUB_DOOR as WORLDCUP_FIELD_HUB_DOOR,
   isMatchPitchRoomId as isWorldcupMatchPitchId,
 } from "./worldcup/config.js";
+import { GAME_WORLD_BOUNDS, isGameWorldRoomId } from "./gameWorlds.js";
 import { isInviteLobbyRoomId as isDirectInviteLobbyId } from "./directInvite/config.js";
 import { PLAY_SPACE_BOUNDS } from "./directInvite/playSpaceLayout.js";
 import { TUTORIAL_ROOM_ID, TUTORIAL_STAGING_ROOM_ID } from "./tutorial/roomIds.js";
@@ -54,6 +54,7 @@ import { LAND_DISPLAY_NAME, LAND_HUB_DOOR, LAND_ROOM_ID } from "./land/config.js
 import { LAND_PLAZA } from "./land/rules.js";
 import { WILDS_BOUNDS, WILDS_HUB_DOOR, ZONES as WILDS_ZONES } from "./wilds/layout.js";
 import { OVERSPACE_BOUNDS, OVERSPACE_ROOM_ID } from "./wilds/overspace.js";
+import { EXPERIENCE_HALL_ROOM_ID, HALL_EXIT, hallBounds } from "./hall/rooms.js";
 
 const WILDS_ZONE_ROOM_IDS: ReadonlySet<string> = new Set(WILDS_ZONES.map((z) => z.roomId));
 
@@ -276,6 +277,7 @@ const BUILTIN_ROOM_IDS = new Set([
   OVERSPACE_ROOM_ID,
   // land: reserved even when disabled, for the same reason
   LAND_ROOM_ID,
+  EXPERIENCE_HALL_ROOM_ID,
 ]);
 loadRoomRegistry(BUILTIN_ROOM_IDS);
 
@@ -329,6 +331,9 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
       if (isCosmeticGalleryRoom(id)) {
         return { ...COSMETIC_GALLERY_BOUNDS };
       }
+      // hall: the Experience Hall, and the room of a run in there
+      const hall = hallBounds(id);
+      if (hall) return hall;
       // worldcup: field room + ephemeral 1v1 Match Pitches reuse the field bounds when enabled
       if (
         WORLDCUP_ENABLED &&
@@ -336,6 +341,7 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
       ) {
         return WORLDCUP_FIELD_BOUNDS;
       }
+      if (isGameWorldRoomId(id)) return GAME_WORLD_BOUNDS;
       // directInvite: ephemeral Play Space lounge (shared template, not the soccer pitch)
       if (isDirectInviteLobbyId(id)) {
         return playSpaceBoundsByRoomId.get(id) ?? PLAY_SPACE_BOUNDS;
@@ -429,6 +435,9 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
       },
     ];
   }
+  if (id === EXPERIENCE_HALL_ROOM_ID) {
+    return [{ ...HALL_EXIT, targetRoomId: CHAMBER_ROOM_ID, spawnX: CHAMBER_DEFAULT_SPAWN.x, spawnZ: CHAMBER_DEFAULT_SPAWN.z }];
+  }
   // worldcup: field room door back to the hub
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) {
     return [WORLDCUP_FIELD_HUB_DOOR];
@@ -436,8 +445,12 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
   return [];
 }
 
+/** hall: there is one while its switch is not off. Who may enter: `isClosedHall`. */
+const hallExists = (): boolean => getConnectedModeSetting("hallMode") !== "off";
+
 export function hasRoom(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
+  if (id === EXPERIENCE_HALL_ROOM_ID) return hallExists();
   if (WILDS_ZONE_ROOM_IDS.has(id) || id === OVERSPACE_ROOM_ID) return WILDS_ENABLED;
   if (id === LAND_ROOM_ID) return landExists();
   if (BUILTIN_ROOM_IDS.has(id)) return true;
@@ -578,6 +591,18 @@ export function listRoomDefinitions(): RoomDefinition[] {
           },
         ]
       : []),
+    ...(hallExists()
+      ? [
+          {
+            id: EXPERIENCE_HALL_ROOM_ID,
+            bounds: hallBounds(EXPERIENCE_HALL_ROOM_ID)!,
+            ownerAddress: null,
+            displayName: getBuiltinRoomDisplayName(EXPERIENCE_HALL_ROOM_ID, "Experience Hall"),
+            isPublic: getBuiltinRoomIsPublic(EXPERIENCE_HALL_ROOM_ID),
+            isBuiltin: true as const,
+          },
+        ]
+      : []),
     // Always list Tutorial / Tutorial Staging so layout + admin teleporter preview work
     // even when the learner flow is off (TUTORIAL_ENABLED / admin toggle). Catalog UIs
     // still hide these rooms; forcing incomplete Pay wallets remains feature-gated.
@@ -612,11 +637,6 @@ export function listRoomDefinitions(): RoomDefinition[] {
       backgroundNeutral: r.backgroundNeutral,
     })),
   ];
-}
-
-/** Default display name for a new player room, e.g. `NQ12ABCD's room`. */
-export function defaultRoomDisplayName(ownerAddress: string): string {
-  return `${walletDisplayName(ownerAddress)}'s room`;
 }
 
 /** Side limits (tiles) for rooms made from the create form. Mirrored in client `roomLayouts.ts`. */

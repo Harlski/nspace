@@ -39,6 +39,7 @@ export class Basics implements RoomPart {
   private roomId = "";
   private sky: { state: DayNightState; from: number } | null = null;
   private skyShown: number | null = null;
+  private lookShown: DayNightState["look"];
 
   constructor(private readonly game: Game) {
     this.mining = mountMiningFx(game);
@@ -81,9 +82,12 @@ export class Basics implements RoomPart {
     }
     this.states.clear();
     const phase = this.sky && phaseAfter(this.sky.state, t - this.sky.from);
-    if (phase === this.skyShown || (phase !== null && this.skyShown !== null && Math.abs(phase - this.skyShown) < SKY_STEP)) return;
+    const look = this.sky?.state.look;
+    const near = phase !== null && this.skyShown !== null && Math.abs(phase - this.skyShown) < SKY_STEP;
+    if (look === this.lookShown && (near || phase === this.skyShown)) return;
     this.skyShown = phase;
+    this.lookShown = look;
     // The time of day comes from the recording, not from how long this page has been open.
-    void this.dayNight.show(phase === null ? undefined : { phase, cycleMs: null });
+    void this.dayNight.show(phase === null ? undefined : { phase, cycleMs: null, look });
   }
 }

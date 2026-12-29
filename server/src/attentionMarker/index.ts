@@ -178,23 +178,11 @@ export function clearRoomAttentionMarkers(
   store.delete(roomId);
 }
 
-/** Snapshot for persistence / Build Shell (stable sort). */
-export function serializeAttentionMarkers(
-  store: AttentionMarkerStore,
-  roomId: string
-): AttentionMarker[] {
-  return listAttentionMarkers(store, roomId);
-}
-
 /** Process-wide store used by rooms / persistence / Build Shell adapters. */
 const globalAttentionMarkerStore = createAttentionMarkerStore();
 
 export function getAttentionMarkerStore(): AttentionMarkerStore {
   return globalAttentionMarkerStore;
-}
-
-export function _resetAttentionMarkerStoreForTests(): void {
-  globalAttentionMarkerStore.clear();
 }
 
 export function listRoomAttentionMarkers(roomId: string): AttentionMarker[] {

@@ -24,9 +24,7 @@ export function isMobileBrowserPlayFallbackActive(): boolean {
   if (import.meta.env.VITE_MOBILE_BROWSER_PLAY === "0") return true;
   if (typeof window === "undefined") return false;
   const raw = new URLSearchParams(location.search).get("mobileBrowserPlay");
-  if (raw === "0" || raw === "false") return true;
-  if (raw === "1" || raw === "true") return false;
-  return false;
+  return raw === "0" || raw === "false";
 }
 
 export function shouldUseMobileBrowserPlay(): boolean {

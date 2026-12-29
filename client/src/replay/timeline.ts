@@ -137,6 +137,21 @@ function withWindows(marks: readonly Mark[], trace: Trace | null, roomAt: (t: nu
   return [...marks, ...opened].sort((a, b) => a.t - b.t);
 }
 
+/** From the start of each community game to its end: the log has nothing of what is done in it. */
+function gamesIn(marks: readonly Mark[], end: number): { t0: number; t1: number }[] {
+  const out: { t0: number; t1: number }[] = [];
+  let began: number | null = null;
+  for (const m of marks) {
+    if (m.kind === "community_game_start") began ??= m.t;
+    else if (m.kind === "community_game_end" && began !== null) {
+      out.push({ t0: began, t1: m.t + BUSY_AFTER_MS });
+      began = null;
+    }
+  }
+  // They are in it still.
+  return began === null ? out : [...out, { t0: began, t1: end }];
+}
+
 /** One visit, by time. Everything here is a lookup, so any moment can be jumped to. */
 export class Timeline {
   readonly start: number;
@@ -175,6 +190,7 @@ export class Timeline {
     const spans = [
       ...this.walks.map((w) => ({ t0: w.t0 - BUSY_BEFORE_MS, t1: w.t1 + BUSY_AFTER_MS })),
       ...this.marks.map((m) => ({ t0: m.t - BUSY_BEFORE_MS, t1: m.t + BUSY_AFTER_MS })),
+      ...gamesIn(this.marks, this.end),
     ].sort((a, b) => a.t0 - b.t0);
     const busy: { t0: number; t1: number }[] = [];
     for (const s of spans) {

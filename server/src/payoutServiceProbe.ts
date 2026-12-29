@@ -97,11 +97,7 @@ function computeStatusTone(
   api: PayoutApiProbe
 ): SidecarStatusTone {
   if (!health.ok) return "error";
-  if (api.skipReason === "no_secret_on_game_server") return "warn";
-  if (api.attempted && !api.ok) return "warn";
-  if (health.ok && api.ok) return "ok";
-  if (health.ok) return "warn";
-  return "error";
+  return api.ok ? "ok" : "warn";
 }
 
 /**
@@ -151,7 +147,6 @@ export async function probePayoutService(
 
   if (!secret) {
     api.skipReason = "no_secret_on_game_server";
-    api.attempted = false;
     const statusTone = computeStatusTone(health, api);
     return {
       configured: true,

@@ -431,7 +431,7 @@ export function analyticsV2PageHtml(): string {
       var i = Math.min(HEAT.length - 1, Math.floor((v / max) * (HEAT.length - 1) + 0.0001));
       return HEAT[i];
     }
-    function renderHeat(el, heat, days) {
+    function renderHeat(el, heat) {
       var names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
       var order = [1, 2, 3, 4, 5, 6, 0];
       var max = 0;
@@ -685,7 +685,7 @@ export function analyticsV2PageHtml(): string {
       if (t.deadLetters) tiles += tile("Failed payouts", "⚠ " + fmtInt(t.deadLetters), t.deadLetters, p.deadLetters, "dead letters", false);
       document.getElementById("tiles").innerHTML = tiles;
 
-      var heatBest = renderHeat(document.getElementById("heat"), d.heatmap, d.days);
+      var heatBest = renderHeat(document.getElementById("heat"), d.heatmap);
 
       var single = d.days === 1;
       document.getElementById("playersTitle").textContent = single ? "Players by hour" : "Players per day";

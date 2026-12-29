@@ -6,9 +6,6 @@ import {
 } from "./roomLayouts.js";
 import { isUnlockPadPassableForMover } from "./unlockPad/index.js";
 
-/** Integer tile indices on the floor plane: x = column (world X), y = row (world Z). */
-export type FloorTile = { x: number; y: number };
-
 export type FloorBrushSize = 1 | 2;
 
 /** Tile coords covered by an N×N floor brush anchored at the picked tile. */
@@ -155,27 +152,6 @@ export function tileHasPlacedBlocks(
 ): boolean {
   for (let y = 0; y <= STACK_MAX_LEVEL; y++) if (placed.has(blockKey(x, z, y))) return true;
   return false;
-}
-
-export function manhattanPathTiles(
-  sx: number,
-  sz: number,
-  tx: number,
-  tz: number
-): { x: number; z: number }[] {
-  const path: { x: number; z: number }[] = [];
-  let x = sx;
-  let z = sz;
-  path.push({ x, z });
-  while (x !== tx) {
-    x += Math.sign(tx - x);
-    path.push({ x, z });
-  }
-  while (z !== tz) {
-    z += Math.sign(tz - z);
-    path.push({ x, z });
-  }
-  return path;
 }
 
 /** Cardinal-only: used for terrain floor (layer 0) so path segments never cut L-corners in 3D. */

@@ -22,17 +22,17 @@ One folder, `addons/<id>/`: `addon.json` and a `frontend/` folder. It needs no b
 
 | Part | Who writes it | Where it runs |
 |------|---------------|---------------|
-| Front end | You | In a sandboxed frame without an origin, inside a panel that the game draws and labels with the addon's name |
+| Front end | You | In a sandboxed frame without an origin, inside a panel that the game draws and labels with the addon's name, or over the whole window, below the people and the way out that Space draws, in a [world of its own](worlds.md) |
 | Bridge | Platform | A message channel between the frame and the game client. The frame's only way in or out |
-| System functions | Platform | On the game server. So far: turn-based boards, sealed choices, and a piece that moves |
-| Invitation | Platform | Invite, accept, decline, watch, leave, rematch and the result, drawn by the game. The frame loads only after a player accepts or taps Watch |
+| System functions | Platform | On the game server. So far: turn-based boards, sealed choices, a piece that moves, and two with a [world of their own](worlds.md): caves in the dark, and a great cloth that is an [open place](open-places.md) |
+| Invitation | Platform | Invite, accept, decline, watch, leave, rematch and the result, drawn by the game. The frame loads only after a player accepts or taps Watch. A world of its own has no invitation: its frame loads when a player goes in |
 
 **Your front end is never trusted, because a player can change what their browser sends.** Each call arrives as the player whose browser sent it, and the server cannot tell the addon's own call from one made by hand. So:
 
 - A call only **asks** for one move, on that player's own behalf: place a piece, submit a choice. Starting, joining and leaving are not calls of the frame.
 - What defines the game (board size, what wins, seconds per turn) is written down in `rules` in `addon.json`, by picking a `kind` of game and its **named settings**. There are no conditions, formulas or event handlers. It is reviewed, and the server runs it. It never comes from a call.
 
-**Anyone can start a 1v1 game** with somebody in the same room, and both stay in the world. Hosted games, such as a quiz, are planned: the room's owner starts them in their own room.
+**Anyone can start a 1v1 game** with somebody in the same room, and both stay in the world. A kind with a [world of its own](worlds.md) is joined by whoever goes in, from any room and without an invitation, and brings each of them back to where they stood. Hosted games, such as a quiz, are planned: the room's owner starts them in their own room.
 
 `addon.json` declares `id`, `version`, `apiVersion`, `icon`, `frontend`, `kind`, `capabilities`, `calls` (the system functions it uses), `rules`, `storage`, `budgets`, `strings` and `dependencies`. What is not declared is refused. Every field and setting is in [Making a game](making-a-game.md#addonjson).
 
@@ -68,10 +68,10 @@ It does what its outline says and nothing else, and it feels like Space.
 | FTH-02 | MUST | A scripted run shows the behavior the outline describes. | recording |
 | FTH-03 | MUST | Nobody is entered without agreeing. Bystanders keep walking, chatting and building as before. | recording |
 | FTH-04 | MUST | The diff contains nothing unrelated. | reading |
-| FTH-05 | MUST | Stays in the room it was started in, and players can keep walking and chatting. A player is in one game at a time. 1v1 games run beside each other; a hosted game counts as the room's one activity, like Mosquito Tag. | recording |
+| FTH-05 | MUST | Stays in the room it was started in, and players can keep walking and chatting. Only a kind with a [world of its own](worlds.md) takes them somewhere else: those who chose it, and back to where they stood. Jumping into a banner is choosing it. A player is in one game at a time. 1v1 games run beside each other; a hosted game counts as the room's one activity, like Mosquito Tag. | recording |
 | FTH-06 | MUST | Player-visible text comes from `strings`, `en` complete, in a few words rather than a tutorial ([localization.md](../localization.md)). | reading |
-| FTH-07 | MUST | Works on a phone in portrait: nothing cut off, safe areas respected. | recording |
-| FTH-08 | SHOULD | Fits [ui-styling.md](../ui-styling.md): the world stays the focus, and the panel is small and short-lived. It does not keep the keyboard, so walking still works. | recording |
+| FTH-07 | MUST | Works on a phone in portrait: nothing cut off, safe areas respected. With a world of its own also in landscape, with the phone turned in the middle, with a mouse and with keys, for one player and for as many as `lobby.most` says. | recording |
+| FTH-08 | SHOULD | Fits [ui-styling.md](../ui-styling.md): the world stays the focus, and the panel is small and short-lived. It does not keep the keyboard, so walking still works. A world of its own may look like nothing else in Space, but the way back stays in sight and free. | recording |
 | FTH-09 | SHOULD | Docs are complete, and known limits are stated, including what the numbers do not show. | reading |
 
 ## SEC: not malicious

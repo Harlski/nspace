@@ -149,31 +149,3 @@ export function footprintTiles(
   }
   return tiles;
 }
-
-/** World tile coords for each obstacle after stamp (matches server placement). */
-export function designStampWorldObstacles(
-  anchorX: number,
-  anchorZ: number,
-  snapshot: DesignSnapshotV1,
-  footprintW: number,
-  footprintD: number,
-  yawSteps: number
-): { x: number; z: number; y: number }[] {
-  const ax = Math.floor(anchorX);
-  const az = Math.floor(anchorZ);
-  const yaw = ((Math.floor(yawSteps) % 4) + 4) % 4;
-  return snapshot.obstacles.map((obs) => {
-    const { dx, dz } = rotateDesignOffset(
-      obs.dx,
-      obs.dz,
-      footprintW,
-      footprintD,
-      yaw
-    );
-    return {
-      x: ax + dx,
-      z: az + dz,
-      y: Math.max(0, Math.min(2, Math.floor(obs.y))),
-    };
-  });
-}

@@ -30,8 +30,6 @@ const ANSWERED_MS = 450;
 
 type Tile = { x: number; z: number; y?: number; half?: boolean; quarter?: boolean; die?: unknown };
 
-export type Feel = ReturnType<typeof mountFeel>;
-
 export function mountFeel(game: Game, sound: GameSound, me: () => string) {
   const still = prefersReducedMotion;
   const bodies = new Bodies(game);

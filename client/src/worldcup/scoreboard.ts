@@ -48,7 +48,6 @@ export class WorldcupScoreboard {
   private topCountries: CountryGoals[] = [];
   private selfCountry: string | null = null;
   private prevWinner: string | null = null;
-  private visible = false;
   private collapsed = false;
   private chipLayout = false;
   private modal: GameWindow | null = null;
@@ -261,22 +260,13 @@ export class WorldcupScoreboard {
   }
 
   setVisible(visible: boolean): void {
-    this.visible = visible;
     this.root.style.display = visible ? "block" : "none";
     if (!visible) this.closeLeaderboardModal();
-  }
-
-  isVisible(): boolean {
-    return this.visible;
   }
 
   setSelfCountry(code: string | null): void {
     this.selfCountry = code ? code.toUpperCase() : null;
     this.renderFlagButton();
-  }
-
-  getSelfCountry(): string | null {
-    return this.selfCountry;
   }
 
   setLeaderboard(top: CountryGoals[]): void {

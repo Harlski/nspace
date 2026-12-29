@@ -63,6 +63,7 @@ World state is persisted to `./data/` on your host machine (mapped to `/app/serv
 - `world-state.json` - Placed blocks, extra floors, spawn positions
 - `signboards.json` - Player-created signposts
 - `canvas-claims.json` - Canvas room tile claims
+- `place-records.json` - Best results and earlier runs in open places of community games
 - `events/` - Gameplay event logs
 
 This volume ensures your data survives container restarts.
@@ -87,7 +88,7 @@ The **`payment-intent`** service is a **separate** Node container from `nspace` 
 | `GET` | `/v1/intents/:intentId` | Read status |
 | `POST` | `/v1/intents/:intentId/verify` | Body `{ "txHash": "…" }` → `{ ok, intent, chainMessage? }`; checks recipient, sender = payer, value ≥ quoted amount, memo matches, confirmations |
 
-**Extending:** register new `PaymentFeatureHandler` modules (see `payment-intent-service/src/features/`). Built-in kinds include `nspace.test.min` (integration tests), **`nspace.billboard.slot`** (paid Hub billboard campaigns — quote via `BILLBOARD_SLOT_NIM` or `BILLBOARD_SLOT_NIM_LUNA` on the payment-intent service), **`nspace.cosmetic.unlock`** (cosmetic shop — `featurePayload.amountLuna` + `cosmeticSku` from game server at intent create), **`nspace.unlock_pad`** (paid Unlock Pad crossing — `featurePayload.roomId`, `instanceId`, `amountLuna`), and reserved stubs `nspace.username.exclusive`, `nspace.teleporter.purchase`. **`nspace.land.grant`** (land) and **`nspace.membership`** (`featurePayload.level`, `months`, `amountLuna`) are priced by the game server. After adding a feature kind, rebuild and recreate the `payment-intent` container so `/v1/intents` recognizes it.
+**Extending:** register new `PaymentFeatureHandler` modules (see `payment-intent-service/src/features/`). Built-in kinds include `nspace.test.min` (integration tests), **`nspace.billboard.slot`** (paid Hub billboard campaigns — quote via `BILLBOARD_SLOT_NIM` or `BILLBOARD_SLOT_NIM_LUNA` on the payment-intent service), **`nspace.cosmetic.unlock`** (cosmetic shop — `featurePayload.amountLuna` + `cosmeticSku` from game server at intent create), **`nspace.unlock_pad`** (paid Unlock Pad crossing — `featurePayload.roomId`, `instanceId`, `amountLuna`). **`nspace.land.grant`** (land) and **`nspace.membership`** (`featurePayload.level`, `months`, `amountLuna`) are priced by the game server. After adding a feature kind, rebuild and recreate the `payment-intent` container so `/v1/intents` recognizes it.
 
 **Billboard campaigns (game server):** set `PAYMENT_INTENT_SERVICE_URL` + `PAYMENT_INTENT_API_SECRET` on the game server; optional `BILLBOARD_SLOT_NIM` (default **10**), `BILLBOARD_SLOT_DURATION_DAYS` (default **7**), `CAMPAIGN_STORE_SQLITE_PATH` (default `server/data/campaigns.sqlite`). Players manage campaigns at **`/advertise`**.
 

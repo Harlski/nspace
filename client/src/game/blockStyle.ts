@@ -33,15 +33,6 @@ export function clampColorRgb(v: number): number {
   return Math.max(0, Math.min(0xffffff, n));
 }
 
-/** Parse `#RRGGBB` or `RRGGBB`; returns `fallback` when invalid. */
-export function parseColorRgbHex(
-  raw: string,
-  fallback: number = DEFAULT_BLOCK_COLOR_RGB
-): number {
-  const parsed = tryParseColorRgbHex(raw);
-  return parsed ?? fallback;
-}
-
 /** Strict parse: `#RGB` or `#RRGGBB` (optional `#`). */
 export function tryParseColorRgbHex(raw: string): number | null {
   const v = raw.trim().replace(/^#/, "");
@@ -118,11 +109,6 @@ export function resolveTeleporterPillarColorRgb(props: {
     return c;
   }
   return TELEPORTER_DEFAULT_PILLAR_COLOR_RGB;
-}
-
-/** @deprecated Use {@link resolveBlockColorRgb}. */
-export function blockColorHex(colorId: number): number {
-  return legacyPaletteRgb(colorId);
 }
 
 /** HSL with `h`,`s`,`l` in 0–1; returns sRGB 0–255 per channel. */

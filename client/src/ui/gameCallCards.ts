@@ -16,8 +16,11 @@ export type GameCall = {
   x: number;
   y: number;
   community?: {
-    /** `asked`: a personal invitation to this player. `watch`: a running game, shown below the player. */
-    mode: "open" | "asked" | "watch";
+    /**
+     * `asked`: a personal invitation to this player. `watch`: a running game, shown below the player.
+     * `place`: the world of a game that somebody of this room is in. `gameId` is the addon then.
+     */
+    mode: "open" | "asked" | "watch" | "place";
     gameId: string;
     icon: string;
     title: string;
@@ -29,7 +32,7 @@ export type GameCall = {
   waving?: string;
 };
 
-export type GameCallAction = "accept" | "decline" | "join" | "start" | "cancel" | "watch";
+export type GameCallAction = "accept" | "decline" | "join" | "start" | "cancel" | "watch" | "enter";
 
 export type GameCallHandler = (
   action: GameCallAction,
@@ -64,6 +67,7 @@ export function gameCallButtons(
       tone,
       disabled: false,
     });
+    if (mode === "place") return [make("enter", "gameCall.join", "go")];
     if (mode === "watch") return [make("watch", "games.watch", "quiet")];
     if (call.isSelf) return [make("cancel", "gameCall.cancel", "quiet")];
     const accept = make("accept", "gameCall.accept", "go");
@@ -112,6 +116,9 @@ export function gameCallButtons(
     },
   ];
 }
+
+/** Below the player instead of over their head. */
+const hangs = (call: GameCall): boolean => call.community?.mode === "watch" || call.community?.mode === "place";
 
 type Card = { el: HTMLDivElement; sig: string; half: number; height: number };
 
@@ -179,7 +186,7 @@ export class GameCallCards {
         card.height = body.offsetHeight;
       }
       // The card stays on the screen; its tail keeps pointing at the player.
-      const shift = cardShift(this.room, card, call.x, call.y, call.community?.mode === "watch");
+      const shift = cardShift(this.room, card, call.x, call.y, hangs(call));
       card.el.style.setProperty("--shift", `${shift.x.toFixed(1)}px`);
       card.el.style.setProperty("--shift-y", `${shift.y.toFixed(1)}px`);
       card.el.style.transform = `translate(${call.x.toFixed(1)}px, ${call.y.toFixed(1)}px)`;
@@ -211,7 +218,7 @@ export class GameCallCards {
   }
 
   private fill(el: HTMLDivElement, call: GameCall): void {
-    el.className = `game-call game-call--${call.kind}${call.isSelf ? " game-call--self" : ""}${call.community ? ` game-call--${call.community.mode}` : ""}`;
+    el.className = `game-call game-call--${call.kind}${call.isSelf ? " game-call--self" : ""}${call.community ? ` game-call--${hangs(call) ? "watch" : call.community.mode}` : ""}`;
     const body = document.createElement("div");
     body.className = "game-call__card";
 

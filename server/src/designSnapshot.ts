@@ -2,7 +2,7 @@
  * Portable design snapshots (object prefabs and room regions).
  */
 import type { TerrainProps } from "./grid.js";
-import { blockKey, normalizeCubeRotation } from "./grid.js";
+import { normalizeCubeRotation } from "./grid.js";
 
 export const DESIGN_SNAPSHOT_SCHEMA = 1 as const;
 
@@ -132,7 +132,7 @@ export function captureDesignSnapshot(
   extraFloor: RoomExtraFloorMap | undefined,
   baseFloorColors: RoomBaseFloorColorMap | undefined,
   bbox: DesignBbox
-): { snapshot: DesignSnapshotV1; obstacleCount: number } | { error: string } {
+): { snapshot: DesignSnapshotV1; obstacleCount: number } {
   const obstacles: DesignSnapshotObstacle[] = [];
   for (const [key, props] of placed) {
     const parts = key.split(",").map(Number);
@@ -237,14 +237,4 @@ export function rotatedFootprint(
   const q = ((Math.floor(yawSteps) % 4) + 4) % 4;
   if (q % 2 === 1) return { w: d, d: w };
   return { w, d };
-}
-
-export function absoluteObstacleKey(
-  anchorX: number,
-  anchorZ: number,
-  dx: number,
-  dz: number,
-  y: number
-): string {
-  return blockKey(anchorX + dx, anchorZ + dz, y);
 }

@@ -12,7 +12,6 @@ const STORE_FILE = process.env.PLAYER_PROFILE_STORE_FILE
   : path.join(DATA_FOLDER, "player-profiles.json");
 
 export const USERNAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-export const USERNAME_PROMPT_MAX_DEFERRALS = 5;
 export { USERNAME_MAX_LEN, USERNAME_MIN_LEN } from "./usernamePolicy.js";
 
 export type TutorialLastStep = "mine" | "pay" | "exit";

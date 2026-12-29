@@ -277,7 +277,7 @@ describe("multi-waypoint Path Playback", () => {
     let target = { x: 0, z: 0 };
     const xs: number[] = [];
     for (let dt = 0; dt <= 500; dt += 25) {
-      const { pose, pathRemaining } = remotePoseFromMoveOrder({
+      const { pose } = remotePoseFromMoveOrder({
         order,
         startY: 0,
         nowMs: order.startAtMs + dt,

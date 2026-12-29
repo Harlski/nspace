@@ -126,10 +126,6 @@ export function isPassiveSlot(slot: CosmeticSlot): slot is PassiveSlot {
   return slot !== "deployable";
 }
 
-export function slotForPreset(presetId: string): CosmeticSlot | null {
-  return getCosmeticPreset(presetId)?.slot ?? null;
-}
-
 export function clampDeployParam(
   field: keyof DeployDefaults,
   value: number

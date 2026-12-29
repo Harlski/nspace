@@ -106,9 +106,3 @@ export function notifyPayoutDeadLetterAnalytics(opts: {
     },
   });
 }
-
-/** Test helper: point callbacks at a mock server. */
-export function setAnalyticsCallbackForTests(baseUrl: string | null, secret: string): void {
-  callbackBaseUrl = baseUrl;
-  callbackSecret = secret;
-}

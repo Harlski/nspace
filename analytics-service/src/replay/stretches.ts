@@ -41,7 +41,7 @@ const COUNTS: ReadonlySet<string> = new Set(["mine", "build", "play", "chat", "w
 type Part = { roomId: string; t0: number; t1: number };
 
 /** Mining, building or playing runs. Talking in the middle of one does not end it. */
-function busyRuns(marks: readonly Mark[]): Stretch[] {
+function busyRuns(rooms: readonly Part[], marks: readonly Mark[]): Stretch[] {
   const runs: Stretch[] = [];
   const add = (m: Mark, k: "mine" | "build" | "play" | "talk"): void => {
     const last = runs[runs.length - 1];
@@ -51,9 +51,19 @@ function busyRuns(marks: readonly Mark[]): Stretch[] {
       last.n += n;
     } else runs.push({ k, roomId: m.roomId, t0: m.t, t1: m.t, n });
   };
+  let began: number | null = null;
   for (const m of marks) {
     const k = DOING[m.k];
-    if (k && k !== "talk") add(m, k);
+    if (!k || k === "talk") continue;
+    if (m.kind === "community_game_start") began = m.t;
+    if (m.kind === "community_game_end" && began !== null) {
+      // The log has only the two ends of a game. In between they played.
+      const part = rooms.find((r) => r.roomId === m.roomId && m.t >= r.t0 && m.t <= r.t1);
+      const last = runs[runs.length - 1];
+      if (last?.k !== "play" || last.roomId !== m.roomId) runs.push({ k: "play", roomId: m.roomId, t0: Math.max(began, part?.t0 ?? began), t1: m.t, n: 1 });
+      else Object.assign(last, { t1: m.t, n: last.n + 1 });
+      began = null;
+    } else add(m, k);
   }
   const work = runs.splice(0);
   for (const m of marks) {
@@ -65,7 +75,7 @@ function busyRuns(marks: readonly Mark[]): Stretch[] {
 /** `rooms`, `walks` and `marks` of one visit, each in order. */
 export function stretchesOf(rooms: readonly Part[], walks: readonly Walk[], marks: readonly Mark[]): Stretch[] {
   const out: Stretch[] = [];
-  const runs = busyRuns(marks);
+  const runs = busyRuns(rooms, marks);
   const fill = (part: Part, t0: number, t1: number): void => {
     // Everything that happened in the gap, to find the quiet parts of it.
     const busy = [

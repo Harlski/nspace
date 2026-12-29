@@ -45,6 +45,7 @@ export function scheduleWildsPersist(get: () => WildsSnapshot): void {
   if (!timer) timer = setTimeout(flush, 1000);
 }
 
+/** What is still waiting, now: before the server stops. */
 export function flushWildsPersistNow(): void {
   if (timer) clearTimeout(timer);
   flush();

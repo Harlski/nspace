@@ -52,12 +52,6 @@ export function normalizeUnlockPadConfig(
   };
 }
 
-export function isUnlockPadTerrain(
-  p: UnlockPadTerrain | null | undefined
-): p is UnlockPadTerrain & { unlockPad: UnlockPadConfig } {
-  return Boolean(p?.unlockPad && normalizeUnlockPadConfig(p.unlockPad));
-}
-
 export {
   clearUnlockPadGrantsForInstance,
   clearUnlockPadGrantsForWalletInRoom,

@@ -70,6 +70,3 @@ export const FIELD_GOALS = [
   { id: "west", minX: -10, maxX: -9, minZ: -2, maxZ: 2 },
   { id: "east", minX: 9, maxX: 10, minZ: -2, maxZ: 2 },
 ] as const;
-
-/** ISO 3166-1 alpha-2 code -> { name, flag emoji }. Used by the country picker. */
-export type CountryInfo = { code: string; name: string; flag: string };

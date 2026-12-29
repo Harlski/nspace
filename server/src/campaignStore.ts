@@ -973,46 +973,6 @@ export function grantCampaignAdminCredit(
   return getCampaignById(campaignId);
 }
 
-/** @deprecated use approveCampaign - kept for migration references */
-export function activateCampaign(
-  id: string,
-  patch: {
-    billboardId: string;
-    roomId: string;
-    anchorX: number;
-    anchorZ: number;
-    expiresAtMs: number;
-    txHash: string;
-  }
-): CampaignPublic | null {
-  const now = Date.now();
-  const info = requireDb()
-    .prepare(
-      `UPDATE campaigns SET
-        status = 'active',
-        billboard_id = ?,
-        room_id = ?,
-        anchor_x = ?,
-        anchor_z = ?,
-        expires_at_ms = ?,
-        tx_hash = ?,
-        updated_at_ms = ?
-       WHERE id = ? AND status IN ('pending_approval')`
-    )
-    .run(
-      patch.billboardId,
-      patch.roomId,
-      patch.anchorX,
-      patch.anchorZ,
-      patch.expiresAtMs,
-      patch.txHash.trim(),
-      now,
-      id.trim()
-    );
-  if (info.changes === 0) return null;
-  return getCampaignById(id);
-}
-
 export type CampaignVisibilityDebitResult = "debited" | "expired" | "skipped";
 
 /** Debits prepaid balance from verified on-screen milliseconds (approved campaigns only). */
@@ -1084,46 +1044,4 @@ export function listCampaignsDueForExpiry(nowMs: number): CampaignPublic[] {
     )
     .all(nowMs) as CampaignRow[];
   return rows.map(rowToPublic);
-}
-
-/** @deprecated rotation sets replace per-slot occupancy */
-export function listActiveCarouselCampaigns(): CampaignPublic[] {
-  const rows = requireDb()
-    .prepare(
-      `SELECT * FROM campaigns
-       WHERE status = 'approved' AND placement_mode = ?`
-    )
-    .all(CAMPAIGN_PLACEMENT_ACTIVE_CAROUSEL) as CampaignRow[];
-  return rows.map(rowToPublic);
-}
-
-/** @deprecated rotation sets replace fixed Hub slot tracking */
-export function listOccupiedCompetitionSlots(): Array<{
-  roomId: string;
-  anchorX: number;
-  anchorZ: number;
-}> {
-  const rows = requireDb()
-    .prepare(
-      `SELECT room_id, anchor_x, anchor_z FROM campaigns
-       WHERE status = 'approved' AND room_id IS NOT NULL
-         AND anchor_x IS NOT NULL AND anchor_z IS NOT NULL`
-    )
-    .all() as Array<{
-    room_id: string;
-    anchor_x: number;
-    anchor_z: number;
-  }>;
-  return rows.map((r) => ({
-    roomId: r.room_id,
-    anchorX: r.anchor_x,
-    anchorZ: r.anchor_z,
-  }));
-}
-
-export function findCampaignByIntentId(intentId: string): CampaignPublic | null {
-  const row = requireDb()
-    .prepare(`SELECT * FROM campaigns WHERE intent_id = ?`)
-    .get(intentId.trim()) as CampaignRow | undefined;
-  return row ? rowToPublic(row) : null;
 }

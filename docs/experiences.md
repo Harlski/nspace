@@ -1,6 +1,6 @@
 # Experiences
 
-The owner of a room can build one experience in it: a race, a puzzle, a treasure hunt, a task to solve together, or a game between teams. They place parts on the floor, and connect what opens what. Nobody writes a script, and nothing in it costs or pays NIM.
+The owner of a room can build one experience in it: a race, a puzzle, a treasure hunt, a task to solve together, or a game between teams. They place parts on the floor, and connect what opens what. Nobody writes a script, and nothing in it costs or pays NIM. The games of the server itself are in [experience-hall.md](experience-hall.md).
 
 | Part | Where |
 |------|-------|
@@ -37,6 +37,7 @@ The owner of a room can build one experience in it: a race, a puzzle, a treasure
 | | Checkpoint | taken in order; **Back to checkpoint** returns there. Several with the same number count as one line | order |
 | | Finish | ends the run for who has all checkpoints | what has to be on, points |
 | | Wall | nobody of a run gets through. A straight line, or the four sides of a room | – |
+| | Falling tile | shakes when a player of the run steps on it, then falls and comes back. Who still stands on it goes back to the last checkpoint | falls after 1 to 5 s, comes back after 1 to 60 s |
 | Gates | Gate | a door, shut until what opens it is on | opened by, all or any of them, points, open at the beginning |
 | | Switch | opens a gate when stepped on | stays on or turns over every time |
 | | Pressure plate | opens a gate while enough people stand on it | 1 to 4 people, stays open for 0 to 60 s after |
@@ -44,10 +45,13 @@ The owner of a room can build one experience in it: a race, a puzzle, a treasure
 | Extras | Star | points | 1 to 100; one for each player or team, or only for the first |
 | | Platform | goes back and forth in a straight line, also over missing floor. Who stands on it when it leaves is carried across | 2 to 12 tiles, 1 to 4 tiles per second, waits 1 to 10 s |
 | | Scoreboard | shows points, time or the best result | which |
+| | Random | a frame around stars, falling tiles or walls. Only some of them are there, others in every run | how many are there |
 
 **What opens what.** Gates and finishes hold the ids of the switches, plates and timers that open them (`needs.by`). Each of those has a letter and a colour, in the order they were placed. The same letter stands on the gate, and lines on the floor connect them while building. A gate can also need points.
 
 **Walls** are drawn with two taps, or one pull. Two far corners make a room. A gate stands in a wall. Other parts are refused there, because they would leave a hole. A wall drawn over a part that is there already goes around its tile.
+
+**Random** is placed with two taps on opposite corners, and lies under other parts. It counts the stars, falling tiles and walls that are completely inside, and says so ("4 of 7"). The server chooses when a run starts, and again after **Again** in a test. While building, everything is visible. A target of points must be reachable with what is there in every run, so the check before publishing counts the lowest number of points. The tips look at several of the possible layouts.
 
 **Who shares what:** in a race every player has their own gates, points and checkpoints. Playing together, everyone shares them. In teams, each team does.
 
@@ -118,9 +122,9 @@ A run ends for a player who does nothing for 90 s. A lost connection keeps its p
 | `list` | for `look`, from any room: what can be played in public rooms |
 | `lobby` | when a lobby changes |
 | `draft` | to who edits: draft, revision, what is missing, and whether this is a private home that only opens by its door |
-| `run` | the state of the player's own run; `run: null` when they are out |
-| `note` | a short message such as "this gate is shut" |
+| `run` | the state of the player's own run, with the parts that are there this time and the falling tiles that shake or are gone (`drops`); `run: null` when they are out |
+| `note` | a short message such as "this gate is shut" or "you fell" |
 
-`connectedFeatures` `{ friends, homes, courses, atlas }` says which of them are open to this player. It is sent after `welcome` and when a switch changes.
+`connectedFeatures` `{ friends, homes, courses, atlas, hall }` says which of them are open to this player. It is sent after `welcome` and when a switch changes.
 
 Best results carry display names, never wallet addresses.

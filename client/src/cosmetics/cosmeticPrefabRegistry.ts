@@ -7,8 +7,6 @@
 import type { GlyphId } from "./procGlyphs.js";
 import { SHAPER_AURA_PRESETS, SHAPER_TRAIL_PRESETS } from "./shaperPrefabs.js";
 
-export type CosmeticPrefabSlot = "trail" | "aura";
-
 export type KenneySpriteRef = {
   /** Legacy: filename under `/assets/particles/kenney/`. */
   file?: string;
@@ -46,8 +44,6 @@ export type TrailPrefabDef = {
   slot: "trail";
   presetId: string;
   movementGated: true;
-  spawnIntervalMs: number;
-  gallerySpawnIntervalMs?: number;
   groundTtlMs: number;
   groundStep: number;
   groundMaxPerTick: number;
@@ -133,8 +129,6 @@ export type AuraPrefabDef = {
   yOffset: number;
   glow: AuraFootGlowDef;
   ripples?: AuraRippleDef;
-  /** @deprecated Prefer `orbits`. */
-  orbit?: AuraOrbitDef;
   orbits?: AuraOrbitDef[];
   twirl?: AuraTwirlDef;
   /** Extra floor sigils layered over `twirl` (each spins at its own rate). */
@@ -166,8 +160,6 @@ export function buildSparkTrailPreset(
     slot: "trail",
     presetId,
     movementGated: true,
-    spawnIntervalMs: 90,
-    gallerySpawnIntervalMs: 70,
     groundTtlMs: 520,
     groundStep: 0.22,
     groundMaxPerTick: 16,
@@ -301,10 +293,6 @@ export function getCosmeticPrefabDef(presetId: string): CosmeticPrefabDef | null
   return REGISTRY[id] ?? null;
 }
 
-export function listCosmeticPrefabDefs(): ReadonlyArray<CosmeticPrefabDef> {
-  return Object.values(REGISTRY);
-}
-
 export function isTrailPrefabDef(def: CosmeticPrefabDef): def is TrailPrefabDef {
   return def.slot === "trail";
 }
@@ -341,7 +329,6 @@ export function cosmeticPresetPreviewTint(presetId: string): number | null {
 
 export function auraOrbitDefs(def: AuraPrefabDef): AuraOrbitDef[] {
   if (def.orbits?.length) return def.orbits;
-  if (def.orbit) return [def.orbit];
   return [];
 }
 

@@ -21,7 +21,6 @@ export const GLYPH_IDS = [
   "footprint",
   "drop",
   "bubble",
-  "confetti",
   "note",
   "ring",
   "sigilEmber",
@@ -235,10 +234,6 @@ const DRAW: Record<GlyphId, (ctx: Ctx) => void> = {
     ctx.beginPath();
     ctx.ellipse(44, 42, 13, 8, -0.7, 0, TAU);
     ctx.fill();
-  },
-  confetti: (ctx) => {
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(40, 20, 48, 88);
   },
   note: (ctx) => {
     ctx.fillStyle = "#fff";
@@ -539,10 +534,6 @@ const DRAW: Record<GlyphId, (ctx: Ctx) => void> = {
   },
 };
 
-export function isGlyphId(v: unknown): v is GlyphId {
-  return typeof v === "string" && (GLYPH_IDS as readonly string[]).includes(v);
-}
-
 const canvasCache = new Map<GlyphId, HTMLCanvasElement | null>();
 const textureCache = new Map<GlyphId, THREE.Texture>();
 
@@ -584,13 +575,6 @@ export function glyphTexture(id: GlyphId): THREE.Texture {
   tex.userData.sharedGlyph = true;
   textureCache.set(id, tex);
   return tex;
-}
-
-/** Test seam. */
-export function resetGlyphCachesForTests(): void {
-  for (const tex of textureCache.values()) tex.dispose();
-  textureCache.clear();
-  canvasCache.clear();
 }
 
 /** Draw a tinted glyph onto another 2D context (thumbnails, nameplate ornaments). */

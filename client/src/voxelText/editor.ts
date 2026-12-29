@@ -133,8 +133,6 @@ function saveDraftStyle(f: VoxelTextFields): void {
   }
 }
 
-export type VoxelTextEditor = ReturnType<typeof createVoxelTextEditor>;
-
 export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
   const { game } = deps;
   const layer = game.voxelTexts;

@@ -1,13 +1,8 @@
 /**
- * The Shaper room identity (join code SPACER) and retired auto Preset gallery helpers.
- * In-world merchandising uses Sale Displays (ADR 0015); welcome no longer injects the
- * one-showcase-per-Preset grid.
+ * The Shaper room identity (join code SPACER) and who may enter. In-world merchandising uses
+ * the Atelier mannequins and Sale Displays (ADR 0015).
  */
-import {
-  listCosmeticPresets,
-  type CosmeticPreset,
-  type CosmeticSlot,
-} from "./cosmeticPresets.js";
+import type { CosmeticSlot } from "./cosmeticPresets.js";
 import { getShaperModeSetting } from "./adminRuntimeSettingsStore.js";
 import { isAdmin } from "./config.js";
 import { normalizeJoinCode } from "./joinCode.js";
@@ -29,21 +24,6 @@ export const COSMETIC_GALLERY_BOUNDS = ATELIER_BOUNDS;
 
 /** Visitor spawn at the Atelier entry, facing Hexley's counter. */
 export const COSMETIC_GALLERY_DEFAULT_SPAWN = ATELIER_SPAWN;
-
-/** Parallel lanes along map length (+Z); tighter spacing between lanes (+X). */
-const TRAIL_LANE_SPACING = 1.8;
-const TRAIL_LANE_Z_MIN = -14;
-const TRAIL_LANE_Z_MAX = 26;
-/** How far each trail mannequin paces along +Z from its lane start (quarter of map length). */
-const TRAIL_PACE_SPAN = (TRAIL_LANE_Z_MAX - TRAIL_LANE_Z_MIN) / 4;
-/** Tiles south of lane start where the try-on prompt appears. */
-const TRY_ON_SOUTH_OFFSET = 2.2;
-
-const OTHER_COLUMNS = 3;
-const OTHER_COLUMN_SPACING = 5;
-const OTHER_ROW_SPACING = 5;
-const OTHER_ORIGIN_X = -8;
-const OTHER_ORIGIN_Z = 0;
 
 export type CosmeticGalleryShowcaseWire = {
   id: string;
@@ -120,75 +100,6 @@ export function resolveCosmeticGalleryJoinCode(raw: string, address?: string | n
   if (!canEnterShaper(address)) return null;
   if (normalizeJoinCode(raw) !== COSMETIC_GALLERY_JOIN_CODE) return null;
   return COSMETIC_GALLERY_ROOM_ID;
-}
-
-export function galleryFakeAddress(presetId: string, index: number): string {
-  const slug = presetId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
-  const padded = (slug + "xxxxxxxx").slice(0, 8);
-  const idx = String(index).padStart(2, "0");
-  return `NQ07GALL${padded}${idx}PRESET00000000`.slice(0, 36);
-}
-
-function pushShowcase(
-  showcases: CosmeticGalleryShowcaseWire[],
-  preset: CosmeticPreset,
-  index: number,
-  x: number,
-  z: number,
-  opts?: {
-    trailPaceTiles?: number;
-    tryOnX?: number;
-    tryOnZ?: number;
-  }
-): void {
-  const deployable = preset.slot === "deployable";
-  showcases.push({
-    id: `gallery-${preset.presetId}`,
-    presetId: preset.presetId,
-    label: preset.label,
-    slot: preset.slot,
-    fakeAddress: galleryFakeAddress(preset.presetId, index),
-    x,
-    z,
-    kind: deployable ? "floor" : "mannequin",
-    ...(opts?.trailPaceTiles ? { trailPaceTiles: opts.trailPaceTiles } : {}),
-    ...(opts?.tryOnX !== undefined ? { tryOnX: opts.tryOnX } : {}),
-    ...(opts?.tryOnZ !== undefined ? { tryOnZ: opts.tryOnZ } : {}),
-  });
-}
-
-export function buildCosmeticGalleryPayload(): CosmeticGalleryWire {
-  const presets = listCosmeticPresets();
-  const trails = presets.filter((p) => p.slot === "trail");
-  const others = presets.filter((p) => p.slot !== "trail");
-  const showcases: CosmeticGalleryShowcaseWire[] = [];
-  let index = 0;
-
-  const trailCount = trails.length;
-  const trailSpan = Math.max(0, (trailCount - 1) * TRAIL_LANE_SPACING);
-  const trailOriginX = -trailSpan / 2;
-  for (let i = 0; i < trails.length; i++) {
-    const laneX = trailOriginX + i * TRAIL_LANE_SPACING;
-    pushShowcase(showcases, trails[i]!, index++, laneX, TRAIL_LANE_Z_MIN, {
-      trailPaceTiles: TRAIL_PACE_SPAN,
-      tryOnX: laneX,
-      tryOnZ: TRAIL_LANE_Z_MIN - TRY_ON_SOUTH_OFFSET,
-    });
-  }
-
-  for (let i = 0; i < others.length; i++) {
-    const preset = others[i]!;
-    const col = i % OTHER_COLUMNS;
-    const row = Math.floor(i / OTHER_COLUMNS);
-    const ox = OTHER_ORIGIN_X + col * OTHER_COLUMN_SPACING;
-    const oz = OTHER_ORIGIN_Z + row * OTHER_ROW_SPACING;
-    pushShowcase(showcases, preset, index++, ox, oz, {
-      tryOnX: ox,
-      tryOnZ: oz + TRY_ON_SOUTH_OFFSET,
-    });
-  }
-
-  return { showcases };
 }
 
 export function cosmeticGalleryWelcomeExtras(

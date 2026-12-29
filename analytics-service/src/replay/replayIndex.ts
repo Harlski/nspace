@@ -304,8 +304,8 @@ function snagCount(r: VisitRow, which: SnagFilter): number {
   return r.snags;
 }
 
-/** Prefixes of rooms made for one soccer match or one Play Space party, and gone afterwards. */
-const TEMPORARY_ROOMS = ["wc-match-", "invite-lobby-"];
+/** Prefixes of rooms made for one soccer match, one Play Space party, one game or one run in the Experience Hall, and gone afterwards. */
+const TEMPORARY_ROOMS = ["wc-match-", "invite-lobby-", "game-world-", "xp-"];
 
 /** Temporary rooms are listed as one: `wc-match-abc` counts for `wc-match-*`. */
 export function roomGroup(roomId: string): string {

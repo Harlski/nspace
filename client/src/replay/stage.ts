@@ -3,6 +3,7 @@ import { Game } from "../game/Game.js";
 import { terrainObstacleHeight } from "../game/grid.js";
 import type { PlayerState } from "../types.js";
 import type { Look, MarkKind, RoomLayout, Walk } from "./api.js";
+import { drawBanners } from "./banners.js";
 import { HeatScale } from "./heatScale.js";
 import type { Pose } from "./timeline.js";
 import { TwoFingers } from "./twoFingers.js";
@@ -284,6 +285,7 @@ export class ReplayStage {
   /** `host` holds the picture, `input` lies over it and takes the pointer. */
   constructor(private readonly host: HTMLElement, private readonly input: HTMLElement) {
     this.game = new Game(host);
+    drawBanners(this.game);
     this.world = new WorldPlayer(this.game);
     host.style.pointerEvents = "none";
     this.ghost = new THREE.Sprite(overlay(new THREE.SpriteMaterial({ color: "#9dc8f7", toneMapped: false, opacity: 0.45 })));

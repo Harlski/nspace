@@ -42,6 +42,10 @@ export type CoursePart =
   | (At & { kind: "wall"; dx: number; dz: number })
   /** Moves between its own tile and `dx`,`dz` from there. Whoever stands on it when it leaves goes along. */
   | (At & { kind: "platform"; dx: number; dz: number; speed: number; wait: number })
+  /** Falls `after` seconds from when somebody steps on it, with whoever is on it then, and is there again `back` seconds later. */
+  | (At & { kind: "drop"; after: number; back: number })
+  /** An area to `dx`,`dz` from here. Of the stars, falling tiles and walls in it only `show` are there, others in every run. */
+  | (At & { kind: "random"; dx: number; dz: number; show: number })
   | (At & { kind: "counter"; show: "score" | "time" | "best" });
 export type CoursePartKind = CoursePart["kind"];
 export type PartOf<K extends CoursePartKind> = Extract<CoursePart, { kind: K }>;
@@ -122,6 +126,11 @@ function part(raw: unknown): CoursePart | null {
       if ((dx === 0) === (dz === 0) || Math.abs(dx + dz) < 2) return null;
       return { ...at, kind: "platform", dx, dz, speed: int(o.speed, 1, 4, 2), wait: int(o.wait, 1, 10, 2) };
     }
+    case "drop": return { ...at, kind: "drop", after: int(o.after, 1, 5, 1), back: int(o.back, 1, 60, 5) };
+    case "random": {
+      const max = COURSE_LIMITS.wallLength;
+      return { ...at, kind: "random", dx: int(o.dx, -max, max, 0), dz: int(o.dz, -max, max, 0), show: int(o.show, 0, COURSE_LIMITS.parts, 1) };
+    }
     case "counter": return { ...at, kind: "counter", show: o.show === "time" || o.show === "best" ? o.show : "score" };
     default: return null;
   }
@@ -129,10 +138,10 @@ function part(raw: unknown): CoursePart | null {
 
 const key = (x: number, z: number): string => `${x},${z}`;
 
-/** The tiles a part takes from others: a platform has two, and a wall none, because parts can stand in it. */
+/** The tiles a part takes from others: a platform has two. A wall and an area have none, because parts can stand in them. */
 export function partTiles(p: CoursePart): { x: number; z: number }[] {
   const at = { x: p.x, z: p.z };
-  return p.kind === "wall" ? [] : p.kind === "platform" ? [at, { x: p.x + p.dx, z: p.z + p.dz }] : [at];
+  return p.kind === "wall" || p.kind === "random" ? [] : p.kind === "platform" ? [at, { x: p.x + p.dx, z: p.z + p.dz }] : [at];
 }
 
 /** Every tile a wall stands on, also where another part makes a hole in it. */
@@ -145,6 +154,50 @@ export function wallTiles(p: PartOf<"wall">): { x: number; z: number }[] {
   }
   return out;
 }
+
+/** What a random area chooses from, for each area. A part in two of them belongs to the first. */
+export function choices(c: Pick<Course, "parts">): Map<PartOf<"random">, CoursePart[]> {
+  const out = new Map<PartOf<"random">, CoursePart[]>();
+  const taken = new Set<string>();
+  for (const area of c.parts) {
+    if (area.kind !== "random") continue;
+    const [x0, z0] = [Math.min(area.x, area.x + area.dx), Math.min(area.z, area.z + area.dz)];
+    const [x1, z1] = [x0 + Math.abs(area.dx), z0 + Math.abs(area.dz)];
+    const inside = c.parts.filter((p) => {
+      if (taken.has(p.id) || (p.kind !== "coin" && p.kind !== "drop" && p.kind !== "wall")) return false;
+      return (p.kind === "wall" ? wallTiles(p) : [p]).every((t) => t.x >= x0 && t.x <= x1 && t.z >= z0 && t.z <= z1);
+    });
+    for (const p of inside) taken.add(p.id);
+    out.set(area, inside);
+  }
+  return out;
+}
+
+/** The course of one run: of every random area only as many parts as it shows, and no areas any more. */
+export function rollCourse(c: Course, random: () => number = Math.random): Course {
+  const gone = new Set<string>();
+  for (const [area, inside] of choices(c)) {
+    gone.add(area.id);
+    const left = [...inside];
+    while (left.length > area.show) gone.add(left.splice(Math.floor(random() * left.length), 1)[0]!.id);
+  }
+  return gone.size ? { ...c, parts: c.parts.filter((p) => !gone.has(p.id)) } : c;
+}
+
+/** Points that are there in every run, whatever the areas choose. */
+export function surePoints(c: Pick<Course, "parts">): number {
+  const worth = (p: CoursePart): number => (p.kind === "coin" ? p.points : 0);
+  let n = c.parts.reduce((sum, p) => sum + worth(p), 0);
+  for (const [area, inside] of choices(c)) {
+    const most = inside.map(worth).sort((a, b) => b - a);
+    for (const w of most.slice(0, Math.max(0, inside.length - area.show))) n -= w;
+  }
+  return n;
+}
+
+/** How a falling tile is, so long after somebody stepped on it. */
+export const dropAt = (p: PartOf<"drop">, ms: number): "shakes" | "gone" | "back" =>
+  ms < p.after * 1000 ? "shakes" : ms < (p.after + p.back) * 1000 ? "gone" : "back";
 
 export const isKey = (p: CoursePart): p is PartOf<"plate"> | PartOf<"switch"> | PartOf<"timer"> =>
   p.kind === "plate" || p.kind === "switch" || p.kind === "timer";
@@ -204,7 +257,7 @@ export function courseProblems(
 ): CourseProblem[] {
   const out: CourseProblem[] = [];
   const has = (kind: CoursePartKind): boolean => c.parts.some((p) => p.kind === kind);
-  const points = c.parts.reduce((n, p) => n + (p.kind === "coin" ? p.points : 0), 0);
+  const points = surePoints(c);
   if (!c.name) out.push({ code: "noName" });
   if (!has("spawn")) out.push({ code: "noSpawn" });
   else if (c.mode === "teams" && (teamsOf(c).length < 2 || c.minPlayers < teamsOf(c).length)) out.push({ code: "fewTeams" });

@@ -455,13 +455,11 @@ export class RpsShowdown {
     if (wrapped === 0) paper.rest();
     else {
       const radius = lerp(7, 3.2, crush);
-      const n = paper.voxels.length;
       paper.each((v, i) => {
         // Spread evenly over a ball, ordered from the bottom row of the sheet to the top.
-        const y = 1 - (2 * (n - 0.5 - i)) / n;
         const row = noise(i + 5);
         const order = 1 - 2 * ((v.y + 5 + row * 0.98) / 12);
-        const h = clamp01((1 - lerp(order, y, 0)) / 2) * 2 - 1;
+        const h = clamp01((1 - order) / 2) * 2 - 1;
         const a = i * 2.39996;
         const r = Math.sqrt(Math.max(0, 1 - h * h));
         const lump = radius * (1 + (noise(i + 3) - 0.5) * 0.3 * crush);

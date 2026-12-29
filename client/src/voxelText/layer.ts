@@ -170,10 +170,6 @@ export class VoxelTextLayer {
     this.mesh.matrixAutoUpdate = false;
   }
 
-  get size(): number {
-    return this.entries.size;
-  }
-
   get(id: string): VoxelTextSpec | null {
     return this.entries.get(id)?.spec ?? null;
   }

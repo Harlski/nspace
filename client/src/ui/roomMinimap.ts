@@ -7,6 +7,8 @@ import {
   type RoomBounds,
 } from "../game/roomLayouts.js";
 import { pixelImplicitFloorColorRgb } from "../game/pixelFloorColors.js";
+import { isGameWorldRoomId } from "../communityGames/types.js";
+import { EXPERIENCE_HALL_ROOM_ID, isHallRunRoom } from "../connected/hallTypes.js";
 import { isOverspaceRoomId } from "../wilds/overspace/layout.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import { FIELD_ROOM_ID, isMatchPitchRoomId } from "../worldcup/config.js";
@@ -95,7 +97,7 @@ const ZOOM_OUT_ICON = toggleIcon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="
 
 const PIXEL_BOUNDS = getRoomBaseBounds(PIXEL_ROOM_ID);
 
-/** Rooms without a map: the Maze (it would show the route and exit), the Wilds with the Overspace, and soccer. */
+/** Rooms without a map: the Maze (it would show the route and exit), the Wilds with the Overspace, soccer, and the Experience Hall, where it would cover a doorway or the floor of a game. */
 export function roomHasMinimap(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
   return !(
@@ -103,7 +105,10 @@ export function roomHasMinimap(roomId: string): boolean {
     id === FIELD_ROOM_ID ||
     isMatchPitchRoomId(id) ||
     isWildsRoomId(id) ||
-    isOverspaceRoomId(id)
+    isOverspaceRoomId(id) ||
+    isGameWorldRoomId(id) ||
+    id === EXPERIENCE_HALL_ROOM_ID ||
+    isHallRunRoom(id)
   );
 }
 

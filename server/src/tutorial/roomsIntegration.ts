@@ -1,6 +1,5 @@
 import type { TerrainProps } from "../grid.js";
 import {
-  ackTutorialDoorSent,
   buildTutorialWelcomePayload,
   completeTutorial,
   computeNeedsTutorial,
@@ -20,42 +19,12 @@ import {
   isTutorialStagingRoomId,
   TUTORIAL_ROOM_ID,
 } from "./config.js";
-import {
-  CHAMBER_ROOM_ID,
-  type DoorDef,
-} from "../roomLayouts.js";
+import { CHAMBER_ROOM_ID } from "../roomLayouts.js";
 import { fireAchievementEvent } from "../achievementStore.js";
 import { getTutorialProfileRow } from "../playerProfileStore.js";
 
 export function tutorialRoomHiddenFromCatalog(roomId: string): boolean {
   return isTutorialRoomHiddenFromCatalog(roomId);
-}
-
-/**
- * Deprecated under ADR 0012: Tutorial Path Exit is an authored Exit Teleporter,
- * not a virtual Hub door north of the Unlock Pad. Kept as a no-op so callers compile.
- */
-export function findTutorialHubExitDoor(_opts: {
-  roomId: string;
-  wallet: string;
-  placed: ReadonlyMap<
-    string,
-    {
-      gate?: { exitX: number; exitZ: number };
-      unlockPad?: { instanceId?: string };
-    }
-  >;
-}): DoorDef | null {
-  return null;
-}
-
-export function doorsForWelcomeWithTutorialExit(
-  _roomId: string,
-  _wallet: string,
-  baseDoors: readonly DoorDef[],
-  _placed: ReadonlyMap<string, { gate?: { exitX: number; exitZ: number } }>
-): DoorDef[] {
-  return [...baseDoors];
 }
 
 export function buildTutorialWelcomeForConn(opts: {
@@ -137,12 +106,6 @@ export function tutorialBypassBalancePeek(roomId: string, wallet: string): boole
 
 export function tutorialGateMayOpen(wallet: string): boolean {
   return isTutorialGatePassableForWallet(wallet);
-}
-
-export function tutorialAckDoorSent(
-  wallet: string
-): { ok: true; idempotent: boolean } | { ok: false; error: string } {
-  return ackTutorialDoorSent(wallet);
 }
 
 export function tutorialMaybeCompleteOnHubEntry(opts: {

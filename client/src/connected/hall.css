@@ -1,0 +1,366 @@
+/* The Experience Hall (`hall.ts`). What it shares with experiences in rooms is in `courses.css`. */
+
+/* --- Window -------------------------------------------------------------------------------- */
+.cwx-list { display: grid; gap: 8px; }
+.cwx-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 12px;
+  border: 1px solid rgba(112, 135, 171, .38);
+  border-radius: 12px;
+  color: inherit;
+  background: rgba(148, 163, 184, .12);
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cwx-card:hover { background: rgba(148, 163, 184, .24); }
+.cwx-card > span { display: grid; min-width: 0; }
+.cwx-card strong { font-size: 15px; }
+.cwx-card span span { font-size: 13px; }
+.cwx-card > .cwc-icon { width: 28px; margin: 0 28px; color: #ffd367; }
+
+/* --- How a game goes, as a moving picture (`hallDemo.ts`) ------------------------------------ */
+.cwx-demo {
+  display: block;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: #0e1322;
+}
+.cwx-demo canvas { display: block; width: 100%; height: 100%; }
+.cwx-how { position: relative; }
+button.cwx-demo {
+  position: relative;
+  width: 100%;
+  height: clamp(100px, calc(var(--gw-height) * .27), 210px);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+html.nspace-mobile-portrait button.cwx-demo { height: clamp(100px, calc(var(--gw-height) * .21), 200px); }
+.cwx-demo:focus-visible { outline: 2px solid #75d7fc; outline-offset: 2px; }
+.cwx-demo__dots { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.cwx-demo__dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(148, 163, 184, .4); }
+.cwx-demo__dots .is-on { background: #ffd367; }
+.cwx-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, .22);
+  font-size: 13px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.cwx-badge .cwc-icon { width: 18px; }
+.cwx-demo--card { flex: none; width: 92px; height: 60px; margin: 0 0 0 -4px; box-shadow: inset 0 -3px var(--cwx-color); }
+.cwx-demo--line { flex: none; width: 104px; height: 72px; }
+.cwx-live { margin: 6px 0 0; color: #ffd367; font-size: 13px; font-weight: 600; }
+.cwx-card .cwx-live { margin: 0; }
+.cwx-own { margin: 8px 0 0; font-weight: 700; color: #ffe08a; }
+.cwx-none { margin: 4px 0 0; font-size: 13px; }
+.cwx-win .cwc-best { font-variant-numeric: tabular-nums; }
+.cwx-win .cwc-best li { overflow-wrap: anywhere; }
+
+.cwx-notes { font-family: inherit; }
+
+/* --- The line --------------------------------------------------------------------------------- */
+/* Beside the map of a phone there is room for the text, with the button below it. */
+@container notes (max-width: 340px) {
+  .cwx-notes .cwc-chip.cwc-chip { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 8px 8px 8px 12px; }
+  .cwx-notes .cwc-chip__text.cwc-chip__text > * { white-space: normal; }
+  .cwx-notes .cwc-chip__text { grid-column: 1; }
+  .cwx-notes .cwc-chip:not(:has(.cwc-chip__x)) .cwc-chip__text { grid-column: 1 / -1; }
+  .cwx-notes .cwc-chip__x { grid-area: 1 / 2; align-self: start; }
+  .cwx-notes .cwc-chip .cw-btn { grid-column: 1 / -1; }
+  .cwx-notes .cwx-demo--line { grid-column: 1 / -1; width: auto; }
+}
+
+/* A run and what somebody waits for come first. */
+.hud-notes > .cwx-notes:has(> .cwx-hud:not([hidden]), > .cwx-chip--in:not([hidden])) { order: -1; }
+
+/* --- The bar of a run ----------------------------------------------------------------------- */
+.cwx-hud { padding: 8px 10px 8px 14px; }
+.cwx-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cwx-row .cw-btn { flex: none; min-height: 32px; padding: 4px 12px; }
+.cwx-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #fff;
+}
+.cwx-task:has(.cwx-swatch) { font-size: 24px; }
+.cwx-task.is-good { color: #86efac; }
+.cwx-task.is-bad { color: #fca5a5; }
+.cwx-swatch { flex: none; width: 36px; height: 36px; }
+.cwx-time {
+  display: block;
+  height: 8px;
+  margin: 6px 0 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, .2);
+}
+.cwx-time > b { display: block; height: 100%; border-radius: 4px; background: #ffd367; transform-origin: left; }
+.cwx-time.is-low > b { background: #fb7185; }
+.cwx-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; font-size: 13px; color: #aabbd2; }
+
+/* --- What to do now, large for a moment (`ASK_MS`), and not where everybody walks ---------------- */
+.cwx-ask {
+  position: absolute;
+  z-index: 4;
+  top: 33%;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.cwx-ask > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 24px 12px 14px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 18px;
+  background: rgba(14, 19, 34, .92);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .45);
+  color: #fff;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.15;
+  animation: cwx-ask 1.3s both;
+}
+.cwx-ask .cwx-swatch { width: 60px; height: 60px; }
+@keyframes cwx-ask {
+  0% { opacity: 0; transform: scale(.6); }
+  14% { opacity: 1; transform: scale(1.06); }
+  22%, 78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-40px) scale(.7); }
+}
+html.nspace-mobile-landscape .cwx-ask { top: 27%; left: calc(50% + 100px); max-width: calc(100% - 224px); }
+html.nspace-mobile-landscape .cwx-ask > div { gap: 10px; padding: 6px 16px 6px 8px; font-size: 22px; }
+html.nspace-mobile-landscape .cwx-ask .cwx-swatch { width: 36px; height: 36px; }
+@media (max-width: 420px) {
+  .cwx-ask > div { padding: 10px 18px 10px 12px; font-size: 28px; }
+  .cwx-ask .cwx-swatch { width: 50px; height: 50px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cwx-ask > div { animation: none; }
+}
+
+/* --- Results: a picture of their own over the room (`hallOver.ts`) ----------------------------- */
+.cwx-over {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  color: #fff;
+  background: #0d0e20;
+  opacity: 0;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cwx-over[hidden] { display: none; }
+.hud--stream-cinema .cwx-over { display: none; }
+.cwx-over.is-gone { background: none; pointer-events: none; }
+.cwx-over > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cwx-over__head,
+.cwx-over__foot {
+  position: absolute;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  text-align: center;
+  transform: translateX(-50%);
+}
+.cwx-over__head { top: calc(var(--hud-below-top-wrap, 52px) + 12px); }
+.cwx-over__foot { bottom: calc(var(--hud-above-bottom-band, 64px) + 10px); }
+.cwx-over__head > strong {
+  display: block;
+  font-size: 54px;
+  font-weight: 900;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 3px 0 rgba(20, 10, 50, .55), 0 6px 22px rgba(20, 10, 50, .5);
+  opacity: 0;
+  transform: scale(.5);
+}
+.cwx-over[data-how="towers"] .cwx-over__head > strong { font-size: 44px; }
+.cwx-over__head .is-best:is(strong) { color: #ffd367; }
+.cwx-over .cwx-facts {
+  justify-content: center;
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #e6dcff;
+  text-shadow: 0 1px 6px rgba(20, 10, 50, .8);
+  opacity: 0;
+}
+.cwx-over .cwx-facts.is-best > :first-child { color: #9df5bd; }
+.cwx-over__head.is-on > strong { opacity: 1; transform: none; transition: opacity .15s, transform .45s cubic-bezier(.2, 1.9, .4, 1); }
+.cwx-over__head.is-on > .cwx-facts { opacity: 1; transition: opacity .3s .45s; }
+.is-gone > :is(.cwx-over__head, .cwx-over__foot) { opacity: 0; transition: opacity .15s; }
+/* The same in words, for whoever does not see the picture. */
+.cwx-over__said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.cwx-over .cwx-live { width: fit-content; margin: 0 auto 8px; padding: 3px 12px; border-radius: 9px; background: rgba(28, 18, 62, .86); }
+.cwx-buttons { display: flex; justify-content: center; gap: 10px; }
+.cwx-buttons .cw-btn { min-width: 84px; min-height: 42px; padding: 8px 18px; border-radius: 10px; font-size: 15px; font-weight: 700; }
+.cwx-buttons .cw-btn:not(.cw-btn--primary) { color: #fff; background: rgba(28, 18, 62, .86); }
+/* The map is of no use behind it. */
+.hud:has(> .cwx-over:not([hidden])) :is(.room-minimap, .build-quick-control) { display: none !important; }
+html.nspace-mobile-portrait .cwx-over .cwx-facts { font-size: 14px; }
+/* Held sideways there is no height to spare: words and buttons go beside the picture. */
+html.nspace-mobile-landscape .cwx-over :is(.cwx-over__head, .cwx-over__foot) { left: 10px; width: 188px; max-width: none; text-align: left; transform: none; }
+html.nspace-mobile-landscape .cwx-over .cwx-over__head { top: calc(var(--hud-below-top-wrap, 39px) + 6px); }
+html.nspace-mobile-landscape .cwx-over .cwx-over__foot { width: max-content; min-width: 188px; max-width: 44%; bottom: calc(var(--hud-above-bottom-band, 64px) + 4px); }
+html.nspace-mobile-landscape .cwx-over .cwx-over__head > strong { font-size: 32px; transform-origin: left; }
+html.nspace-mobile-landscape .cwx-over .cwx-facts { justify-content: flex-start; font-size: 13px; }
+html.nspace-mobile-landscape .cwx-over .cwx-live { margin-left: 0; }
+html.nspace-mobile-landscape .cwx-over:has(.cwx-live) .cwx-facts { display: none; }
+html.nspace-mobile-landscape .cwx-over .cwx-buttons { justify-content: flex-start; gap: 6px; }
+html.nspace-mobile-landscape .cwx-over .cwx-buttons .cw-btn { min-width: 0; min-height: 40px; padding: 6px 12px; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .cwx-over__head.is-on > :is(strong, .cwx-facts) { transition: none; }
+}
+
+@media (pointer: coarse) {
+  .cwx-row .cw-btn { min-height: 40px; }
+}
+/* A phone held sideways: the bar is beside the floor (`frameStage`). */
+html.nspace-mobile-landscape .cwx-hud {
+  display: flex;
+  flex-direction: column;
+  width: 196px;
+  padding: 8px 10px;
+}
+html.nspace-mobile-landscape .cwx-notes:has(> .cwx-hud:not([hidden])) { align-self: flex-start; width: 196px; }
+html.nspace-mobile-landscape .cwx-hud .cwx-row { display: contents; }
+html.nspace-mobile-landscape .cwx-hud .cwx-task { order: 1; min-height: 40px; }
+html.nspace-mobile-landscape .cwx-hud .cwx-time { order: 2; flex: none; }
+html.nspace-mobile-landscape .cwx-hud .cwx-facts { order: 3; margin: 0 0 6px; }
+html.nspace-mobile-landscape .cwx-hud .cw-btn { order: 4; align-self: flex-start; }
+/* The rest of the picture is the floor. The Achievements window lists them too. */
+html:is(.nspace-mobile-landscape, .nspace-mobile-portrait) .hud-notes:has(.cwx-hud:not([hidden])) > .achievement-unlock-stack { visibility: hidden; }
+@media (max-width: 420px) {
+  .cwx-task { font-size: 15px; }
+  .cwx-task:has(.cwx-swatch) { font-size: 22px; }
+}
+
+/* --- The ways to play, over the floor (`hallChoose.ts`): for whoever came through a banner -------- */
+.cwx-choose {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  box-sizing: border-box;
+  padding: calc(var(--hud-below-top-wrap, 52px) + 10px) 12px calc(var(--hud-above-bottom-band, 64px) + 10px);
+  color: #fff;
+  background: radial-gradient(circle, rgba(14, 19, 34, .35), rgba(10, 13, 26, .8));
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: cwx-choose .2s both;
+}
+.cwx-choose[hidden] { display: none; }
+.hud--stream-cinema .cwx-choose { display: none; }
+.cwx-choose h2 { margin: 0; font-size: 34px; font-weight: 900; line-height: 1.1; text-shadow: 0 3px 14px rgba(8, 10, 26, .8); }
+.cwx-ways { display: grid; grid-template-columns: repeat(3, minmax(0, 290px)); gap: 14px; justify-content: center; width: 100%; min-height: 0; }
+.cwx-way {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid rgba(148, 163, 214, .38);
+  border-radius: 18px;
+  color: inherit;
+  background: #1b2340;
+  box-shadow: 0 10px 30px rgba(4, 6, 18, .5);
+  font: inherit;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform .12s, border-color .12s;
+}
+/* A press is never on something in it that has just been drawn anew. */
+.cwx-way > * { pointer-events: none; }
+@media (hover: hover) {
+  .cwx-way:hover:not(:disabled) { transform: translateY(-3px); border-color: #ffd367; }
+}
+.cwx-way:active:not(:disabled) { transform: scale(.98); }
+.cwx-way:focus-visible { outline: 3px solid #75d7fc; outline-offset: 2px; }
+.cwx-way:disabled { cursor: default; }
+.cwx-way:disabled .cwx-demo { opacity: .4; }
+.cwx-way.is-in { border-color: #ffd367; }
+.cwx-way__picture { position: relative; flex: 1 1 auto; min-height: 0; }
+.cwx-demo--way { height: clamp(80px, 26vh, 200px); border-radius: 0; }
+/* The floor leaves the upper corners free. */
+.cwx-way .cwx-badge { top: 8px; right: 8px; bottom: auto; left: auto; }
+.cwx-way__text { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 2px; min-height: 80px; box-sizing: border-box; padding: 8px 52px 10px 14px; font-size: 13px; }
+.cwx-way__text strong { font-size: 19px; line-height: 1.15; }
+.cwx-way__text :is(.cwx-own, .cwx-live) { margin: 0; }
+.cwx-way__text > .cwc-icon { position: absolute; right: 10px; top: 50%; width: 22px; height: 22px; padding: 6px; border-radius: 50%; color: #14203a; background: #ffd367; transform: translateY(-50%); }
+.cwx-way:disabled .cwc-icon { display: none; }
+.cwx-way__stop { justify-self: start; margin-top: 4px; padding: 3px 10px; border-radius: 8px; background: rgba(148, 163, 214, .28); font-size: 13px; font-weight: 700; }
+.cwx-way.is-in .cwx-way__text { padding-right: 14px; }
+/* They are seen to land first. */
+.cwx-choose.is-late { animation-delay: .3s; }
+.cwx-choose.is-late .cwx-ways { animation: cwx-way .32s .3s both; }
+@keyframes cwx-choose { from { opacity: 0; } }
+@keyframes cwx-way { from { opacity: 0; transform: translateY(36px); } }
+.hud:has(> .cwx-choose:not([hidden])) :is(.room-minimap, .build-quick-control) { display: none !important; }
+html:is(.nspace-mobile-landscape, .nspace-mobile-portrait) .hud:has(> .cwx-choose:not([hidden])) .achievement-unlock-stack { visibility: hidden; }
+/* Upright, one below the other, with the picture at the side. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .cwx-ways { grid-template-columns: minmax(0, 460px); gap: 10px; }
+  .cwx-way { flex-direction: row; }
+  .cwx-way__picture { flex: 0 0 48%; }
+  .cwx-demo--way { height: clamp(84px, 17vh, 150px); }
+  .cwx-way__text { flex: 1; padding: 6px 46px 6px 12px; }
+  .cwx-way__text > .cwc-icon { right: 8px; }
+}
+@media (max-width: 700px) and (max-height: 660px) and (orientation: portrait) {
+  .cwx-way__picture { flex-basis: 43%; }
+  .cwx-way__text { padding-block: 4px; }
+  .cwx-way__text strong { font-size: 17px; }
+}
+@media (max-width: 380px) { .cwx-way__text strong { font-size: 17px; } }
+/* Held sideways: no height for a title, and the way back is beside the chat. */
+html.nspace-mobile-landscape .cwx-choose { justify-content: flex-start; padding-top: calc(var(--hud-below-top-wrap, 39px) + 4px); padding-bottom: calc(var(--hud-above-bottom-band, 64px) + 2px); }
+html.nspace-mobile-landscape .cwx-choose h2 { display: none; }
+html.nspace-mobile-landscape .cwx-ways { flex: 0 1 220px; grid-template-columns: repeat(3, minmax(0, 250px)); grid-template-rows: minmax(0, 1fr); gap: 10px; }
+html.nspace-mobile-landscape .cwx-way__picture { flex: 1 1 0; }
+html.nspace-mobile-landscape .cwx-demo--way { height: 100%; }
+html.nspace-mobile-landscape .cwx-way__text { min-height: 46px; padding: 4px 44px 6px 12px; }
+html.nspace-mobile-landscape .cwx-way.is-in .cwx-way__text { padding-right: 8px; }
+html.nspace-mobile-landscape .cwx-way__text strong { font-size: 16px; }
+html.nspace-mobile-landscape .cwx-way__stop { margin-top: 2px; padding: 3px 8px; font-size: 12px; }
+html.nspace-mobile-landscape .cwx-choose .cwx-buttons { position: absolute; right: 12px; bottom: calc(var(--hud-bar-height, 50px) + 6px); }
+@media (prefers-reduced-motion: reduce) {
+  .cwx-choose, .cwx-choose.is-late, .cwx-choose.is-late .cwx-ways { animation: none; }
+  .cwx-way { transition: none; }
+}

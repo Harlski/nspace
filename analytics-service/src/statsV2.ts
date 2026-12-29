@@ -114,12 +114,6 @@ async function readDaySummary(filePath: string, size: number, mtimeMs: number): 
   };
   let slot = -1;
   let slotSet = new Set<string>();
-  const closeSlot = (): void => {
-    if (slotSet.size > sum.peakActive) {
-      sum.peakActive = slotSet.size;
-      sum.peakAt = slot * SLOT_MS;
-    }
-  };
   const sum: DaySummary = {
     day,
     size,
@@ -198,7 +192,6 @@ async function readDaySummary(filePath: string, size: number, mtimeMs: number): 
         if (s5 < slot) {
           (slotSets.get(s5) ?? slotSets.set(s5, new Set()).get(s5)!).add(key);
         } else {
-          closeSlot();
           slotSets.set(slot, slotSet);
           slot = s5;
           slotSet = slotSets.get(s5) ?? new Set();

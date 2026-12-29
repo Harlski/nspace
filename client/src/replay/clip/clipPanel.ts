@@ -136,6 +136,7 @@ export function openClipPanel(w: Watching, title: string): void {
         async (i) => {
           await step(t0 + (i * 1000 * speed) / CLIP.fps, 1000 / CLIP.fps);
           g.drawImage(picture, 0, 0, CLIP.width, CLIP.height);
+          w.drawOver(g, CLIP.width, CLIP.height);
           g.drawImage(words, 0, 0);
         },
         onProgress,

@@ -111,7 +111,6 @@ function AdvertBillboardPreview(canvas) {
   });
   this.boardMesh = new THREE.Mesh(boardGeo, this.boardMat);
   this.boardMesh.renderOrder = -20;
-  this.boardMesh.rotation.y = 0;
   this.boardFadeMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -122,11 +121,9 @@ function AdvertBillboardPreview(canvas) {
   });
   this.boardFadeMesh = new THREE.Mesh(boardGeo, this.boardFadeMat);
   this.boardFadeMesh.renderOrder = -19;
-  this.boardFadeMesh.rotation.y = 0;
 
   var anchorX = 0;
   var anchorZ = 0;
-  var yawSteps = 0;
   var center = billboardPlaneCenterXZ(anchorX, anchorZ, FOOTPRINT_TILES);
   var cy = FACE_H * 0.5;
   var inset = BLOCK_SIZE * (0.52 / 0.82);

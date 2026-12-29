@@ -1,4 +1,4 @@
-/** The switches in `/admin/settings` for friends, homes, experiences and the World map, through the real room code. */
+/** The switches in `/admin/settings` for friends, homes, experiences, the World map and the Experience Hall, through the real room code. */
 import "./openConnected.js";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -34,7 +34,7 @@ class FakeSocket extends EventEmitter {
   last(type: string, kind?: string): Wire | undefined {
     return this.sent.findLast((m) => m.type === type && (!kind || (m.op ?? m.kind) === kind));
   }
-  about = (): Wire[] => this.sent.filter((m) => m.type.startsWith("friends") || m.type === "homes" || m.type === "courses" || m.type.startsWith("atlas"));
+  about = (): Wire[] => this.sent.filter((m) => m.type.startsWith("friends") || m.type === "homes" || m.type === "courses" || m.type === "hall" || m.type.startsWith("atlas"));
   async say(type: string, more: object = {}): Promise<void> {
     this.sent = [];
     this.emit("message", JSON.stringify({ type, ...more }));
@@ -47,7 +47,7 @@ function join(address: string, roomId: string = CHAMBER_ROOM_ID): FakeSocket {
   return sock;
 }
 function set(mode: ShaperModeSetting): void {
-  patchAdminRuntimeSettings({ friendsMode: mode, homesMode: mode, coursesMode: mode, atlasMode: mode });
+  patchAdminRuntimeSettings({ friendsMode: mode, homesMode: mode, coursesMode: mode, atlasMode: mode, hallMode: mode, "hall:color-call": mode });
   connectedFeaturesChanged();
 }
 
@@ -57,7 +57,7 @@ const ADMIN = [...ADMIN_ADDRESSES][0]!;
 
 test("off, for admins, for everyone", async () => {
   const anna = join(ANNA);
-  assert.deepEqual(anna.last("connectedFeatures"), { type: "connectedFeatures", friends: true, homes: true, courses: true, atlas: true });
+  assert.deepEqual(anna.last("connectedFeatures"), { type: "connectedFeatures", friends: true, homes: true, courses: true, atlas: true, hall: true, hallGames: ["color-call"] });
   await anna.say("homes", { a: "create", layout: "cabin", palette: "sea", name: "Test nest" });
   const home = getWalletCurrentRoomId(ANNA)!;
   await anna.say("courses", { op: "edit" });
@@ -71,9 +71,9 @@ test("off, for admins, for everyone", async () => {
   // Off: they hear that it is gone, nothing answers, and the private home stays shut.
   anna.sent = [];
   set("off");
-  assert.deepEqual(anna.last("connectedFeatures"), { type: "connectedFeatures", friends: false, homes: false, courses: false, atlas: false });
+  assert.deepEqual(anna.last("connectedFeatures"), { type: "connectedFeatures", friends: false, homes: false, courses: false, atlas: false, hall: false, hallGames: [] });
   assert.deepEqual(anna.about(), []);
-  for (const [type, more] of [["friendsList", {}], ["friendsAdd", { address: BEN }], ["homes", { a: "state" }], ["courses", { op: "edit" }], ["atlasOpen", {}]] as const) {
+  for (const [type, more] of [["friendsList", {}], ["friendsAdd", { address: BEN }], ["homes", { a: "state" }], ["courses", { op: "edit" }], ["atlasOpen", {}], ["hall", { op: "look" }], ["hall", { op: "play", game: "color-call", mode: "alone" }]] as const) {
     await anna.say(type, more);
     assert.deepEqual(anna.about(), [], type);
   }
@@ -96,6 +96,10 @@ test("off, for admins, for everyone", async () => {
   assert.deepEqual(admin.last("atlas")!.visited, [CHAMBER_ROOM_ID]);
   await ben.say("atlasOpen");
   assert.equal(ben.last("atlas"), undefined);
+  await admin.say("hall", { op: "look" });
+  assert.ok(admin.last("hall", "games"));
+  await ben.say("hall", { op: "look" });
+  assert.equal(ben.last("hall"), undefined);
 
   // Everyone: what was there before is back, without loading the page again.
   anna.sent = [];

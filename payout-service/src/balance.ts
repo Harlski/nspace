@@ -13,10 +13,6 @@ export function initBalanceCache(
   balanceCacheMs = cacheMs;
 }
 
-function invalidateBalanceCache(): void {
-  balanceCache = null;
-}
-
 /**
  * After a confirmed send, move cached balance down by the payout amount instead of clearing
  * the cache (mirrors game-server `adjustNimBalanceCacheAfterPayout`).
@@ -29,14 +25,6 @@ export function adjustBalanceCacheAfterPayout(amountLuna: bigint): void {
     return;
   }
   balanceCache = { luna: next, at: balanceCache.at };
-}
-
-export function peekBalanceCacheLuna(): {
-  luna: bigint;
-  cachedAtMs: number;
-} | null {
-  if (!balanceCache) return null;
-  return { luna: balanceCache.luna, cachedAtMs: balanceCache.at };
 }
 
 async function fetchBalanceLunaFromChain(): Promise<bigint> {

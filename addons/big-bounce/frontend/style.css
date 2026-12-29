@@ -1,0 +1,160 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #5fb4ea;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#sky {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  touch-action: none;
+}
+
+/* ---- back to the choice between them ---- */
+#swap {
+  position: fixed;
+  top: calc(var(--top, 0px) + 8px);
+  right: calc(var(--right, 0px) + 8px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: rgba(8, 10, 24, 0.62);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#swap[hidden] {
+  display: none;
+}
+#swap svg {
+  width: 32px;
+  height: 29px;
+}
+#swap:hover {
+  background: rgba(38, 42, 74, 0.85);
+}
+#swap:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* ---- how to play: two pictures, see choose.js ---- */
+#choose {
+  --gap: clamp(10px, 2.6vmin, 26px);
+  --edge: clamp(10px, 3.6vmin, 48px);
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 760px);
+  place-content: center;
+  align-content: stretch;
+  gap: var(--gap);
+  box-sizing: border-box;
+  padding: max(var(--edge), calc(var(--top, 0px) + 6px)) max(var(--edge), calc(var(--right, 0px) + 6px)) max(var(--edge), calc(var(--bottom, 0px) + 6px)) max(var(--edge), calc(var(--left, 0px) + 6px));
+  background: rgba(7, 9, 30, 0.62);
+  transition: opacity 0.2s ease-out;
+  animation: choose-dims 0.25s ease-out;
+}
+#choose[hidden] {
+  display: none;
+}
+#choose.is-gone {
+  opacity: 0;
+  pointer-events: none;
+}
+.way {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: clamp(18px, 4vmin, 30px);
+  background: linear-gradient(#58a5e6, #ffe2be 78%, #3f8b61);
+  box-shadow: 0 14px 40px rgba(3, 5, 24, 0.5);
+  outline: 0 solid #fff;
+  outline-offset: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: transform 0.18s cubic-bezier(0.3, 1.5, 0.5, 1), outline-width 0.12s;
+  animation: way-comes 0.42s cubic-bezier(0.25, 1.35, 0.5, 1) backwards;
+}
+.way + .way {
+  animation-delay: 0.07s;
+}
+.way--infinite {
+  background: linear-gradient(#0b0a26, #2a1450 78%, #14122e);
+}
+.way canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+/* The edge of the picture, and gold around the one they are in. */
+.way::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+.way.is-mine::after {
+  box-shadow: inset 0 0 0 5px #ffc21a, inset 0 0 0 7px rgba(12, 18, 40, 0.45);
+}
+#choose.has-focus .way:focus {
+  outline-width: 4px;
+  transform: scale(1.012);
+}
+.way:active {
+  transform: scale(0.985);
+}
+#choose .way.is-chosen {
+  z-index: 1;
+  transform: scale(1.05);
+  transition: transform 0.2s ease-out;
+}
+@media (min-aspect-ratio: 1/1) {
+  #choose {
+    grid-template-columns: repeat(2, minmax(0, 720px));
+    align-content: center;
+    grid-auto-rows: min(100%, 760px);
+  }
+}
+@keyframes choose-dims {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes way-comes {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.93);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #choose,
+  .way {
+    animation: none;
+    transition-duration: 0.01ms;
+  }
+  #choose .way.is-chosen,
+  #choose.has-focus .way:focus,
+  .way:active {
+    transform: none;
+  }
+}

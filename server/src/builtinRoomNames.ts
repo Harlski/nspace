@@ -16,6 +16,7 @@ const TUTORIAL_ROOM_ID = "tutorial";
 const TUTORIAL_STAGING_ROOM_ID = "tutorial-staging";
 const PUBLIC_DIRECTORY_ROOM_ID = "directory";
 const LAND_ROOM_ID = "land";
+const EXPERIENCE_HALL_ROOM_ID = "experiences";
 
 const DATA_DIR = DATA_FOLDER;
 const DEFAULT_BUILTIN_NAMES_FILE = path.join(DATA_DIR, "builtin-room-names.json");
@@ -51,6 +52,7 @@ const DEFAULTS: Record<string, string> = {
   [TUTORIAL_STAGING_ROOM_ID]: "Tutorial Staging",
   // land: listed here so its name, visibility and background can be saved in /admin/rooms
   [LAND_ROOM_ID]: "Land (pilot)",
+  [EXPERIENCE_HALL_ROOM_ID]: "Experience Hall",
 };
 
 let cache: FileShapeV4 | null = null;
@@ -275,11 +277,4 @@ export function patchBuiltinRoomSettings(
   cache = data;
   persist();
   return { ok: true };
-}
-
-export function setBuiltinRoomDisplayName(
-  roomId: string,
-  displayNameRaw: string
-): { ok: true } | { ok: false; reason: string } {
-  return patchBuiltinRoomSettings(roomId, { displayName: displayNameRaw });
 }

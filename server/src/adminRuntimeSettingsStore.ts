@@ -5,8 +5,8 @@ import {
   invalidateStreamObserverAllowlistCache,
 } from "./streamObserverAllowlist.js";
 import { DEFAULT_LAND_PRICING, type LandPricing } from "./land/pricing.js";
-import { normalizeStreamObserverAddressesField } from "./walletAddresses.js";
 import { DATA_FOLDER } from "./dataFolder.js";
+import { HALL_GAMES, hallGameSwitch, type HallGameSwitch } from "./hall/catalog.js";
 
 function storeFilePath(): string {
   return process.env.ADMIN_RUNTIME_SETTINGS_FILE
@@ -47,11 +47,12 @@ export type AdminRuntimeSettings = {
   landMode: LandModeSetting | null;
   /** Paid membership: `off`, `admin` (admins only, for testing) or `on`. Off until an admin opens it. */
   membershipMode: ShaperModeSetting;
-  /** Friends and parties, homes, experiences and the World map (`connected/access.ts`). Off until an admin opens them. */
+  /** Friends and parties, homes, experiences, the World map and the Experience Hall (`connected/access.ts`). Off until an admin opens them. */
   friendsMode: ShaperModeSetting;
   homesMode: ShaperModeSetting;
   coursesMode: ShaperModeSetting;
   atlasMode: ShaperModeSetting;
+  hallMode: ShaperModeSetting;
   /** Undo while building: like `shaperMode`, falling back to deploy env `BUILD_UNDO_ENABLED`. */
   buildUndoMode: BuildUndoModeSetting | null;
   /** Land: what rooms without a price of their own charge. Set in `/admin/land`. */
@@ -73,12 +74,14 @@ export type AdminRuntimeSettings = {
   aiReviewEnabled: boolean;
   /** Players can block a person (`playerBlocks.ts`). */
   playerBlocksEnabled: boolean;
-};
+} & Record<HallGameSwitch, ShaperModeSetting>;
 
 /** Plain switches that are off until an admin turns them on. */
 export const PLAIN_SWITCHES = ["roomRecordingEnabled", "playTraceEnabled", "aiReviewEnabled", "playerBlocksEnabled"] as const;
 
-export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode", "atlasMode"] as const;
+/** One for each game of the Experience Hall. */
+const HALL_GAME_SWITCHES = HALL_GAMES.map((g) => hallGameSwitch(g.id));
+export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode", "atlasMode", "hallMode", ...HALL_GAME_SWITCHES] as const;
 export type ConnectedModeKey = (typeof CONNECTED_MODES)[number];
 
 /** `auto` follows the clock, `fast` is a one-minute day for testing, the rest stand still. */
@@ -125,6 +128,8 @@ const DEFAULTS: AdminRuntimeSettings = {
   homesMode: "off",
   coursesMode: "off",
   atlasMode: "off",
+  hallMode: "off",
+  ...(Object.fromEntries(HALL_GAME_SWITCHES.map((key) => [key, "off"])) as Record<HallGameSwitch, "off">),
   buildUndoMode: null,
   landDefaults: DEFAULT_LAND_PRICING,
   publicRoomsHallEnabled: true,
@@ -269,10 +274,6 @@ export function isPlayTraceEnabled(): boolean {
   return hotSettings().playTraceEnabled;
 }
 
-export function isAiReviewEnabled(): boolean {
-  return hotSettings().aiReviewEnabled;
-}
-
 export function isPlayerBlocksEnabled(): boolean {
   return hotSettings().playerBlocksEnabled;
 }
@@ -337,9 +338,4 @@ export function patchAdminRuntimeSettings(
     invalidateStreamObserverAllowlistCache();
   }
   return next;
-}
-
-export function patchStreamObserverAddresses(raw: string): AdminRuntimeSettings {
-  const normalized = normalizeStreamObserverAddressesField(raw);
-  return patchAdminRuntimeSettings({ streamObserverAddresses: normalized });
 }

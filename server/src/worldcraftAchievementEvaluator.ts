@@ -182,15 +182,3 @@ export function recordRoomFurnisherHueBucket(
   progress.hueBuckets.push(hueBucket);
   return true;
 }
-
-export function countRainbowHuesForRoom(
-  seenKeys: ReadonlyArray<string>,
-  roomId: string
-): number {
-  const prefix = `${RAINBOW_HUE_SEEN_PREFIX}${normalizeRoomId(roomId).trim().toLowerCase()}:`;
-  let count = 0;
-  for (const key of seenKeys) {
-    if (key.startsWith(prefix)) count += 1;
-  }
-  return count;
-}

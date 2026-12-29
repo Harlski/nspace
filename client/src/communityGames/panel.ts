@@ -4,7 +4,7 @@
  */
 import { t } from "@nspace/i18n";
 import { CLOSE_ICON, layerOpened } from "../ui/window.js";
-import { GameFrame, limitFrames } from "./frame.js";
+import { limitFrames, openFrame, type GameFrame } from "./frame.js";
 import { localized, type AddonListEntry, type GameState, type Ref } from "./types.js";
 
 export type PanelHost = {
@@ -12,7 +12,7 @@ export type PanelHost = {
   /** Ask the server. Resolves to why it was refused, or null. */
   call: (fn: string, args?: unknown, turn?: unknown) => Promise<string | null>;
   /** Players leave (after a question while the game runs), watchers stop watching. */
-  close: () => void;
+  close: () => void | Promise<void>;
   picture: (address: string) => Promise<string>;
   /** Origins of the wallet and of the sign-in check, which use frames too. */
   frameOrigins?: readonly string[];
@@ -24,14 +24,14 @@ const ON_ITS_SIDE = "(max-height: 480px) and (min-width: 560px)";
 /** How long the board stays when its last move ended the game, to see what that was. */
 const LAST_LOOK_MS = 1500;
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] => {
+export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   e.className = cls;
   if (text) e.textContent = text;
   return e;
 };
 
-function button(cls: string, text: string, press: () => void): HTMLButtonElement {
+export function button(cls: string, text: string, press: () => void): HTMLButtonElement {
   const b = el("button", cls, text);
   b.type = "button";
   b.addEventListener("click", press);
@@ -151,34 +151,26 @@ export class GamePanel {
     addEventListener("keydown", this.onKey, true);
     addEventListener("blur", this.onBlur);
     // The way out may ask first, so the panel itself says when it is gone.
-    this.layerClosed = layerOpened("game", () => (this.host.close(), true));
+    this.layerClosed = layerOpened("game", () => (void this.host.close(), true));
   }
 
   private async open(): Promise<void> {
     this.frame?.close();
     this.frame = null;
     this.inside.replaceChildren(el("p", "game-panel__note", t("games.loading")));
-    const base = `/addons/${this.addon.id}/${this.addon.version}/`;
-    try {
-      const res = await fetch(`${base}addon.json`);
-      if (!res.ok) throw new Error(String(res.status));
-      const { strings } = (await res.json()) as { strings: Record<string, Record<string, string>> };
-      if (this.closed) return;
-      const frame = new GameFrame({
-        src: base + this.addon.frontend,
-        title: this.root.getAttribute("aria-label")!,
-        open: { me: this.state.me, lang: this.host.lang(), strings: { ...strings.en, ...localized(strings, this.host.lang()) } },
-        maxHeight: () => this.maxHeight(),
-        // The turn is the one the frame was shown, so a late move cannot count for the next turn.
-        onCall: (fn, args) => this.host.call(fn, args, this.state.game?.turn),
-        onBroken: () => this.broken(),
-      });
-      this.frame = frame;
-      this.inside.replaceChildren(frame.el);
-      frame.show(this.state);
-    } catch {
-      if (!this.closed) this.broken();
-    }
+    const opened = await openFrame(this.addon, this.host.lang(), {
+      me: this.state.me,
+      title: this.root.getAttribute("aria-label")!,
+      maxHeight: () => this.maxHeight(),
+      // The turn is the one the frame was shown, so a late move cannot count for the next turn.
+      onCall: (fn, args) => this.host.call(fn, args, this.state.game?.turn),
+      onBroken: () => this.broken(),
+    });
+    if (this.closed) return opened?.frame.close();
+    if (!opened) return this.broken();
+    this.frame = opened.frame;
+    this.inside.replaceChildren(this.frame.el);
+    this.frame.show(this.state);
   }
 
   /** The game goes on without the frame: the way out, and opening it again, stay. */
@@ -228,7 +220,7 @@ export class GamePanel {
   }
 
   private toggle(): void {
-    if (this.past) return this.host.close();
+    if (this.past) return void this.host.close();
     this.opened = this.folded;
     this.fold(!this.folded);
   }

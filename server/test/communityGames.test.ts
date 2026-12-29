@@ -75,6 +75,12 @@ function world(people = ["A", "B", "C", "D"]) {
     },
     blocked: (by, who) => blocks.has(`${by}>${who}`),
     allowed: (id) => !off.has(id),
+    stood: () => null,
+    bannerGame: () => null,
+    bannersIn: () => [],
+    bannerRooms: () => [],
+    nameOf: (a) => `name-${a}`,
+    liveRooms: () => new Set(rooms.values()),
     log: (e) => void logs.push(e),
   };
   const games = new CommunityGames(host, ADDONS);

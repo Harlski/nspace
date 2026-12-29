@@ -28,12 +28,12 @@ function session() {
   const toast = vi.fn();
   const game = {
     isRoomChangePending: pending, getRoomId: () => "chamber", getBuildMode: () => false,
-    requestRenderFor: vi.fn(), setRunWalls: vi.fn(), addFrameHook: () => vi.fn(),
+    requestRenderFor: vi.fn(), setRunWalls: vi.fn(), setWalkHeld: vi.fn(), setStageView: vi.fn(), addFrameHook: () => vi.fn(),
   } as unknown as Game;
   const world = mountConnectedWorld({
     parent, self, send, game, toast, token: () => "", join: vi.fn(), follow: vi.fn(),
   });
-  world.receive({ type: "connectedFeatures", friends: true, homes: true, atlas: true, courses: true });
+  world.receive({ type: "connectedFeatures", friends: true, homes: true, atlas: true, courses: true, hall: true });
   return { parent, back, pending, self, send, toast, world, uninstall };
 }
 afterEach(() => {
@@ -118,7 +118,7 @@ it("tells the server once when the world map closes, whichever way", async () =>
     expect(topWindow()).toBeNull();
     expect(back.top()).toBe("underneath");
     world.open("atlas");
-    world.receive({ type: "connectedFeatures", friends: true, homes: true, atlas: false, courses: true });
+    world.receive({ type: "connectedFeatures", friends: true, homes: true, atlas: false, courses: true, hall: true });
     expect(topWindow()).toBeNull();
     world.open("atlas");
     expect(topWindow()).toBeNull();
@@ -131,7 +131,7 @@ it("tells the server once when the world map closes, whichever way", async () =>
 
 it("shows nothing until the server opens it, and puts it away when the switch goes off", () => {
   const { parent, world, send, uninstall } = session();
-  const only = (on: object) => world.receive({ type: "connectedFeatures", friends: false, homes: false, atlas: false, courses: false, ...on });
+  const only = (on: object) => world.receive({ type: "connectedFeatures", friends: false, homes: false, atlas: false, courses: false, hall: false, ...on });
   try {
     world.open("friends");
     world.receive({ type: "friendsRequest", from: { address: other, name: "Visitor" } });
@@ -155,7 +155,7 @@ it("shows nothing until the server opens it, and puts it away when the switch go
     only({});
     expect(topWindow()).toBeNull();
     send.mockClear();
-    for (const id of ["friends", "homes", "atlas", "courses"] as const) world.open(id, other);
+    for (const id of ["friends", "homes", "atlas", "courses", "hall"] as const) world.open(id, other);
     expect(topWindow()).toBeNull();
     expect(send).not.toHaveBeenCalled();
   } finally {

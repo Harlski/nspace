@@ -237,7 +237,3 @@ export function cosmeticThumbnailDataUrl(presetId: string | null | undefined): s
   cache.set(presetId, url);
   return url;
 }
-
-export function resetCosmeticThumbnailCacheForTests(): void {
-  cache.clear();
-}

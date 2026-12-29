@@ -162,11 +162,6 @@ export function getSnapshot(
   return snapshots.find((s) => s.designId === designId && s.version === version);
 }
 
-export function listDesignsForCreator(wallet: string): DesignRecord[] {
-  const w = normalizeWalletKey(wallet);
-  return designs.filter((d) => d.creatorWallet === w);
-}
-
 export function listPublicDesigns(opts: {
   kind?: DesignKind;
   limit?: number;
@@ -290,7 +285,6 @@ export function publishDesign(input: PublishDesignInput): PublishDesignResult {
     input.baseFloorColors,
     bbox
   );
-  if ("error" in captured) return { ok: false, code: captured.error };
 
   const caps = designCapsForKind(input.kind);
   if (captured.obstacleCount > caps.maxObstacles) {

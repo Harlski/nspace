@@ -111,6 +111,15 @@ test("what players did is read from what they are told", () => {
   assert.equal(say(roomDeedsOf({ type: "cosmeticDeployed", by: A, presetId: "usable-shaper-disco", x: 1, z: 1 } as never)[0]), "Used disco");
   assert.equal(say(wildsKill(A, { enemy: "slime", shared: true })), "Beat a green slime together with others");
   assert.equal(deedWords("constructor", {}), null);
+  const hall = (kind: string, more: object): string | undefined => deedWords(kind, { game: "color-call", ...more })?.text;
+  assert.equal(hall("hall_banner", {}), "Jumped into the banner of color call");
+  assert.equal(hall("hall_line", {}), "Got in line for a game of color call");
+  assert.equal(hall("hall_start", { mode: "alone", players: 1 }), "Began a game of color call alone");
+  assert.equal(hall("hall_start", { mode: "together", players: 5 }), "Began a game of color call with 4 more");
+  assert.equal(hall("hall_end", { mode: "alone", place: 1, points: 283 }), "Finished a game of color call with 283 points");
+  assert.equal(hall("hall_end", { mode: "together", place: 1, points: 386 }), "Won a game of color call with 386 points");
+  assert.equal(hall("hall_end", { mode: "together", place: 3, points: 145 }), "Came in place 3 in a game of color call with 145 points");
+  assert.equal(hall("hall_end", { mode: "together", place: 5, points: 0, left: true }), "Left a game of color call with 0 points");
 });
 
 test("a warning on the screen is the game saying no, good news is not", () => {
@@ -138,6 +147,10 @@ test("nobody can be found in an old recording or in a Moment they did not agree 
   assert.equal(out.also[0].bAddress, B);
   assert.match(JSON.stringify(out.also[1]), new RegExp(mannequin));
   assert.equal(unnamed.line(JSON.stringify([T0, { type: "somethingNew", address: A }])), null);
+  // A game in the Experience Hall stays, with everybody in it as somebody else.
+  const game = unnamed.line(JSON.stringify([T0, { type: "hallRun", run: { game: "color-call", players: [{ address: A, name: "", points: 140 }, { address: B, name: "", points: 0 }] } }]))!;
+  assert.doesNotMatch(game, /NQ11/);
+  assert.deepEqual((JSON.parse(game) as [number, { run: { players: object[] } }])[1].run.players, [{ address: out.players[0]!.address, name: "", points: 140 }, { address: B, name: "", points: 0 }]);
 
   // The rest of a block says nothing about anybody, but a die says who rolled it.
   const roll = { address: A, displayName: "Mira", leftMs: 6000, from: { x: 0, z: 0, ms: 1000 } };
@@ -146,4 +159,14 @@ test("nobody can be found in an old recording or in a Moment they did not agree 
     assert.doesNotMatch(line, /NQ11|Mira/);
     assert.match(line, /"face":5/);
   }
+
+  // In the world of a game names are beside wallets, too.
+  const guest = { ref: "p1", address: A, displayName: "Mira", here: true, points: 12 };
+  const hall = JSON.stringify([T0, { type: "addonHall", hall: "h1", addonId: "hush", version: "1.0.0", people: [guest, { ...guest, ref: "p2", address: B, displayName: "Bob" }], marks: [{ address: A, displayName: "Mira", points: 40, ever: true }], game: { now: 5, depth: 2 } }]);
+  assert.equal(worldOnly(hall, false), null, "only the world is kept that long");
+  const kept = unnamed.line(hall)!;
+  assert.doesNotMatch(kept, /NQ11|Mira/);
+  assert.match(kept, /Bob/);
+  assert.match(kept, /"depth":2/);
+  assert.doesNotMatch(unnamed.line(JSON.stringify([T0, { type: "addonHallNews", hall: "h1", people: [guest] }]))!, /NQ11|Mira/);
 });

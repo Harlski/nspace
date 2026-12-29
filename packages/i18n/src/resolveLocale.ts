@@ -1,9 +1,4 @@
-import {
-  DEFAULT_LOCALE,
-  isSupportedLocale,
-  type SupportedLocale,
-  SUPPORTED_LOCALES,
-} from "./types.js";
+import { DEFAULT_LOCALE, isSupportedLocale, type SupportedLocale } from "./types.js";
 
 /**
  * Map a BCP 47 tag (or prefix) onto a Supported Locale.
@@ -61,12 +56,4 @@ export function parseAcceptLanguage(header: string | undefined | null): string[]
     .filter((x) => x.tag.length > 0 && !Number.isNaN(x.q))
     .sort((a, b) => b.q - a.q)
     .map((x) => x.tag);
-}
-
-export function assertSupportedLocalesComplete(): void {
-  for (const loc of SUPPORTED_LOCALES) {
-    if (!isSupportedLocale(loc)) {
-      throw new Error(`Invalid supported locale: ${loc}`);
-    }
-  }
 }

@@ -53,14 +53,13 @@ export function advertisePageHtml(): string {
     .adv-panel { max-width: 52rem; margin: 0.75rem 0 1.25rem; padding: 1rem 1.1rem; border: 1px solid #263348; border-radius: 12px; background: #0f1622; }
     .adv-panel h2 { margin: 0 0 0.75rem; font-size: 1.25rem; font-weight: 700; color: #e6edf3; letter-spacing: -0.01em; }
     .adv-row { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.75rem; }
-    .adv-row label, .adv-row-label { font-size: 0.875rem; font-weight: 600; color: #9fb0c7; }
-    .adv-text, .adv-input {
+    .adv-row label { font-size: 0.875rem; font-weight: 600; color: #9fb0c7; }
+    .adv-input {
       width: 100%; box-sizing: border-box;
       background: #0a1018; color: #e6edf3; border: 1px solid #334155; border-radius: 8px;
       padding: 0.55rem 0.65rem; font: inherit; font-size: 1rem; line-height: 1.4;
     }
     .adv-input:focus { outline: 2px solid rgba(90, 160, 255, 0.45); border-color: #4d83d0; }
-    .adv-text { min-height: 2.4rem; resize: vertical; }
     .adv-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-top: 0.65rem; }
     .adv-actions button {
       background: var(--ms-accent); color: #ffffff; border: 1px solid var(--ms-accent-hover-border);
@@ -165,10 +164,8 @@ export function advertisePageHtml(): string {
     }
     .adv-campaign-detail[hidden] { display: none !important; }
     .adv-campaign-detail h3 { margin: 0 0 0.5rem; font-size: 1.0625rem; font-weight: 700; color: #e6edf3; }
-    .adv-detail-layout { display: grid; gap: 1rem; margin-top: 0.65rem; }
     .adv-existing-detail-layout { display: grid; gap: 1rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #263348; }
     @media (min-width: 720px) {
-      .adv-detail-layout { grid-template-columns: 1fr min(26rem, 46vw); align-items: start; }
       .adv-existing-detail-layout { grid-template-columns: 1fr min(26rem, 46vw); align-items: start; }
     }
     .adv-fund-overlay {
@@ -399,7 +396,6 @@ export function advertisePageHtml(): string {
       border: 1px solid #263348;
       background: #0f1419;
     }
-    .adv-preview-caption { display: none; }
     .adv-preview-warn {
       margin-top: 0.35rem;
       font-size: 0.72rem;
@@ -712,10 +708,6 @@ export function advertisePageHtml(): string {
         });
       });
     }
-    function bindAllBillboardPreviews() {
-      bindMainBillboardPreview();
-      bindDetailBillboardPreviews();
-    }
     function slideDwellTiers(meta) {
       return meta.slideDwellTiers || [];
     }
@@ -730,29 +722,6 @@ export function advertisePageHtml(): string {
       var n = Number(rate);
       if (!Number.isFinite(n) || n <= 0) return "0";
       return (Math.round(n * 100) / 100).toFixed(2);
-    }
-    function formatVisibilityDuration(minutes) {
-      if (!Number.isFinite(minutes) || minutes <= 0) return "0 minutes";
-      if (minutes < 90) return Math.round(minutes) + " minutes";
-      if (minutes < 48 * 60) {
-        var h = minutes / 60;
-        return h >= 10 ? Math.round(h) + " hours" : h.toFixed(1) + " hours";
-      }
-      var days = minutes / (24 * 60);
-      return days >= 10 ? Math.round(days) + " days" : days.toFixed(1) + " days";
-    }
-    function estimateVisibility(meta, fundNim) {
-      var fund = Number(fundNim);
-      if (!Number.isFinite(fund) || fund <= 0) return null;
-      var rate = baseNimPerMinute(meta);
-      if (rate <= 0) return null;
-      var minutes = fund / rate;
-      return {
-        nimPerMinuteVisible: rate,
-        visibleMinutes: minutes,
-        visibleHours: minutes / 60,
-        visibleDurationLabel: formatVisibilityDuration(minutes),
-      };
     }
     function dwellLabel(sec) {
       return String(sec) + " s";
@@ -872,7 +841,6 @@ export function advertisePageHtml(): string {
       } else if (p.totalFundedNimLabel) {
         metaParts.push(p.totalFundedNimLabel + " NIM funded");
       }
-      var expiryLine = "";
       return (
         '<div class="adv-time-remaining adv-time-remaining--' +
         escHtml(tone) +
@@ -1593,9 +1561,6 @@ export function advertisePageHtml(): string {
         ) +
         "</div></div>"
       );
-    }
-    function renderCampaignDetail(c, previewWallet) {
-      return renderCampaignDetailBody(c, previewWallet);
     }
     function renderAdvertiseTabBar(activeTab) {
       return (
@@ -2514,13 +2479,6 @@ export function advertisePageHtml(): string {
         if (isFundingPopupClosedMessage(payMsg)) {
           handleFundingPopupClosed();
         } else if (isFundPreflightError(payMsg)) {
-          resetFundPaymentUi();
-          if (msg) {
-            msg.textContent = payMsg;
-            msg.className = "err";
-            msg.hidden = false;
-          }
-        } else if (payMsg.indexOf("pay manually") !== -1) {
           resetFundPaymentUi();
           if (msg) {
             msg.textContent = payMsg;

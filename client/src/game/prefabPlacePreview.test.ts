@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   prefabPlaceMeshTemplateSignature,
-  prefabPlaceSnapshotAfterDesignChange,
   prefabPlaceSnapshotMatchesDesign,
   shouldApplyPrefabPlaceSnapshot,
 } from "./prefabPlacePreview.js";
@@ -41,25 +40,5 @@ describe("prefabPlaceMeshTemplateSignature", () => {
       { dx: 0, dz: 0, y: 2 },
     ]);
     expect(a).not.toBe(b);
-  });
-});
-
-describe("prefabPlaceSnapshotAfterDesignChange", () => {
-  it("clears snapshot binding when design id changes", () => {
-    expect(
-      prefabPlaceSnapshotAfterDesignChange("a", "b", "a")
-    ).toBeNull();
-  });
-
-  it("keeps snapshot binding when design id is unchanged", () => {
-    expect(
-      prefabPlaceSnapshotAfterDesignChange("a", "a", "a")
-    ).toBe("a");
-  });
-
-  it("clears binding when design is cleared", () => {
-    expect(
-      prefabPlaceSnapshotAfterDesignChange("a", null, "a")
-    ).toBeNull();
   });
 });

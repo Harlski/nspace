@@ -25,6 +25,19 @@ const FORBIDDEN = [
   [/[​‌‎‏‪-‮⁠-⁤⁦-⁩﻿]/, "has invisible characters (SEC-09)"],
 ];
 
+/** Largest `banner.webp`. */
+const BANNER_KB = 200;
+
+/** Width and height of a WebP file, from its first bytes. */
+function webpSize(b) {
+  const kind = b.toString("latin1", 12, 16);
+  if (b.toString("latin1", 8, 12) !== "WEBP") return null;
+  if (kind === "VP8 ") return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+  if (kind === "VP8X") return [b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1];
+  if (kind === "VP8L") return [(b.readUInt32LE(21) & 0x3fff) + 1, ((b.readUInt32LE(21) >> 14) & 0x3fff) + 1];
+  return null;
+}
+
 /** `//` comments would look like addresses, and words in a comment do nothing. */
 const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1").replace(/<!--[\s\S]*?-->/g, "");
 
@@ -59,6 +72,13 @@ export async function checkFolder(dir, name) {
     }
   }
   if (typeof manifest.frontend === "string" && !fs.existsSync(path.join(dir, manifest.frontend))) out.push(`${manifest.frontend} does not exist`);
+  const banner = path.join(dir, "banner.webp");
+  if (manifest.banner && !fs.existsSync(banner)) out.push("banner.webp does not exist");
+  else if (manifest.banner) {
+    const file = fs.readFileSync(banner);
+    if (webpSize(file)?.join() !== "1536,1152") out.push("banner.webp must be 1536 by 1152 pixels: 16 pictures, four in a row");
+    if (file.length > BANNER_KB * 1024) out.push(`banner.webp is larger than ${BANNER_KB} KB`);
+  }
   const limit = manifest.budgets?.bundleKB;
   if (bytes > limit * 1024) out.push(`frontend/ is ${Math.ceil(bytes / 1024)} KB, and budgets.bundleKB says ${limit}`);
   if (/^frontend\/index\.html$/.test(manifest.frontend ?? "") && !out.length) {

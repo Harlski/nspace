@@ -13,7 +13,12 @@ const FAST_CYCLE_MS = 60_000;
  * Wire shape on `welcome.dayNight` and `dayNightState`; null = the plain sky.
  * `phase` is 0..1 through the day at the moment of sending; `cycleMs` null = time stands still.
  */
-export type DayNightState = { phase: number; cycleMs: number | null };
+export type DayNightState = {
+  phase: number;
+  cycleMs: number | null;
+  /** Other colors than those of the day. Then it is never night. `dusk` is dark and has little in it to look at. */
+  look?: "violet" | "dusk";
+};
 
 /** Middle of each part of the day; the parts are in `client/src/dayNight/sky.ts`. */
 const FIXED_PHASE = { day: 0.25, sunset: 0.6, night: 0.77, sunrise: 0.95 } as const;

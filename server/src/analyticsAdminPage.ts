@@ -154,16 +154,6 @@ export function analyticsAdminPageHtml(): string {
         window.__nsSaveMainSiteAuth(token, addr);
       }
     }
-    function clearAuthSession() {
-      if (typeof window.__nsClearMainSiteAuth === "function") {
-        window.__nsClearMainSiteAuth();
-      } else {
-        for (var k = 0; k < AUTH_KEYS.length; k++) {
-          sessionStorage.removeItem(AUTH_KEYS[k]);
-        }
-        sessionStorage.removeItem(AUTH_ADDR_KEY);
-      }
-    }
     ${adminUiClientJs()}
     ${adminPlayerLinkClientJs()}
     function normalizeWallet(v) {
@@ -222,11 +212,6 @@ export function analyticsAdminPageHtml(): string {
       } catch {
         return "";
       }
-    }
-    function toB64(u8) {
-      var s = "";
-      for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
-      return btoa(s);
     }
     var adminSigningDotsTimer = null;
     function walletSigningMarkup() {
@@ -338,22 +323,6 @@ export function analyticsAdminPageHtml(): string {
     async function refreshAuthTopbar() {
       if (typeof window.__nsRenderMainSiteAuthTopbar === "function") {
         await window.__nsRenderMainSiteAuthTopbar();
-      }
-    }
-    async function fetchAnalyticsAuthStatus(token) {
-      try {
-        var r = await fetch("/api/analytics/auth-status", {
-          headers: { authorization: "Bearer " + token },
-          cache: "no-store",
-        });
-        if (!r.ok) throw new Error("auth_status_failed");
-        var j = await r.json();
-        return {
-          analyticsAuthorized: Boolean(j.analyticsAuthorized),
-          analyticsManager: Boolean(j.analyticsManager),
-        };
-      } catch {
-        return { analyticsAuthorized: false, analyticsManager: false };
       }
     }
     async function load() {
@@ -811,7 +780,6 @@ export function analyticsAdminPageHtml(): string {
           });
         });
       }
-      var authStatus = await fetchAnalyticsAuthStatus(token);
       try {
         await Promise.all([
           fetchWallets(),

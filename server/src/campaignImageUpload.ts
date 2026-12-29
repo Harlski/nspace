@@ -24,9 +24,6 @@ export function takeCampaignImageUploadTurn(wallet: string, now: number): number
 
 export type CampaignImageFormat = "png" | "jpeg" | "webp";
 
-const DATA_URL_RE =
-  /^data:image\/(png|jpeg|jpg|webp);base64,([a-z0-9+/=\r\n]+)$/i;
-
 export function campaignUploadsDir(): string {
   const custom = process.env.CAMPAIGN_UPLOAD_DIR?.trim();
   if (custom) return path.resolve(custom);
@@ -83,33 +80,6 @@ export function isCampaignImageUploadContentType(contentType: string): boolean {
     ct === "image/webp" ||
     ct === "application/octet-stream"
   );
-}
-
-export function parseCampaignImageDataUrl(
-  dataUrl: string
-): { buffer: Buffer; format: CampaignImageFormat } | { error: string } {
-  const raw = String(dataUrl ?? "").trim();
-  const m = DATA_URL_RE.exec(raw);
-  if (!m) return { error: "invalid_image_data" };
-  const declared = m[1]!.toLowerCase();
-  let buffer: Buffer;
-  try {
-    buffer = Buffer.from(m[2]!.replace(/\s+/g, ""), "base64");
-  } catch {
-    return { error: "invalid_image_data" };
-  }
-  if (!buffer.length) return { error: "invalid_image_data" };
-  if (buffer.length > CAMPAIGN_IMAGE_UPLOAD_MAX_BYTES) {
-    return { error: "image_too_large" };
-  }
-  const detected = detectCampaignImageFormat(buffer);
-  if (!detected) return { error: "invalid_image_format" };
-  const declaredFormat: CampaignImageFormat =
-    declared === "jpg" || declared === "jpeg" ? "jpeg" : (declared as CampaignImageFormat);
-  if (declaredFormat !== detected) {
-    return { error: "invalid_image_format" };
-  }
-  return { buffer, format: detected };
 }
 
 export function fileExtensionForFormat(format: CampaignImageFormat): string {

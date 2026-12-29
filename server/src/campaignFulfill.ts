@@ -6,7 +6,6 @@ import {
   adminUpdateCampaignFields,
   grantCampaignAdminCredit,
   expireCampaign,
-  findCampaignByIntentId,
   getCampaignById,
   getCampaignForOwner,
   listCampaignsDueForExpiry,
@@ -346,10 +345,6 @@ export function tickExpiredCampaignBillboards(nowMs: number): number {
     rebuildAllRotationBillboards();
   }
   return expired;
-}
-
-export function getCampaignByPaymentIntent(intentId: string): CampaignPublic | null {
-  return findCampaignByIntentId(intentId);
 }
 
 export function rebuildRotationSetsAndBillboards(setIds: string[]): number {

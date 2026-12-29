@@ -2,29 +2,34 @@ import { t } from "@nspace/i18n";
 import type { ServerMessage } from "../net/ws.js";
 import { notes as noteColumn } from "../ui/notes.js";
 import { topWindow, windowClosed, windowOpened } from "../ui/oneWindow.js";
+import type { HallGameId } from "./hallTypes.js";
 import type { WorldController, WorldFeatures, WorldHost, WorldPanel } from "./shared.js";
 import "./shared.css";
 import { createAtlas } from "./atlas.js";
 import { createFriends } from "./friends.js";
 import { createHomes } from "./homes.js";
 import { createCourses } from "./courses.js";
+import { createHall } from "./hall.js";
 
 /** One game session owns these windows. Their frame looks after Escape and the back button. */
 export function mountConnectedWorld(
-  host: Omit<WorldHost, "opened" | "closed" | "visitHome" | "friendsOpen">,
-  featuresChanged: (features: WorldFeatures) => void = () => {}
+  host: Omit<WorldHost, "opened" | "closed" | "visitHome" | "friendsOpen" | "playerMade">,
+  featuresChanged: (features: WorldFeatures, hallGames: readonly HallGameId[]) => void = () => {}
 ) {
   const notices = document.createElement("div");
   notices.className = "cw-notices";
   noteColumn(host.parent).append(notices);
   let active: WorldPanel | null = null;
-  let features: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false };
+  let features: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false, hall: false };
   const forWindow = (id: WorldPanel): WorldHost => ({
     ...host,
     notices,
     friendsOpen: () => features.friends,
     get visitHome() {
       return features.homes ? (address: string) => panels.homes.openPlayer?.(address) : undefined;
+    },
+    get playerMade() {
+      return features.courses ? () => panels.courses.open() : undefined;
     },
     opened(close) {
       windowOpened(id, close);
@@ -40,13 +45,14 @@ export function mountConnectedWorld(
     homes: createHomes(forWindow("homes")),
     atlas: createAtlas(forWindow("atlas")),
     courses: createCourses(forWindow("courses")),
+    hall: createHall(forWindow("hall")),
   };
   const all = Object.values(panels);
-  function setFeatures(next: WorldFeatures): void {
+  function setFeatures(next: WorldFeatures, hallGames: readonly HallGameId[] = []): void {
     const lost = (Object.keys(panels) as WorldPanel[]).filter((id) => features[id] && !next[id]);
     features = next;
     for (const id of lost) panels[id].reset();
-    featuresChanged(next);
+    featuresChanged(next, hallGames);
   }
   const allowed = () => !!host.self() && !host.self().startsWith("guest:");
   return {
@@ -66,8 +72,8 @@ export function mountConnectedWorld(
       if (msg.type === "welcome") {
         if (allowed()) for (const panel of all) panel.receive(msg);
       } else if (msg.type === "connectedFeatures") {
-        setFeatures({ friends: msg.friends, homes: msg.homes, atlas: msg.atlas, courses: msg.courses });
-      } else if (msg.type === "homes" || msg.type === "courses") {
+        setFeatures({ friends: msg.friends, homes: msg.homes, atlas: msg.atlas, courses: msg.courses, hall: msg.hall }, msg.hallGames);
+      } else if (msg.type === "homes" || msg.type === "courses" || msg.type === "hall") {
         panels[msg.type].receive(msg);
       } else if (msg.type.startsWith("friends")) {
         panels.friends.receive(msg);
@@ -77,6 +83,7 @@ export function mountConnectedWorld(
     },
     frame(now: number) {
       panels.courses.frame?.(now);
+      panels.hall.frame?.(now);
     },
     dispose() {
       if (active) panels[active].close();

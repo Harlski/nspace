@@ -21,10 +21,6 @@ export const CAMPAIGN_REFERENCE_DWELL_SEC = 10;
 /** Default prepaid price for ~24h of full-audience on-screen time. */
 export const CAMPAIGN_NIM_PER_24H_VISIBLE_DEFAULT = 400;
 
-/** @deprecated derived from {@link campaignNimPer24hVisible} */
-export const CAMPAIGN_VISIBILITY_NIM_PER_MINUTE_DEFAULT =
-  CAMPAIGN_NIM_PER_24H_VISIBLE_DEFAULT / (24 * 60);
-
 /** Seconds each slide stays on screen before the carousel advances. */
 export const CAMPAIGN_SLIDE_DWELL_TIERS = [
   { dwellSec: 10, label: "10 seconds on screen" },
@@ -98,19 +94,9 @@ export function estimateVisibilityMinutesFromLuna(fundLuna: bigint): number {
   return Number(fundLuna) / Number(lunaPerMin);
 }
 
-export function estimateVisibilityMsFromLuna(fundLuna: bigint): number {
-  const minutes = estimateVisibilityMinutesFromLuna(fundLuna);
-  return Math.floor(minutes * 60 * 1000);
-}
-
 /** NIM needed for ~24h of on-screen time at full audience (100 at default rate). */
 export function nimFor24hVisibility(): number {
   return campaignNimPer24hVisible();
-}
-
-/** @deprecated use nimFor24hVisibility */
-export function nimFor24hVisibilityAtReferenceDwell(): number {
-  return nimFor24hVisibility();
 }
 
 export function formatVisibilityDuration(minutes: number): string {
@@ -201,38 +187,6 @@ export type CampaignPrepaidDisplay = {
   isExpired: boolean;
   hasPrepaidBalance: boolean;
 };
-
-export function formatExpiresAtDisplay(iso: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
-export function formatExpiresInLabel(
-  iso: string | null,
-  nowMs: number = Date.now()
-): string | null {
-  if (!iso) return null;
-  const end = new Date(iso).getTime();
-  if (Number.isNaN(end)) return null;
-  const delta = end - nowMs;
-  if (delta <= 0) return "Expired";
-  const min = Math.floor(delta / 60_000);
-  if (min < 1) return "Less than 1 minute left";
-  if (min < 60) return `${min} minute${min === 1 ? "" : "s"} left`;
-  const hr = Math.floor(min / 60);
-  const remMin = min % 60;
-  if (hr < 24) {
-    return remMin > 0 ? `${hr}h ${remMin}m left` : `${hr} hour${hr === 1 ? "" : "s"} left`;
-  }
-  const days = Math.floor(hr / 24);
-  const remHr = hr % 24;
-  return remHr > 0 ? `${days}d ${remHr}h left` : `${days} day${days === 1 ? "" : "s"} left`;
-}
 
 export function campaignPrepaidDisplayForApi(input: {
   balanceLuna: string | null;

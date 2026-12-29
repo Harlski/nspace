@@ -44,8 +44,3 @@ export async function tintedKenneySpriteDataUrl(
   tintCache.set(key, dataUrl);
   return dataUrl;
 }
-
-/** Test seam - clears tinted sprite cache between vitest cases. */
-export function resetCosmeticSwatchTintCacheForTests(): void {
-  tintCache.clear();
-}

@@ -18,7 +18,7 @@ import { createSoundModal } from "../sound/soundModal.js";
 import { CLOSE_ICON, layerOpened } from "./window.js";
 
 export type PlayerMenuItemId =
-  | WorldPanel
+  | Exclude<WorldPanel, "hall">
   | "profile"
   | "wardrobe"
   | "shop"
@@ -76,8 +76,8 @@ type ItemDef = {
   roomNav?: boolean;
   /** Hidden while membership is not on sale and this player has none. */
   membership?: boolean;
-  /** Hidden while it is closed to this player. */
-  world?: WorldPanel;
+  /** Hidden while all of these are closed to this player. */
+  world?: readonly WorldPanel[];
   /** Only there while somebody is blocked. */
   blocked?: boolean;
 };
@@ -91,10 +91,10 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "bag", labelKey: "playerMenu.bag" },
   { id: "achievements", labelKey: "playerMenu.achievements" },
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
-  { id: "friends", labelKey: "world.friends", world: "friends" },
-  { id: "homes", labelKey: "world.myHome", roomNav: true, world: "homes" },
-  { id: "atlas", labelKey: "world.map", roomNav: true, world: "atlas" },
-  { id: "courses", labelKey: "world.experiences", roomNav: true, world: "courses" },
+  { id: "friends", labelKey: "world.friends", world: ["friends"] },
+  { id: "homes", labelKey: "world.myHome", roomNav: true, world: ["homes"] },
+  { id: "atlas", labelKey: "world.map", roomNav: true, world: ["atlas"] },
+  { id: "courses", labelKey: "world.experiences", roomNav: true, world: ["hall", "courses"] },
   { id: "membership", labelKey: "playerMenu.membership", membership: true },
   { id: "forum", labelKey: "forum.title" },
   { id: "sound", labelKey: "sound.title" },
@@ -283,7 +283,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   let finishTutorialVisible = false;
   let resetTutorialVisible = false;
   let membershipVisible = false;
-  let world: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false };
+  let world: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false, hall: false };
   let forumUnread = false;
   let friendRequests = 0;
   let open = false;
@@ -313,7 +313,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       if (item.finishTutorial && !finishTutorialVisible) return false;
       if (item.resetTutorial && !resetTutorialVisible) return false;
       if (item.membership && !membershipVisible) return false;
-      if (item.world && !world[item.world]) return false;
+      if (item.world && !item.world.some((panel) => world[panel])) return false;
       if (item.blocked && !blockedPeople()?.length) return false;
       return true;
     });
