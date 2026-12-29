@@ -476,7 +476,7 @@ async function renderThread(id: number, q: URLSearchParams, stale: () => boolean
   };
   const cards =
     update && topic
-      ? releaseCards({ update, topic, feedback, openCard: (start) => openUpdate(update, { parent: document.body, start, feedback }) })
+      ? releaseCards({ update, topic, feedback, openCard: (start) => openUpdate(update, { parent: document.body, start, dim: true, feedback }) })
       : "";
   const empty = h("p.cl__empty", null, t("updates.firstComment"));
   const head = h("header.fm-topic-head");

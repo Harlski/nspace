@@ -1,5 +1,5 @@
 /**
- * Full-screen prefab library: pick which placeable designs appear in the build dock strip.
+ * Prefab library: pick which placeable designs appear in the build dock strip.
  * Selection is persisted per wallet in localStorage.
  */
 import { normalizeWalletKey } from "../game/grid.js";
@@ -9,6 +9,8 @@ import {
   createWorldContextMenu,
   type WorldContextMenu,
 } from "./worldContextMenu.js";
+import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 
 function designVisibilityLabel(v: DesignWire["visibility"]): string {
   return v === "public" ? "Public" : "Private";
@@ -90,7 +92,6 @@ export function footprintSizeFilterOptions(
 export type PrefabDesignManageAction = "delete" | "toggleVisibility";
 
 export type PrefabDockPickerUi = {
-  root: HTMLElement;
   setWallet: (address: string) => void;
   getWallet: () => string;
   open: (opts: {
@@ -110,7 +111,7 @@ export type PrefabDockPickerUi = {
   ) => void;
 };
 
-export function createPrefabDockPickerUi(): PrefabDockPickerUi {
+export function createPrefabDockPickerUi(parent: HTMLElement): PrefabDockPickerUi {
   let wallet = "";
   let workingIds = new Set<string>();
   let catalogDesigns: readonly DesignWire[] = [];
@@ -152,135 +153,54 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
     })();
   }
 
-  const overlay = document.createElement("div");
-  overlay.className = "signpost-overlay prefab-picker-overlay prefab-lib";
-  overlay.hidden = true;
-  overlay.setAttribute("role", "presentation");
+  const w = gameWindow({ parent, id: "prefabs", className: "prefab-lib", onClose: persistAndClose });
+  w.head.title.textContent = "Prefab library";
+  const cardCtx: WorldContextMenu = createWorldContextMenu({ parent: w.root });
 
-  const dialog = document.createElement("div");
-  dialog.className = "prefab-picker-overlay__dialog prefab-lib__card";
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "prefab-picker-title");
-
-  dialog.innerHTML = `
-    <div class="prefab-lib__head">
-      <span class="prefab-lib__icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
-      </span>
-      <div class="prefab-lib__heading">
-        <span class="prefab-lib__title" id="prefab-picker-title">Prefab library</span>
-        <span class="prefab-lib__subtitle">Pick which prefabs appear in your build bar.</span>
-      </div>
-      <button type="button" class="prefab-lib__close" data-prefab-picker-close aria-label="Close">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-    </div>
-    <div class="prefab-picker-overlay__toolbar prefab-lib__toolbar" data-prefab-picker-toolbar hidden>
-      <div class="prefab-lib__seg" role="group" aria-label="Show prefabs">
-        <button type="button" class="prefab-picker-scope__btn prefab-lib__chip prefab-picker-scope__btn--active" data-prefab-scope-all>All</button>
-        <button type="button" class="prefab-picker-scope__btn prefab-lib__chip" data-prefab-scope-mine>Mine</button>
-      </div>
-      <div class="prefab-lib__sizes" role="group" aria-label="Filter by footprint size" data-prefab-picker-size-chips></div>
-      <select
-        id="prefab-picker-size-filter"
-        class="prefab-picker-overlay__filter-select"
-        data-prefab-picker-size-filter
-        aria-hidden="true"
-        tabindex="-1"
-        hidden
-      >
-        <option value="all">All</option>
-      </select>
-    </div>
-    <p class="prefab-picker-overlay__empty prefab-lib__empty" data-prefab-picker-empty hidden>No placeable prefabs yet.</p>
-    <div class="prefab-picker-overlay__grid prefab-lib__grid" data-prefab-picker-grid></div>
-    <div class="prefab-lib__foot">
-      <span class="prefab-lib__count" data-prefab-picker-count></span>
-      <span class="prefab-lib__hint">Right-click your own prefabs to manage them</span>
-      <button type="button" class="prefab-lib__done" data-prefab-picker-done>Done</button>
-    </div>
-  `;
-
-
-  overlay.appendChild(dialog);
-
-  const cardCtx: WorldContextMenu = createWorldContextMenu({ parent: overlay });
-
-  const doneBtn = dialog.querySelector(
-    "[data-prefab-picker-done]"
-  ) as HTMLButtonElement;
-  const gridEl = dialog.querySelector(
-    "[data-prefab-picker-grid]"
-  ) as HTMLDivElement;
-  const emptyEl = dialog.querySelector(
-    "[data-prefab-picker-empty]"
-  ) as HTMLParagraphElement;
-  const toolbarEl = dialog.querySelector(
-    "[data-prefab-picker-toolbar]"
-  ) as HTMLDivElement;
-  const sizeFilterEl = dialog.querySelector(
-    "[data-prefab-picker-size-filter]"
-  ) as HTMLSelectElement;
-  const scopeAllBtn = dialog.querySelector(
-    "[data-prefab-scope-all]"
-  ) as HTMLButtonElement;
-  const scopeMineBtn = dialog.querySelector(
-    "[data-prefab-scope-mine]"
-  ) as HTMLButtonElement;
-  const sizeChipsEl = dialog.querySelector(
-    "[data-prefab-picker-size-chips]"
-  ) as HTMLDivElement;
-  const countEl = dialog.querySelector(
-    "[data-prefab-picker-count]"
-  ) as HTMLSpanElement;
-  dialog
-    .querySelector("[data-prefab-picker-close]")
-    ?.addEventListener("click", (e) => {
-      e.preventDefault();
-      persistAndClose();
+  const toolbarEl = document.createElement("div");
+  toolbarEl.className = "gw__tabs prefab-lib__toolbar";
+  const scopeBtn = (scope: "all" | "mine", label: string): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "gw__tab";
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      if (scopeFilter === scope) return;
+      scopeFilter = scope;
+      syncScopeButtons();
+      refreshGrid();
     });
+    return b;
+  };
+  const scopeAllBtn = scopeBtn("all", "All");
+  const scopeMineBtn = scopeBtn("mine", "Mine");
+  const sizeFilterEl = document.createElement("select");
+  sizeFilterEl.className = "gw__input prefab-lib__size";
+  sizeFilterEl.setAttribute("aria-label", "Size on the floor");
+  sizeFilterEl.addEventListener("change", () => {
+    sizeFilterKey = sizeFilterEl.value;
+    refreshGrid();
+  });
+  toolbarEl.append(scopeAllBtn, scopeMineBtn, sizeFilterEl);
+  w.head.root.after(toolbarEl);
+
+  const emptyEl = document.createElement("p");
+  emptyEl.className = "gw__text";
+  const gridEl = document.createElement("div");
+  gridEl.className = "prefab-lib__grid";
+  w.body.append(emptyEl, gridEl);
+  const countEl = document.createElement("span");
+  countEl.className = "prefab-lib__count";
+  w.foot.append(countEl);
 
   function syncCount(): void {
-    const n = workingIds.size;
-    countEl.textContent =
-      catalogDesigns.length === 0 ? "" : `${n} in build bar`;
-  }
-
-  /** Size filter as chips (the hidden <select> stays the state holder). */
-  function renderSizeChips(): void {
-    sizeChipsEl.replaceChildren();
-    const opts = Array.from(sizeFilterEl.options);
-    sizeChipsEl.hidden = opts.length <= 2;
-    for (const o of opts) {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "prefab-lib__chip";
-      const on = o.value === sizeFilterKey;
-      chip.classList.toggle("prefab-lib__chip--on", on);
-      chip.setAttribute("aria-pressed", on ? "true" : "false");
-      chip.textContent = o.value === "all" ? "Any size" : o.textContent ?? o.value;
-      chip.addEventListener("click", (e) => {
-        e.preventDefault();
-        sizeFilterEl.value = o.value;
-        sizeFilterEl.dispatchEvent(new Event("change"));
-        renderSizeChips();
-      });
-      sizeChipsEl.appendChild(chip);
-    }
+    countEl.textContent = catalogDesigns.length ? `${workingIds.size} in build bar` : "";
+    countEl.hidden = !catalogDesigns.length;
   }
 
   function syncScopeButtons(): void {
-    scopeAllBtn.classList.toggle(
-      "prefab-picker-scope__btn--active",
-      scopeFilter === "all"
-    );
-    scopeMineBtn.classList.toggle(
-      "prefab-picker-scope__btn--active",
-      scopeFilter === "mine"
-    );
-    scopeAllBtn.setAttribute("aria-pressed", scopeFilter === "all" ? "true" : "false");
-    scopeMineBtn.setAttribute("aria-pressed", scopeFilter === "mine" ? "true" : "false");
+    scopeAllBtn.setAttribute("aria-selected", String(scopeFilter === "all"));
+    scopeMineBtn.setAttribute("aria-selected", String(scopeFilter === "mine"));
   }
 
   function designsForScope(): DesignWire[] {
@@ -292,25 +212,11 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
 
   function syncSizeFilterOptions(designs: readonly DesignWire[]): void {
     const options = footprintSizeFilterOptions(designs);
-    sizeFilterEl.replaceChildren();
-    const allOpt = document.createElement("option");
-    allOpt.value = "all";
-    allOpt.textContent = "All";
-    sizeFilterEl.appendChild(allOpt);
-    for (const opt of options) {
-      const el = document.createElement("option");
-      el.value = opt.key;
-      el.textContent = opt.label;
-      sizeFilterEl.appendChild(el);
-    }
+    if (!options.some((o) => o.key === sizeFilterKey)) sizeFilterKey = "all";
+    sizeFilterEl.replaceChildren(new Option("Any size", "all"), ...options.map((o) => new Option(o.label, o.key)));
+    sizeFilterEl.value = sizeFilterKey;
+    sizeFilterEl.hidden = options.length < 2;
     toolbarEl.hidden = designs.length === 0;
-    const validKeys = new Set(options.map((o) => o.key));
-    if (sizeFilterKey !== "all" && !validKeys.has(sizeFilterKey)) {
-      sizeFilterKey = "all";
-    }
-    sizeFilterEl.value = sizeFilterKey;
-    renderSizeChips();
-    sizeFilterEl.value = sizeFilterKey;
   }
 
   function designsForCurrentFilter(): DesignWire[] {
@@ -330,7 +236,7 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
     const filtered = designsForCurrentFilter();
     if (catalogDesigns.length === 0) {
       emptyEl.textContent =
-        "No placeable prefabs yet. Use + in the Prefabs bar to capture one from blocks in your room.";
+        "No prefabs yet. Press + under Prefabs in the build bar to make one from blocks in your room.";
       emptyEl.hidden = false;
     } else if (scopeFilter === "mine" && scoped.length === 0) {
       emptyEl.textContent = "You have not published any prefabs yet.";
@@ -351,44 +257,65 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
   }
 
   function persistAndClose(): void {
+    if (w.root.hidden) return;
     cardCtx.close();
+    windowClosed("prefabs");
     if (wallet.trim()) {
       savePrefabDockIds(wallet, [...workingIds]);
     }
-    overlay.hidden = true;
+    w.root.hidden = true;
     thumbApply = null;
     dockChangeCb?.();
   }
 
-  function syncCardSelected(card: HTMLElement, selected: boolean): void {
-    card.classList.toggle("prefab-picker-card--selected", selected);
-    card.setAttribute("aria-pressed", selected ? "true" : "false");
-    const check = card.querySelector(".prefab-picker-card__check");
-    if (check) check.hidden = !selected;
+  function manage(d: DesignWire, clientX: number, clientY: number): void {
+    cardCtx.open({
+      kind: "items",
+      clientX,
+      clientY,
+      ariaLabel: `Prefab: ${d.name}`,
+      items: [
+        {
+          id: "visibility",
+          label: d.visibility === "public" ? "Make private" : "Make public",
+          onSelect: () => designManageCb?.("toggleVisibility", d),
+        },
+        {
+          id: "delete",
+          label: "Delete prefab",
+          destructive: true,
+          onSelect: () => designManageCb?.("delete", d),
+        },
+      ],
+    });
   }
 
   function renderGrid(designs: readonly DesignWire[]): void {
     gridEl.replaceChildren();
+    gridEl.hidden = !designs.length;
     const thumbRows: { id: string; img: HTMLImageElement }[] = [];
 
     for (const d of designs) {
-      const card = document.createElement("button");
-      card.type = "button";
+      const card = document.createElement("div");
       card.className = "prefab-picker-card";
       card.dataset.designId = d.id;
-      const selected = workingIds.has(d.id);
-      if (selected) card.classList.add("prefab-picker-card--selected");
-      card.setAttribute("aria-pressed", selected ? "true" : "false");
-      card.setAttribute("aria-label", `${d.name}, ${d.visibility}`);
+      const pick = document.createElement("button");
+      pick.type = "button";
+      pick.className = "prefab-picker-card__pick";
+      pick.setAttribute("aria-label", `${d.name}, ${d.visibility}`);
+      const sync = (): void => pick.setAttribute("aria-pressed", String(workingIds.has(d.id)));
+      sync();
+      pick.addEventListener("click", () => {
+        if (!workingIds.delete(d.id)) workingIds.add(d.id);
+        sync();
+        syncCount();
+      });
 
       const check = document.createElement("span");
       check.className = "prefab-picker-card__check";
       check.setAttribute("aria-hidden", "true");
       check.innerHTML =
         '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-      check.hidden = !selected;
-      card.appendChild(check);
-
       const wrap = document.createElement("span");
       wrap.className = "prefab-picker-card__preview";
       const img = document.createElement("img");
@@ -399,19 +326,14 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
       img.draggable = false;
       img.decoding = "async";
       wrap.appendChild(img);
-      card.appendChild(wrap);
-
-      const meta = document.createElement("div");
-      meta.className = "prefab-picker-card__meta";
-      const metaText = document.createElement("div");
-      metaText.className = "prefab-picker-card__meta-text";
       const nameEl = document.createElement("span");
       nameEl.className = "prefab-picker-card__name";
       nameEl.textContent = d.name;
       const visEl = document.createElement("span");
       visEl.className = `prefab-picker-card__vis prefab-picker-card__vis--${d.visibility}`;
       visEl.textContent = designVisibilityLabel(d.visibility);
-      metaText.append(nameEl, visEl);
+      pick.append(check, wrap, nameEl, visEl);
+
       const creatorBtn = document.createElement("button");
       creatorBtn.type = "button";
       creatorBtn.className = "prefab-picker-card__creator";
@@ -420,16 +342,13 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
         `View profile of ${walletDisplayName(d.creatorWallet)}`
       );
       const creatorImg = document.createElement("img");
-      creatorImg.className = "prefab-picker-card__creator-img";
-      creatorImg.width = 22;
-      creatorImg.height = 22;
+      creatorImg.width = 24;
+      creatorImg.height = 24;
       creatorImg.decoding = "async";
       creatorImg.draggable = false;
       creatorBtn.appendChild(creatorImg);
       bindCreatorIdenticon(creatorBtn, creatorImg, d.creatorWallet);
-      creatorBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      creatorBtn.addEventListener("click", () => {
         const w = d.creatorWallet.trim();
         if (!w || !creatorProfileCb) return;
         creatorProfileCb(
@@ -437,45 +356,24 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
           isOwnDesign(d, wallet) ? "self" : "other"
         );
       });
-      meta.append(metaText, creatorBtn);
-      card.appendChild(meta);
-
-      card.addEventListener("click", (e) => {
-        e.preventDefault();
-        if (workingIds.has(d.id)) {
-          workingIds.delete(d.id);
-        } else {
-          workingIds.add(d.id);
-        }
-        syncCardSelected(card, workingIds.has(d.id));
-        syncCount();
-      });
+      card.append(pick, creatorBtn);
 
       if (isOwnDesign(d, wallet)) {
-        card.classList.add("prefab-picker-card--own");
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "prefab-picker-card__more";
+        more.setAttribute("aria-label", `Manage ${d.name}`);
+        more.textContent = "⋯";
+        more.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const at = more.getBoundingClientRect();
+          manage(d, at.left, at.bottom + 4);
+        });
+        card.append(more);
         card.addEventListener("contextmenu", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const vis = d.visibility === "public" ? "public" : "private";
-          cardCtx.open({
-            kind: "items",
-            clientX: e.clientX,
-            clientY: e.clientY,
-            ariaLabel: `Prefab: ${d.name}`,
-            items: [
-              {
-                id: "visibility",
-                label: vis === "public" ? "Make private" : "Make public",
-                onSelect: () => designManageCb?.("toggleVisibility", d),
-              },
-              {
-                id: "delete",
-                label: "Delete prefab",
-                destructive: true,
-                onSelect: () => designManageCb?.("delete", d),
-              },
-            ],
-          });
+          manage(d, e.clientX, e.clientY);
         });
       }
 
@@ -488,64 +386,17 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
 
   function openWorkingSet(designs: readonly DesignWire[]): void {
     const saved = loadPrefabDockIds(wallet);
-    if (saved === null) {
-      workingIds = new Set(designs.map((d) => d.id));
-    } else {
-      const valid = new Set(designs.map((d) => d.id));
-      workingIds = new Set(saved.filter((id) => valid.has(id)));
-    }
+    const valid = new Set(designs.map((d) => d.id));
+    workingIds = saved === null ? valid : new Set(saved.filter((id) => valid.has(id)));
   }
 
-  scopeAllBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    if (scopeFilter === "all") return;
-    scopeFilter = "all";
-    syncScopeButtons();
-    refreshGrid();
-  });
-
-  scopeMineBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    if (scopeFilter === "mine") return;
-    scopeFilter = "mine";
-    syncScopeButtons();
-    refreshGrid();
-  });
-
-  sizeFilterEl.addEventListener("change", () => {
-    sizeFilterKey = sizeFilterEl.value;
-    refreshGrid();
-  });
-
-  doneBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    persistAndClose();
-  });
-
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) persistAndClose();
-  });
-
-  dialog.addEventListener("click", (e) => e.stopPropagation());
-
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (overlay.hidden || e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      persistAndClose();
-    },
-    true
-  );
-
   return {
-    root: overlay,
     setWallet(address: string) {
       wallet = address.replace(/\s+/g, "").trim();
     },
     getWallet: () => wallet,
     open(opts) {
+      windowOpened("prefabs", persistAndClose);
       thumbApply = opts.applyThumb ?? null;
       catalogDesigns = opts.designs;
       sizeFilterKey = "all";
@@ -554,11 +405,11 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
       openWorkingSet(opts.designs);
       syncSizeFilterOptions(opts.designs);
       refreshGrid();
-      overlay.hidden = false;
-      doneBtn.focus();
+      w.pages.first();
+      w.root.hidden = false;
     },
     refreshCatalog(designs) {
-      if (overlay.hidden) return;
+      if (w.root.hidden) return;
       catalogDesigns = designs;
       const valid = new Set(designs.map((d) => d.id));
       for (const id of workingIds) {
@@ -567,13 +418,8 @@ export function createPrefabDockPickerUi(): PrefabDockPickerUi {
       syncSizeFilterOptions(designsForScope());
       refreshGrid();
     },
-    close() {
-      cardCtx.close();
-      overlay.hidden = true;
-      thumbApply = null;
-      catalogDesigns = [];
-    },
-    isOpen: () => !overlay.hidden,
+    close: persistAndClose,
+    isOpen: () => !w.root.hidden,
     getDockDesigns(all) {
       return getPrefabDockDesigns(all, wallet);
     },

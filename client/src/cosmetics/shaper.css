@@ -1,0 +1,435 @@
+/* The Shaper: Hexley's shop (`shaperVendorPanel.ts`) and the checkout (`shaperCheckout.ts`).
+   The frame, buttons and pages are in ui/window.css. */
+.shaper-thumb {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.shaper-thumb--ph {
+  display: grid;
+  place-items: center;
+  color: #f6ae2d;
+  font-size: 26px;
+}
+
+.shaper-thumb--ph .wardrobe-swatch {
+  width: 100%;
+  height: 100%;
+}
+
+.shaper-shop__rarity--common {
+  color: #cbd5e1;
+}
+
+.shaper-shop__rarity--rare {
+  color: #60a5fa;
+}
+
+.shaper-shop__rarity--epic {
+  color: #c084fc;
+}
+
+.shaper-shop__rarity--legendary {
+  color: #fbbf24;
+}
+
+.shaper-shop__rarity--earned {
+  color: #5eead4;
+}
+
+.gw .shaper-shop__buy {
+  border-color: transparent;
+  background: #f6ae2d;
+  color: #1f2348;
+}
+
+.gw .shaper-shop__buy:hover:not(:disabled) {
+  background: #ffc04d;
+}
+
+/* --- The shop --- */
+.shaper-shop {
+  --gw-panel: 420px;
+}
+
+/* The racks differ in length: the window stays where it is. */
+html:not(.nspace-mobile-play-host) .shaper-shop .gw__panel:has(.gw__body:not([hidden])) {
+  min-height: min(100%, 430px);
+}
+
+html.nspace-mobile-portrait .shaper-shop .gw__panel:has(.gw__body:not([hidden])) {
+  min-height: calc(var(--gw-height) * 0.5);
+}
+
+.shaper-shop__face {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin: 0 4px 0 -4px;
+  object-fit: contain;
+}
+
+.gw .shaper-shop__rack {
+  flex: 0 1 134px;
+  width: auto;
+  min-width: 0;
+  height: 40px;
+  margin: 0;
+  padding-block: 0;
+}
+
+.shaper-shop__look {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin: 0 16px;
+}
+
+.shaper-shop__look[hidden] {
+  display: none;
+}
+
+.shaper-shop__look > .shaper-thumb {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  background: #1d2433;
+}
+
+.shaper-shop__look > .gw__btn {
+  margin-left: auto;
+}
+
+.shaper-shop__words {
+  min-width: 0;
+}
+
+.shaper-shop__name {
+  margin: 0;
+  color: #f1f5ff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.shaper-shop__meta,
+.shaper-shop__deal {
+  color: #a9b4c6;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.shaper-shop__deal {
+  color: #ffd36b;
+  font-weight: 700;
+}
+
+.shaper-shop__deal s {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.shaper-shop__say {
+  flex: none;
+  margin: 6px 16px 8px;
+  color: #c3cde0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.gw .shaper-shop__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  align-content: start;
+  gap: 6px;
+}
+
+.gw .shaper-shop__grid[hidden] {
+  display: none;
+}
+
+.shaper-shop__empty {
+  grid-column: 1 / -1;
+}
+
+.shaper-shop__tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 2px;
+  border: 1px solid #3b4454;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #eef2fa;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.shaper-shop__tile--rare {
+  border-color: #1f6fb0;
+}
+
+.shaper-shop__tile--epic {
+  border-color: #6a3bc0;
+}
+
+.shaper-shop__tile--legendary {
+  border-color: #b07a00;
+}
+
+.shaper-shop__tile[aria-pressed="true"] {
+  border-color: #38bdf8;
+  box-shadow: inset 0 0 0 1px #38bdf8;
+}
+
+.shaper-shop__tile:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: -2px;
+}
+
+.shaper-shop__tile > .shaper-thumb {
+  width: 44px;
+  height: 44px;
+}
+
+.shaper-shop__tile > small {
+  max-width: 100%;
+  overflow: hidden;
+  color: #a9b4c6;
+  font-size: 11px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shaper-shop__tile > .shaper-shop__owned {
+  color: #86efac;
+}
+
+.shaper-shop__off {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #fbbf24;
+  color: #1c1505;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.shaper-shop__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.gw.shaper-shop .gw__foot {
+  gap: 6px;
+  padding-inline: 12px;
+}
+
+.gw.shaper-shop .gw__foot .gw__btn {
+  padding-inline: 11px;
+}
+
+/* Held sideways: two rows of the rack and the buttons need the room. */
+html.nspace-mobile-landscape .shaper-shop__look > .shaper-thumb {
+  width: 52px;
+  height: 52px;
+}
+
+html.nspace-mobile-landscape .shaper-shop__say {
+  margin-block: 4px 6px;
+}
+
+/* On a low phone the first row of the shelf has to be whole. */
+@media (max-height: 660px) {
+  html.nspace-mobile-portrait .shaper-shop__say {
+    display: none;
+  }
+}
+
+/* --- The checkout --- */
+.shaper-buy {
+  --gw-panel: 400px;
+}
+
+.shaper-buy__row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.shaper-buy__stage {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 128px;
+  height: 128px;
+  border-radius: 12px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.16), transparent 68%), #0a0d1c;
+  overflow: hidden;
+}
+
+.shaper-buy__art {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  font-size: 56px;
+  transition:
+    filter 0.8s,
+    transform 0.8s;
+}
+
+.shaper-buy__art[hidden],
+.shaper-buy__qr[hidden],
+.shaper-buy__since[hidden] {
+  display: none;
+}
+
+/* A silhouette until it is paid. */
+.shaper-buy__art {
+  filter: brightness(0) drop-shadow(0 0 1px rgba(255, 255, 255, 0.5));
+}
+
+.is-review .shaper-buy__art {
+  filter: grayscale(1) brightness(0.55);
+}
+
+.is-confirming .shaper-buy__art {
+  animation: shaper-buy-float 1.6s ease-in-out infinite;
+}
+
+.is-unlocked .shaper-buy__art {
+  filter: drop-shadow(0 0 16px rgba(246, 174, 45, 0.7));
+  transform: scale(1.1);
+  animation: shaper-buy-colour 1.1s ease-out both;
+}
+
+@keyframes shaper-buy-float {
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes shaper-buy-colour {
+  from {
+    filter: brightness(0);
+    transform: scale(0.9);
+  }
+
+  60% {
+    filter: brightness(1.6) drop-shadow(0 0 22px rgba(246, 174, 45, 0.9));
+    transform: scale(1.18);
+  }
+}
+
+.shaper-buy__rays {
+  position: absolute;
+  inset: -40%;
+  background: repeating-conic-gradient(from 0deg, rgba(246, 174, 45, 0.24) 0 8deg, transparent 8deg 24deg);
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+
+.is-unlocked .shaper-buy__rays {
+  opacity: 1;
+  animation: shaper-buy-turn 18s linear infinite;
+}
+
+@keyframes shaper-buy-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-qr .shaper-buy__stage {
+  width: 160px;
+  height: 160px;
+  background: #fff;
+}
+
+.shaper-buy__qr canvas {
+  display: block;
+  width: 144px;
+  height: 144px;
+}
+
+.shaper-buy__words {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.shaper-buy__kind {
+  margin: 2px 0 8px;
+  color: #a9b4c6;
+  font-size: 13px;
+}
+
+.is-review .shaper-buy__say {
+  color: #ffd36b;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.shaper-buy__say s {
+  color: #94a3b8;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.shaper-buy__since {
+  margin: 6px 0 0;
+  color: #94a3b8;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shaper-buy__row.is-qr {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.is-qr .shaper-buy__say {
+  font-size: 13px;
+}
+
+/* The code beside it needs the room. */
+.is-qr :is(.shaper-shop__name, .shaper-buy__kind) {
+  display: none;
+}
+
+.shaper-buy__progress {
+  height: 4px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.shaper-buy__fill {
+  height: 100%;
+  background: linear-gradient(90deg, #a78bfa, #f472b6, #f6ae2d);
+  transition: width 0.8s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shaper-buy :is(.shaper-buy__art, .shaper-buy__rays) {
+    animation: none;
+  }
+}

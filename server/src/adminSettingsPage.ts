@@ -36,6 +36,7 @@ export function adminSettingsPageHtml(): string {
     var GROUPS = [
       ["Players", [
         { key: "playerUsernameSelfServiceEnabled", label: "Choose own username", hint: "Off: only admins set names" },
+        { key: "playerBlocksEnabled", label: "Block a person", hint: "No chat, whispers, invitations or Go from them. Admins can't block or be blocked" },
         { key: "tutorialEnabled", label: "Nimiq Pay tutorial", hint: "For new Pay players", env: "tutorialEnvEnabled", envName: "TUTORIAL_ENABLED" },
         { key: "miningChallengeEnabled", label: "Mining Challenge", hint: "Captcha checks between players" },
         { key: "miningChallengeAdminSelfCheck", label: "Admin mining self-check", hint: "Try the captcha on yourself" }
@@ -43,12 +44,14 @@ export function adminSettingsPageHtml(): string {
       ["Together", [
         { key: "friendsMode", label: "Friends", hint: "Friend list, requests and parties", options: MODES, read: readPlain("friendsMode") },
         { key: "homesMode", label: "Homes", hint: "A home with a front door, one room extra per player", options: MODES, read: readPlain("homesMode") },
-        { key: "coursesMode", label: "Experiences", hint: "Games that players build in their own rooms", options: MODES, read: readPlain("coursesMode") }
+        { key: "coursesMode", label: "Experiences", hint: "Games that players build in their own rooms", options: MODES, read: readPlain("coursesMode") },
+        { key: "atlasMode", label: "World map", hint: "All public rooms as islands: who is where, what is on. Saves which rooms a player visits", options: MODES, read: readPlain("atlasMode") }
       ]],
       ["World", [
         { key: "landMode", label: "Land", hint: "Sold for real NIM · <a href='/admin/land'>Prices</a>", options: MODES, read: readMode("landModeEffective"), envDefault: "LAND_ENABLED" },
         { key: "publicRoomsHallEnabled", label: "Public Rooms hall", hint: "Walkable hall of player rooms" },
-        { key: "holidayMode", label: "Holiday decorations", hint: "Hub and Commons, by date on Auto", options: [["auto", "Auto"], ["off", "Off"], ["christmas", "Christmas"], ["new-year", "New Year"]], read: function (j) { return j.holidayMode || "auto"; } }
+        { key: "holidayMode", label: "Holiday decorations", hint: "Hub and Commons, by date on Auto", options: [["auto", "Auto"], ["off", "Off"], ["christmas", "Christmas"], ["new-year", "New Year"]], read: function (j) { return j.holidayMode || "auto"; } },
+        { key: "buildUndoMode", label: "Undo while building", hint: "Take back your own last 20 steps. Players see it once they enter a room again", options: MODES, read: readMode("buildUndoModeEffective"), envDefault: "BUILD_UNDO_ENABLED" }
       ]],
       ["Shop", [
         { key: "shopEnabled", label: "Shop", hint: "Off: shows Coming soon", env: "shopEnvEnabled", envName: "SHOP_ENABLED" },

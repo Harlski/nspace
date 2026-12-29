@@ -1,17 +1,18 @@
 /**
- * The Shaper checkout: the screen a player sees from "Buy" to "It's yours!".
+ * The Shaper checkout: the window a player sees from "Buy" to "It's yours!".
  *
  * One controller runs the purchase (review → wallet → confirming → unlocked, or failed) and the
- * Reveal screen draws it: a dark full-screen stage where the item stands as a silhouette under
- * a spotlight until the payment confirms, then flashes into colour. One wide gold action, with
- * the way out as a text link underneath.
+ * window draws it: the item stands as a silhouette under a spotlight until the payment confirms,
+ * then it flashes into colour.
  *
  * "Pay with your phone" swaps the item for a QR code: a standard `nimiq:` payment link (amount +
- * the intent memo as message) that Nimiq Pay's scanner pays directly; this screen keeps watching
+ * the intent memo as message) that Nimiq Pay's scanner pays directly; this window keeps watching
  * the same intent until the server confirms it.
  */
 import { isNimiqPayMiniApp } from "../auth/nimiq.js";
 import { holdReload } from "../clientRefresh/safety.js";
+import { windowClosed, windowOpened, type WindowId } from "../ui/oneWindow.js";
+import { gameWindow } from "../ui/window.js";
 import type { UnlockIntentWire, UnlockPhonePayWire } from "./api.js";
 import {
   createCosmeticUnlockIntent,
@@ -19,6 +20,7 @@ import {
   waitForCosmeticUnlock,
   type CosmeticUnlockFailure,
 } from "./unlockCheckout.js";
+import "./shaper.css";
 
 export type CheckoutPhase = "review" | "wallet" | "qr" | "confirming" | "unlocked" | "failed";
 
@@ -39,8 +41,9 @@ export type CheckoutItem = {
 };
 
 export type CheckoutHost = {
-  vendorName: string;
-  vendorFaceUrl: string;
+  parent: HTMLElement;
+  /** The window it was opened from stays open underneath. */
+  over?: WindowId;
   /** Short label of the wallet the item unlocks for, e.g. "NQ07 … 0001". */
   payerLabel?: string;
   equip: (item: CheckoutItem) => Promise<void>;
@@ -50,27 +53,12 @@ export type CheckoutHost = {
 
 type State = {
   phase: CheckoutPhase;
-  item: CheckoutItem;
   intent: UnlockIntentWire | null;
   phonePay: UnlockPhonePayWire | null;
-  /** Rendered QR (kept across re-renders; null while it is being drawn). */
-  qrEl: HTMLElement | null;
-  /** Hidden when already inside Nimiq Pay: the wallet is right here. */
-  phoneOption: boolean;
-  payerLabel: string;
   confirmStartedAt: number;
   failure: CosmeticUnlockFailure | null;
   equipped: boolean;
   equipping: boolean;
-};
-
-type Actions = {
-  pay: () => void;
-  payWithPhone: () => void;
-  payHere: () => void;
-  close: () => void;
-  checkAgain: () => void;
-  equip: () => void;
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -84,62 +72,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return n;
 }
 
-function button(cls: string, text: string, onClick: () => void, disabled = false): HTMLButtonElement {
-  const b = el("button", cls, text);
-  b.type = "button";
-  b.disabled = disabled;
-  b.addEventListener("click", onClick);
-  return b;
-}
-
-/** Live "12s" counter while confirming (updated in place, not by re-render). */
-function elapsed(state: State, prefix = ""): HTMLElement {
-  const s = el("span", "shaper-co__elapsed");
-  s.dataset.since = String(state.confirmStartedAt);
-  s.dataset.prefix = prefix;
-  s.textContent = `${prefix}0s`;
-  return s;
-}
-
-function primaryFor(s: State, a: Actions, cls: string): HTMLElement | null {
-  switch (s.phase) {
-    case "review":
-      return button(cls, `Pay ${s.item.priceLabel} NIM`, a.pay);
-    case "unlocked":
-      if (!s.item.equippable) return button(cls, "Done", a.close);
-      if (s.equipped) return button(cls, "Wearing it ✓", a.close);
-      return button(cls, s.equipping ? "Putting it on…" : "Wear it now", a.equip, s.equipping);
-    case "failed":
-      if (s.failure?.reason === "timeout") return button(cls, "Check again", a.checkAgain);
-      return button(cls, "Try again", a.pay);
-    default:
-      return null;
-  }
-}
-
-function secondaryFor(s: State, a: Actions, cls: string): HTMLElement | null {
-  if (s.phase === "review") return button(cls, "Not now", a.close);
-  if (s.phase === "qr") return button(cls, "Cancel", a.close);
-  if (s.phase === "unlocked") return s.item.equippable ? button(cls, "Keep browsing", a.close) : null;
-  if (s.phase === "failed") return button(cls, "Close", a.close);
-  if (s.phase === "confirming") return button(cls, "Close (it'll still unlock)", a.close);
-  return null;
-}
-
-function failureHeadline(s: State): string {
-  if (s.failure?.reason === "cancelled") return "Payment cancelled";
-  if (s.failure?.reason === "timeout") return "Still confirming";
-  return "Something went wrong";
-}
-
-// ---- Reveal --------------------------------------------------------------------------------
-
-const RARITY_COLOR: Record<string, string> = {
-  legendary: "#fbbf24",
-  epic: "#c084fc",
-  rare: "#38bdf8",
-  common: "#cbd5e1",
-};
+const cap = (s: string): string => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 
 const PROGRESS: Record<CheckoutPhase, number> = {
   review: 0,
@@ -150,109 +83,28 @@ const PROGRESS: Record<CheckoutPhase, number> = {
   failed: 0,
 };
 
-const PHONE_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg>`;
-
-function phoneLink(a: Actions): HTMLElement {
-  const b = button("shaper-co-reveal__btn shaper-co-reveal__btn--phone", "", a.payWithPhone);
-  b.innerHTML = `${PHONE_ICON}<span>Pay with Nimiq Pay on your phone</span>`;
-  return b;
-}
-
 /** Nimiq payment link when the server sends one (older servers: the mini-app deep link). */
 function qrTextFor(p: UnlockPhonePayWire): string {
   return p.requestLink || p.payDeepLink;
 }
 
-/** QR card shown in place of the item while waiting for the phone. */
-function revealQr(s: State): HTMLElement {
-  const wrap = el("div", "shaper-co-reveal__qr");
-  const card = el("div", "shaper-co-reveal__qrcard");
-  if (s.qrEl) card.append(s.qrEl);
-  else card.append(el("div", "shaper-co-reveal__qrwait", "Making your code…"));
-  const badge = el("div", "shaper-co-reveal__qrbadge");
-  badge.append(s.item.thumb());
-  wrap.append(card, badge);
-  return wrap;
-}
-
-function revealItem(s: State): HTMLElement {
-  if (s.phase === "qr") return revealQr(s);
-  const item = el("div", "shaper-co-reveal__item");
-  const art = el("div", "shaper-co-reveal__art");
-  art.append(s.item.thumb());
-  item.append(art);
-  return item;
-}
-
-function renderReveal(s: State, a: Actions): HTMLElement {
-  const stage = el("div", `shaper-co-reveal is-${s.phase}`);
-  stage.style.setProperty("--rarity", RARITY_COLOR[s.item.rarity] ?? RARITY_COLOR.common!);
-  stage.append(el("div", "shaper-co-reveal__rays"), el("div", "shaper-co-reveal__spot"));
-  const banner = el(
-    "div",
-    "shaper-co-reveal__banner",
-    s.phase === "unlocked"
-      ? "UNLOCKED"
-      : s.phase === "failed"
-        ? failureHeadline(s).toUpperCase()
-        : s.phase === "qr"
-          ? "SCAN TO PAY"
-          : s.item.rarity.toUpperCase()
-  );
-  const name = el("div", "shaper-co-reveal__name", s.item.displayName);
-  const sub = el(
-    "div",
-    "shaper-co-reveal__sub",
-    s.phase === "review"
-      ? `${s.item.slotLabel} · ${s.item.priceLabel} NIM`
-      : s.phase === "wallet"
-        ? "Approve the payment in your wallet"
-        : s.phase === "qr"
-          ? `Open Nimiq Pay on your phone, tap Scan, and pay ${s.item.priceLabel} NIM`
-        : s.phase === "confirming"
-          ? "Revealing once the network confirms"
-          : s.phase === "unlocked"
-            ? "Added to your Wardrobe"
-            : s.failure?.message ?? ""
-  );
-  if (s.phase === "review" && s.item.listPriceLabel) {
-    // Deal: "<slot> · <s>list</s> price NIM".
-    sub.replaceChildren(
-      `${s.item.slotLabel} · `,
-      el("s", "shaper-co-reveal__was", s.item.listPriceLabel),
-      ` ${s.item.priceLabel} NIM`
-    );
+function headline(s: State): string {
+  switch (s.phase) {
+    case "review":
+      return "Buy";
+    case "wallet":
+      return "Approve it in your wallet";
+    case "qr":
+      return "Scan to pay";
+    case "confirming":
+      return "Almost yours";
+    case "unlocked":
+      return "It's yours!";
+    case "failed":
+      if (s.failure?.reason === "cancelled") return "Payment cancelled";
+      if (s.failure?.reason === "timeout") return "Still confirming";
+      return "Something went wrong";
   }
-  if (s.phase === "confirming") sub.append(" · ", elapsed(s));
-  let note: HTMLElement | null = null;
-  if (s.phase === "qr") {
-    note = el("div", "shaper-co-reveal__note");
-    note.append("Waiting for your phone · ", elapsed(s));
-    note.append(
-      el("br"),
-      s.payerLabel
-        ? `Any wallet can pay. It unlocks for ${s.payerLabel}. Don't change the amount or message.`
-        : "Any wallet can pay. Don't change the amount or message."
-    );
-  }
-  const progress = el("div", "shaper-co-reveal__progress");
-  const fill = el("div", "shaper-co-reveal__fill");
-  fill.style.width = `${PROGRESS[s.phase]}%`;
-  progress.append(fill);
-  const actions = el("div", "shaper-co-reveal__actions");
-  const sec = secondaryFor(s, a, "shaper-co-reveal__btn");
-  const pri = primaryFor(s, a, "shaper-co-reveal__btn shaper-co-reveal__btn--primary");
-  // Stacked bottom-up (column-reverse): gold action on top, way out last.
-  if (sec) actions.append(sec);
-  if (s.phase === "review" && s.phoneOption) actions.append(phoneLink(a));
-  if (s.phase === "qr") {
-    actions.append(button("shaper-co-reveal__btn", "Pay on this computer instead", a.payHere));
-  }
-  if (pri) actions.append(pri);
-  stage.append(banner, revealItem(s), name, sub);
-  if (note) stage.append(note);
-  stage.append(progress, actions);
-  return stage;
 }
 
 // ---- Controller ----------------------------------------------------------------------------
@@ -274,12 +126,8 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   current?.close();
   const state: State = {
     phase: "review",
-    item,
     intent: null,
     phonePay: null,
-    qrEl: null,
-    phoneOption: !isNimiqPayMiniApp(),
-    payerLabel: host.payerLabel ?? "",
     confirmStartedAt: Date.now(),
     failure: null,
     equipped: false,
@@ -288,37 +136,104 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   let abort: AbortController | null = null;
   let closed = false;
 
-  const overlay = el("div", "shaper-co");
-  overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-label", `Checkout: ${item.displayName}`);
-  const body = el("div", "shaper-co__body");
-  overlay.append(body);
-  overlay.addEventListener("pointerdown", (e) => {
-    e.stopPropagation();
-    if (e.target === overlay && state.phase !== "wallet") close();
+  const w = gameWindow({
+    parent: host.parent,
+    id: "checkout",
+    className: "gw--over shaper-buy",
+    onClose: () => close(),
+    // While the wallet asks, a press on the back button is more likely meant for the wallet.
+    onBack: () => state.phase === "wallet",
   });
-  overlay.addEventListener("keydown", (e) => e.stopPropagation());
+  w.root.querySelector(".gw__shade")?.addEventListener(
+    "click",
+    (e) => {
+      if (state.phase === "wallet") e.stopImmediatePropagation();
+    },
+    true
+  );
+  const row = el("div", "shaper-buy__row");
+  row.dataset.pageKeep = "";
+  const stage = el("div", "shaper-buy__stage");
+  stage.setAttribute("aria-hidden", "true");
+  const art = el("div", "shaper-buy__art");
+  art.append(item.thumb());
+  const qr = el("div", "shaper-buy__qr");
+  stage.append(el("div", "shaper-buy__rays"), art, qr);
+  const words = el("div", "shaper-buy__words");
+  const kind = el("p", "shaper-buy__kind");
+  kind.append(el("b", `shaper-shop__rarity shaper-shop__rarity--${item.rarity}`, cap(item.rarity)), ` · ${item.slotLabel}`);
+  const say = el("p", "gw__text shaper-buy__say");
+  say.setAttribute("role", "status");
+  const since = el("p", "shaper-buy__since");
+  words.append(el("h3", "shaper-shop__name", item.displayName), kind, say, since);
+  row.append(stage, words);
+  const progress = el("div", "shaper-buy__progress");
+  const fill = el("div", "shaper-buy__fill");
+  progress.append(fill);
+  w.body.append(row, progress);
 
-  const tick = window.setInterval(() => {
-    for (const n of overlay.querySelectorAll<HTMLElement>(".shaper-co__elapsed")) {
-      const since = Number(n.dataset.since ?? Date.now());
-      n.textContent = `${n.dataset.prefix ?? ""}${Math.max(0, Math.round((Date.now() - since) / 1000))}s`;
-    }
-  }, 1000);
-
-  const actions: Actions = {
-    pay: () => void pay(),
-    payWithPhone: () => void payWithPhone(),
-    payHere: () => void payHere(),
-    close: () => close(),
-    checkAgain: () => void confirm(),
-    equip: () => void equip(),
+  const button = (cls: string, text: string, run: () => void, disabled = false): void => {
+    const b = el("button", `gw__btn ${cls}`.trim(), text);
+    b.type = "button";
+    b.disabled = disabled;
+    b.addEventListener("click", run);
+    w.foot.append(b);
   };
+
+  function lines(): (string | Node)[] {
+    switch (state.phase) {
+      case "review":
+        return item.listPriceLabel
+          ? [el("s", "", item.listPriceLabel), ` ${item.priceLabel} NIM`]
+          : [`${item.priceLabel} NIM`];
+      case "wallet":
+        return ["Your wallet shows the payment."];
+      case "qr":
+        return [
+          `Open Nimiq Pay on your phone and tap Scan. Leave the amount and the message as they are.${
+            host.payerLabel ? ` It unlocks for ${host.payerLabel}.` : ""
+          }`,
+        ];
+      case "confirming":
+        return ["The network confirms the payment. You can close this, it will still unlock."];
+      case "unlocked":
+        if (state.equipped) return ["You're wearing it."];
+        return [item.equippable ? "It is in your Wardrobe." : "It is in your Bag."];
+      case "failed":
+        return [state.failure?.message ?? ""];
+    }
+  }
+
+  function showSince(): void {
+    const waiting = state.phase === "qr" || state.phase === "confirming";
+    since.hidden = !waiting;
+    const s = Math.max(0, Math.round((Date.now() - state.confirmStartedAt) / 1000));
+    since.textContent = `${state.phase === "qr" ? "Waiting for your phone" : "Waiting"} · ${s}s`;
+  }
+  const tick = window.setInterval(showSince, 1000);
 
   function render(): void {
     if (closed) return;
-    overlay.className = `shaper-co shaper-co--reveal is-${state.phase}`;
-    body.replaceChildren(renderReveal(state, actions));
+    w.head.title.textContent = headline(state);
+    row.className = `shaper-buy__row is-${state.phase}`;
+    qr.hidden = state.phase !== "qr";
+    art.hidden = state.phase === "qr";
+    say.replaceChildren(...lines());
+    showSince();
+    fill.style.width = `${PROGRESS[state.phase]}%`;
+    for (const b of w.foot.querySelectorAll(".gw__btn")) b.remove();
+    if (state.phase === "review") {
+      // Inside Nimiq Pay the wallet is right here.
+      if (!isNimiqPayMiniApp()) button("", "Pay by phone", () => void payWithPhone());
+      button("shaper-shop__buy", `Pay ${item.priceLabel} NIM`, () => void pay());
+    } else if (state.phase === "qr") {
+      button("", "Pay on this device", () => void payHere());
+    } else if (state.phase === "unlocked" && item.equippable && !state.equipped) {
+      button("shaper-shop__buy", state.equipping ? "Putting it on…" : "Wear it now", () => void equip(), state.equipping);
+    } else if (state.phase === "failed") {
+      if (state.failure?.reason === "timeout") button("shaper-shop__buy", "Check again", () => void confirm());
+      else button("shaper-shop__buy", "Try again", () => void pay());
+    }
   }
 
   function set(patch: Partial<State>): void {
@@ -361,7 +276,8 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   /** Show a QR for the phone checkout page and watch the same intent until it confirms. */
   async function payWithPhone(): Promise<void> {
     abort?.abort();
-    set({ phase: "qr", failure: null, intent: null, phonePay: null, qrEl: null, confirmStartedAt: Date.now() });
+    qr.replaceChildren();
+    set({ phase: "qr", failure: null, intent: null, phonePay: null, confirmStartedAt: Date.now() });
     const created = await createCosmeticUnlockIntent(item.cosmeticSku);
     if (closed || state.phase !== "qr") return;
     if (!created.ok) return set({ phase: "failed", failure: created });
@@ -390,14 +306,14 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
   async function drawQr(text: string): Promise<void> {
     try {
       const { default: QrCreator } = await import("qr-creator");
-      const node = el("div", "shaper-co-reveal__qrcode");
-      QrCreator.render({ text, radius: 0.35, ecLevel: "M", fill: "#111", background: "#fff", size: 220 }, node);
-      if (!closed && state.phonePay && qrTextFor(state.phonePay) === text) set({ qrEl: node });
+      if (closed || !state.phonePay || qrTextFor(state.phonePay) !== text) return;
+      qr.replaceChildren();
+      QrCreator.render({ text, radius: 0.35, ecLevel: "M", fill: "#111", background: "#fff", size: 320 }, qr);
     } catch {
       if (!closed && state.phase === "qr") {
         set({
           phase: "failed",
-          failure: { ok: false, reason: "error", message: "Couldn't draw the QR code. Pay on this computer instead." },
+          failure: { ok: false, reason: "error", message: "Couldn't draw the QR code. Pay on this device instead." },
         });
       }
     }
@@ -425,13 +341,6 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     }
   }
 
-  function onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape" && state.phase !== "wallet") {
-      e.stopPropagation();
-      close();
-    }
-  }
-
   function close(): void {
     if (closed) return;
     closed = true;
@@ -440,17 +349,19 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
     abort?.abort();
     window.clearInterval(tick);
     allowReload();
-    document.removeEventListener("keydown", onKey, true);
-    overlay.remove();
+    w.root.hidden = true;
+    windowClosed("checkout");
+    w.pages.destroy();
+    w.root.remove();
     if (current?.close === close) current = null;
     host.onClosed?.();
   }
 
-  document.addEventListener("keydown", onKey, true);
   const allowReload = holdReload("payment");
-  document.body.append(overlay);
   current = { sku: item.cosmeticSku, close };
   render();
+  windowOpened("checkout", close, host.over);
+  w.root.hidden = false;
 
   return {
     showPhase: (phase, failure) => {
@@ -481,7 +392,6 @@ export function openShaperCheckout(item: CheckoutItem, host: CheckoutHost): Shap
             payDeepLink: `nimiqpay://miniapp?url=${spaUrl}`,
             requestLink: "nimiq:NQ0700000000000000000000000000000000?amount=0.001&message=NSPACE%3Api%3A8f3a2c91-d0e4-4b6a-9c1e-2f7d3a5b8c90",
           },
-          qrEl: null,
         });
         void drawQr(qrTextFor(state.phonePay!));
       }

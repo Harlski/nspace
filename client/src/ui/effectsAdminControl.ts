@@ -1,6 +1,4 @@
-import { MINE_TIERS, type MineTier } from "../miningFx/tiers.js";
-
-/** "Effects" tab of the in-game Admin menu: time of day for everyone, mining bursts for a look. */
+/** "Effects" tab of the in-game Admin menu: time of day for everyone, a mining burst for a look. */
 
 const MODES = [
   ["auto", "Automatic (48 minute day)"],
@@ -12,16 +10,9 @@ const MODES = [
   ["off", "Off (plain sky)"],
 ] as const;
 
-const TIER_LABELS: Record<MineTier, string> = {
-  small: "Small (0.21)",
-  good: "Good (0.94)",
-  great: "Great (1.63)",
-  jackpot: "Jackpot (1.97)",
-};
-
 export function mountEffectsAdminControl(
   host: HTMLElement,
-  opts: { getAuthToken: () => string | null; onPreviewMine: (tier: MineTier) => void }
+  opts: { getAuthToken: () => string | null; onPreviewMine: () => void }
 ): void {
   host.innerHTML = `
     <label class="admin-overlay-field"><span>Day and night</span>
@@ -31,10 +22,8 @@ export function mountEffectsAdminControl(
     </label>
     <p class="admin-overlay-hint">In the Hub and the Commons, for everyone. Only drawn: the rooms do not change.</p>
     <p class="admin-overlay-hint" role="status"></p>
-    <p class="admin-overlay-hint">Mining effects, on yourself. Only you see them and nothing is paid.</p>
-    <div data-tiers>
-      ${MINE_TIERS.map((tier) => `<button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" data-tier="${tier}">${TIER_LABELS[tier]}</button>`).join("")}
-    </div>
+    <p class="admin-overlay-hint">The burst of a mined block, on yourself. Only you see it and nothing is paid.</p>
+    <button type="button" class="admin-overlay-btn admin-overlay-btn-secondary" data-mine>Show it</button>
   `;
   const select = host.querySelector("select")!;
   const status = host.querySelector<HTMLElement>("[role=status]")!;
@@ -63,8 +52,6 @@ export function mountEffectsAdminControl(
   }
 
   select.addEventListener("change", () => void request({ dayNightMode: select.value }));
-  for (const btn of host.querySelectorAll<HTMLButtonElement>("[data-tier]")) {
-    btn.addEventListener("click", () => opts.onPreviewMine(btn.dataset.tier as MineTier));
-  }
+  host.querySelector("[data-mine]")!.addEventListener("click", () => opts.onPreviewMine());
   void request();
 }

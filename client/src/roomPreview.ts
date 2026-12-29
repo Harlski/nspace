@@ -78,21 +78,17 @@ async function main(): Promise<void> {
     placeRadiusBlocks: Number.isFinite(snapshot.placeRadiusBlocks)
       ? snapshot.placeRadiusBlocks
       : 5,
+    floorFollows: true,
   });
   game.setRoomSceneBackground({
     hueDeg: snapshot.roomBackgroundHueDeg ?? null,
     neutral: snapshot.roomBackgroundNeutral ?? null,
   });
 
-  const b = snapshot.roomBounds;
-  const centerX = Math.round((b.minX + b.maxX) / 2);
-  const centerZ = Math.round((b.minZ + b.maxZ) / 2);
   game.applyWelcomeFloorPayload({
     extraFloorTiles: snapshot.extraFloorTiles ?? [],
     baseFloorColorTiles: snapshot.baseFloorColorTiles ?? [],
     removedBaseFloorTiles: snapshot.removedBaseFloorTiles ?? [],
-    spawnX: centerX,
-    spawnZ: centerZ,
   });
   game.setObstacles(snapshot.obstacles ?? []);
   game.setSignboards(snapshot.signboards ?? []);

@@ -46,11 +46,7 @@ describe("mesh residency in commons", () => {
     const { game } = mounted;
     const base = getRoomBaseBounds(HUB_ROOM_ID);
     game.applyRoomFromWelcome({ roomId: HUB_ROOM_ID, roomBounds: base, doors: [] });
-    game.applyWelcomeFloorPayload({
-      extraFloorTiles: [{ x: 40, z: 0 }],
-      spawnX: 0,
-      spawnZ: 0,
-    });
+    game.applyWelcomeFloorPayload({ extraFloorTiles: [{ x: 40, z: 0 }] });
     game["selfAddress"] = "walker";
     game["selfMesh"] = new Group();
     game["selfTargetPos"] = new Vector3();
@@ -61,7 +57,8 @@ describe("mesh residency in commons", () => {
       startZ: 0,
       startAtMs: Date.now(),
       speed: 4,
-      path: [{ x: 1, z: 0, layer: 0 }],
+      // Long enough to be still under way on a busy computer.
+      path: [{ x: 40, z: 0, layer: 0 }],
     });
     game.tick(1 / 60);
     game.tick(1 / 60);

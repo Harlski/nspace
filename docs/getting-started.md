@@ -89,12 +89,15 @@ A multiplayer isometric social space built with **Nimiq wallet** authentication,
 | Action | Key/Input |
 |--------|-----------|
 | Walk | Click on walkable floor tiles |
+| Zoom, turn the camera (touch) | Pinch, or twist with two fingers |
 | Build Mode | `B` key |
 | Floor Expand Mode | `F` key |
 | Chat | `Enter` to focus, type message, `Enter` to send |
-| Place Block | Click empty tile in build mode |
+| Zoom | Mouse wheel, or pinch on a trackpad (`Ctrl` + wheel also works) |
+| Place Block | Click empty tile in build mode; on touch, slide to aim and lift |
 | Edit Block | Click existing block in build mode |
 | Cancel/Close | `Esc` |
+| Buttons without a mouse | `Tab` / `Shift+Tab` to move on, `Enter` or `Space` to press |
 | Character profile | `C` (toggle) |
 | Achievements | `Y` (toggle; signed-in wallet; not guests) |
 | My Rooms browser | `O` (toggle; signed-in wallet; not guests) |
@@ -248,7 +251,7 @@ Admins can:
 - Lock/unlock objects to prevent editing
 - Place signposts in the central **Hub** (players can place in the **Commons** and in **rooms they own**, within build range; **canvas** disallows signpost placement)
 - Update or remove **any** signboard’s message (`updateSignboard` / `removeSignboard`)
-- Access admin overlay (if `VITE_ADMIN_ENABLED=true`) — optional **build HUD preview** framing: **default** / **billboard** / **teleporter** profiles (`localStorage` `nspace_inspector_preview_layouts_v2`; see [process.md](process.md) `VITE_ADMIN_ENABLED`).
+- Access admin overlay (if `VITE_ADMIN_ENABLED=true`; see [process.md](process.md)).
 
 See [signboards-admin-guide.md](signboards-admin-guide.md) for protocol details.
 

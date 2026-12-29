@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { checkStoreFile } from "./storeGuard.js";
 import { normalizeVoxelTextSpec, type VoxelTextSpec } from "./voxelTextSpec.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 export type { VoxelTextSpec } from "./voxelTextSpec.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** Bumped when old files need rewriting; the previous file is kept as `.v<n>.bak`. */
 const FILE_VERSION = 2;
 const SAVE_DEBOUNCE_MS = 300;
@@ -14,7 +13,7 @@ const SAVE_DEBOUNCE_MS = 300;
 function storeFile(): string {
   return process.env.VOXEL_TEXT_STORE_FILE
     ? path.resolve(process.env.VOXEL_TEXT_STORE_FILE)
-    : path.join(__dirname, "..", "data", "voxel-texts.json");
+    : path.join(DATA_FOLDER, "voxel-texts.json");
 }
 
 type PersistedVoxelTexts = {

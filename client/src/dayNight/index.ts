@@ -3,9 +3,6 @@ import type { Game } from "../game/Game.js";
 import type { SkyLayer } from "./layer.js";
 import { phaseAfter, skyAt, skyPreviewOverride, type DayNightState } from "./sky.js";
 
-/** Clouds drift slowly: about 30 frames a second is enough. */
-const FRAME_MS = 30;
-
 /**
  * Day and night behind a room. Built to be removable, like Holiday Dressing: it reads the
  * room through `Game.overlayView()` and draws around it, the drawing code is only downloaded
@@ -84,8 +81,10 @@ export function mountDayNight(game: Game): {
         remove();
         return false;
       }
-      if ((moving || wanted.state.cycleMs) && nowMs >= nextFrameMs) {
-        nextFrameMs = nowMs + (moving ? FRAME_MS : 1000);
+      if (moving) {
+        v.requestAmbientFrame();
+      } else if (wanted.state.cycleMs && nowMs >= nextFrameMs) {
+        nextFrameMs = nowMs + 1000;
         v.requestFrame();
       }
     } catch (e) {

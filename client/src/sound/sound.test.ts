@@ -43,6 +43,17 @@ describe("BallKicks", () => {
     expect(k.update(ball(0))).toHaveLength(0); // reset after a goal
     expect(k.update(ball(5.5))).toHaveLength(1);
   });
+
+  it("knows a nudge from a real kick", () => {
+    const hard = (before: number, after: number): number => {
+      const k = new BallKicks();
+      k.update(ball(before));
+      return k.update(ball(after))[0]!.hard;
+    };
+    expect(hard(10, 12)).toBe(0); // running along with it
+    expect(hard(0, 12)).toBeGreaterThan(0.5);
+    expect(hard(-8, 12)).toBe(1); // sent back
+  });
 });
 
 describe("limits", () => {

@@ -85,6 +85,29 @@ html {
 .fm-scope .fm-search .fm-input {
   padding-left: 36px;
 }
+.fm-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--fm-line);
+  background: var(--fm-bg);
+}
+.fm-scope .fm-tab {
+  min-height: 38px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fm-muted);
+  font-weight: 700;
+}
+.fm-scope .fm-tab[aria-selected="true"] {
+  border-color: var(--fm-link);
+  color: var(--fm-text);
+}
 .fm-page .fm-tabs {
   position: static;
   background: none;

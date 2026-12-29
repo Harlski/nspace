@@ -51,6 +51,15 @@ export function fieldsOf(spec: VoxelTextFields): VoxelTextFields {
   return out as VoxelTextFields;
 }
 
+/** The same player put the same words in the same spot: placed, only the answer got lost. */
+function sameText(a: VoxelTextSpec, b: VoxelTextSpec): boolean {
+  return (
+    a.ownerAddress === b.ownerAddress &&
+    a.text === b.text &&
+    Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.05
+  );
+}
+
 export class VoxelTextStore {
   private readonly items = new Map<string, Item>();
   /** Ref of a command on its way → the text it is about. */
@@ -73,6 +82,24 @@ export class VoxelTextStore {
     for (const s of specs) this.items.set(s.id, newItem(s, s));
     this.layer.setAll(specs);
     this.events.onChange();
+  }
+
+  /**
+   * Back in the same room after a lost connection. What was sent and never answered is not lost:
+   * changes go out again, and the words of a text that never got there go back to the player.
+   */
+  comeBack(specs: readonly VoxelTextSpec[]): void {
+    const changed: [string, Patch][] = [];
+    const unplaced: [string, VoxelTextSpec][] = [];
+    for (const [id, it] of this.items) {
+      if (it.removing) continue;
+      const patch: Patch = Object.assign({}, ...it.sent.values(), it.pending);
+      if (it.base && Object.keys(patch).length > 0) changed.push([id, patch]);
+      else if (!it.base && !specs.some((s) => sameText(s, it.shown))) unplaced.push([id, it.shown]);
+    }
+    this.reset(specs);
+    for (const [id, patch] of changed) this.edit(id, patch, { undoable: false });
+    for (const [id, shown] of unplaced) this.events.onError("offline", id, fieldsOf(shown));
   }
 
   get(id: string): VoxelTextSpec | null {

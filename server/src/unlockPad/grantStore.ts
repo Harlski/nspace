@@ -1,10 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "../jsonFileCache.js";
 import { checkStoreFile } from "../storeGuard.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 function normalizeWalletKey(addr: string): string {
   return String(addr ?? "")
@@ -16,7 +14,7 @@ function normalizeWalletKey(addr: string): string {
 function storeFile(): string {
   return process.env.UNLOCK_PAD_GRANT_STORE_FILE
     ? path.resolve(process.env.UNLOCK_PAD_GRANT_STORE_FILE)
-    : path.join(__dirname, "..", "..", "data", "unlock-pad-grants.json");
+    : path.join(DATA_FOLDER, "unlock-pad-grants.json");
 }
 
 type GrantRow = { at: number };

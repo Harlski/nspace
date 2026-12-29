@@ -1,15 +1,18 @@
 import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { RoomBounds } from "./roomLayouts.js";
+import { forgetLikesSeen } from "./roomThumbsUp.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const ROOM_REGISTRY_FILE = path.join(DATA_DIR, "rooms.json");
 
-export type RoomBackgroundNeutral = "black" | "white" | "gray";
+/** A fixed room background: a color (`#rrggbb`), or one of the three there were before. */
+export type RoomBackgroundNeutral = "black" | "white" | "gray" | `#${string}`;
+
+export const isFixedBackground = (v: unknown): v is RoomBackgroundNeutral =>
+  v === "black" || v === "white" || v === "gray" || (typeof v === "string" && /^#[0-9a-f]{6}$/.test(v));
 
 export type PersistedRoomDef = {
   id: string;
@@ -24,7 +27,7 @@ export type PersistedRoomDef = {
   isOfficial?: boolean;
   /** Optional custom sky hue (degrees 0–359) for dynamic rooms; omitted = default water tone. */
   backgroundHueDeg?: number | null;
-  /** Solid neutral sky when set; takes precedence over hue. */
+  /** Fixed color when set; takes precedence over hue. */
   backgroundNeutral?: RoomBackgroundNeutral | null;
   /** v6+: default tile where new visitors spawn when they have no saved position; omitted = room center. */
   joinSpawnX?: number | null;
@@ -119,6 +122,7 @@ type DynamicRoomEntry = {
 };
 
 import { JOIN_CODE_CHARS, JOIN_CODE_LENGTH } from "./joinCode.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const dynamicRooms = new Map<string, DynamicRoomEntry>();
 
@@ -238,9 +242,7 @@ export function normalizeBackgroundHuePatch(
 function normalizePersistedBackgroundNeutral(
   v: unknown
 ): RoomBackgroundNeutral | null {
-  if (v === null || v === undefined) return null;
-  if (v === "black" || v === "white" || v === "gray") return v;
-  return null;
+  return isFixedBackground(v) ? v : null;
 }
 
 export function normalizeBackgroundNeutralPatch(
@@ -249,12 +251,10 @@ export function normalizeBackgroundNeutralPatch(
   | { ok: true; neutral: RoomBackgroundNeutral | null }
   | { ok: false; reason: string } {
   if (v === null) return { ok: true, neutral: null };
-  if (v === "black" || v === "white" || v === "gray") {
-    return { ok: true, neutral: v };
-  }
+  if (isFixedBackground(v)) return { ok: true, neutral: v };
   return {
     ok: false,
-    reason: "Background neutral must be black, white, gray, or null.",
+    reason: "Background must be a color (#rrggbb), black, white, gray, or null.",
   };
 }
 
@@ -911,7 +911,9 @@ export function updateDynamicRoomMetadata(
     entry.builderAddresses = sanitizeBuilderAddresses(patch.builderAddresses);
   }
   if (patch.ownerAddress !== undefined) {
-    entry.ownerAddress = compactAddress(patch.ownerAddress);
+    const owner = compactAddress(patch.ownerAddress);
+    if (owner !== entry.ownerAddress) forgetLikesSeen(id);
+    entry.ownerAddress = owner;
   }
   if (patch.deployablesAllowed !== undefined) {
     entry.deployablesAllowed = patch.deployablesAllowed !== false;
@@ -947,6 +949,7 @@ export function softDeleteDynamicRoom(
   entry.deletedAt = Date.now();
   dynamicRooms.set(id, entry);
   persistRoomsFile();
+  forgetLikesSeen(id);
   return { ok: true };
 }
 

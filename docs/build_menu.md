@@ -4,15 +4,15 @@ Reference for the **in-game build palette** shown along the bottom of the screen
 
 ## Build hotbar (current layout)
 
-Build mode shows a single compact **hotbar** centered at the bottom (desktop and touch share it). Wrapper classes are `bhb-*` ([`client/src/style.css`](../client/src/style.css), “Build hotbar (bhb)”); inner controls keep the `hud-build-bottom-dock__*` / `tile-inspector__*` names documented further below.
+Build mode shows a single compact **hotbar**: centered at the bottom on desktop and tablets, edge to edge on phones (all share the same elements). Wrapper classes are `bhb-*` ([`client/src/style.css`](../client/src/style.css), “Build hotbar (bhb)”); inner controls keep the `hud-build-bottom-dock__*` / `tile-inspector__*` names documented further below.
 
 ```
             ┌─ .bhb-options (popover, on demand) ─┐   ┌─ .bhb-pill (selection toolbar) ─┐
             │  .bhb-context: header, params,      │   │ ↺ ↻ ◌ 🗑 ✕  (anchored above the  │
-            │  color (hue ring / floor SV picker) │   │ selected object; above the bar   │
+            │  color (one selector everywhere)    │   │ selected object; above the bar   │
             └─────────────────────────────────────┘   │ while placing rotatable blocks)  │
 ┌─ .bhb-bar ─────────────────────────────────────────────────────────────────────────┐
-│ [▦ Blocks ▴] │ [1][2][3][4][5] (tool slots) │ [recent][recent] │ (●) color │ [⚙]   │
+│ [▦ Blocks ▴] │ [1][2][3][4][5] (tool slots) │ [recent][recent] │ [↶] (●) [⚙]        │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -20,11 +20,13 @@ Build mode shows a single compact **hotbar** centered at the bottom (desktop and
 |---|---|---|
 | `bhb-bar` | `.bhb-bar` (`buildBottomDockPanel`) | The hotbar strip; height drives `--hud-build-dock-height` |
 | `bhb-cat` / `bhb-menu` | `.bhb-cat`, `.bhb-menu` | Category switcher: **Objects** (Blocks, Interactive, Display, Prefabs) and **Room** (Floor, Room settings). Entries the player can't use in this room are **not shown** (Objects need `allowPlaceBlocks`, Floor needs `allowExtraFloor`, Room settings needs background-hue or deployables rights). With one entry left the switcher becomes a plain label. The menu is never higher than the room above the bar (`setBhbCatMenuOpen`); on a phone held sideways Objects and Room stand side by side |
-| `bhb-tools` | `.bhb-tools` (`buildBottomDockTools`) | Icon slots (tool cards restyled); number badge = hotkey. Slots **wrap and never scroll sideways**; only a long prefab list scrolls, downward |
-| `bhb-recent` | `.bhb-recent` | Up to two recently used tools/shapes from other categories, under a **Recent** caption. Picking one keeps the current category open (`bhbPinnedCategory`); the recent slot shows as active |
+| `bhb-tools` | `.bhb-tools` (`buildBottomDockTools`) | Icon slots (tool cards restyled); number badge = hotkey. Slots stay on **one row and never scroll**; prefabs that do not fit are left out, from the end (never the chosen one), and are all in the **Library** (`fitBuildBar`) |
+| `bhb-recent` | `.bhb-recent` | Up to two recently used tools/shapes from other categories, under a **Recent** caption (no caption on phones). They are the first to go when the row has no room for them. Picking one keeps the current category open (`bhbPinnedCategory`); the recent slot shows as active |
+| `bhb-undo` | `.bhb-undo` | Takes back the last building step ([build.md](build.md)). Only there while undo is switched on; hidden on Floor, in Room settings and with the Text tool. With nothing to take back it is invisible but keeps its place (`bhb-undo--idle`), so that the buttons beside it never move |
 | `bhb-color` | `.bhb-color` | Current block or floor color; opens options |
 | `bhb-more` / `bhb-options` | `.bhb-more`, `.bhb-options` | Options popover holding `.bhb-context` (the former context column). Closes when you click the world; stays open for **Room settings** and **prefab capture** |
-| `bhb-pill` | `.bhb-pill` | Rotate, walk-through, gate permissions, delete, prefab Place/Cancel, admin Gold, Deselect. Anchored via `hud.setBuildSelectionAnchor` (main loop, `game.getTileViewportPosition`) |
+| `bhb-pill` | `.bhb-pill` | **Build on top** (touch only: puts the current tool on the selected block and selects the new one; with a mouse, clicking the top of a block builds there), rotate, **Move** (key **M**; not shown for a locked block unless you are an admin), walk-through, gate permissions, delete, prefab Place/Cancel, admin Gold, Deselect. While moving, touch shows the ghost under the finger and moves on release; tapping a block, or Esc / M, cancels. Anchored via `hud.setBuildSelectionAnchor` (main loop, `game.getTileViewportPosition`) |
+| `hud-prefab-replaces` | `.hud-prefab-replaces` | Tag above a prefab ghost: "Replaces 6 blocks". Each of those blocks has a red cage with a cross on top ([prefabReplaceMarks.ts](../client/src/game/prefabReplaceMarks.ts)). Not shown when the prefab can't be placed there, or puts the same plain block back |
 | `bhb-satellite` | `.bhb-satellite` | Live GL preview; shown only for **Prefabs** |
 
 **Categories** (`BUILD_DOCK_CATEGORY_LABEL` in `hud.ts`; internal ids unchanged): Blocks = `terrain` (Cube, Hex, Pyramid, Sphere, Ramp) · Interactive = `buildings` (Teleporter, Gate, Dice, Unlock Pad, Attention Marker) · Display = `props` (Signpost, Text, Billboard, Sale Display, Patrons board, seasonal Ball) · Prefabs = `prefab` (**+** Create and **Library** are always offered; Library shows an empty state until prefabs exist). Admin-only tools are unchanged.
@@ -37,7 +39,13 @@ Build mode shows a single compact **hotbar** centered at the bottom (desktop and
 
 **Reading signs:** placed signposts have no floating note icon; the board breathes a warm glow and a soft ring pulses at the post's foot (`updateSignpostHintSprites`, `userData.signpostGlowMat` / `signpostGlowRing`), both brighter on hover. Hovering (mouse) or tapping (touch) shows a speech bubble just above the sign (`.sign-bubble`, positioned each frame by `main.ts` `syncSignBubbleAnchor` → `hud.setSignBubbleAnchor`). On touch the bubble has **Open** for the full sign card (author, edit); the world context menu's **Read sign** still opens it too.
 
-**Narrow screens (≤ 640px):** the slots take a full-width row and the category, recents, color, options and close controls sit in a row below them. The admin button is hidden while the hotbar is open, because it would cover the close button.
+**Phones and narrow windows:** the hotbar takes the place of the Bottom Bar, edge to edge and in the same look.
+
+- **Phone held sideways:** everything is in **one row**.
+- **≤ 540px wide (phone held upright):** always **two rows**: slots and recents above; category, Experience, color, options and close below. The height stays the same in every category.
+- **When a row is too wide**, `fitBuildBar` (`hud.ts`) measures it and drops things in this order: the word **Experience** (its icon stays), the recent slots, prefabs from the end, the word of the category. It measures again when the category, the recent slots, the color button or the width of the bar change. The number of rows comes from `--bhb-rows` in the CSS.
+- **Prefabs** that are left out are in the **Library** beside them; the chosen one always shows.
+- The admin button is hidden while building where it would cover the hotbar.
 
 **Text** (tool `voxel-text`, [`client/src/voxelText/`](../client/src/voxelText/)): replaces the old admin-overlay voxel tab. `editor.ts` runs the tool (ghost, click to place, drag, room entry), `panel.ts` draws the panel (`.vtext`) and the toolbar above the selected text (`.vtext-bar`), `store.ts` applies edits at once and rolls back if the server refuses, `layer.ts` draws all texts of a room in **one draw call** with motion in the shader. Panel options are split over four tabs (**Color / Size / Motion / Place**) so that nothing in them scrolls; only the **In this room** list does. On phones **Style** / **Words** switches between the options and the text box, and **Place** puts the text on the nearest free spot in view.
 
@@ -49,9 +57,9 @@ Build mode shows a single compact **hotbar** centered at the bottom (desktop and
 
 *Keys:* **Shift+Enter** new line · **R** / **Shift+R** rotate · arrows nudge · **PageUp / PageDown** height · **Ctrl+D** duplicate · **D** / **Delete** delete · **Ctrl+Z** undo · **Esc** deselects.
 
-**Prefab library** (`prefabDockPicker.ts`, `.prefab-lib`): same card style as the signpost card: icon header + close, **All / Mine** and size chips, tile grid with amber selected state, footer count (“N in build bar”) and **Done**. Bottom sheet on narrow screens.
+**Prefab library** (`prefabDockPicker.ts`, `.prefab-lib`): a window like any other: **All / Mine** and size chips, tiles in pages with an amber selected state, and how many are in the build bar.
 
-**Keys (build or floor mode):** `1`–`9` pick a hotbar slot · `Shift+1`–`6` pick a category menu entry · `Tab` toggles options · `Esc` closes the menu/options, then deselects, then leaves build · `Alt`+click a plain block copies its shape, size, rotation and color into the next placement.
+**Keys (build or floor mode):** `1`–`9` pick a hotbar slot · `Shift+1`–`6` pick a category menu entry · `Tab` toggles options (for someone who already moves through the buttons with `Tab`, it moves on) · `Esc` closes the menu/options, then deselects, then leaves build · `Alt`+click a plain block copies its shape, size, rotation and color into the next placement · `Ctrl+Z` (`Cmd+Z` on a Mac) takes back the last building step, if undo is switched on; text fields and the Text tool keep their own.
 
 **Fade while working:** dragging, painting, panning or zooming on the world canvas adds `.hud--bhb-working` (hotbar + toolbar at low opacity until the pointer is released).
 
@@ -67,11 +75,11 @@ The sections below describe the inner controls (tool cards, context params, colo
 
 | Mode | How to enter | Dock behavior |
 |------|----------------|---------------|
-| **Walk** | Build tab off | Dock hidden |
+| **Walk** | Build off | Dock hidden |
 | **Build → Objects** | Build on, scope **Objects** | Full dock: category tabs, tool strip, placement context |
-| **Build → Room** | Build on, scope **Room** | **Floor** / **Room settings** tabs; Floor tool strip (**FLOOR** / **NO-WALK** / **SPAWN** cards) + floor context (SV color picker or Join Spawn actions); **Room settings** tab shows sky background in `build-dock-context` (swatch + popover wheel) and (wallet rooms) deployables allow |
+| **Build → Room** | Build on, scope **Room** | **Floor** / **Room settings** tabs; Floor tool strip (**FLOOR** / **NO-WALK** / **SPAWN** cards) + floor context (color or Join Spawn actions); **Room settings** tab shows sky background in `build-dock-context` (**Changing** or **Own color** with the color selector) and (wallet rooms) deployables allow |
 
-Toggle: **Build** tab on the mode strip (`#hud-mode-tab-build`). Scope: **Objects / Room** (`.hud-build-bottom-dock__edit-kind-select` on desktop; on coarse-pointer mobile, `#hud-build-edit-kind-trigger` opens a fixed overlay list `#hud-build-edit-kind-popover` instead of the native select sheet).
+Toggle: the **Build** button (`.build-quick-control`) or `B`. It is the only Build button, shown only where you may build: in the Bottom Bar on desktop, with the round buttons above the Bottom Bar on phones. Guests who may build in a Play Space have it on phones, as there is no `B` key there. While building, the hotbar's **×** closes it. Scope: **Objects / Room** (`.hud-build-bottom-dock__edit-kind-select` on desktop; on coarse-pointer mobile, `#hud-build-edit-kind-trigger` opens a fixed overlay list `#hud-build-edit-kind-popover` instead of the native select sheet).
 
 **Scope reset:** Closing build (dock **×**, or Build toggle off) or **opening build** again resets to **Objects** and the **Floor** room tab when the room allows both object and room editing (`resetBuildEditScopeToObjects` in `hud.ts`).
 
@@ -89,7 +97,7 @@ Toggle: **Build** tab on the mode strip (`#hud-mode-tab-build`). Scope: **Object
 │ │ │ ┌─ tool strip ─────────┐ ┌─ placement context ─────────────┐ │ │ │
 │ │ │ │ .hud-build-bottom-   │ │ .hud-build-bottom-dock__context│ │ │ │
 │ │ │ │ dock__tools          │ │  ├─ context-mods (sliders…)    │ │ │ │
-│ │ │ │  terrain shape cards │ │  └─ context-color (hue ring,   │ │ │ │
+│ │ │ │  terrain shape cards │ │  └─ context-color (selector,  │ │ │ │
 │ │ │ │  or building cards   │ │     Selected preview + [×])     │ │ │ │
 │ │ │ └──────────────────────┘ └─────────────────────────────────┘ │ │ │
 │ │ └──────────────────────────────────────────────────────────────┘ │ │
@@ -151,10 +159,10 @@ Constants: `BUILD_DOCK_CATEGORY_ORDER`, `BUILD_DOCK_TOOLS` in `hud.ts`. While th
 |--------------|---------------------|------|
 | `build-dock-context` | `.hud-build-bottom-dock__context` | White sub-panel beside tool strip |
 | `build-dock-context-grid` | `.hud-build-bottom-dock__context-grid` | Mods column + color column |
-| `build-dock-context-mods` | `.hud-build-bottom-dock__context-mods` | Placement controls (height, **hex thickness**, **sphere size**, pyramid base, gate direction, billboard view, **Unlock Pad** summary + Edit…); **Room settings** (`.hud-build-bottom-dock__room-settings`, Room BG swatch + hue wheel, **Guest entry** spawner) when Room scope + **Room settings** tab |
+| `build-dock-context-mods` | `.hud-build-bottom-dock__context-mods` | Placement controls (height, **hex thickness**, **sphere size**, pyramid base, gate direction, billboard view, **Unlock Pad** summary + Edit…); **Room settings** (`.hud-build-bottom-dock__room-settings`, room background, **Guest entry** spawner) when Room scope + **Room settings** tab |
 | `build-dock-context-room-settings` | `.hud-build-bottom-dock__context--room-settings` | Modifier on context panel: room BG only, color column hidden |
-| `build-dock-context-floor` | `.hud-build-bottom-dock__context--floor` | Modifier on context panel: **Floor** tab — SV color picker (mods column hidden) |
-| `build-dock-context-color` | `.hud-build-bottom-dock__context-color` | Hue ring + hue dock stack |
+| `build-dock-context-floor` | `.hud-build-bottom-dock__context--floor` | Modifier on context panel: **Floor** tab — color (mods column hidden) |
+| `build-dock-context-color` | `.hud-build-bottom-dock__context-color` | Color selector |
 | `build-dock-place-label` | `#hud-build-dock-place` | “Place: Cube/Hex/Pyramid…” (terrain shape) or tool name / “Edit: Room” |
 | `build-dock-advanced-link` | `#hud-build-dock-advanced` | “More options…” → placement Advanced popover |
 | `build-dock-billboard-view` | `.hud-build-bottom-dock__context-view` | Left / Mid / Right facing (billboard tool) |
@@ -171,17 +179,17 @@ Constants: `BUILD_DOCK_CATEGORY_ORDER`, `BUILD_DOCK_TOOLS` in `hud.ts`. While th
 
 **Teleporter destination (build mode):** Pending teleporters show a **Set** pill on the selected tile (separate from **Enter**). Tapping **Set** or the dock **summary** opens the **Teleporter Destination Picker** ([teleporterDestPreview.ts](../client/src/ui/teleporterDestPreview.ts)): room `<select>` (switch maps), layout preview for any room including **this room**, tile click for the **Landing Hint**, and **Hub** confirmation without a tile pick. Backed by `GET /api/rooms/:id/layout` (session auth; editor must `canPlaceBlocksInRoom`; a deleted room only for admins). Pending tiles use a **dim portal pillar** instead of the orange hex slab. Warp still falls back to **Join Spawn** when the hint is illegal (see [docs/adr/0004-teleporter-landing-hint-with-join-spawn-fallback.md](adr/0004-teleporter-landing-hint-with-join-spawn-fallback.md)).
 
-### Color (hue ring + floor SV picker)
+### Color
+
+One selector for objects, selected tiles, floor and room background: `createColorField()` in [`colorField.ts`](../client/src/ui/colorField.ts), a square (pale to strong, light to dark) with a bar for the hue and the color code to type. See [ui-styling.md](ui-styling.md#choosing-a-color).
 
 | Reference ID | Module / class | Role |
 |--------------|----------------|------|
-| `palette-hue-ring` | `createPaletteHueRing()` in [`paletteHueRing.ts`](../client/src/ui/paletteHueRing.ts) | Shared circular hue control for **objects / room sky**; **center click** opens custom `#RRGGBB` popover ([`paletteHueHexPopover.ts`](../client/src/ui/paletteHueHexPopover.ts)) |
-| `palette-sv-picker` | `createPaletteSvPicker()` in [`paletteSvPicker.ts`](../client/src/ui/paletteSvPicker.ts) | Rectangular **SV field + vertical hue strip** for **floor tile** color; sized to the **tool-card canvas** height so the dock does not grow |
-| `build-dock-placement-hue-row` | `.hud-mode-sidebar__shape-color-row--placement` | Ring while **placing** next object |
-| `build-dock-floor-hue-row` | `.hud-mode-sidebar__shape-color-row--floor` | SV picker on **Floor** tab (Room scope); tints **hover preview**; **left-click** places new tiles or **recolors** existing core/extra floor (`colorRgb` on `placeExtraFloor`), including tiles with blocks on top |
+| `build-dock-placement-hue-row` | `.hud-mode-sidebar__shape-color-row--placement` | Color of the next object |
+| `build-dock-floor-hue-row` | `.hud-mode-sidebar__shape-color-row--floor` | Color on the **Floor** tab (Room scope); tints **hover preview**; **left-click** places new tiles or **recolors** existing core/extra floor (`colorRgb` on `placeExtraFloor`), including tiles with blocks on top |
 | `build-dock-floor-no-walk` | Floor tool card **NO-WALK** (WebGL thumb: floor + red-X cue) | Selects **No-Walk Floor** paint (LMB paint / RMB clear; shared Size `1×1` / `2×2`); cue while floor mode is open ([ADR 0011](adr/0011-no-walk-floor-layer.md)) |
 | `build-dock-floor-spawn` | Floor tool card **SPAWN** (WebGL thumb: Join Spawn ring) | Sets **Join Spawn** by clicking a walkable tile; Floor context shows a short hint only (no Use room center in the dock — clear-to-center stays on guest-entry chrome where present); always shown, disabled when Join Spawn edit is not allowed (wallet rooms: owners/builders; **Tutorial Room** / staging: tutorial builders) |
-| `build-dock-selection-hue-row` | `.hud-mode-sidebar__shape-color-row--selection` | Ring while **editing** selected tile |
+| `build-dock-selection-hue-row` | `.hud-mode-sidebar__shape-color-row--selection` | Color of the selected tile |
 | `hue-dock` | `.hud-mode-sidebar__hue-dock` | Stack under color column (room sky, guest entry, selection ring) |
 
 Placement vs selection: only one hue row visible; see `syncHueDockVisibility()` in `hud.ts`.
@@ -190,7 +198,7 @@ Placement vs selection: only one hue row visible; see `syncHueDockVisibility()` 
 
 | Reference ID | Element | Role |
 |--------------|---------|------|
-| `build-bar-advanced` | `#build-block-bar-advanced` | Shape picker, ramp rotation, experimental claim (color via hue ring in dock context) |
+| `build-bar-advanced` | `#build-block-bar-advanced` | Shape picker, ramp rotation, experimental claim |
 | `build-bar` | `.build-block-bar` | Hidden host for inspector markup (off-dock); drives shared state |
 
 ---
@@ -227,11 +235,11 @@ flowchart LR
     Tabs[Category tabs]
     Tools[Tool strip]
     Context[Placement context]
-    Hue[Hue ring]
+    Hue[Color]
   end
   subgraph select [Selection]
     Card[Object context card]
-    SelHue[Selection hue row]
+    SelHue[Color of the selection]
   end
   MapClick[Click placed object] --> Card
   MapClick --> SelHue
@@ -264,7 +272,7 @@ flowchart LR
 
 ## How to describe improvements
 
-1. **Pick a layer:** shell (`build-dock-panel`), list (`build-dock-tools`), context (`build-dock-context-mods`), color (`palette-hue-ring`), or selection (`object-context-card`).
+1. **Pick a layer:** shell (`build-dock-panel`), list (`build-dock-tools`), context (`build-dock-context-mods`), color (`build-dock-placement-hue-row`), or selection (`object-context-card`).
 2. **Name the mode:** placement (nothing selected) vs selection (`build-dock-panel-selection`).
 3. **Name the tab/tool:** e.g. “Buildings → Teleporter” = category `buildings`, `data-tool="teleporter"`.
 4. **Point at files:** visual/layout → `style.css` + class above; behavior → `hud.ts` function from the table.
@@ -282,9 +290,10 @@ flowchart LR
 
 When the client runs inside the **Nimiq Pay** mini-app WebView (`window.nimiqPay`), orientation classes on `<html>` drive layout:
 
-| Orientation | Letterbox | Build dock | Return to Hub / Build |
+| Orientation | Letterbox | Build hotbar | Return to Hub / Build |
 |-------------|-----------|------------|---------------------|
-| **Portrait** (`nspace-nimiq-pay-portrait`) | Fills the Pay viewport (`letterbox` = frame size; camera adapts to aspect) | **Spread layout** while the dock is open: bottom **action bar** + **object carousel**; **left** — **parameters** panel; **right** — **hue ring** above GL **preview** | One top row: brand + wallet + player/NIM/lobby; **Rooms**, **Build** stacked top-right; **Return to Hub** in the Bottom Bar |
+| **Portrait** (`nspace-mobile-portrait`) | Fills the Pay viewport (`letterbox` = frame size; camera adapts to aspect) | Two rows, edge to edge | One top row: brand + wallet + player/NIM/lobby; **Build** with the round buttons above the Bottom Bar; **Return to Hub** in the Bottom Bar |
+| **Landscape** (`nspace-mobile-landscape`, best-effort) | Height-first | One row, edge to edge | As in portrait |
 
 ### Desktop dev emulation
 
@@ -292,14 +301,13 @@ Pay layout normally requires the Nimiq Pay WebView (`window.nimiqPay`). In **loc
 
 | URL | Effect |
 |-----|--------|
-| `http://localhost:5173/?payEmulate=portrait` | Stub Pay host + **force portrait** HUD (spread build dock, top action stack) |
-| `http://localhost:5173/?payEmulate=landscape` | Stub Pay host + force landscape (right rail) |
+| `http://localhost:5173/?payEmulate=portrait` | Stub Pay host + **force portrait** HUD |
+| `http://localhost:5173/?payEmulate=landscape` | Stub Pay host + force landscape |
 | `http://localhost:5173/?payEmulate=1` | Stub Pay host; portrait vs landscape from viewport aspect |
 
 Use **Chrome DevTools → device toolbar** (e.g. iPhone 12, ~390×844) so width/height match a real phone. Dev login works as usual. Production builds ignore `payEmulate`.
-| **Landscape** (`nspace-nimiq-pay-landscape`, best-effort) | Height-first | Inset by ~88px right rail | `.hud-pay-right-rail` column |
 
-Portrait uses a **single top row** (brand + wallet + player/NIM/lobby) and **Rooms** and **Build** stacked top-right; **Return to Hub** is in the Bottom Bar.
+The layout is the same as on a phone in the browser; only the fullscreen button and the place of achievement cards differ.
 
 ---
 

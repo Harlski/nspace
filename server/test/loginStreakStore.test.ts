@@ -101,3 +101,33 @@ test("guest sessions do not enter the login-streak ledger", async () => {
     assert.equal(fs.existsSync(file), false);
   });
 });
+
+test("days here keep growing after a missed day, and the longest run stays", async () => {
+  await withLoginStreakStore(async ({ recordLoginStreakForWallet, getVisitDaysForWallet }) => {
+    const wallet = "NQTESTDAYSHERE0000000000000000000009";
+    for (const day of ["01", "02", "03", "10", "10"]) {
+      recordLoginStreakForWallet(wallet, new Date(`2026-08-${day}T12:00:00Z`));
+    }
+    assert.deepEqual(getVisitDaysForWallet(wallet, new Date("2026-08-11T12:00:00Z")), {
+      streakDays: 1,
+      bestStreakDays: 3,
+      daysHere: 4,
+    });
+    assert.equal(getVisitDaysForWallet(wallet, new Date("2026-08-12T12:00:00Z")).streakDays, 0);
+    assert.equal(getVisitDaysForWallet("GUEST:1").daysHere, 0);
+  });
+});
+
+test("a row from before days were counted starts with the days of its streak", async () => {
+  await withLoginStreakStore(async ({ recordLoginStreakForWallet, getVisitDaysForWallet }) => {
+    const wallet = "NQTESTOLDROW000000000000000000000010";
+    const row = { lastLoginDayUtc: "2026-08-10", streakDays: 12, updatedAt: 1 };
+    fs.writeFileSync(process.env.LOGIN_STREAK_STORE_FILE!, JSON.stringify({ streaks: { [wallet]: row } }));
+    recordLoginStreakForWallet(wallet, new Date("2026-08-20T12:00:00Z"));
+    assert.deepEqual(getVisitDaysForWallet(wallet, new Date("2026-08-20T13:00:00Z")), {
+      streakDays: 1,
+      bestStreakDays: 12,
+      daysHere: 13,
+    });
+  });
+});

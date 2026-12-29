@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
+  isFixedBackground,
   sanitizeBuilderAddresses,
   type RoomBackgroundNeutral,
 } from "./roomRegistry.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 /** Must match `roomLayouts` ids (avoid circular import). */
 const HUB_ROOM_ID = "hub";
@@ -16,8 +17,7 @@ const TUTORIAL_STAGING_ROOM_ID = "tutorial-staging";
 const PUBLIC_DIRECTORY_ROOM_ID = "directory";
 const LAND_ROOM_ID = "land";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const DEFAULT_BUILTIN_NAMES_FILE = path.join(DATA_DIR, "builtin-room-names.json");
 
 function builtinNamesFilePath(): string {
@@ -188,10 +188,7 @@ export function getBuiltinRoomBackgroundState(roomId: string): {
   const data = loadFile();
   const hueRaw = data.backgroundHueDeg[id];
   const neutralRaw = data.backgroundNeutral[id];
-  const neutral =
-    neutralRaw === "black" || neutralRaw === "white" || neutralRaw === "gray"
-      ? neutralRaw
-      : null;
+  const neutral = isFixedBackground(neutralRaw) ? neutralRaw : null;
   const hueDeg =
     typeof hueRaw === "number" && Number.isFinite(hueRaw)
       ? Math.round(((hueRaw % 360) + 360) % 360)

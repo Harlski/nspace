@@ -50,6 +50,8 @@ test("two wallets do not open a hold; the third pulls in the last 15 minutes", (
   assert.equal(challenge.miningClaimDenialReason(A, now + 2000), challenge.BLOCK_CLAIM_MSG_MINING_CHALLENGE);
   assert.equal(challenge.miningClaimDenialReason(B, now + 2000), challenge.BLOCK_CLAIM_MSG_MINING_CHALLENGE);
   assert.equal(gate.shouldHoldMiningPayoutForBannedWallet(C, "1,2,0"), true);
+  assert.equal(gate.shouldHoldMiningPayoutForBannedWallet(C, "-1,-2,0"), true);
+  assert.equal(gate.shouldHoldMiningPayoutForBannedWallet(C, "0,-5,0", true), false);
   assert.equal(gate.shouldHoldMiningPayoutForBannedWallet(C, "maze-first-place"), false);
 });
 

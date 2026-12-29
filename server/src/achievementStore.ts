@@ -18,6 +18,7 @@ import {
   listAchievementsForEvent,
   listAchievementsForStreakCounter,
   listDailySetAchievements,
+  listDaysHereAchievements,
   listLoginStreakAchievements,
   listApThresholdAchievements,
   listPlayerLevelAchievements,
@@ -98,6 +99,7 @@ import {
   terrainShapeKindFromPrism,
   type RoomDeluxeProgress,
 } from "./worldcraftAchievementEvaluator.js";
+import type { PlacedCredit } from "./buildUndo.js";
 import {
   isPixelCollaboratorPaint,
   monochromeHueKey,
@@ -124,7 +126,7 @@ import {
   walletHasPurchaseEntitlement,
   _resetCosmeticStoreForTests,
 } from "./cosmeticStore.js";
-import { getLoginStreakDaysForWallet, utcCalendarDay } from "./loginStreakStore.js";
+import { getLoginStreakDaysForWallet, getVisitDaysForWallet, utcCalendarDay } from "./loginStreakStore.js";
 import { normalizeRoomId } from "./roomLayouts.js";
 import {
   achievementAvailability,
@@ -298,6 +300,9 @@ function counterThreshold(def: AchievementDefinition): number {
   }
   if (def.criteria.type === "login_streak") {
     return loginStreakThresholdForDef(def);
+  }
+  if (def.criteria.type === "days_here") {
+    return def.criteria.threshold;
   }
   if (def.criteria.type === "onboarding_complete") {
     return listOnboardingPrerequisiteDefinitions().length;
@@ -1249,24 +1254,28 @@ export function recordChatMessageSent(
   bumpAchievementCounter(wallet, "chat_messages_sent", 1, onUnlock);
 }
 
-export function evaluateLoginStreakAchievements(
+/** What the days of a player have earned: those in a row, and all of them together. */
+export function evaluateVisitDayAchievements(
   wallet: string,
   onUnlock?: AchievementUnlockCallback
 ): void {
   if (!isAchievementEligibleWallet(wallet)) return;
   const w = normalizeWallet(wallet);
-  const days = getLoginStreakDaysForWallet(w);
   const unlocks: AchievementUnlockWire[] = [];
-  evaluateLoginStreakAchievementsCollecting(w, days, unlocks);
+  evaluateVisitDayAchievementsCollecting(w, unlocks);
   if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
 }
 
-function evaluateLoginStreakAchievementsCollecting(
+function evaluateVisitDayAchievementsCollecting(
   wallet: string,
-  streakDays: number,
   unlocks: AchievementUnlockWire[]
 ): void {
-  const days = Math.max(0, Math.floor(streakDays));
+  const { daysHere } = getVisitDaysForWallet(wallet);
+  for (const def of listDaysHereAchievements()) {
+    if (def.criteria.type !== "days_here" || daysHere < def.criteria.threshold) continue;
+    if (!hasCompletion(wallet, def.id)) completeAchievement(wallet, def, unlocks);
+  }
+  const days = Math.max(0, Math.floor(getLoginStreakDaysForWallet(wallet)));
   for (const def of listLoginStreakAchievements()) {
     if (def.criteria.type !== "login_streak") continue;
     if (hasCompletion(wallet, def.id)) continue;
@@ -1711,6 +1720,7 @@ export function recordFloorRecolored(
   if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
 }
 
+/** Returns whether the player had not placed this shape before. */
 export function recordTerrainShapePlaced(
   wallet: string,
   shape: {
@@ -1720,15 +1730,15 @@ export function recordTerrainShapePlaced(
     ramp: boolean;
   },
   onUnlock?: AchievementUnlockCallback
-): void {
-  if (!isAchievementEligibleWallet(wallet)) return;
+): boolean {
+  if (!isAchievementEligibleWallet(wallet)) return false;
   const w = normalizeWallet(wallet);
   const unlocks: AchievementUnlockWire[] = [];
   const kind = terrainShapeKindFromPrism(shape);
-  if (recordAchievementSeen(w, shapeSeenKey(kind))) {
-    evaluateDedupePrefixAchievements(w, "shape:", unlocks);
-  }
+  const first = recordAchievementSeen(w, shapeSeenKey(kind));
+  if (first) evaluateDedupePrefixAchievements(w, "shape:", unlocks);
   if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
+  return first;
 }
 
 export function recordPrefabPublished(
@@ -1850,13 +1860,14 @@ export function recordRoomJoinSpawnForDeluxe(
   );
 }
 
+/** Returns whether the hue of the block is new in this room. */
 export function recordOwnedRoomBlockPlaced(
   wallet: string,
   roomId: string,
   colorRgb: number,
   onUnlock?: AchievementUnlockCallback
-): void {
-  if (!isAchievementEligibleWallet(wallet)) return;
+): boolean {
+  if (!isAchievementEligibleWallet(wallet)) return false;
   const w = normalizeWallet(wallet);
   touchRoomDeluxeProgress(
     w,
@@ -1872,11 +1883,39 @@ export function recordOwnedRoomBlockPlaced(
   if (furnisher.blocks < Number.MAX_SAFE_INTEGER) {
     furnisher.blocks += 1;
   }
-  recordRoomFurnisherHueBucket(furnisher, hueBucketFromColorRgb(colorRgb));
+  const first = recordRoomFurnisherHueBucket(furnisher, hueBucketFromColorRgb(colorRgb));
   setRoomFurnisherProgress(w, roomId, furnisher);
   const unlocks: AchievementUnlockWire[] = [];
   evaluateRoomFurnisherAchievements(w, unlocks);
   if (unlocks.length > 0 && onUnlock) onUnlock(unlocks);
+  return first;
+}
+
+/**
+ * A placed block was taken back: it counts as never placed. The way to an achievement gets longer
+ * again by that block; what was already reached stays reached, with its points.
+ */
+export function uncountPlacedBlock(wallet: string, roomId: string, credit: PlacedCredit): void {
+  if (!isAchievementEligibleWallet(wallet)) return;
+  const w = normalizeWallet(wallet);
+  const counters: AchievementCounterKey[] = ["blocks_placed"];
+  if (roomId.trim().toLowerCase() === COMMONS_ROOM_ID) counters.push("blocks_placed_commons");
+  for (const c of counters) setCounterValue(w, c, Math.max(0, getCounterValue(w, c) - 1));
+  if (credit.shape.first) {
+    requireDb()
+      .prepare(`DELETE FROM achievement_seen WHERE wallet = ? AND seen_key = ?`)
+      .run(w, shapeSeenKey(credit.shape.key));
+  }
+  if (!credit.inOwnRoom) return;
+  const deluxe = getRoomDeluxeProgress(w, roomId);
+  setRoomDeluxeProgress(w, roomId, { ...deluxe, blocks: Math.max(0, deluxe.blocks - 1) });
+  const furnisher = getRoomFurnisherProgress(w, roomId);
+  setRoomFurnisherProgress(w, roomId, {
+    blocks: Math.max(0, furnisher.blocks - 1),
+    hueBuckets: credit.hue.first
+      ? furnisher.hueBuckets.filter((h) => h !== credit.hue.key)
+      : furnisher.hueBuckets,
+  });
 }
 
 export function recordTeleporterActivated(
@@ -2330,6 +2369,11 @@ function buildProgressRow(
       completedAtMs != null
         ? threshold
         : Math.min(threshold, getLoginStreakDaysForWallet(wallet));
+  } else if (def.criteria.type === "days_here") {
+    progress =
+      completedAtMs != null
+        ? threshold
+        : Math.min(threshold, getVisitDaysForWallet(wallet).daysHere);
   } else if (def.criteria.type === "dedupe_count") {
     progress =
       completedAtMs != null
@@ -2417,11 +2461,7 @@ export function getAchievementsForWallet(
   if (!w) return { totalPoints: 0, achievements: [], telescopeUnlocked: false };
   ensureAchievementRewardEntitlements(w);
   evaluateOnboardingCompleteAchievements(w, []);
-  evaluateLoginStreakAchievementsCollecting(
-    w,
-    getLoginStreakDaysForWallet(w),
-    []
-  );
+  evaluateVisitDayAchievementsCollecting(w, []);
   evaluateApThresholdAchievements(w, []);
   evaluatePlayerLevelAchievementsCollecting(w, []);
   evaluateOwnedRoomStateAchievementsCollecting(w, []);

@@ -263,6 +263,8 @@ First request may take a few seconds while **Let’s Encrypt** issues the certif
 
 **Why Caddy:** Automatic HTTPS, no separate Certbot step, and `reverse_proxy` forwards **WebSocket** upgrades for `wss://api.nimiq.space/ws` by default.
 
+**Access logs** are off in this file. The login of a game connection is in the header `Sec-WebSocket-Protocol`: a proxy has to pass it on, and should not write it to a log. [`deploy/caddy/Caddyfile.example`](../deploy/caddy/Caddyfile.example) shows how.
+
 ## First deploy (manual)
 
 ```bash

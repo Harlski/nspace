@@ -73,3 +73,15 @@ test("the tile is free again when the walk goes somewhere else", () => {
   walk(walker, -3, 10);
   assert.equal(changes({ type: "placeBlock", x: 3, z: 10 }), true);
 });
+
+test("the builder hears why", () => {
+  const why = (x: number, z: number): unknown => {
+    changes({ type: "placeBlock", x, z });
+    return builder.sent.find((m) => m.type === "error")?.code;
+  };
+  assert.equal(why(0, 8), "place_player");
+  walk(walker, 3, 8);
+  assert.equal(why(3, 8), "place_player_walks");
+  walk(builder, -3, 5);
+  assert.equal(why(-3, 5), "place_own_walk");
+});

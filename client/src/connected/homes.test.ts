@@ -23,7 +23,7 @@ vi.mock("@nspace/i18n", () => ({
     if (!(key in texts)) missing.add(key);
     return values?.name ? `${key}|${String(values.name)}` : key;
   },
-  getSharedTranslator: () => ({ getLocale: () => "en" }),
+  getSharedTranslator: () => ({ getLocale: () => "en", subscribe: () => () => {} }),
 }));
 const { createHomes } = await import("./homes.js");
 
@@ -82,6 +82,7 @@ const from = (msg: Record<string, unknown>): void => homes.receive({ type: "home
 const $ = <T extends HTMLElement = HTMLButtonElement>(key: string): T | null => document.querySelector<T>(`[data-key="${key}"]`);
 const sent = (a: string): Record<string, unknown>[] =>
   host.send.mock.calls.map(([m]) => m as Record<string, unknown>).filter((m) => m.a === a);
+const back = (): void => document.querySelector<HTMLButtonElement>(".cwh .gw__back")!.click();
 const cards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(".cwh-card")];
 
 beforeEach(() => {
@@ -129,10 +130,12 @@ it("deletes, blocks and shows out only on a second press", () => {
   $(`out:${ANNA.address}`)!.click();
   expect(sent("showOut")).toHaveLength(1);
   $("tab:photos")!.click();
+  $("pick:4")!.click();
   $("photo:4")!.click();
-  // Another tab forgets the first press.
-  $("tab:home")!.click();
+  // One step back forgets the first press.
+  back();
   $("tab:photos")!.click();
+  $("pick:4")!.click();
   $("photo:4")!.click();
   expect(sent("dropPhoto")).toHaveLength(0);
 });
@@ -193,13 +196,15 @@ it("has a text for everything it can show", () => {
   from({ op: "state", me: base });
   from({ op: "state", me: { ...base, canCreate: false } });
   from({ op: "state", me: settled });
-  for (const tab of ["home", "door", "walls", "furniture", "photos", "book"]) $(`tab:${tab}`)!.click();
+  for (const tab of ["door", "walls", "furniture", "photos", "move", "book"]) {
+    $(`tab:${tab}`)!.click();
+    if (tab !== "book") back();
+  }
   from({ op: "book", owner: ME, notes: [{ id: 1, ...ANNA, text: "Hi", at: 1, canErase: true }], open: true, canSign: true });
   from({ op: "book", owner: ME, notes: [], open: true, canSign: true });
-  for (let i = 0; i < 4; i++) {
-    $("tab:furniture")!.click();
-    $("turn")!.click();
-  }
+  back();
+  $("tab:furniture")!.click();
+  for (let i = 0; i < 4; i++) $("turn")!.click();
   from({ op: "here", home: annasHome });
   for (const state of ["in", "knock", "closed", "away", "none", "here"]) {
     homes.openPlayer(ANNA.address);

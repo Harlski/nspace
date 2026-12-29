@@ -1,4 +1,5 @@
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
+import { BACK_ICON } from "../ui/window.js";
 import { siteDocFooterHtml } from "../ui/docPageSiteFooterHtml.js";
 
 export type TermsPrivacyPageOptions = {
@@ -49,7 +50,7 @@ export function mountTermsPrivacyPage(opts: TermsPrivacyPageOptions): void {
         <div class="main-menu__card-inner">
           <header class="main-menu__header patchnotes-page__header">
             <div class="patchnotes-page__topbar">
-              <a class="patchnotes-page__back" href="/" aria-label="Home">←</a>
+              <a class="patchnotes-page__back" href="/" aria-label="Home">${BACK_ICON}</a>
               <div class="patchnotes-page__title-wrap">
                 <h1 class="main-menu__title patchnotes-page__title" title="${escapedTitle}">
                   <span class="main-menu__title-nimiq">${escapeAttr(opts.titleLine1)}</span>

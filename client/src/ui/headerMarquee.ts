@@ -186,6 +186,23 @@ function buildStreakTicker(
   return wrap;
 }
 
+/** Where each page of the still ticker starts: at the first name that did not fit on the page before. */
+export function tickerPageStarts(
+  entries: readonly { left: number; width: number }[],
+  viewWidth: number
+): number[] {
+  const starts = [0];
+  for (const e of entries) {
+    if (e.left > starts.at(-1)! && e.left + e.width > starts.at(-1)! + viewWidth) starts.push(e.left);
+  }
+  return starts;
+}
+
+/** Horizontal crawl speed (one CSS loop = −50% = one duplicated chunk). */
+function tickerLoopSeconds(loopPx: number): number {
+  return Math.max(7, Math.min(36, loopPx / 42));
+}
+
 type TickerScrollOpts = {
   /** Fires after each horizontal loop (one full pass of duplicated streak content). */
   onScrollLoop?: () => void;
@@ -204,6 +221,31 @@ function attachStreakTickerScroll(
 
   let fired = false;
   let fbTimer: ReturnType<typeof setTimeout> | null = null;
+  let pageTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Reduced motion: nothing slides. The names stand still and change page by page, in the same time. */
+  const turnPages = (): void => {
+    const entries = [
+      ...track.querySelectorAll<HTMLElement>(
+        ".hud-header-marquee__ticker-chunk:first-child .hud-header-marquee__entry"
+      ),
+    ];
+    const from = entries[0]?.offsetLeft ?? 0;
+    const starts = tickerPageStarts(
+      entries.map((e) => ({ left: e.offsetLeft - from, width: e.offsetWidth })),
+      wrap.clientWidth
+    );
+    let page = 0;
+    wrap.scrollLeft = 0;
+    pageTimer = setInterval(
+      () => {
+        page = (page + 1) % starts.length;
+        wrap.scrollLeft = starts[page]!;
+        if (page === 0) fireLoop();
+      },
+      (tickerLoopSeconds(track.scrollWidth) * 1000) / starts.length
+    );
+  };
 
   function onAnimIter(): void {
     fireLoop();
@@ -226,6 +268,9 @@ function attachStreakTickerScroll(
       clearTimeout(fbTimer);
       fbTimer = null;
     }
+    if (pageTimer !== null) clearInterval(pageTimer);
+    pageTimer = null;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return turnPages();
 
     const fills = track.querySelectorAll(".hud-header-marquee__ticker-chunk-fill");
     for (const el of fills) {
@@ -254,9 +299,7 @@ function attachStreakTickerScroll(
       }
       return;
     }
-    /** Horizontal crawl speed (one CSS loop = −50% = one duplicated chunk). */
-    const dur = Math.max(7, Math.min(36, loop / 42));
-    track.style.animationDuration = `${dur}s`;
+    track.style.animationDuration = `${tickerLoopSeconds(loop)}s`;
 
     if (opts?.onScrollLoop) {
       track.addEventListener("animationiteration", onAnimIter);
@@ -305,6 +348,7 @@ function attachStreakTickerScroll(
       clearTimeout(fbTimer);
       fbTimer = null;
     }
+    if (pageTimer !== null) clearInterval(pageTimer);
     track.style.animationDuration = "";
   };
 }

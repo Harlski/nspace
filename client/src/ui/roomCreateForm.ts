@@ -1,4 +1,5 @@
 import { ROOM_SIDE_MAX_TILES, ROOM_SIDE_MIN_TILES } from "../game/roomLayouts.js";
+import { paged } from "./pages.js";
 import { mountRoomCreatePreview } from "./roomCreatePreview.js";
 
 const PRESETS = [
@@ -19,10 +20,8 @@ export type RoomCreateRequest = {
 };
 
 export type RoomCreateForm = {
-  root: HTMLElement;
-  open(opts: { canCreateOfficial: boolean }): void;
-  close(): void;
-  isOpen(): boolean;
+  /** Empty again, for a new room. */
+  reset(opts: { canCreateOfficial: boolean }): void;
   setAvatar(url: string): void;
   /** Creation was refused: show why and let the player try again. */
   fail(message: string): void;
@@ -34,37 +33,35 @@ export function clampRoomSide(n: number): number {
   return Math.max(ROOM_SIDE_MIN_TILES, Math.min(ROOM_SIDE_MAX_TILES, Math.floor(n)));
 }
 
+/** The "create" step of the Rooms window, which shows and hides it with the rest of `data-step`. */
 export function mountRoomCreateForm(opts: {
   parent: HTMLElement;
-  closeIconHtml: string;
+  /** Where the window has its buttons; the form goes above it. */
+  foot: HTMLElement;
   minBuildsForPublic: number;
   /** Return false when the request could not be sent. */
   onSubmit(request: RoomCreateRequest): boolean;
-  onClose(): void;
 }): RoomCreateForm {
   const root = document.createElement("div");
-  root.className = "rooms-modal rooms-create-modal";
+  root.className = "room-create";
+  root.dataset.step = "create";
   root.hidden = true;
-  root.setAttribute("role", "presentation");
   const sideField = (id: "w" | "h", label: string): string => `
     <div class="room-create__side">
       <label class="room-create__label" for="rooms-create-${id}">${label}</label>
       <input class="room-create__range" id="rooms-create-${id}-range" type="range" min="${ROOM_SIDE_MIN_TILES}" max="${ROOM_SIDE_MAX_TILES}" aria-label="${label} in tiles" />
-      <input class="rooms-modal__input room-create__number" id="rooms-create-${id}" type="number" inputmode="numeric" min="${ROOM_SIDE_MIN_TILES}" max="${ROOM_SIDE_MAX_TILES}" />
+      <input class="gw__input room-create__number" id="rooms-create-${id}" type="number" inputmode="numeric" min="${ROOM_SIDE_MIN_TILES}" max="${ROOM_SIDE_MAX_TILES}" />
     </div>`;
   root.innerHTML = `
-    <div class="rooms-modal__dialog room-create" role="dialog" aria-modal="true" aria-labelledby="rooms-create-modal-title">
-      <button type="button" class="rooms-modal__close" aria-label="Close">${opts.closeIconHtml}</button>
-      <div class="room-create__preview">
-        <canvas class="room-create__canvas" aria-hidden="true"></canvas>
-        <p class="room-create__stat"></p>
-      </div>
-      <form class="room-create__form" novalidate>
-        <h2 class="rooms-modal__title" id="rooms-create-modal-title">Create a room</h2>
-        <div>
-          <label class="room-create__label" for="rooms-create-name">Name</label>
-          <input class="rooms-modal__input room-create__name" id="rooms-create-name" type="text" maxlength="48" autocomplete="off" placeholder="Your room name" />
-        </div>
+    <div class="room-create__preview">
+      <canvas class="room-create__canvas" aria-hidden="true"></canvas>
+      <p class="room-create__stat"></p>
+    </div>
+    <form class="gw__body room-create__form" id="rooms-create-form" novalidate>
+        <label class="room-create__label">Name
+          <input class="gw__input room-create__name" id="rooms-create-name" type="text" maxlength="48" autocomplete="off" placeholder="Your room name" />
+        </label>
+        <p class="rooms-modal__status rooms-modal__status--error room-create__status" role="status" hidden></p>
         <div class="room-create__size">
           <div class="room-create__presets" role="group" aria-label="Room size">
             ${PRESETS.map(
@@ -84,11 +81,16 @@ export function mountRoomCreateForm(opts: {
           <span>Sell land around it</span>
         </label>
         <p class="room-create__note"></p>
-        <p class="rooms-modal__hint room-create__status" role="status" hidden></p>
-        <button type="submit" class="rooms-modal__btn room-create__submit">Create &amp; enter</button>
-      </form>
-    </div>`;
-  opts.parent.appendChild(root);
+    </form>`;
+  opts.foot.before(root);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "gw__btn gw__btn--primary";
+  submit.dataset.step = "create";
+  submit.setAttribute("form", "rooms-create-form");
+  submit.textContent = "Create & enter";
+  submit.hidden = true;
+  opts.foot.append(submit);
 
   const $ = <T extends Element>(sel: string): T => root.querySelector(sel) as T;
   const form = $<HTMLFormElement>("form");
@@ -99,10 +101,10 @@ export function mountRoomCreateForm(opts: {
   const landInput = $<HTMLInputElement>("#rooms-create-land");
   const note = $<HTMLElement>(".room-create__note");
   const status = $<HTMLElement>(".room-create__status");
-  const submit = $<HTMLButtonElement>(".room-create__submit");
   const stat = $<HTMLElement>(".room-create__stat");
   const presets = [...root.querySelectorAll<HTMLButtonElement>(".room-create__preset")];
   const preview = mountRoomCreatePreview($<HTMLCanvasElement>("canvas"));
+  const pages = paged(form, { slot: opts.foot });
   const size = { w: DEFAULT_SIDE, h: DEFAULT_SIDE };
 
   const sides = (["w", "h"] as const).map((axis) => ({
@@ -140,7 +142,8 @@ export function mountRoomCreateForm(opts: {
   function showStatus(message: string, kind: "error" | "busy"): void {
     status.textContent = message;
     status.hidden = message === "";
-    status.classList.toggle("room-create__status--busy", kind === "busy");
+    status.classList.toggle("rooms-modal__status--error", kind === "error");
+    if (message) pages.first();
   }
 
   for (const s of sides) {
@@ -162,10 +165,6 @@ export function mountRoomCreateForm(opts: {
   }
   officialInput.addEventListener("change", syncNote);
   landInput.addEventListener("change", syncNote);
-  $<HTMLButtonElement>(".rooms-modal__close").addEventListener("click", () => opts.onClose());
-  root.addEventListener("click", (e) => {
-    if (e.target === root) opts.onClose();
-  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (submit.disabled) return;
@@ -192,8 +191,7 @@ export function mountRoomCreateForm(opts: {
   });
 
   return {
-    root,
-    open({ canCreateOfficial }) {
+    reset({ canCreateOfficial }) {
       nameInput.value = "";
       size.w = size.h = DEFAULT_SIDE;
       officialInput.checked = false;
@@ -201,14 +199,9 @@ export function mountRoomCreateForm(opts: {
       submit.disabled = false;
       showStatus("", "error");
       syncNote();
-      root.hidden = false;
       syncSize();
+      pages.first();
     },
-    close() {
-      submit.disabled = false;
-      root.hidden = true;
-    },
-    isOpen: () => !root.hidden,
     setAvatar: (url) => preview.setAvatar(url),
     fail(message) {
       submit.disabled = false;
@@ -216,6 +209,7 @@ export function mountRoomCreateForm(opts: {
     },
     dispose() {
       preview.dispose();
+      pages.destroy();
       root.remove();
     },
   };

@@ -14,9 +14,12 @@ let lastRefreshMs = 0;
 let restrictionListConfirmed = false;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
-/** Block-claim mining payouts use grid coordinates; other rewards use sentinel tile keys. */
+/**
+ * Block-claim mining payouts use grid coordinates, which are negative west and north of a room's
+ * middle; other rewards use sentinel tile keys.
+ */
 export function isBlockClaimMiningPayoutTileKey(tileKey: string): boolean {
-  return /^\d+,\d+(,\d+)?$/.test(String(tileKey ?? "").trim());
+  return /^-?\d+,-?\d+(,-?\d+)?$/.test(String(tileKey ?? "").trim());
 }
 
 function normalizeWallet(address: string): string {
@@ -104,11 +107,16 @@ export async function refreshMiningBannedWallets(
   }
 }
 
-/** When true, leave the job pending (backlog) and skip on-chain send. */
+/**
+ * When true, leave the job pending (backlog) and skip on-chain send. The gold of the tutorial is
+ * mined too, but comes as a priority payout and is never held.
+ */
 export function isMiningPayoutHeldForBannedWallet(
   recipientAddress: string,
-  tileKey: string
+  tileKey: string,
+  priority?: boolean
 ): boolean {
+  if (priority === true) return false;
   if (!isBlockClaimMiningPayoutTileKey(tileKey)) return false;
   const key = normalizeWallet(recipientAddress);
   if (!key) return false;

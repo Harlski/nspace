@@ -83,8 +83,8 @@ it("shows the clock between the players, the score when there is one, and the ro
   expect(middleText(state(), -1).big).toBe("0");
   expect(middleText(state({ phase: "starting", active: [] }), 2)).toEqual({ over: "", big: "", small: "" });
   expect(middleText(state({ phase: "result", active: [], wins: { p1: 1, p2: 0 } }), 0)).toEqual({ over: "", big: "1 – 0", small: "" });
-  // A second game keeps the count in view.
-  expect(middleText(state({ wins: { p1: 1, p2: 0 } }), 9)).toEqual({ over: "1 – 0", big: "9", small: "" });
+  // In a second game the count is on the pictures.
+  expect(middleText(state({ wins: { p1: 1, p2: 0 } }), 9)).toEqual({ over: "", big: "9", small: "" });
   const rounds = (over: Partial<GameState>) => state({ scores: { p1: 2, p2: 1 }, game: { turn: 4, rounds: 5 }, ...over });
   expect(middleText(rounds({ active: ["p1", "p2"] }), 8)).toEqual({ over: "Round 4 of 5", big: "2 – 1", small: "8" });
   // Both choices are shown: no clock, but the round and the score stay.

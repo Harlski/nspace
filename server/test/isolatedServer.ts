@@ -7,7 +7,7 @@ import { startRealServer, type RealServer } from "./realServer.js";
 export let server: RealServer;
 
 before(async () => {
-  server = await startRealServer("isolated", { friendsMode: "on", homesMode: "on", coursesMode: "on" });
+  server = await startRealServer("isolated", { friendsMode: "on", homesMode: "on", coursesMode: "on", atlasMode: "on" });
 });
 after(() => server?.stop());
 

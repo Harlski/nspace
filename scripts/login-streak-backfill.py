@@ -5,7 +5,10 @@ Rebuilds each wallet's current consecutive UTC-day streak from WebSocket
 connects (the same presence rule as room enter). Hub/Pay verify days that never
 opened a socket are kept by unioning the ledger's lastLoginDayUtc.
 
-Dry-run by default. Does not decrease a stored streak (event logs may not
+Also counts the days here (every day with a visit, in a row or not) and the
+longest run, which rows from before 2026-12-29 do not have.
+
+Dry-run by default. Decreases nothing that is stored (event logs may not
 reach back far enough).
 
 Usage (from the compose project directory):
@@ -13,8 +16,8 @@ Usage (from the compose project directory):
   python3 scripts/login-streak-backfill.py /path/to/data
   python3 scripts/login-streak-backfill.py --apply
 
-Stop or restart the game process after --apply so in-memory same-day credit
-cache does not keep the old streakDays.
+The game may keep running: it picks up the file, and a player who came in
+while this ran is left alone and counted by the next run.
 """
 
 import argparse
@@ -83,6 +86,20 @@ def consecutive_streak(days):
         elif d < expected:
             break
     return streak, last
+
+
+def longest_run(days):
+    best = run = 0
+    before = None
+    for d in sorted(days):
+        run = run + 1 if before is not None and d - before == ONE_DAY else 1
+        best = max(best, run)
+        before = d
+    return best
+
+
+def whole(v):
+    return int(v) if isinstance(v, (int, float)) and v >= 1 else 0
 
 
 def load_ledger(path):
@@ -227,6 +244,13 @@ def main():
         days = set(event_days.get(w) or ())
         if cur["lastLoginDayUtc"] is not None:
             days.add(cur["lastLoginDayUtc"])
+        # The stored streak proves its days, also where the log does not reach.
+        if cur["lastLoginDayUtc"] is not None:
+            for k in range(cur["streakDays"]):
+                days.add(cur["lastLoginDayUtc"] - k * ONE_DAY)
+        raw = cur["raw"] or {}
+        days_here = max(len(days), whole(raw.get("daysHere")))
+        best = max(longest_run(days), whole(raw.get("bestStreakDays")))
         proposed_days, proposed_last = consecutive_streak(days)
         status = classify(
             cur["streakDays"], cur["lastLoginDayUtc"], proposed_days, proposed_last
@@ -252,6 +276,10 @@ def main():
                 "applyLast": apply_last.isoformat() if apply_last else "",
                 "delta": apply_days - cur["streakDays"],
                 "raw": cur["raw"],
+                "daysHere": days_here,
+                "best": best,
+                "daysChanged": days_here != whole(raw.get("daysHere"))
+                or best != whole(raw.get("bestStreakDays")),
                 "updatedAt": cur["updatedAt"],
             }
         )
@@ -274,24 +302,28 @@ def main():
         ),
         file=sys.stderr,
     )
-    would_write = [r for r in rows if r["status"] in ("INCREASE", "NEW")]
+    would_write = [
+        r for r in rows if r["status"] in ("INCREASE", "NEW") or r["daysChanged"]
+    ]
     print("wouldWrite=%d" % len(would_write), file=sys.stderr)
     print(file=sys.stderr)
 
     print(
-        "status\tcurrentDays\tproposedDays\tapplyDays\tdelta\tcurrentLast\tproposedLast\tusername\twallet"
+        "status\tcurrentDays\tproposedDays\tapplyDays\tdelta\tdaysHere\tlongest\tcurrentLast\tproposedLast\tusername\twallet"
     )
     for r in rows:
         if args.changes_only and r["status"] not in ("INCREASE", "NEW", "SKIP_SHRINK"):
             continue
         print(
-            "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s"
+            "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s"
             % (
                 r["status"],
                 r["currentDays"],
                 r["proposedDays"],
                 r["applyDays"],
                 r["delta"],
+                r["daysHere"],
+                r["best"],
                 r["currentLast"],
                 r["proposedLast"],
                 r["username"],
@@ -336,6 +368,7 @@ def main():
         w = compact(key)
         by_compact[w] = (key, row)
 
+    meanwhile = 0
     for r in would_write:
         w = r["wallet"]
         last = r["applyLast"]
@@ -345,9 +378,14 @@ def main():
         new_row = {
             "lastLoginDayUtc": last,
             "streakDays": days,
+            "bestStreakDays": r["best"],
+            "daysHere": r["daysHere"],
             "updatedAt": now_ms,
         }
         old = by_compact.get(w)
+        if (old[1] if old else None) != r["raw"]:
+            meanwhile += 1
+            continue
         if old:
             old_key, _ = old
             if old_key != w:
@@ -364,9 +402,11 @@ def main():
         json.dump({"streaks": streaks}, fh, separators=(",", ":"))
         fh.write("\n")
     os.rename(tmp, streak_path)
-    print("wrote %s (%d wallets updated)" % (streak_path, len(would_write)), file=sys.stderr)
+    if meanwhile:
+        print("%d changed meanwhile and were left alone: run it again." % meanwhile, file=sys.stderr)
+    print("wrote %s (%d wallets updated)" % (streak_path, len(would_write) - meanwhile), file=sys.stderr)
     print(
-        "Restart the game server so the in-memory login-streak cache reloads.",
+        "A running game picks this up by itself.",
         file=sys.stderr,
     )
     return 0

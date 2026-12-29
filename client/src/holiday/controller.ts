@@ -6,8 +6,6 @@ import type { HolidayState } from "./theme.js";
 
 /** Shortest time between two rounds of placing decorations. */
 const REPLAN_MS = 400;
-/** Snow and twinkling are slow: about 30 frames a second is enough for them. */
-const FRAME_MS = 30;
 
 /** Keeps the decorations in step with the room. Reads the game, never changes it. */
 export class HolidayController {
@@ -18,7 +16,6 @@ export class HolidayController {
   private roomId = "";
   private planSig = "";
   private nextPlanMs = 0;
-  private nextFrameMs = 0;
 
   constructor(private readonly view: () => GameOverlayView) {
     this.view().scene.add(this.layer.group);
@@ -93,11 +90,9 @@ export class HolidayController {
       hidden: this.planSig === "",
       ring: v.warp && { warp: v.warp, leaving: false },
     });
-    const moving = leaving || arriving;
-    if (moving && nowMs >= this.nextFrameMs) {
-      this.nextFrameMs = nowMs + FRAME_MS;
-      v.requestFrame();
-    }
+    // Sparks are quick; snow and twinkling are not.
+    if (this.layer.bursting) v.requestFrame();
+    else if (leaving || arriving) v.requestAmbientFrame();
   }
 
   dispose(): void {

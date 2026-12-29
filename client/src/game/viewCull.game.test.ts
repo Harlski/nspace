@@ -65,11 +65,11 @@ describe("sparkles and signs outside the view", () => {
     host.remove();
   });
 
-  function run(ticks: number): number {
+  function run(ticks: number, hz = 60): number {
     const before = draws.count;
     for (let i = 0; i < ticks; i++) {
-      now += 1000 / 60;
-      game.tick(1 / 60);
+      now += 1000 / hz;
+      game.tick(1 / hz);
     }
     return draws.count - before;
   }
@@ -95,14 +95,19 @@ describe("sparkles and signs outside the view", () => {
   it.each([
     ["a gold block", mine],
     ["a sign", sign],
-  ])("redraws every frame only while %s is in view", (_name, block) => {
+  ])("redraws about 30 times a second only while %s is in view", (_name, block) => {
     settleFarFrom([block]);
     const away = run(60);
     // Changes that never asked for a redraw still show within a tenth of a second.
     expect(away).toBeGreaterThanOrEqual(8);
     expect(away).toBeLessThanOrEqual(11);
     lookAt(FAR, FAR);
-    expect(run(60)).toBe(60);
+    expect(run(1)).toBe(1);
+    for (const hz of [60, 75, 90, 120, 144]) {
+      const inOneSecond = run(hz, hz);
+      expect(inOneSecond).toBeGreaterThanOrEqual(29);
+      expect(inOneSecond).toBeLessThanOrEqual(38);
+    }
     lookAt(-FAR, -FAR);
     run(30);
     expect(run(60)).toBeLessThanOrEqual(11);
@@ -119,6 +124,25 @@ describe("sparkles and signs outside the view", () => {
     expect(run(1)).toBe(1);
     expect(positions.version).toBe(uploads + 1);
     expect(pts.rotation.y).toBeCloseTo(game["mineableSparkleAnimTime"] * 0.38, 10);
+  });
+
+  it.each([
+    [true, 1],
+    [false, 60],
+  ])("with reduced motion %s shows %i different pictures of sparkles and signs in a second", (reduced, pictures) => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: reduced } as MediaQueryList);
+    settleFarFrom([mine, sign]);
+    lookAt(FAR, FAR);
+    run(30);
+    const group = [...game["blockMeshes"].values()].find((g) => g.userData.signpostGlowMat)!;
+    const positions = sparkles().geometry.getAttribute("position") as BufferAttribute;
+    const seen = new Set<string>();
+    for (let f = 0; f < 60; f++) {
+      run(1);
+      seen.add([positions.getX(0), sparkles().rotation.y, group.userData.signpostGlowMat.emissiveIntensity].join());
+    }
+    expect(seen.size).toBe(pictures);
+    expect(group.userData.signpostGlowMat.emissiveIntensity).toBeGreaterThan(0.05);
   });
 
   it("keeps every sparkle inside the bounds used to skip it", () => {
@@ -211,6 +235,90 @@ describe("sparkles and signs outside the view", () => {
     expect(fading).toBeGreaterThan(30);
     run(30);
     expect(run(60)).toBe(0);
+  });
+
+  /** Something slow that moves as long as `on` is true. */
+  function ambience(): { on: boolean } {
+    const state = { on: true };
+    game.addFrameHook(() => {
+      if (state.on) game.overlayView().requestAmbientFrame();
+      return false;
+    });
+    return state;
+  }
+
+  it("shares one clock between signs, sky and snow", () => {
+    settleFarFrom([sign]);
+    lookAt(FAR, FAR);
+    ambience();
+    ambience();
+    run(60);
+    expect(run(60)).toBe(30);
+  });
+
+  it("always draws the last state of something slow, and stops with it", () => {
+    standStill();
+    const slow = ambience();
+    run(60);
+    expect(run(60)).toBe(30);
+    slow.on = false;
+    run(2);
+    expect(run(60)).toBe(0);
+
+    // It moves right after a picture: it waits for its turn, but is not forgotten.
+    game["requestRender"]();
+    run(1);
+    slow.on = true;
+    expect(run(1)).toBe(0);
+    slow.on = false;
+    expect(run(60)).toBe(1);
+  });
+
+  /** Only a sign glows in view; leaves off on a tick that draws nothing. */
+  function calm(): void {
+    standStill();
+    game.setObstacles([{ ...sign, x: -FAR, z: -FAR + 2 }]);
+    run(120);
+    expect(run(60)).toBe(30);
+    if (run(1) === 0) run(1);
+    expect(run(1)).toBe(0);
+    run(1);
+  }
+
+  it.each<[string, () => void]>([
+    ["an input that changes the picture", () => game["requestRender"]()],
+    ["a chat bubble", () => game.showChatBubble("me", "hello")],
+    [
+      "typing dots",
+      () =>
+        game["syncTypingIndicatorForGroup"](game["selfMesh"]!, {
+          address: "me",
+          chatTyping: true,
+        } as Parameters<Game["syncTypingIndicatorForGroup"]>[1]),
+    ],
+  ])("draws %s on the very next frame of a calm room", (_name, change) => {
+    calm();
+    change();
+    expect(run(1)).toBe(1);
+  });
+
+  it("draws every frame of a calm room while somebody walks, and calms down after", () => {
+    calm();
+    const other = new Group();
+    other.position.set(-FAR, 0, -FAR);
+    game["others"].set("other", other);
+    game["targetPos"].set("other", other.position.clone());
+    expect(run(60)).toBe(30);
+    game["targetPos"].get("other")!.x += 3;
+    expect(run(20)).toBe(20);
+    run(120);
+    expect(run(60)).toBe(30);
+
+    // Your own avatar, also when it starts before the server answers.
+    game["selfTargetPos"] = game["selfMesh"]!.position.clone();
+    game["selfTargetPos"].x += 3;
+    game["selfServerVx"] = 5;
+    expect(run(20)).toBe(20);
   });
 
   it("keeps redrawing for a bouncing marker in view and for an easing camera", () => {

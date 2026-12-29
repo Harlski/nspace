@@ -12,6 +12,7 @@ import { createForumApi } from "../forum/api.js";
 import { cardFeedbackRow, type CardFeedback } from "../forum/cards.js";
 import { forumThreadPath, h } from "../forum/view.js";
 import { readMainSiteSession } from "../ui/mainSiteAuthKeys.js";
+import { BACK_ICON } from "../ui/window.js";
 import { siteDocFooterHtml } from "../ui/docPageSiteFooterHtml.js";
 
 function escapeAttr(s: string): string {
@@ -232,7 +233,7 @@ export function mountPatchnotesPage(app: HTMLElement): () => void {
         <div class="main-menu__card-inner">
           <header class="main-menu__header patchnotes-page__header">
             <div class="patchnotes-page__topbar">
-              <a class="patchnotes-page__back" href="/" aria-label="Home">←</a>
+              <a class="patchnotes-page__back" href="/" aria-label="Home">${BACK_ICON}</a>
               <div class="patchnotes-page__title-wrap">
                 <h1 class="main-menu__title patchnotes-page__title">
                   <span class="main-menu__title-nimiq">PATCH</span>
@@ -264,7 +265,7 @@ export function mountPatchnotesPage(app: HTMLElement): () => void {
   root.querySelector(".patchnotes-page__list")?.addEventListener("click", (ev) => {
     const card = (ev.target as HTMLElement).closest<HTMLElement>(".patchnotes-page__card");
     const update = card && PATCHNOTES_UPDATES.find((u) => u.version === card.dataset.version);
-    if (update) openUpdate(update, { parent: root, start: Number(card.dataset.cardIdx), feedback });
+    if (update) openUpdate(update, { parent: root, start: Number(card.dataset.cardIdx), dim: true, feedback });
   });
 
   let tierMenuOpen = false;

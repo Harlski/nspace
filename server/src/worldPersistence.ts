@@ -25,6 +25,7 @@ import {
   listRoomNoWalkFloorKeys,
   replaceRoomNoWalkFloor,
 } from "./noWalkFloor/index.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 export type ExtraFloorColorMap = Map<string, number>;
 
@@ -136,12 +137,10 @@ function mergeLegacyExtraFloorFromFile(
   }
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 /** Directory for `world-state.json`. Override with `WORLD_STATE_DIR`. */
 const DATA_DIR = process.env.WORLD_STATE_DIR
   ? path.resolve(process.env.WORLD_STATE_DIR)
-  : path.join(__dirname, "..", "data");
+  : DATA_FOLDER;
 
 const STATE_FILE = path.join(DATA_DIR, "world-state.json");
 const ROOMS_DIR = path.join(DATA_DIR, "rooms");

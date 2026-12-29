@@ -10,11 +10,11 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 
 import { CHAMBER_DEFAULT_SPAWN, CHAMBER_ROOM_ID } from "../src/roomLayouts.js";
 import { addClient, getWalletCurrentRoomId } from "../src/rooms.js";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
 const HOST = "NQ07 TESTOWNEDROOMMENUJOIN0000000001";
 const HOST_EDGE = "NQ07 TESTOWNEDROOMEDGEJOIN00000001";
@@ -26,12 +26,7 @@ const ADJACENT = { x: 2, z: 3 } as const;
 const EDGE_SPAWN = { x: 14, z: 14 } as const;
 const EDGE_ADJACENT = { x: 13, z: 14 } as const;
 
-const ROOMS_JSON = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "data",
-  "rooms.json"
-);
+const ROOMS_JSON = path.join(DATA_FOLDER, "rooms.json");
 
 type WireMsg = { type: string; [k: string]: unknown };
 

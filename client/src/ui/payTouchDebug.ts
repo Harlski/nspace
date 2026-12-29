@@ -127,7 +127,7 @@ function releaseAllPointerCaptures(): number {
 function removeKnownStuckOverlays(): string[] {
   const removed: string[] = [];
   const selectors = [
-    ".external-visit-confirm",
+    ".gw--ask",
     ".loading-overlay:not([hidden])",
   ];
   for (const sel of selectors) {

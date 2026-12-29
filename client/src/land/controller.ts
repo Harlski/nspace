@@ -63,7 +63,7 @@ type Placing = {
   model: Object3D | null;
   sent: boolean;
 };
-type Paying = { order: LandOrderWire; until: number; state: "ready" | "opening" | "confirming" };
+type Paying = { order: LandOrderWire; until: number; state: "ready" | "opening" | "confirming"; away: boolean };
 
 export type LandControllerOpts = {
   game: Game;
@@ -124,6 +124,8 @@ export class LandController {
       confirm: () => this.confirm(),
       pay: () => void this.pay(),
       cancelOrder: () => this.send({ type: "landCancelOrder" }),
+      payLater: (later) => this.payLater(later),
+      leave: () => this.leave(),
       walkThere: () => this.walkToSpot(),
       resize: (w, h) => this.resize(w, h),
       pickRoom: (id) => this.startPlacing(id),
@@ -262,7 +264,7 @@ export class LandController {
 
   private setOrder(order: LandOrderWire | null): void {
     if (order && this.paying?.order.id === order.id) return;
-    this.paying = order && { order, until: performance.now() + order.holdMsLeft, state: "ready" };
+    this.paying = order && { order, until: performance.now() + order.holdMsLeft, state: "ready", away: false };
   }
 
   private send(msg: Record<string, unknown>): void {
@@ -687,7 +689,21 @@ export class LandController {
     this.refresh();
   }
 
+  private payLater(later: boolean): void {
+    if (!this.paying) return;
+    this.paying.away = later;
+    this.refresh();
+  }
+
   // ------------------------------------------------------------------ hud
+
+  /** Something else opened. Land that is being paid for stays reserved. */
+  private leave(): void {
+    if (this.paying) this.paying.away = true;
+    this.choosingRoom = false;
+    this.setPlacing(null);
+    this.setBuying(null);
+  }
 
   private refresh(): void {
     if (!this.active) return;
@@ -726,8 +742,8 @@ export class LandController {
         offScreen: this.offScreen,
       };
     } else if (this.paying) {
-      const { order, state } = this.paying;
-      view.paying = { tiles: order.tiles, price: nimText(Number(order.amountLuna)), state, test: order.test };
+      const { order, state, away } = this.paying;
+      view.paying = { tiles: order.tiles, price: nimText(Number(order.amountLuna)), state, test: order.test, away };
     }
     if (this.placing) {
       const { room, spot, pinned, model, sent } = this.placing;

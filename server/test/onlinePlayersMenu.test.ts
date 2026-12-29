@@ -39,3 +39,20 @@ test("the list puts you first, then who you can visit, then your room, and never
   const wire = JSON.stringify(list);
   assert.ok(!wire.includes("abc123") && !wire.includes("guest:secret"));
 });
+
+test("one of the two blocked the other: in another room it looks like a private one, in the same room nothing changes", () => {
+  const list = (apart: boolean) =>
+    listOnlinePlayersFor(
+      ME,
+      "chamber",
+      [
+        { address: OTHER, displayName: "Anna", roomId: "hub", nimiqPay: false },
+        { address: "NQ03", displayName: "Zed", roomId: "chamber", nimiqPay: false },
+      ],
+      (roomId) => ({ roomName: roomId, canJoin: true }),
+      () => apart
+    );
+  const [here, anna] = list(true);
+  assert.deepEqual([anna!.displayName, anna!.roomName, anna!.canJoin], ["Anna", null, false]);
+  assert.deepEqual(here, list(false).find((p) => p.here));
+});

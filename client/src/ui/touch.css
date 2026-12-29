@@ -1,0 +1,71 @@
+/*
+ * Small on purpose, as they stand in a bar or over the game. On a touch screen the area that hears a
+ * finger is larger than what is seen: `--tap-y` above and below, `--tap-x` on both sides.
+ */
+@media (pointer: coarse) {
+  .hud-brand,
+  .hud-player-bar,
+  .hud-player-count,
+  .hud-nim-balance,
+  .hud-playspace-share,
+  .hud-icon-btn:not(.hud-fs--nudge),
+  .room-minimap__toggle,
+  .chat-tabs__btn,
+  .chat-row__minimize,
+  .fm-nudge,
+  .wardrobe-line__btn {
+    --tap-y: 7px;
+    --tap-x: 2px;
+  }
+
+  .hud-brand,
+  .hud-player-bar,
+  .hud-player-count,
+  .hud-nim-balance,
+  .hud-playspace-share {
+    --tap-y: 11px;
+  }
+
+  .chat-tabs__btn {
+    --tap-y: 11px;
+    --tap-x: 3px;
+  }
+
+  .hud-brand,
+  .hud-player-bar,
+  .hud-player-count,
+  .hud-nim-balance,
+  .hud-playspace-share,
+  .hud-icon-btn:not(.hud-fs--nudge),
+  .chat-tabs__btn,
+  .chat-row__minimize,
+  .wardrobe-line__btn {
+    position: relative;
+  }
+
+  .hud-brand::before,
+  .hud-player-bar::before,
+  .hud-player-count::before,
+  .hud-nim-balance::before,
+  .hud-playspace-share::before,
+  .hud-icon-btn:not(.hud-fs--nudge)::before,
+  .room-minimap__toggle::before,
+  .chat-tabs__btn::before,
+  .chat-row__minimize::before,
+  .fm-nudge::before,
+  .wardrobe-line__btn::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--tap-y)) calc(-1 * var(--tap-x));
+  }
+
+  /* These cut off what is outside of them. */
+  .chat-dest-label {
+    margin-block: -10px;
+    padding: 12px 4px 12px 8px;
+  }
+
+  .hud-nim-balance {
+    min-height: 30px;
+  }
+}

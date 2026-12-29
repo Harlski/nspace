@@ -56,6 +56,8 @@ function world(people = ["A", "B", "C", "D"]) {
   const rooms = new Map(people.map((p) => [p, "hub"]));
   const busy = new Set<string>();
   const off = new Set<string>();
+  /** `B>A`: B blocked A. */
+  const blocks = new Set<string>();
   const inbox: { to: string; msg: GamesMsg }[] = [];
   const logs: { address: string; event: string; why?: string }[] = [];
   const host: GamesHost = {
@@ -66,8 +68,12 @@ function world(people = ["A", "B", "C", "D"]) {
     busyElsewhere: (_r, a) => busy.has(a),
     send: (to, msg) => void inbox.push({ to, msg: structuredClone(msg) }),
     broadcast: (room, msg) => {
-      for (const [a, r] of rooms) if (r === room) inbox.push({ to: a, msg: structuredClone(msg) });
+      for (const [a, r] of rooms) {
+        if (r !== room) continue;
+        inbox.push({ to: a, msg: structuredClone(msg.type === "addonRoom" ? { ...msg, games: games.offersFor(a, msg.games) } : msg) });
+      }
     },
+    blocked: (by, who) => blocks.has(`${by}>${who}`),
     allowed: (id) => !off.has(id),
     log: (e) => void logs.push(e),
   };
@@ -96,7 +102,12 @@ function world(people = ["A", "B", "C", "D"]) {
     pass(GAMES_LIMITS.startMs);
     assert.equal(state(a).phase, "playing");
   };
-  return { games, call, pass, play, state, to, inbox, busy, off, rooms, logs, advance: (ms: number) => (now += ms) };
+  const block = (by: string, who: string, on = true) => {
+    if (on) blocks.add(`${by}>${who}`);
+    else blocks.delete(`${by}>${who}`);
+    games.blockChanged(by, who, rooms.get(by)!);
+  };
+  return { games, call, pass, play, state, to, inbox, busy, off, rooms, logs, block, advance: (ms: number) => (now += ms) };
 }
 
 test("a line of three wins, and both players are told", () => {
@@ -484,6 +495,32 @@ test("a rematch swaps who starts and keeps the count; one player alone does not 
   assert.deepEqual(w.state("A").wins, { p1: 0, p2: 1 });
 });
 
+test("two players keep their running score in a new game, whoever invites, but not in another one", () => {
+  const w = world();
+  const loses = (): void => {
+    w.pass(30_250);
+    assert.equal(w.state("A").phase, "result");
+    w.pass(GAMES_LIMITS.resultMs + 250);
+  };
+  w.play("A", "B", "ttt");
+  loses();
+  w.play("B", "A", "ttt");
+  assert.deepEqual(w.state("A").wins, { p1: 1, p2: 0 }, "B sits first now and has the win");
+  loses();
+  w.play("A", "B", "ttt3");
+  assert.deepEqual(w.state("A").wins, { p1: 0, p2: 0 });
+  loses();
+  w.play("A", "C", "ttt");
+  assert.deepEqual(w.state("A").wins, { p1: 0, p2: 0 });
+  loses();
+  w.play("A", "B", "ttt");
+  assert.deepEqual(w.state("A").wins, { p1: 1, p2: 1 });
+  loses();
+  w.pass(GAMES_LIMITS.scoreMs + 60_000);
+  w.play("A", "B", "ttt");
+  assert.deepEqual(w.state("A").wins, { p1: 0, p2: 0 });
+});
+
 test("watching shows the game and gives no move", () => {
   const w = world();
   w.play("A", "B", "ttt");
@@ -621,4 +658,135 @@ test("switches: off by default, kept in the file, and off when the file is broke
   t.mock.method(console, "error", () => {});
   fs.writeFileSync(file, "{oops");
   assert.equal(new GameSwitches("all", file).allows("y", "hub"), false);
+});
+
+// ---- block a person: B blocked A ----------------------------------------------------------------
+
+/** Everything A was told, without the ids. */
+const toldA = (w: ReturnType<typeof world>) =>
+  w.inbox.filter((m) => m.to === "A").map((m) => JSON.stringify(m.msg).replace(/"(gameId|id)":"[^"]*"/g, '"$1":0'));
+const heardByB = (w: ReturnType<typeof world>) =>
+  w.inbox.filter((m) => m.to === "B" && (m.msg.type === "addonState" || m.msg.type === "addonGone"));
+
+test("blocked: whatever happens to an invitation, the one who asks is told the same as always", () => {
+  type W = ReturnType<typeof world>;
+  const ask = (w: W, who = "A") => w.call(who, "invite.ask", { addonId: "ttt", player: "B" });
+  /** What happens after A asked, and what B would have to do for that if they had been asked. */
+  const cases: [string, (w: W) => void, (w: W) => void][] = [
+    ["no answer", (w) => w.pass(61_000), (w) => w.pass(61_000)],
+    ["A takes it back", (w) => w.call("A", "invite.cancel"), (w) => w.call("A", "invite.cancel")],
+    ["B leaves the room", (w) => w.games.depart("B"), (w) => w.games.depart("B")],
+    ["B's line is cut", (w) => w.games.disconnect("B"), (w) => w.games.disconnect("B")],
+    ["A leaves", (w) => w.games.depart("A"), (w) => w.games.depart("A")],
+    ["B opens a game for others", (w) => {
+      w.call("B", "invite.open", { addonId: "rps" });
+    }, (w) => {
+      w.call("B", "invite.decline");
+      w.call("B", "invite.open", { addonId: "rps" });
+    }],
+  ];
+  for (const [name, blocked, asAlways] of cases) {
+    const [one, two] = [world(), world()];
+    one.block("B", "A");
+    assert.deepEqual([ask(one), ask(two)], ["ok", "ok"], name);
+    blocked(one);
+    asAlways(two);
+    // B's own game is not shown to A: that is the one thing they can't be told.
+    const same = (w: W) => toldA(w).filter((m) => !m.includes('"addonId":"rps"') && !m.includes('"games":[]'));
+    assert.deepEqual(same(one), same(two), name);
+    assert.deepEqual(heardByB(one).filter((m) => m.msg.type === "addonState" && m.msg.seats[0]!.address === "A"), [], name);
+    assert.equal(ask(one), ask(two), `${name}: asking again`);
+  }
+});
+
+test("blocked: busy is busy, and one invitation at a time, also when it is not heard", () => {
+  const w = world();
+  w.block("B", "A");
+  w.block("B", "D");
+  assert.equal(w.call("A", "invite.ask", { addonId: "ttt", player: "B" }), "ok");
+  assert.equal(w.call("D", "invite.ask", { addonId: "ttt", player: "B" }), "busy");
+  // Others can play with B meanwhile. A is told what they are told when B says no.
+  assert.equal(w.call("C", "invite.ask", { addonId: "ttt", player: "B" }), "ok");
+  assert.equal(w.call("B", "invite.accept"), "ok");
+  assert.equal(w.to("A", "addonGone").at(-1)!.why, "declined");
+  assert.equal(w.call("D", "invite.ask", { addonId: "ttt", player: "B" }), "busy");
+});
+
+test("blocked: a changed client can't accept what it was not shown", () => {
+  const w = world();
+  w.block("B", "A");
+  assert.equal(w.call("A", "invite.ask", { addonId: "ttt", player: "B" }), "ok");
+  const { gameId } = w.state("A");
+  assert.equal(w.call("B", "invite.accept", undefined, { gameId }), "not-now");
+  assert.equal(w.call("B", "invite.decline", undefined, { gameId }), "not-now");
+  assert.equal(w.call("A", "invite.cancel"), "ok");
+  // An open invitation is for everybody else, both ways.
+  for (const [host, other] of [["A", "B"], ["B", "A"]] as const) {
+    assert.equal(w.call(host, "invite.open", { addonId: "ttt" }), "ok");
+    assert.equal(w.to(other, "addonRoom").at(-1)!.games.length, 0);
+    assert.equal(w.to("C", "addonRoom").at(-1)!.games.length, 1);
+    assert.equal(w.games.arrive(other, "hub").games.length, 0);
+    assert.equal(w.games.arrive("C", "hub").games.length, 1);
+    assert.equal(w.call(other, "invite.accept", undefined, { gameId: w.state(host).gameId }), "not-now");
+    assert.equal(w.call(host, "invite.cancel"), "ok");
+  }
+});
+
+test("you can't ask somebody you blocked", () => {
+  const w = world();
+  w.block("B", "A");
+  assert.equal(w.call("B", "invite.ask", { addonId: "ttt", player: "A" }), "blocked");
+  w.block("B", "A", false);
+  assert.equal(w.call("B", "invite.ask", { addonId: "ttt", player: "A" }), "ok");
+});
+
+test("blocking while an invitation is open: it is gone for you, and runs on for them", () => {
+  const w = world();
+  assert.equal(w.call("A", "invite.ask", { addonId: "ttt", player: "B" }), "ok");
+  const before = toldA(w).length;
+  w.block("B", "A");
+  assert.equal(w.to("B", "addonGone").at(-1)!.why, "cancelled");
+  assert.equal(toldA(w).length, before, "A hears nothing");
+  assert.equal(w.call("C", "invite.ask", { addonId: "ttt", player: "B" }), "ok", "B is free again");
+  w.pass(61_000);
+  assert.equal(w.to("A", "addonGone").at(-1)!.why, "expired");
+
+  // One that you sent is taken back.
+  assert.equal(w.call("B", "invite.ask", { addonId: "ttt", player: "D" }), "ok");
+  w.block("B", "D");
+  assert.equal(w.to("D", "addonGone").at(-1)!.why, "cancelled");
+
+  // An open one disappears for the other, and comes back when you unblock them.
+  assert.equal(w.call("B", "invite.open", { addonId: "ttt" }), "ok");
+  assert.equal(w.to("C", "addonRoom").at(-1)!.games.length, 1);
+  w.block("B", "C");
+  assert.equal(w.to("C", "addonRoom").at(-1)!.games.length, 0);
+  w.block("B", "C", false);
+  assert.equal(w.to("C", "addonRoom").at(-1)!.games.length, 1);
+});
+
+test("blocking while you play together: the game goes on to its end, and there is no other round", () => {
+  const w = world();
+  w.play("A", "B", "ttt");
+  w.block("B", "A");
+  for (const [who, x, y] of [["A", 0, 0], ["B", 0, 1], ["A", 1, 0], ["B", 1, 1], ["A", 2, 0]] as const) {
+    assert.equal(w.call(who, "board.place", { x, y }), "ok");
+  }
+  w.pass(GAMES_LIMITS.finishMs);
+  for (const who of ["A", "B"]) assert.deepEqual(w.state(who).result, { winners: ["p1"], why: "line" });
+  assert.equal(w.call("A", "game.rematch"), "ok");
+  assert.deepEqual([w.state("A").rematch, w.state("B").rematch], [["p1"], []], "B is not asked");
+  assert.equal(w.call("B", "game.rematch"), "blocked");
+});
+
+test("blocking while you both look at the result: for them you closed it", () => {
+  const [one, two] = [world(), world()];
+  for (const w of [one, two]) {
+    w.play("A", "B", "ttt");
+    assert.equal(w.call("B", "game.leave"), "ok");
+    w.pass(GAMES_LIMITS.finishMs);
+    assert.equal(w.state("A").phase, "result");
+  }
+  one.block("B", "A");
+  assert.deepEqual(toldA(one), toldA(two));
 });

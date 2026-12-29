@@ -6,6 +6,7 @@ import type {
   TxLifecycleState,
 } from "./types.js";
 import { isDeadState } from "./types.js";
+import { numberSetting } from "../config.js";
 
 /** A signed transaction is broadcast again only while at least this many blocks
  *  (~10 min) of its validity window are left. */
@@ -24,7 +25,7 @@ function withNimiqMutex<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function confirmTimeoutMs(): number {
-  return Number(process.env.NIM_TX_CONFIRM_TIMEOUT_MS ?? 120_000);
+  return numberSetting("NIM_TX_CONFIRM_TIMEOUT_MS", 120_000, 1);
 }
 
 function isSignerConfigured(): boolean {

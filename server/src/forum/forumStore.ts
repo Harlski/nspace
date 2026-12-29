@@ -15,7 +15,6 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import {
   checkForumContent,
@@ -23,8 +22,7 @@ import {
   forumTextKey,
   type ForumPostHistory,
 } from "./forumSpam.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 export const FORUM_CATEGORIES = ["news", "general", "ideas", "bugs", "builds"] as const;
 export type ForumCategory = (typeof FORUM_CATEGORIES)[number];
@@ -116,7 +114,7 @@ export type ForumWriteResult =
 function dbPath(): string {
   const raw = process.env.FORUM_SQLITE_PATH?.trim();
   if (raw === ":memory:") return raw;
-  return raw ? path.resolve(raw) : path.join(__dirname, "..", "..", "data", "forum.sqlite");
+  return raw ? path.resolve(raw) : path.join(DATA_FOLDER, "forum.sqlite");
 }
 
 let db: Database.Database | null = null;

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { ANALYTICS_EVENT_KINDS } from "./eventLog.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 /**
  * Read side of `/admin/chat`: room chat and whisper lines from the Event Log.
@@ -12,8 +12,6 @@ import { ANALYTICS_EVENT_KINDS } from "./eventLog.js";
  * since the last scan are read. Past days never change, so they are never
  * re-read while cached.
  */
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const DAY_MS = 86_400_000;
 export const ADMIN_CHAT_DEFAULT_WINDOW_MS = 7 * DAY_MS;
@@ -114,7 +112,7 @@ function resolveLogDir(logDir?: string): string {
   if (logDir) return path.resolve(logDir);
   return process.env.EVENT_LOG_DIR
     ? path.resolve(process.env.EVENT_LOG_DIR)
-    : path.join(__dirname, "..", "data", "events");
+    : path.join(DATA_FOLDER, "events");
 }
 
 function normalizeWallet(raw: unknown): string {

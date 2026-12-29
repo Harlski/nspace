@@ -17,7 +17,7 @@ import {
 } from "./cameraSelfSync.js";
 import {
   moveOrderPlaybackFinished,
-  playbackNowMs,
+  PlaybackClock,
   poseIsBehindAlongPath,
   remotePoseFromMoveOrder,
   shouldAdvancePlaybackSample,
@@ -46,8 +46,7 @@ type SelfView = {
   target: XZ;
   mesh: XZ;
   hold: PlaybackHold | null;
-  playbackServerNowMs?: number;
-  playbackRecvLocalMs?: number;
+  clock: PlaybackClock;
 };
 
 function straightOrder(startAtMs: number, walkId = 1): MoveOrderWire {
@@ -73,18 +72,19 @@ function poseArgs(order: MoveOrderWire, nowMs: number) {
   };
 }
 
+function clockFrom(serverNowMs: number, recvLocalMs: number): PlaybackClock {
+  const clock = new PlaybackClock();
+  clock.note(serverNowMs, recvLocalMs);
+  return clock;
+}
+
 function clockNow(self: SelfView, localNowMs: number): number {
-  return playbackNowMs({
-    localNowMs,
-    serverNowMs: self.playbackServerNowMs,
-    recvLocalMs: self.playbackRecvLocalMs,
-  });
+  return self.clock.now(localNowMs);
 }
 
 function noteServerNow(self: SelfView, serverNowMs: number | undefined, recvLocalMs: number): void {
   if (serverNowMs == null || !Number.isFinite(serverNowMs)) return;
-  self.playbackServerNowMs = serverNowMs;
-  self.playbackRecvLocalMs = recvLocalMs;
+  self.clock.note(serverNowMs, recvLocalMs);
 }
 
 function playbackActive(self: SelfView): boolean {
@@ -277,8 +277,7 @@ function walkSelfToDestination(startAtMs: number): { self: SelfView; arrived: nu
     target: { x: 0, z: 0 },
     mesh: { x: 0, z: 0 },
     hold: null,
-    playbackServerNowMs: startAtMs,
-    playbackRecvLocalMs: startAtMs,
+    clock: clockFrom(startAtMs, startAtMs),
   };
   refreshSelf(self, startAtMs + 3100);
   return { self, arrived: self.mesh.x };
@@ -292,8 +291,7 @@ describe("local camera pose must not rewind after Path Playback drain", () => {
       target: { x: 0, z: 0 },
       mesh: { x: 0, z: 0 },
       hold: null,
-      playbackServerNowMs: startAtMs,
-      playbackRecvLocalMs: startAtMs,
+      clock: clockFrom(startAtMs, startAtMs),
     };
     const xs: number[] = [];
     for (let t = 0; t <= 3200; t += 50) {
@@ -314,8 +312,7 @@ describe("local camera pose must not rewind after Path Playback drain", () => {
       target: { x: 0, z: 0 },
       mesh: { x: 0, z: 0 },
       hold: null,
-      playbackServerNowMs: startAtMs,
-      playbackRecvLocalMs: startAtMs,
+      clock: clockFrom(startAtMs, startAtMs),
     };
     refreshSelf(self, startAtMs + 3100);
     expect(self.mesh.x).toBeGreaterThan(14);
@@ -353,8 +350,7 @@ describe("local camera pose must not rewind after Path Playback drain", () => {
       target: { x: 0, z: 0 },
       mesh: { x: 0, z: 0 },
       hold: null,
-      playbackServerNowMs: startAtMs,
-      playbackRecvLocalMs: startAtMs,
+      clock: clockFrom(startAtMs, startAtMs),
     };
     refreshSelf(self, startAtMs + 3100);
     const arrived = self.mesh.x;
@@ -394,8 +390,7 @@ describe("local camera pose must not rewind after Path Playback drain", () => {
       target: { x: 0, z: 0 },
       mesh: { x: 0, z: 0 },
       hold: null,
-      playbackServerNowMs: startAtMs,
-      playbackRecvLocalMs: startAtMs + PING_MS,
+      clock: clockFrom(startAtMs, startAtMs + PING_MS),
     };
 
     // Client playback drains while the stop heartbeat is still in flight.

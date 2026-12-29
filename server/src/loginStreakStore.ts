@@ -1,20 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { bufferedRows } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 function storeFilePath(): string {
   return process.env.LOGIN_STREAK_STORE_FILE
     ? path.resolve(process.env.LOGIN_STREAK_STORE_FILE)
-    : path.join(__dirname, "..", "data", "login-streaks.json");
+    : path.join(DATA_FOLDER, "login-streaks.json");
 }
 
 type Row = {
   lastLoginDayUtc: string;
   streakDays: number;
+  /** The longest run so far. Missing in rows from before it was counted. */
+  bestStreakDays?: number;
+  /** All days with a visit, in a row or not. Missing in rows from before it was counted. */
+  daysHere?: number;
   updatedAt: number;
 };
 
@@ -132,13 +134,37 @@ export function recordLoginStreakForWallet(
     }
   }
 
+  const before = visitsOf(cur);
   store.set(addr, {
     lastLoginDayUtc: today,
     streakDays,
+    bestStreakDays: Math.max(before.bestStreakDays, streakDays),
+    daysHere: before.daysHere + 1,
     updatedAt: at.getTime(),
   });
   creditedToday.set(addr, { day: today, streakDays });
   return { streakDays };
+}
+
+export type VisitDays = { streakDays: number; bestStreakDays: number; daysHere: number };
+
+const wholeDays = (v: unknown): number => (typeof v === "number" && v >= 1 ? Math.floor(v) : 0);
+
+/** A row from before both were counted still proves the days of its streak. */
+function visitsOf(row: Row | undefined): VisitDays {
+  const streakDays = wholeDays(row?.streakDays);
+  const bestStreakDays = Math.max(wholeDays(row?.bestStreakDays), streakDays);
+  return { streakDays, bestStreakDays, daysHere: Math.max(wholeDays(row?.daysHere), bestStreakDays) };
+}
+
+/** Days here only grow. The streak is over once a whole UTC day went by without a visit. */
+export function getVisitDaysForWallet(normalizedAddress: string, at: Date = new Date()): VisitDays {
+  const addr = normalizeStreakWallet(normalizedAddress);
+  if (!addr || addr.length < 4 || isGuestWallet(addr)) return { streakDays: 0, bestStreakDays: 0, daysHere: 0 };
+  const row = store.all()[addr];
+  const today = utcCalendarDay(at);
+  const runs = row?.lastLoginDayUtc === today || row?.lastLoginDayUtc === prevUtcCalendarDay(today);
+  return { ...visitsOf(row), ...(runs ? {} : { streakDays: 0 }) };
 }
 
 export type LoginStreakRow = {

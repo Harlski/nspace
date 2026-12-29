@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 type Shape = {
   /** Fields the store reads. At least one must be there, and all that are must have this type. */
@@ -16,7 +16,7 @@ type Shape = {
   versions?: number[];
 };
 
-const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const COPY_MARK = ".unreadable-";
 
 /** File, the variable that can move it, and what the store expects in it. */

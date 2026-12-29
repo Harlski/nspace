@@ -2,6 +2,7 @@
 import { getSharedTranslator, t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import type { ServerMessage } from "../net/ws.js";
+import { gameWindow } from "../ui/window.js";
 import { walletDisplayName } from "../walletDisplayName.js";
 import type { WorldController, WorldHost } from "./shared.js";
 import "./friends.css";
@@ -77,40 +78,28 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
   let expanded = "";
   let removing = false;
   let refresh: ReturnType<typeof setInterval> | null = null;
-  let returnFocus: HTMLElement | null = null;
   const faces = new Map<string, string>();
 
-  const root = el("div", "external-visit-confirm cwf");
-  root.hidden = true;
-  const backdrop = el("div", "external-visit-confirm__backdrop");
-  const dialog = el("div", "cw-dialog cwf__dialog");
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "cwf-title");
-  const title = el("h2", "cwf__title");
-  title.id = "cwf-title";
-  const closeBtn = el("button", "cw-btn cwf__icon", "×");
-  closeBtn.type = "button";
-  const tabs = el("div", "cwf__tabs");
+  const { root, panel: dialog, head, body, pages } = gameWindow({ parent: host.parent, id: "friends", className: "cwf", onClose: () => close() });
+  const tabs = el("div", "gw__tabs");
   tabs.setAttribute("role", "tablist");
   const tabButtons = TABS.map((id) => {
-    const b = el("button", "cwf__tab");
+    const b = el("button", "gw__tab");
     b.type = "button";
     b.id = `cwf-tab-${id}`;
     b.setAttribute("role", "tab");
-    b.setAttribute("aria-controls", "cwf-panel");
+    b.setAttribute("aria-controls", body.id);
     b.addEventListener("click", () => showTab(id));
     tabs.append(b);
     return b;
   });
-  const panel = el("div", "cwf__panel");
-  panel.id = "cwf-panel";
-  panel.setAttribute("role", "tabpanel");
+  dialog.insertBefore(tabs, body);
+  body.setAttribute("role", "tabpanel");
   // Stays in place while the list around it is drawn again, so typing is never interrupted.
   const form = el("form", "cwf__form");
   const label = el("label", "cwf__heading");
   label.htmlFor = "cwf-address";
-  const input = el("input", "cwf__input");
+  const input = el("input", "gw__input");
   input.id = "cwf-address";
   input.autocomplete = "off";
   input.spellcheck = false;
@@ -120,14 +109,11 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
   addBtn.type = "submit";
   form.append(label, el("div", "cwf__form-row", input, addBtn));
   const content = el("div", "cwf__content");
-  panel.append(form, content);
-  dialog.append(el("div", "cwf__head", title, closeBtn), tabs, panel);
-  root.append(backdrop, dialog);
+  body.append(form, content);
 
   const prompts = el("div", "cwf-prompts");
   prompts.setAttribute("role", "region");
   prompts.setAttribute("aria-live", "polite");
-  host.parent.append(root);
   (host.notices ?? host.parent).append(prompts);
 
   function send(msg: { type: string; [k: string]: unknown }): boolean {
@@ -247,6 +233,8 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
       expanded = open ? "" : f.address;
       removing = false;
       render();
+      const again = content.querySelector(`[data-k="more:${f.address}"]`);
+      if (again) pages.show(again.closest("li")!);
     }, { label: t("friends.more", { name: f.name }) });
     more.classList.add("cwf__icon");
     more.setAttribute("aria-expanded", String(open));
@@ -372,14 +360,24 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     return [section(t("friends.find.online"), rows) ?? el("p", "cwf__empty cw-muted", t("friends.find.nobody"))];
   }
 
-  function choice(group: string, value: string, checked: boolean, text: string, hint: string, onPick: () => void): HTMLElement {
-    const radio = el("input", "");
-    radio.type = "radio";
-    radio.name = `cwf-${group}`;
-    radio.checked = checked;
-    radio.dataset.k = `${group}:${value}`;
-    radio.addEventListener("change", onPick);
-    return el("label", "cwf__choice", radio, el("span", "", el("span", "cwf__name", text), hint ? el("span", "cwf__sub cw-muted", hint) : null));
+  /** A row of choices, with a line about the chosen one. */
+  function choices<V extends string>(name: string, heading: string, values: readonly V[], chosen: V, words: (v: V) => string, about: string, onPick: (v: V) => void): HTMLElement {
+    const options = values.map((v) => {
+      const radio = el("input", "");
+      radio.type = "radio";
+      radio.name = `cwf-${name}`;
+      radio.checked = v === chosen;
+      radio.dataset.k = `${name}:${v}`;
+      radio.addEventListener("change", () => onPick(v));
+      return el("label", "cw-choice", radio, el("span", "", words(v)));
+    });
+    return el(
+      "fieldset",
+      "cwf__section cwf__group",
+      el("legend", "cwf__heading", heading),
+      el("div", "cw-choices", ...options),
+      about ? el("p", "cwf__hint cw-muted", about) : null
+    );
   }
 
   function settingsTab({ settings }: State): Child[] {
@@ -392,22 +390,11 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     requests.checked = settings.requests;
     requests.dataset.k = "requests";
     requests.addEventListener("change", () => set({ requests: requests.checked }));
-    const group = (heading: string, ...children: HTMLElement[]): HTMLElement => el("fieldset", "cwf__section cwf__group", el("legend", "cwf__heading", heading), ...children);
     return [
-      group(
-        t("friends.settings.availability"),
-        ...(["open", "friends", "busy", "hidden"] as const).map((v) =>
-          choice("availability", v, settings.availability === v, t(`friends.settings.${v}`), t(`friends.settings.${v}.hint`), () => set({ availability: v }))
-        ),
-        el("p", "cwf__hint cw-muted", t("friends.settings.private"))
-      ),
-      group(
-        t("friends.settings.arrivals"),
-        ...(["off", "favourites", "all"] as const).map((v) =>
-          choice("arrivals", v, settings.arrivals === v, t(`friends.settings.arrivals.${v}`), "", () => set({ arrivals: v }))
-        )
-      ),
-      group(t("friends.requests"), el("label", "cwf__choice", requests, el("span", "cwf__name", t("friends.settings.requests")))),
+      choices("availability", t("friends.settings.availability"), ["open", "friends", "busy", "hidden"], settings.availability, (v) => t(`friends.settings.${v}`), t(`friends.settings.${settings.availability}.hint`), (availability) => set({ availability })),
+      choices("arrivals", t("friends.settings.arrivals"), ["off", "favourites", "all"], settings.arrivals, (v) => t(`friends.settings.arrivals.${v}`), "", (arrivals) => set({ arrivals })),
+      el("label", "cwf__check", requests, el("span", "", t("friends.settings.requests"))),
+      el("p", "cwf__hint cw-muted", t("friends.settings.private")),
     ];
   }
 
@@ -416,8 +403,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
   function render(focusKey?: string): void {
     if (root.hidden) return;
     const n = state?.incoming.length ?? 0;
-    title.textContent = t("friends.title");
-    closeBtn.setAttribute("aria-label", t("common.close"));
+    head.title.textContent = t("friends.title");
     prompts.setAttribute("aria-label", t("friends.prompts"));
     TABS.forEach((id, i) => {
       const b = tabButtons[i]!;
@@ -425,7 +411,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
       b.setAttribute("aria-selected", String(tab === id));
       b.tabIndex = tab === id ? 0 : -1;
     });
-    panel.setAttribute("aria-labelledby", `cwf-tab-${tab}`);
+    body.setAttribute("aria-labelledby", `cwf-tab-${tab}`);
     label.textContent = t("friends.find.address");
     addBtn.textContent = t("friends.find.add");
     form.hidden = tab !== "find";
@@ -450,7 +436,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     focused = "";
     expanded = "";
     removing = false;
-    panel.scrollTop = 0;
+    pages.first();
     render();
     tabButtons[TABS.indexOf(next)]!.focus({ preventScroll: true });
     if (next === "find") host.send({ type: "friendsPeople" });
@@ -462,15 +448,13 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     expanded = address;
     removing = false;
     if (root.hidden) {
-      returnFocus = document.activeElement as HTMLElement | null;
       root.hidden = false;
       host.opened(close);
       refresh = setInterval(ask, REFRESH_MS);
       for (const id of [...cards.keys()]) if (id.startsWith("request:")) dropPrompt(id);
       showPrompts();
-      closeBtn.focus({ preventScroll: true });
     }
-    panel.scrollTop = 0;
+    pages.first();
     render();
     ask();
   }
@@ -482,8 +466,6 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     refresh = null;
     people = null;
     focused = "";
-    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-    returnFocus = null;
     host.closed();
     showPrompts();
   }
@@ -595,8 +577,6 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
 
   // Events.
 
-  backdrop.addEventListener("click", close);
-  closeBtn.addEventListener("click", close);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const address = input.value.trim();
@@ -607,17 +587,6 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     if (!step) return;
     e.preventDefault();
     showTab(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length]!);
-  });
-  root.addEventListener("keydown", (e) => {
-    if (e.key !== "Tab") return;
-    const stops = [...dialog.querySelectorAll<HTMLElement>("button, input")].filter(
-      (s) => !(s as HTMLButtonElement).disabled && s.tabIndex >= 0 && !s.closest("[hidden]")
-    );
-    const at = stops.indexOf(document.activeElement as HTMLElement);
-    const edge = e.shiftKey ? at <= 0 : at === stops.length - 1;
-    if (!edge) return;
-    e.preventDefault();
-    stops[e.shiftKey ? stops.length - 1 : 0]?.focus();
   });
   const unsubscribe = getSharedTranslator().subscribe(() => render());
 
@@ -630,6 +599,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     dispose() {
       unsubscribe();
       reset();
+      pages.destroy();
       root.remove();
       prompts.remove();
     },

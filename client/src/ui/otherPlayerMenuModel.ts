@@ -11,6 +11,7 @@ export type OtherPlayerMenuPanelId =
 
 export type OtherPlayerMenuRowId =
   | "view"
+  | "wave"
   | "accept1v1"
   | "joinMosquitoTag"
   | "play"
@@ -19,6 +20,8 @@ export type OtherPlayerMenuRowId =
   | "friends"
   | "homes"
   | "whisper"
+  | "block"
+  | "unblock"
   | "more"
   | "administrative"
   | "freeze";
@@ -54,6 +57,9 @@ export type OtherPlayerMenuModelInput = {
   social?: { friends: boolean; homes: boolean };
   targetIsGameAdmin: boolean;
   targetFrozen: boolean;
+  /** The viewer blocked them, can block them, or (left out) neither: switched off, or an admin. */
+  block?: "blocked" | "can";
+  canWave?: boolean;
   /** Community games this player can be asked to. */
   games?: readonly { id: string; icon: string; title: string }[];
 };
@@ -62,6 +68,7 @@ export function buildOtherPlayerMenuModel(
   input: OtherPlayerMenuModelInput
 ): OtherPlayerMenuModel {
   const name = input.username.trim() || "Player";
+  const blocked = input.block === "blocked";
 
   const adminRows: OtherPlayerMenuRow[] = [];
   if (input.viewerIsGameAdmin) {
@@ -85,10 +92,15 @@ export function buildOtherPlayerMenuModel(
 
   const actionRows: OtherPlayerMenuRow[] = [
     { id: "viewProfile", label: "View Profile", kind: "action" },
-    { id: "whisper", label: "Whisper", kind: "action" },
   ];
-  if (input.social?.friends) actionRows.push({ id: "friends", label: t("world.friends"), kind: "action" });
-  if (input.social?.homes) actionRows.push({ id: "homes", label: t("world.visitHome"), kind: "action" });
+  if (!blocked) {
+    actionRows.push({ id: "whisper", label: "Whisper", kind: "action" });
+    if (input.social?.friends) actionRows.push({ id: "friends", label: t("world.friends"), kind: "action" });
+    if (input.social?.homes) actionRows.push({ id: "homes", label: t("world.visitHome"), kind: "action" });
+  }
+  if (input.block) {
+    actionRows.push({ id: blocked ? "unblock" : "block", label: t(blocked ? "block.unblock" : "block.block"), kind: "action" });
+  }
   if (moreRows.length > 0) {
     actionRows.push({
       id: "more",
@@ -107,7 +119,8 @@ export function buildOtherPlayerMenuModel(
       showIdenticon: true,
     },
   ];
-  if (input.challengeOpen) {
+  if (input.canWave && !blocked) rootRows.push({ id: "wave", label: `👋 ${t("wave.wave")}`, kind: "action" });
+  if (input.challengeOpen && !blocked) {
     rootRows.push({
       id: "accept1v1",
       label: "⚽ Accept 1v1 challenge",
@@ -122,7 +135,7 @@ export function buildOtherPlayerMenuModel(
     });
   }
 
-  const games = input.games ?? [];
+  const games = blocked ? [] : (input.games ?? []);
   if (games.length > 0) rootRows.push({ id: "play", label: t("games.play"), kind: "drill", drillTo: "play" });
 
   return {

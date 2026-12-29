@@ -1,10 +1,8 @@
 /** Editor panel, room list and floating toolbar for voxel text. DOM only: no game state here. */
 import { t } from "@nspace/i18n";
-import {
-  attachPaletteSvPickerHandlers,
-  createPaletteSvPicker,
-  setPaletteSvPickerRgb,
-} from "../ui/paletteSvPicker.js";
+import { createColorField } from "../ui/colorField.js";
+import { paged } from "../ui/pages.js";
+import { BACK_ICON, CLOSE_ICON } from "../ui/window.js";
 import { layoutVoxelText } from "./font.js";
 import {
   VOXEL_TEXT_FACINGS,
@@ -22,7 +20,6 @@ import {
 } from "./spec.js";
 import {
   VOXEL_TEXT_LOOKS,
-  VOXEL_TEXT_SWATCHES,
   cssHex,
   styleCssBackground,
   type VoxelTextStyle,
@@ -96,7 +93,6 @@ const icon = (d: string): string =>
   `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONS = {
   text: icon('<path d="M4 7V4h16v3M12 4v16M9 20h6"/>'),
-  close: icon('<path d="M6 6l12 12M18 6 6 18"/>'),
   undo: icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
   ccw: icon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),
   cw: icon('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
@@ -135,7 +131,7 @@ function button(className: string, label: string, html: string, parent?: HTMLEle
 }
 
 /** Option groups, one shown at a time so the panel never needs to scroll. */
-const GROUPS = ["color", "shape", "motion", "position"] as const;
+const GROUPS = ["look", "color", "shape", "motion", "position"] as const;
 type Group = (typeof GROUPS)[number];
 
 /** Row of buttons where one is on. */
@@ -367,10 +363,9 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
   let moveView = true;
   let state: VoxelTextPanelState | null = null;
   let tab: VoxelTextPanelTab = "edit";
-  let group: Group = "color";
+  let group: Group = "look";
   let styling = false;
   let colorSlot: "color" | "color2" = "color";
-  let pickerOpen = false;
   let listFilter: "all" | "mine" = "all";
   let shownFor: string | null | undefined;
   let listKey = "";
@@ -385,7 +380,13 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
 
   /* ---- head ---- */
   const head = el("header", "vtext__head", root);
-  el("span", "vtext__icon", head).innerHTML = ICONS.text;
+  // Phones: from the options back to the words.
+  const backBtn = button("vtext__icon-btn vtext__back", t("voxelText.backToWords"), BACK_ICON, head);
+  backBtn.addEventListener("click", () => setStyling(false));
+  const headIcon = el("span", "vtext__icon", head);
+  headIcon.innerHTML = ICONS.text;
+  const styleTitle = el("span", "vtext__title", head);
+  styleTitle.textContent = t("voxelText.style");
   const tabs = el("div", "vtext__tabs", head);
   tabs.setAttribute("role", "tablist");
   const tabButtons = (["edit", "list"] as const).map((id) => {
@@ -397,7 +398,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
   }) as [HTMLButtonElement, HTMLButtonElement];
   const undoBtn = button("vtext__icon-btn", t("voxelText.undo"), ICONS.undo, head);
   undoBtn.addEventListener("click", on.onUndo);
-  button("vtext__icon-btn", t("voxelText.close"), ICONS.close, head).addEventListener(
+  button("vtext__icon-btn", t("voxelText.close"), CLOSE_ICON, head).addEventListener(
     "click",
     on.onClose
   );
@@ -500,7 +501,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     label: t(`voxelText.look.${l.id}`),
     swatch: styleCssBackground(l.style),
   }));
-  const setLook = choice(groups.color, "vtext__looks", lookNames, (id) => {
+  const setLook = choice(groups.look, "vtext__looks", lookNames, (id) => {
     on.onStyle({ ...VOXEL_TEXT_LOOKS.find((l) => l.id === id)!.style });
   });
 
@@ -511,9 +512,14 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     VOXEL_TEXT_FILLS.map((v) => ({ value: v, label: t(`voxelText.fill.${v}`) })),
     (fill) => on.onStyle({ fill })
   );
-  const slots = el("div", "vtext__slots", colors);
+  const pickColor = (rgb: number): void => {
+    on.onStyle(colorSlot === "color2" ? { color2: rgb } : { color: rgb, emissive: rgb });
+  };
+  const picker = createColorField({ label: t("voxelText.customColor"), onInput: pickColor });
+  colors.append(picker.root);
+  // Two colors: which one the square is for. They stand where a single color shows itself.
   const slotButtons = (["color", "color2"] as const).map((key) => {
-    const b = el("button", "vtext__slot", slots);
+    const b = el("button", "vtext__slot");
     b.type = "button";
     const dot = el("span", "vtext__slot-dot", b);
     b.append(t(key === "color" ? "voxelText.colorTop" : "voxelText.colorBottom"));
@@ -523,32 +529,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     });
     return { key, b, dot };
   });
-  const pickColor = (rgb: number): void => {
-    on.onStyle(colorSlot === "color2" ? { color2: rgb } : { color: rgb, emissive: rgb });
-  };
-  const swatches = el("div", "vtext__swatches", colors);
-  const swatchButtons = VOXEL_TEXT_SWATCHES.map((rgb) => {
-    const b = button("vtext__swatch", cssHex(rgb), "", swatches);
-    b.style.background = cssHex(rgb);
-    b.addEventListener("click", () => pickColor(rgb));
-    return { rgb, b };
-  });
-  const customBtn = button("vtext__swatch vtext__swatch--custom", t("voxelText.customColor"), "", swatches);
-  const picker = createPaletteSvPicker({ ariaLabel: t("voxelText.customColor") });
-  // Takes the swatches' place while open.
-  const pickerRow = el("div", "vtext__picker", colors);
-  pickerRow.appendChild(picker.wrap);
-  const pickerBack = button("vtext__icon-btn", t("voxelText.swatches"), ICONS.check, pickerRow);
-  const pickerApi = attachPaletteSvPickerHandlers(picker, pickColor);
-  const togglePicker = (): void => {
-    pickerOpen = !pickerOpen;
-    if (pickerOpen && state) {
-      pickerApi.setHsv(setPaletteSvPickerRgb(picker, state.fields[colorSlot]), false);
-    }
-    render();
-  };
-  customBtn.addEventListener("click", togglePicker);
-  pickerBack.addEventListener("click", togglePicker);
+  picker.side.prepend(...slotButtons.map((s) => s.b));
 
   const shape = groups.shape;
   const percent = (v: number): string => `${Math.round(v * 100)}%`;
@@ -567,7 +548,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     String,
     (letterSpacing) => on.onFields({ letterSpacing })
   );
-  const glow = slider(shape, t("voxelText.glow"), { min: 0, max: 2, step: 0.05 }, percent, (v) =>
+  const glow = slider(groups.look, t("voxelText.glow"), { min: 0, max: 2, step: 0.05 }, percent, (v) =>
     on.onStyle({ emissiveIntensity: v })
   );
 
@@ -613,10 +594,8 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
   // Phones show the words or the options, so the room stays in view (hidden by CSS elsewhere).
   const styleBtn = el("button", "vtext__secondary", foot);
   styleBtn.type = "button";
-  styleBtn.addEventListener("click", () => {
-    styling = !styling;
-    render();
-  });
+  styleBtn.textContent = t("voxelText.style");
+  styleBtn.addEventListener("click", () => setStyling(true));
   const moveBtn = textButton("vtext__secondary", t("voxelText.move"), foot, () => setMoveView(true));
   const placeBtn = textButton("vtext__primary", t("voxelText.placeHere"), foot, on.onPlace);
   const doneBtn = textButton("vtext__primary", t("voxelText.done"), foot, on.onDone);
@@ -646,6 +625,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     }
   );
   const list = el("ul", "vtext__list", listPane);
+  const listPages = paged(list, { keep: ".vtext__row" });
   const empty = el("p", "vtext__empty", listPane);
 
   /* ---- toolbar over the selected text ---- */
@@ -695,6 +675,17 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     moveView = next;
     input.blur();
     render();
+  }
+
+  function setStyling(next: boolean): void {
+    styling = next;
+    input.blur();
+    render();
+  }
+
+  /** Phones show the words or the options. */
+  function isStyling(): boolean {
+    return !!state?.visible && tab === "edit" && styling && compactQuery.matches && !isMoving();
   }
 
   /** The slim phone bar is up: sliders only, build bar hidden, room in view. */
@@ -766,8 +757,12 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     root.hidden = !s.visible;
     const compact = compactQuery.matches;
     const moving = isMoving();
+    const options = isStyling();
     root.classList.toggle("vtext--moving", moving);
-    host.classList.toggle("hud--voxel-text-moving", moving);
+    root.classList.toggle("vtext--styling", options);
+    host.classList.toggle("hud--voxel-text-alone", moving || options);
+    backBtn.hidden = styleTitle.hidden = !options;
+    headIcon.hidden = tabs.hidden = options;
     if (!s.visible) {
       bar.hidden = true;
       return;
@@ -806,16 +801,14 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     setLook(active?.id ?? null);
     setFill(f.fill);
     if (f.fill !== "gradient") colorSlot = "color";
-    slots.hidden = f.fill !== "gradient";
-    if (f.fill === "rainbow") pickerOpen = false;
-    swatches.hidden = f.fill === "rainbow" || pickerOpen;
-    pickerRow.hidden = !pickerOpen;
+    colors.classList.toggle("vtext__section--two", f.fill === "gradient");
+    for (const { b } of slotButtons) b.hidden = f.fill !== "gradient";
+    picker.root.hidden = f.fill === "rainbow";
+    picker.set(f[colorSlot]);
     for (const { key, b, dot } of slotButtons) {
       b.setAttribute("aria-pressed", String(key === colorSlot));
       dot.style.background = cssHex(f[key]);
     }
-    const current = f[colorSlot];
-    for (const { rgb, b } of swatchButtons) b.setAttribute("aria-pressed", String(rgb === current));
     size.set(f.unit, Math.max(f.unit, maxUnitFor(f.text, f.letterSpacing, s.isAdmin)));
     spacing.set(f.letterSpacing, Math.max(4, f.letterSpacing));
     glow.set(f.emissiveIntensity, Math.max(2, f.emissiveIntensity));
@@ -842,8 +835,6 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     moveBtn.hidden = !compact || !s.selectedId;
     placeBtn.hidden = !compact || !!s.selectedId || !f.text;
     hint.hidden = compact && s.selectedId !== null;
-    root.classList.toggle("vtext--styling", styling);
-    styleBtn.textContent = t(styling ? "voxelText.backToWords" : "voxelText.style");
     const full = s.mineCap !== null && s.mineCount >= s.mineCap;
     hint.textContent = s.selectedId
       ? t(coarse ? "voxelText.hint.moveTouch" : "voxelText.hint.move")
@@ -851,7 +842,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
         ? t("voxelText.error.player_limit", { count: s.mineCap ?? 0 })
         : f.text
           ? t(coarse ? "voxelText.hint.placeTouch" : "voxelText.hint.place")
-          : t("voxelText.hint.type");
+          : t(coarse ? "voxelText.hint.typeTouch" : "voxelText.hint.type");
     hint.classList.toggle("vtext__hint--warn", !s.selectedId && full);
   }
 
@@ -864,6 +855,7 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     /** A text was picked: phones start with the move bar. */
     showMove(): void {
       moveView = true;
+      styling = false;
     },
     isCompact: (): boolean => compactQuery.matches,
     /** The axis sliders are on screen. */
@@ -873,6 +865,12 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
       render();
     },
     setTab,
+    /** From the options back to the words. False when they are not what is showing. */
+    stepBack(): boolean {
+      if (!isStyling()) return false;
+      setStyling(false);
+      return true;
+    },
     setMessage(text: string | null): void {
       message.textContent = text ?? "";
       message.hidden = !text;
@@ -880,12 +878,17 @@ export function createVoxelTextPanel(host: HTMLElement, on: VoxelTextPanelHandle
     focusInput(): void {
       input.focus({ preventScroll: true });
     },
+    /** What is being typed may not have arrived. */
+    typeAgain(): void {
+      if (document.activeElement === input) on.onText(input.value);
+    },
     blurInput(): void {
       input.blur();
     },
     dispose(): void {
       compactQuery.removeEventListener("change", onLayoutChange);
-      host.classList.remove("hud--voxel-text-moving");
+      listPages.destroy();
+      host.classList.remove("hud--voxel-text-alone");
       root.remove();
       bar.remove();
     },

@@ -4,7 +4,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   applyDailyEarnAllowance,
@@ -13,9 +12,9 @@ import {
 } from "./playerLevel.js";
 import { enqueuePayIntent, type PayIntent } from "./payoutGateway.js";
 import { utcDayKey } from "./worldcup/scoreStore.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 
 function allowanceFile(): string {
   const override = process.env.DAILY_EARN_ALLOWANCE_FILE?.trim();

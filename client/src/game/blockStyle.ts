@@ -71,7 +71,7 @@ export function previewColorRgbHex(raw: string): number | null {
 }
 
 /** `#rrggbb` for display in hex inputs. */
-export function formatColorRgbHex(n: number): string {
+export function formatColorRgbHex(n: number): `#${string}` {
   const c = clampColorRgb(n);
   return `#${formatColorRgbHexDigits(c)}`;
 }
@@ -79,11 +79,6 @@ export function formatColorRgbHex(n: number): string {
 /** Six hex digits only (no `#`), lowercase. */
 export function formatColorRgbHexDigits(n: number): string {
   return clampColorRgb(n).toString(16).padStart(6, "0");
-}
-
-/** Strip to at most six `[0-9a-f]` digits for the popover field. */
-export function sanitizeHexColorDigits(raw: string): string {
-  return raw.replace(/[^0-9a-fA-F]/g, "").slice(0, 6).toLowerCase();
 }
 
 export function legacyPaletteRgb(colorId: number): number {
@@ -161,13 +156,6 @@ export function hslToRgb(
   };
 }
 
-/** Build ring color: full saturation, fixed lightness (matches build hue ring). */
-export function hueDegToBlockColorRgb(hueDeg: number): number {
-  const h = (((hueDeg % 360) + 360) % 360) / 360;
-  const { r, g, b } = hslToRgb(h, 1, 0.52);
-  return (r << 16) | (g << 8) | b;
-}
-
 /** HSV for rectangular spectrum pickers (`h` degrees 0–360, `s`/`v` 0–1). */
 export type BlockColorHsv = { h: number; s: number; v: number };
 
@@ -224,10 +212,6 @@ export function hsvToRgbNumber(h: number, s: number, v: number): number {
   return (toByte(r) << 16) | (toByte(g) << 8) | toByte(b);
 }
 
-export function blockColorRgbToHueDeg(rgb: number): number {
-  return Math.round(rgbToHsv(rgb).h) % 360;
-}
-
 /** Room sky tint HSL - matches `Game.setRoomSceneBackground` (not block ring S/L). */
 export const ROOM_SCENE_BG_HSL_S = 0.42;
 export const ROOM_SCENE_BG_HSL_L = 0.11;
@@ -245,34 +229,11 @@ export function roomBgHueDegToRgb(hueDeg: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
-export type RoomBgNeutralId = keyof typeof ROOM_BG_NEUTRAL_RGB;
-
-export type RoomBgColorFromRgb =
-  | { mode: "neutral"; neutral: RoomBgNeutralId }
-  | { mode: "hue"; hueDeg: number };
-
-/**
- * Map a hex RGB to room sky storage: neutrals for grayscale, else hue tint.
- * Avoids `blockColorRgbToHueDeg` returning 0° (red) for #000 / #fff.
- */
-export function roomBgColorFromRgb(rgb: number): RoomBgColorFromRgb {
-  const c = clampColorRgb(rgb);
-  const r = ((c >> 16) & 0xff) / 255;
-  const g = ((c >> 8) & 0xff) / 255;
-  const b = (c & 0xff) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  const d = max - min;
-  const s =
-    max === 0 || d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-
-  if (s < 0.1 || max === min) {
-    if (l <= 0.12) return { mode: "neutral", neutral: "black" };
-    if (l >= 0.62) return { mode: "neutral", neutral: "white" };
-    return { mode: "neutral", neutral: "gray" };
-  }
-  return { mode: "hue", hueDeg: blockColorRgbToHueDeg(c) };
+/** The color of a room with a fixed background, `null` when it has none. */
+export function roomBackgroundFixedRgb(fixed: unknown): number | null {
+  if (typeof fixed !== "string") return null;
+  if (fixed.startsWith("#")) return tryParseColorRgbHex(fixed);
+  return Object.hasOwn(ROOM_BG_NEUTRAL_RGB, fixed) ? ROOM_BG_NEUTRAL_RGB[fixed as keyof typeof ROOM_BG_NEUTRAL_RGB] : null;
 }
 
 export type BlockStyleProps = {

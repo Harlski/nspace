@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { t } from "@nspace/i18n";
 import type { CanvasPointerTool, Game, SurfaceHit } from "../game/Game.js";
 import type { VoxelTextCommand } from "../net/ws.js";
+import { isTextField } from "../ui/typing.js";
 import { VoxelTextGizmo, type GizmoMark } from "./gizmo.js";
 import { cameraFacingYaw } from "./layer.js";
 import { createVoxelTextPanel, type VoxelTextAxis, type VoxelTextAxisView } from "./panel.js";
@@ -885,28 +886,27 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
   }
 
   /** Returns true when the key was for the text editor. */
+  /** Escape and the phone's back button: one step out. False when there is none left. */
+  function stepBack(): boolean {
+    if (!active) return false;
+    if (drag) endDrag(true);
+    else if (panel.stepBack()) return true;
+    else if (selectedId) select(null);
+    else return false;
+    return true;
+  }
+
   function handleKey(e: KeyboardEvent): boolean {
     if (!active) return false;
     const target = e.target instanceof HTMLElement ? e.target : null;
-    const typing =
-      target !== null &&
-      (target.isContentEditable ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        (target instanceof HTMLInputElement && !["range", "checkbox"].includes(target.type)));
-    if (typing) return false;
+    if (isTextField(target)) return false;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const cmd = e.ctrlKey || e.metaKey;
     if (cmd && key === "z" && !e.shiftKey) {
       undo();
       return true;
     }
-    if (key === "Escape") {
-      if (drag) endDrag(true);
-      else if (selectedId) select(null);
-      else return false;
-      return true;
-    }
+    if (key === "Escape") return stepBack();
     if (key === "r" && !cmd && !e.altKey) {
       rotate(e.shiftKey ? -15 : 15);
       return true;
@@ -941,12 +941,18 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       rights: { managesAll: boolean; ownLimit: number | null }
     ): void {
       endDrag(true);
-      select(null);
+      if (selectedId) store.flush(selectedId);
+      // Back after a lost connection: the text being worked on stays selected.
+      const stays = room === roomId && specs.some((s) => s.id === selectedId);
+      if (!stays) select(null);
       clearGhost();
+      const sameRoom = room === roomId;
       roomId = room;
       managesAll = rights.managesAll;
       mineCap = rights.ownLimit;
-      store.reset(specs);
+      if (sameRoom) store.comeBack(specs);
+      else store.reset(specs);
+      if (stays) panel.typeAgain();
     },
     applyDelta(room: string, upsert: readonly VoxelTextSpec[], remove: readonly string[]): void {
       if (room === roomId) store.applyDelta(upsert, remove);
@@ -955,6 +961,7 @@ export function createVoxelTextEditor(deps: VoxelTextEditorDeps) {
       store.applyResult(ref, result);
     },
     handleKey,
+    stepBack,
     /** Call when the build tool changes; otherwise the next frame notices. */
     syncMode,
     dispose(): void {

@@ -5,6 +5,7 @@
 import { getSharedTranslator, t } from "@nspace/i18n";
 import { resolveApiBaseUrl } from "../net/apiBase.js";
 import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 
 export type PrivacyModal = { root: HTMLElement; open: () => void; close: () => void; isOpen: () => boolean };
 
@@ -39,17 +40,7 @@ export function createPrivacyModal(parent: HTMLElement): PrivacyModal {
     el.className = className;
     return el;
   };
-  const root = make("div", "external-visit-confirm sound-modal privacy-modal");
-  root.hidden = true;
-  const backdrop = make("div", "external-visit-confirm__backdrop");
-  backdrop.setAttribute("aria-hidden", "true");
-  const dialog = make("div", "external-visit-confirm__dialog");
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "privacy-modal-title");
-  const title = make("h2", "external-visit-confirm__title");
-  title.id = "privacy-modal-title";
-  dialog.append(title);
+  const { root, head, body } = gameWindow({ parent, id: "privacy", className: "sound-modal privacy-modal", onClose: close });
 
   /** What the server has. Null while we do not know: a switch must never show a guess. */
   let choices: Choices | null = null;
@@ -69,7 +60,7 @@ export function createPrivacyModal(parent: HTMLElement): PrivacyModal {
     on.setAttribute("aria-describedby", help.id);
     label.append(on, name);
     row.append(label, help);
-    dialog.append(row);
+    body.append(row);
     on.addEventListener("change", () => {
       const wanted = change(on.checked);
       void run(() => request(wanted));
@@ -89,21 +80,14 @@ export function createPrivacyModal(parent: HTMLElement): PrivacyModal {
   policy.href = "/privacy";
   policy.target = "_blank";
   policy.rel = "noopener noreferrer";
-  const actions = make("div", "external-visit-confirm__actions");
-  const closeBtn = make("button", "external-visit-confirm__btn external-visit-confirm__btn--cancel");
-  closeBtn.type = "button";
-  actions.append(closeBtn);
-  dialog.append(status, policy, actions);
-  root.append(backdrop, dialog);
-  parent.append(root);
+  body.append(status, policy);
 
   function sync(): void {
-    title.textContent = t("privacy.title");
+    head.title.textContent = t("privacy.title");
     for (const row of rows) row();
     status.textContent = failed ? t("privacy.failed") : choices ? "" : t("common.loading");
     status.hidden = !status.textContent;
     policy.textContent = t("privacy.policy");
-    closeBtn.textContent = t("common.close");
   }
   /** Shows what the server answered. After a failure the switches go back to what it had. */
   async function run(ask: () => Promise<Choices>): Promise<void> {
@@ -123,28 +107,18 @@ export function createPrivacyModal(parent: HTMLElement): PrivacyModal {
     choices = answer ?? choices;
     sync();
   }
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    close();
-  }
   function close(): void {
     visit++;
     root.hidden = true;
     windowClosed("privacy");
-    window.removeEventListener("keydown", onKeydown, true);
   }
   function open(): void {
     windowOpened("privacy", close);
     choices = null;
     root.hidden = false;
-    window.addEventListener("keydown", onKeydown, true);
     void run(() => request());
-    closeBtn.focus();
+    head.close.focus();
   }
-  backdrop.addEventListener("click", close);
-  closeBtn.addEventListener("click", close);
   getSharedTranslator().subscribe(() => {
     if (!root.hidden) sync();
   });

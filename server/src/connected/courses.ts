@@ -235,6 +235,18 @@ export class Courses {
     if (run) this.drop(run, address);
   }
 
+  /** For the World map: what visitors can play in a room, and whether somebody is at it. */
+  activity(roomId: string): { name: string; phase: "open" | "live" | "available"; players: number } | null {
+    const { live } = this.store.get(roomId);
+    if (!live) return null;
+    const { name } = live;
+    const waiting = this.lobbies.get(roomId)?.members.size;
+    if (waiting) return { name, phase: "open", players: waiting };
+    let players = 0;
+    for (const r of this.runs.values()) if (r.roomId === roomId && !r.test && r.phase !== "over") players += r.members.size;
+    return { name, phase: players ? "live" : "available", players };
+  }
+
   /** Experiences were opened or closed for some players (`access.ts`). Whoever lost them stops playing. */
   accessChanged(): void {
     for (const address of [...this.lobbyOf.keys(), ...this.runOf.keys()]) if (!this.host.open(address)) this.depart(address);

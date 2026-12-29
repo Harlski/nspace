@@ -5,7 +5,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import {
   captureDesignSnapshot,
   designCapsForKind,
@@ -19,9 +18,9 @@ import {
   type RoomPlacedMap,
 } from "./designSnapshot.js";
 import { normalizeWalletKey } from "./grid.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const DESIGNS_FILE = path.join(DATA_DIR, "designs.json");
 
 export type DesignVisibility = "private" | "public";

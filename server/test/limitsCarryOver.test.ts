@@ -50,14 +50,15 @@ beforeEach(() => {
   me = join(ME);
 });
 
-test("building: one block per 200 ms, also with a new connection for each", async () => {
+test("building: five blocks at once, then one per 200 ms, also with a new connection for each", async () => {
   const before = blocks();
   for (const tile of FREE) {
     await send(me, { type: "placeBlock", ...tile, colorRgb: 0xffffff });
     mock.timers.tick(50);
     reconnect();
   }
-  assert.equal(blocks() - before, FREE.length / 4);
+  // 550 ms from the first try to the last: 5 at once and 2 more.
+  assert.equal(blocks() - before, 7);
 });
 
 test("prefabs: one per 800 ms, also with a new connection for each", async () => {

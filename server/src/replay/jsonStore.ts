@@ -1,11 +1,11 @@
 /** A small JSON file under `server/data` that is read often and written now and then. */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "../jsonFileCache.js";
 import { checkStoreFile } from "../storeGuard.js";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "data");
+const DATA_DIR = DATA_FOLDER;
 
 export type JsonStore<T> = {
   /** Shared with other callers: only read from it. */

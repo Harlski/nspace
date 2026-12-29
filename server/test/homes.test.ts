@@ -38,6 +38,7 @@ function world() {
   const blocks = new Map<string, HomeBlock>();
   const sent: { to: string; msg: HomesMessage }[] = [];
   const friends = new Set([`${ADA}|${BOB}`, `${BOB}|${ADA}`]);
+  const blockedBy = new Set<string>();
   const quiet = new Set<string>();
   const muted = new Set<string>();
   const closed = new Set<string>();
@@ -55,6 +56,7 @@ function world() {
     isAdmin: () => false,
     isMuted: (a) => muted.has(a),
     areFriends: (a, b) => friends.has(`${a}|${b}`),
+    blocked: (by, who) => blockedBy.has(`${by}|${who}`),
     name: (a) => a.slice(4),
     isOnline: (a) => at.has(a),
     takesVisitors: (a) => at.has(a) && !quiet.has(a),
@@ -101,7 +103,7 @@ function world() {
     say(who, "create", { layout, palette: "sunny", name: "Nest" });
     return state(who).home!.roomId;
   };
-  return { homes, host, at, rooms, blocks, sent, friends, quiet, muted, closed, friendsOpen, move, say, last, state, notice, settle, pass: (ms: number) => (now += ms) };
+  return { homes, host, at, rooms, blocks, sent, friends, blockedBy, quiet, muted, closed, friendsOpen, move, say, last, state, notice, settle, pass: (ms: number) => (now += ms) };
 }
 
 beforeEach(() => closeConnectedDb());
@@ -502,4 +504,19 @@ test("a first home asks at the door of everybody while there are no friends", ()
   w.friendsOpen.on = true;
   w.settle(BOB);
   assert.equal(w.state(BOB).home!.door, "friends");
+});
+
+test("somebody blocked everywhere finds the door closed, also as a friend, and cannot sign", () => {
+  const w = world();
+  const roomId = w.settle();
+  w.say(ADA, "door", { door: "friendsIn" });
+  assert.equal(w.homes.mayEnter(roomId, BOB), true);
+  w.blockedBy.add(`${ADA}|${BOB}`);
+  assert.equal(w.homes.mayEnter(roomId, BOB), false);
+  w.say(BOB, "knock", { address: ADA });
+  assert.equal(w.last(BOB, "card")!.state, "closed");
+  assert.equal(w.last(ADA, "knock"), undefined);
+  w.move(BOB, roomId);
+  w.say(BOB, "sign", { address: ADA, text: "hello" });
+  assert.equal(w.notice(BOB), "bookClosed");
 });

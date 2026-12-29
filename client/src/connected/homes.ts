@@ -3,6 +3,8 @@ import { getSharedTranslator, t } from "@nspace/i18n";
 import { localizedAchievementTitle } from "../achievements/localized.js";
 import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import type { ServerMessage } from "../net/ws.js";
+import { notes } from "../ui/notes.js";
+import { gameWindow } from "../ui/window.js";
 import { HomeDisplays } from "./homesDisplay.js";
 import { drawScene } from "./homesScene.js";
 import type {
@@ -24,8 +26,9 @@ import "./homes.css";
 
 export type { HomesMessage } from "./homesTypes.js";
 
-const TABS = ["home", "door", "walls", "furniture", "photos", "book"] as const;
-type Tab = (typeof TABS)[number];
+/** What can be opened from the first page of My home. */
+const PARTS = ["furniture", "walls", "photos", "book", "door", "move"] as const;
+type Tab = "home" | (typeof PARTS)[number];
 const DOORS: readonly HomeDoor[] = ["friends", "friendsIn", "everyone", "closed"];
 const WALLS: readonly HomeDisplayKind[] = ["photo", "trophies", "souvenirs", "book"];
 const NOTE_MAX = 140;
@@ -76,45 +79,39 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
   let note = "";
   let sent = false;
   let ticker: ReturnType<typeof setInterval> | null = null;
-  let returnFocus: HTMLElement | null = null;
+  /** Photo whose buttons are shown. */
+  let picked: number | null = null;
   const scenes = new Map<string, HomeScene>();
   const asked = new Set<string>();
   const faces = new Map<string, HTMLImageElement>();
   /** Pictures in the window that may still wait for their scene. */
+  /** Buttons below the window, set while it is drawn. */
+  let footer: Child[] = [];
   const pictures = new WeakMap<HTMLCanvasElement, { key: string; size: PictureSize }>();
 
   // --- Frame ----------------------------------------------------------------------------------------
 
-  const root = el("div", "external-visit-confirm cwh");
-  root.hidden = true;
-  const backdrop = el("div", "external-visit-confirm__backdrop");
-  const dialog = el("div", "cw-dialog cwh__dialog");
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "cwh-title");
+  const { root, panel: dialog, head, body: panel, foot, pages } = gameWindow({ parent: host.parent, id: "homes", className: "cwh", onClose: () => close(), onBack: stepBack });
   dialog.tabIndex = -1;
-  const title = el("h2", "cwh__title");
-  title.id = "cwh-title";
-  const closeBtn = el("button", "cw-btn cwh__x", "×");
-  closeBtn.type = "button";
-  closeBtn.addEventListener("click", close);
-  const tabs = el("div", "cwh__tabs");
-  tabs.setAttribute("role", "tablist");
-  const panel = el("div", "cwh__panel");
-  panel.id = "cwh-panel";
-  dialog.append(el("div", "cwh__head", title, closeBtn), tabs, panel);
-  root.append(backdrop, dialog);
-  backdrop.addEventListener("click", close);
-  root.addEventListener("keydown", (e) => {
-    if (e.key === "Tab") keepFocusInside(e);
-  });
+
+  /** From a part of my home to its first page. */
+  function stepBack(): boolean {
+    if (view?.kind !== "mine" || !me?.home || (tab === "home" && !building)) return false;
+    if (building) building = false;
+    else tab = "home";
+    sure = "";
+    picked = null;
+    render();
+    pages.first();
+    return true;
+  }
 
   const bar = el("div", "cwh-bar");
   bar.hidden = true;
   const cards = el("div", "cwh-cards");
   cards.setAttribute("role", "region");
   cards.setAttribute("aria-live", "polite");
-  host.parent.append(bar, root);
+  notes(host.parent).append(bar);
   (host.notices ?? host.parent).append(cards);
   for (const box of [bar, cards, root]) {
     for (const ev of ["pointerdown", "pointerup", "wheel"]) box.addEventListener(ev, (e) => e.stopPropagation());
@@ -126,16 +123,6 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     tab = kind === "book" ? "book" : kind === "photo" ? "photos" : "walls";
     show({ kind: "mine" });
   });
-
-  function keepFocusInside(e: KeyboardEvent): void {
-    const all = [...dialog.querySelectorAll<HTMLElement>("button:enabled, input:enabled, textarea:enabled, [tabindex='0']")].filter(
-      (x) => !x.closest("[hidden]")
-    );
-    const edge = e.shiftKey ? all[0] : all.at(-1);
-    if (document.activeElement !== edge && document.activeElement !== dialog) return;
-    e.preventDefault();
-    (e.shiftKey ? all.at(-1) : all[0])?.focus();
-  }
 
   function send(a: string, rest: Record<string, unknown> = {}): boolean {
     if (host.send({ type: "homes", a, ...rest })) return true;
@@ -247,14 +234,29 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     return g;
   }
 
-  function check(type: "radio" | "checkbox", on: boolean, label: string, sub: string, key: string, run: (on: boolean) => void): HTMLElement {
+  function check(on: boolean, label: string, sub: string, key: string, run: (on: boolean) => void): HTMLElement {
     const input = el("input", "");
-    input.type = type;
+    input.type = "checkbox";
     input.checked = on;
-    input.name = type === "radio" ? "cwh-door" : key;
     input.dataset.key = key;
     input.addEventListener("change", () => run(input.checked));
     return el("label", "cwh__check", input, el("span", "", el("b", "", label), sub && el("small", "cw-muted", sub)));
+  }
+
+  /** A few choices with a line about the chosen one. */
+  function options<V extends string>(label: string, name: string, values: readonly V[], chosen: V, words: (v: V) => string, about: string, run: (v: V) => void): HTMLElement {
+    const box = el("div", "cw-choices cw-choices--two", ...values.map((v) => {
+      const input = el("input", "");
+      input.type = "radio";
+      input.name = `cwh-${name}`;
+      input.checked = v === chosen;
+      input.dataset.key = `${name}:${v}`;
+      input.addEventListener("change", () => run(v));
+      return el("label", "cw-choice", input, el("span", "", words(v)));
+    }));
+    box.setAttribute("role", "radiogroup");
+    box.setAttribute("aria-label", label);
+    return section(label, box, hint(about));
   }
 
   const colours = (): HomePaletteId => palette ?? me?.home?.palette ?? "sunny";
@@ -283,19 +285,51 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     );
   }
 
+  // --- My home: icons for its parts, all drawn with lines ---
+  const PART_ICONS: Record<(typeof PARTS)[number], string> = {
+    furniture: "M4 11V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 12a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3zM6 17v2M18 17v2",
+    walls: "M4 4h16v12H4zM8 20h8M12 16v4M8 12l3-4 2 2.500 1.500-1.500L17 12",
+    photos: "M4 8h3l2-3h6l2 3h3v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7",
+    book: "M12 6.500C10 5 7 4.500 3.500 5v13c3.500-.5 6.500 0 8.500 1.500 2-1.500 5-2 8.500-1.500V5C17 4.500 14 5 12 6.500zM12 6.500v13",
+    door: "M6 21V4h12v17M3 21h18M14.500 12.500v.1",
+    move: "M4 8h13m-3-3 3 3-3 3M20 16H7m3-3-3 3 3 3",
+  };
+  function partIcon(id: (typeof PARTS)[number]): SVGSVGElement {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", PART_ICONS[id]);
+    svg.append(path);
+    return svg;
+  }
+
   // --- My home --------------------------------------------------------------------------------------
 
   function setup(m: MyHomeWire): Child[] {
     const others = m.rooms.filter((r) => r.id !== m.home?.roomId);
-    const nameInput = el("input", "cwh__input");
+    const nameInput = el("input", "gw__input cwh__input");
     nameInput.value = name;
     nameInput.placeholder = t("homes.namePlaceholder");
     nameInput.maxLength = NAME_MAX;
     nameInput.dataset.key = "name";
     nameInput.setAttribute("aria-label", t("homes.name"));
     nameInput.addEventListener("input", () => (name = nameInput.value));
+    if (m.canCreate) {
+      footer = [
+        btn(
+          t("homes.moveIn"),
+          () => {
+            sent = send("create", { layout, palette: colours(), name: name.trim() || t("homes.namePlaceholder") });
+            // The game may hold it back, e.g. during a round of tag.
+            setTimeout(() => sent && ((sent = false), render()), 4000);
+            render();
+          },
+          { kind: "primary", off: sent }
+        ),
+      ];
+    }
     return [
-      m.home && actions(btn(t("homes.back"), () => ((building = false), render()))),
       m.canCreate
         ? section(
             t("homes.pickLook"),
@@ -312,25 +346,13 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
                     render();
                   },
                   picture(`look:${id}:${colours()}`, "", { width: 300, height: 210 }),
-                  el("b", "", t(`homes.layout.${id}`)),
-                  el("small", "cw-muted", t(`homes.layout.${id}Sub`))
+                  el("b", "", t(`homes.layout.${id}`))
                 )
               )
             ),
+            hint(t(`homes.layout.${layout}Sub`)),
             palettes(m.palettes),
             nameInput,
-            actions(
-              btn(
-                t("homes.moveIn"),
-                () => {
-                  sent = send("create", { layout, palette: colours(), name: name.trim() || t("homes.namePlaceholder") });
-                  // The game may hold it back, e.g. during a round of tag.
-                  setTimeout(() => sent && ((sent = false), render()), 4000);
-                  render();
-                },
-                { kind: "primary", off: sent }
-              )
-            ),
             hint(t("homes.pickLookHint"))
           )
         : hint(t("homes.roomsFull", { n: m.rooms.length })),
@@ -366,45 +388,51 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
   }
 
   function homeTab(m: MyHomeWire, home: NonNullable<MyHomeWire["home"]>): Child[] {
-    const others = m.rooms.filter((r) => r.id !== home.roomId);
+    footer = [home.here ? null : btn(t("homes.goHome"), () => send("go") && close(), { kind: "primary" })];
+    const movable = m.canCreate || m.rooms.some((r) => r.id !== home.roomId);
     return [
-      section(
-        home.name,
-        el(
-          "p",
-          "cwh__facts",
-          t("homes.facts", { visitors: home.visitors, notes: home.notes })
-        ),
-        actions(
-          home.here
-            ? el("span", "cwh__tag", t("homes.youAreHome"))
-            : btn(t("homes.goHome"), () => send("go") && close(), { kind: "primary" })
-        ),
-        home.here && hint(t("homes.buildHint"))
+      el(
+        "p",
+        "cwh__facts",
+        home.here && el("b", "cwh__tag", t("homes.youAreHome")),
+        t("homes.facts", { visitors: home.visitors, notes: home.notes })
       ),
-      section(
+      el("div", "cwh__parts", ...PARTS.filter((id) => id !== "move" || movable).map((id) => {
+        const b = btn(t(id === "move" ? "homes.moveHome" : `homes.tab.${id}`), () => {
+          tab = id;
+          sure = "";
+          picked = null;
+          if (id === "book") send("book", { address: host.self() });
+          render();
+          pages.first();
+        }, { key: `tab:${id}` });
+        b.prepend(partIcon(id));
+        b.classList.add("cwh__part");
+        return b;
+      })),
+      home.guests.length > 0 && section(
         t("homes.guests"),
-        home.guests.length
-          ? el(
-              "ul",
-              "cwh__list",
-              ...home.guests.map((g) =>
-                person(
-                  g,
-                  sureBtn(t("homes.showOut"), `out:${g.address}`, () => send("showOut", { address: g.address })),
-                  sureBtn(t("homes.block"), `block:${g.address}`, () => send("block", { address: g.address, on: true }))
-                )
-              )
+        el(
+          "ul",
+          "cwh__list",
+          ...home.guests.map((g) =>
+            person(
+              g,
+              sureBtn(t("homes.showOut"), `out:${g.address}`, () => send("showOut", { address: g.address })),
+              sureBtn(t("homes.block"), `block:${g.address}`, () => send("block", { address: g.address, on: true }))
             )
-          : hint(t("homes.noGuests"))
+          )
+        )
       ),
-      (others.length > 0 || m.canCreate) && section(
-        t("homes.moveHome"),
-        others.length > 0 && hint(t("homes.useRoomHint")),
-        others.length > 0 && roomList(others),
-        m.canCreate && actions(btn(t("homes.buildAnother"), () => ((building = true), (sent = false), render())))
-      ),
+      home.here && !home.guests.length && hint(t("homes.noGuests")),
+      home.here && hint(t("homes.buildHint")),
     ];
+  }
+
+  function moveTab(m: MyHomeWire, home: NonNullable<MyHomeWire["home"]>): Child[] {
+    const others = m.rooms.filter((r) => r.id !== home.roomId);
+    if (m.canCreate) footer = [btn(t("homes.buildAnother"), () => ((building = true), (sent = false), render(), pages.first()))];
+    return [others.length > 0 ? hint(t("homes.useRoomHint")) : hint(t("homes.pickLookHint")), others.length > 0 && roomList(others)];
   }
 
   function doorTab(m: MyHomeWire, home: NonNullable<MyHomeWire["home"]>): Child[] {
@@ -412,19 +440,10 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     const doors = DOORS.filter((d) => d === home.door || !d.startsWith("friends") || host.friendsOpen?.() !== false);
     return [
       home.isPublic && el("p", "cwh__warn", t("homes.publicHint")),
-      section(
-        t("homes.whoKnocks"),
-        radios(
-          t("homes.whoKnocks"),
-          "",
-          ...doors.map((d) =>
-            check("radio", home.door === d, t(`homes.door.${d}`), t(`homes.door.${d}Sub`), `door:${d}`, () => send("door", { door: d }))
-          )
-        )
-      ),
+      options(t("homes.whoKnocks"), "door", doors, home.door, (d) => t(`homes.door.${d}`), t(`homes.door.${home.door}Sub`), (door) => send("door", { door })),
       section(
         t("homes.code"),
-        check("checkbox", home.codeOpen, t("homes.codeOpen"), t("homes.codeOpenSub"), "codeOpen", (open) =>
+        check(home.codeOpen, t("homes.codeOpen"), t("homes.codeOpenSub"), "codeOpen", (open) =>
           send("code", { roomId: home.roomId, open })
         )
       ),
@@ -451,7 +470,7 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     if (!list.all.length) return [hint(t(`homes.${kind}.none`))];
     const save = (ids: string[] | null): void => void send("pins", { kind, ids });
     return [
-      check("checkbox", list.auto, t(`homes.${kind}.auto`), "", `${kind}:auto`, (on) => save(on ? null : list.chosen)),
+      check(list.auto, t(`homes.${kind}.auto`), "", `${kind}:auto`, (on) => save(on ? null : list.chosen)),
       el(
         "div",
         "cwh__pins",
@@ -516,13 +535,13 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
   }
 
   function furnitureTab(m: MyHomeWire, home: NonNullable<MyHomeWire["home"]>): Child[] {
+    footer = [
+      btn(t("homes.facing", { side: t(`homes.side.${turn}`) }), () => ((turn = (turn + 1) % 4), render()), { key: "turn" }),
+      btn(t("homes.undo"), () => send("undo"), { off: !home.here }),
+    ];
     return [
-      hint(home.here ? t("homes.furnitureHint") : t("homes.placesAway")),
       palettes(m.palettes),
-      actions(
-        btn(t("homes.facing", { side: t(`homes.side.${turn}`) }), () => ((turn = (turn + 1) % 4), render()), { key: "turn" }),
-        btn(t("homes.undo"), () => send("undo"), { off: !home.here })
-      ),
+      hint(home.here ? t("homes.furnitureHint") : t("homes.placesAway")),
       el(
         "div",
         "cwh__shop",
@@ -540,34 +559,36 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
   }
 
   function photosTab(m: MyHomeWire, home: NonNullable<MyHomeWire["home"]>): Child[] {
+    const chosen = m.photos.find((p) => p.id === picked);
+    const up = !!chosen && home.photo === chosen.id;
+    footer = chosen
+      ? [
+          sureBtn(t("homes.delete"), `photo:${chosen.id}`, () => send("dropPhoto", { id: chosen.id })),
+          btn(up ? t("homes.takeDown") : t("homes.hang"), () => send("hang", { id: up ? null : chosen.id }), { key: `hang:${chosen.id}`, kind: "primary" }),
+        ]
+      : [btn(t("homes.takePhoto"), () => send("photo"), { kind: "primary", off: !m.canPhoto || m.photos.length >= m.photosMax })];
     return [
-      hint(t("homes.photosHint")),
-      actions(
-        btn(t("homes.takePhoto"), () => send("photo"), {
-          kind: "primary",
-          off: !m.canPhoto || m.photos.length >= m.photosMax,
-        }),
-        el("span", "cw-muted", t("homes.album", { n: m.photos.length, max: m.photosMax }))
-      ),
-      !m.canPhoto && hint(t("homes.photoNotHere")),
+      hint(`${t(m.canPhoto ? "homes.photosHint" : "homes.photoNotHere")} ${t("homes.album", { n: m.photos.length, max: m.photosMax })}`),
       el(
         "div",
         "cwh__photos",
         ...m.photos.map((p) => {
-          const on = home.photo === p.id;
-          return el(
-            "figure",
-            on ? "cwh__photo cwh__photo--on" : "cwh__photo",
+          const b = el(
+            "button",
+            "cwh__choice cwh__photo",
             picture(`photo:${p.id}`, p.place, { width: 270, height: 180, background: PHOTO_BACKGROUND, owner: host.self() }),
-            el("figcaption", "", el("b", "", p.place), el("small", "cw-muted", day(p.at))),
-            actions(
-              btn(on ? t("homes.onWall") : t("homes.hang"), () => send("hang", { id: on ? null : p.id }), {
-                key: `hang:${p.id}`,
-                kind: on ? "primary" : undefined,
-              }),
-              sureBtn(t("homes.delete"), `photo:${p.id}`, () => send("dropPhoto", { id: p.id }))
-            )
+            el("b", "", p.place),
+            el("small", "cw-muted", home.photo === p.id ? t("homes.onWall") : day(p.at))
           );
+          b.type = "button";
+          b.dataset.key = `pick:${p.id}`;
+          b.setAttribute("aria-pressed", String(p.id === picked));
+          b.addEventListener("click", () => {
+            picked = p.id === picked ? null : p.id;
+            sure = "";
+            render();
+          });
+          return b;
         })
       ),
     ];
@@ -578,7 +599,7 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
   function bookView(owner: string, mine: boolean): Child[] {
     const b = book && same(book.owner, owner) ? book : null;
     if (!b) return [hint(t("homes.loading"))];
-    const area = el("textarea", "cwh__input");
+    const area = el("textarea", "gw__input cwh__input");
     area.value = note;
     area.maxLength = NOTE_MAX;
     area.rows = 2;
@@ -592,7 +613,7 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     });
     return [
       mine &&
-        check("checkbox", b.open, t("homes.bookOpen"), t("homes.bookOpenSub"), "bookOpen", (open) => send("bookOpen", { open })),
+        check(b.open, t("homes.bookOpen"), t("homes.bookOpenSub"), "bookOpen", (open) => send("bookOpen", { open })),
       b.canSign
         ? el(
             "div",
@@ -676,12 +697,10 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     const active = document.activeElement as HTMLElement | null;
     const focus = active && dialog.contains(active) ? active.dataset.key : undefined;
     const caret = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active.selectionStart : null;
-    const top = panel.scrollTop;
     let body: Child[];
+    footer = [];
     let heading = t("homes.title");
     const home = view.kind === "mine" ? me?.home : null;
-    const tabbed = !!home && !building;
-    tabs.hidden = !tabbed;
     if (view.kind === "door") {
       heading = card && same(card.address, view.address) ? t("homes.of", { name: card.name }) : t("homes.front");
       body = doorView(view.address);
@@ -692,9 +711,10 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     } else if (!me) {
       body = [hint(t("homes.loading"))];
     } else if (!home || building) {
-      if (!home) heading = t("homes.first");
+      heading = t(home ? "homes.buildAnother" : "homes.first");
       body = setup(me);
     } else {
+      heading = tab === "home" ? home.name : t(tab === "move" ? "homes.moveHome" : `homes.tab.${tab}`);
       body =
         tab === "home"
           ? homeTab(me, home)
@@ -706,34 +726,15 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
                 ? furnitureTab(me, home)
                 : tab === "photos"
                   ? photosTab(me, home)
-                  : bookView(host.self(), true);
+                  : tab === "move"
+                    ? moveTab(me, home)
+                    : bookView(host.self(), true);
     }
-    title.textContent = heading;
-    closeBtn.setAttribute("aria-label", t("homes.close"));
-    if (tabbed) {
-      tabs.replaceChildren(
-        ...TABS.map((id) => {
-          const b = el("button", "cwh__tab", t(`homes.tab.${id}`));
-          b.type = "button";
-          b.dataset.key = `tab:${id}`;
-          b.setAttribute("role", "tab");
-          b.setAttribute("aria-selected", String(id === tab));
-          b.setAttribute("aria-controls", panel.id);
-          b.addEventListener("click", () => {
-            tab = id;
-            sure = "";
-            if (id === "book") send("book", { address: host.self() });
-            render();
-            panel.scrollTop = 0;
-            tabs.querySelector("[aria-selected=true]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-          });
-          return b;
-        })
-      );
-      panel.setAttribute("role", "tabpanel");
-    } else panel.removeAttribute("role");
+    head.title.textContent = heading;
+    head.back.hidden = !home || (tab === "home" && !building);
     panel.replaceChildren(...body.filter((c): c is Node | string => !!c));
-    panel.scrollTop = top;
+    for (const old of [...foot.children]) if (old !== pages.bar) old.remove();
+    foot.append(...footer.filter((c): c is Node | string => !!c));
     if (focus !== undefined) {
       const again = [...dialog.querySelectorAll<HTMLElement>("[data-key]")].find((x) => x.dataset.key === focus);
       (again ?? dialog).focus({ preventScroll: true });
@@ -749,9 +750,9 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     sure = "";
     building = false;
     sent = false;
-    panel.scrollTop = 0;
+    picked = null;
+    pages.first();
     if (opening) {
-      returnFocus = document.activeElement as HTMLElement | null;
       host.opened(close);
       root.hidden = false;
     }
@@ -764,7 +765,6 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     } else if (here) send("book", { address: here.owner });
     render();
     renderCards();
-    if (opening) dialog.focus({ preventScroll: true });
   }
 
   function close(): void {
@@ -774,8 +774,6 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     panel.replaceChildren();
     renderCards();
     host.closed();
-    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-    returnFocus = null;
   }
 
   // --- In the room ----------------------------------------------------------------------------------
@@ -788,8 +786,7 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
       tab = "home";
       show(mine ? { kind: "mine" } : { kind: "visit" });
     });
-    main.prepend(mine ? "🏠 " : "");
-    if (!mine) main.prepend(face(owner));
+    main.replaceChildren(mine ? "🏠" : face(owner), el("span", "cwh-bar__name", main.textContent ?? ""));
     main.className = "cwh-bar__main";
     const guestbook = btn(`📖 ${here.notes}`, () => {
       tab = "book";
@@ -862,7 +859,7 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
     }
     for (const c of cards.children) {
       const left = (Number((c as HTMLElement).dataset.until) - now) / 1000;
-      (c as HTMLElement).style.setProperty("--left", `${Math.max(0, Math.min(100, left / 0.6))}%`);
+      (c as HTMLElement).style.setProperty("--left", String(Math.max(0, Math.min(1, left / 60))));
     }
     if (!bells.length && ticker) {
       clearInterval(ticker);
@@ -971,6 +968,7 @@ export function createHomes(host: WorldHost): WorldController & { openPlayer(add
       if (ticker) clearInterval(ticker);
       ticker = null;
       displays.dispose();
+      pages.destroy();
       for (const box of [bar, cards, root]) box.remove();
     },
   };

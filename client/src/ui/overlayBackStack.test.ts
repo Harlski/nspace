@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeHistory } from "./fakeHistory.js";
 import { createOverlayBackStack, isNspaceOverlayState } from "./overlayBackStack.js";
 
 describe("createOverlayBackStack", () => {
@@ -147,6 +148,140 @@ describe("createOverlayBackStack", () => {
     stack.push("profile", () => {});
 
     expect(historyStates.length).toBe(depthAfterFirst);
+    uninstall();
+  });
+});
+
+describe("with steps that take a moment", () => {
+  let browser: ReturnType<typeof fakeHistory>;
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+
+  beforeEach(() => {
+    browser = fakeHistory();
+    vi.stubGlobal("location", { href: "https://nimiq.space/" });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the game open when a window opens while the step back for the menu is on its way", async () => {
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    for (let i = 0; i < 4; i++) {
+      stack.push("menu", () => {});
+      stack.dismiss("menu");
+      await new Promise((r) => setTimeout(r, 2));
+      const closed = vi.fn();
+      stack.push("late", closed);
+      await settle();
+      expect(isNspaceOverlayState(history.state, "late")).toBe(true);
+      history.back();
+      await settle();
+      expect(closed).toHaveBeenCalledOnce();
+      expect(stack.isOpen("late")).toBe(false);
+      expect(history.state).toMatchObject({ nspace: { trap: true } });
+    }
+    expect(browser.left()).toBe(false);
+    uninstall();
+  });
+
+  it("closes one overlay for one press when both steps meet", async () => {
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    const closed = vi.fn();
+    stack.push("window", closed);
+    stack.push("question", () => {});
+    history.back();
+    stack.dismiss("question");
+    await settle();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(history.state).toMatchObject({ nspace: { trap: true } });
+    uninstall();
+  });
+
+  it("opens the next one from inside the one that back closes", async () => {
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    stack.push("topic", () => stack.push("forum", () => {}));
+    history.back();
+    await settle();
+    expect(stack.top()).toBe("forum");
+    expect(isNspaceOverlayState(history.state, "forum")).toBe(true);
+    uninstall();
+  });
+
+  it("counts as open while it closes, so that it does not end up there twice", async () => {
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    let steps = 2;
+    const sync = () => {
+      if (!stack.isOpen("build")) stack.push("build", back);
+    };
+    const back = () => {
+      sync();
+      return --steps > 0;
+    };
+    sync();
+    for (const open of [true, false]) {
+      history.back();
+      await settle();
+      expect(stack.isOpen("build")).toBe(open);
+      expect(browser.depth()).toBe(open ? 2 : 1);
+    }
+    uninstall();
+  });
+
+  it("goes on when a step back never arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const stack = createOverlayBackStack();
+      const uninstall = stack.install();
+      stack.push("window", () => {});
+      const go = vi.spyOn(history, "go").mockImplementationOnce(() => {});
+      stack.dismiss("window");
+      await vi.advanceTimersByTimeAsync(10);
+      stack.push("next", () => {});
+      expect(isNspaceOverlayState(history.state, "next")).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(go).toHaveBeenCalledOnce();
+      expect(browser.depth()).toBe(2);
+      stack.dismiss("next");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(browser.depth()).toBe(1);
+      uninstall();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks before leaving, and the question itself leaves the history as it was", async () => {
+    const stack: ReturnType<typeof createOverlayBackStack> = createOverlayBackStack({
+      onEmptyBack: async () => {
+        stack.push("leave", () => {});
+        await settle();
+        stack.dismiss("leave");
+        return false;
+      },
+    });
+    const uninstall = stack.install();
+    for (let i = 0; i < 3; i++) {
+      history.back();
+      await settle();
+      expect(stack.isOpen("leave")).toBe(true);
+      await settle();
+      expect(history.state).toMatchObject({ nspace: { trap: true } });
+    }
+    expect(browser.left()).toBe(false);
+    uninstall();
+  });
+
+  it("does not take entries from before a reload for its own", async () => {
+    history.pushState({ nspace: { overlay: "shop", visit: "before", depth: 2 } }, "");
+    const stack = createOverlayBackStack();
+    const uninstall = stack.install();
+    const depth = browser.depth();
+    history.back();
+    await settle();
+    expect(browser.depth()).toBe(depth);
+    expect(history.state).toMatchObject({ nspace: { trap: true } });
     uninstall();
   });
 });

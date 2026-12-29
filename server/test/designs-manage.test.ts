@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
-const DESIGNS_FILE = fileURLToPath(new URL("../data/designs.json", import.meta.url));
+const DESIGNS_FILE = path.join(DATA_FOLDER, "designs.json");
 
 describe("design catalog manage", () => {
   let tmpDir: string;

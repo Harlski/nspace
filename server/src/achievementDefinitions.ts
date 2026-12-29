@@ -224,6 +224,8 @@ export type AchievementCriteria =
     }
   | { type: "event"; event: AchievementEventKey }
   | { type: "login_streak"; threshold: number }
+  /** All days here, in a row or not. They only grow, so nobody can lose their way to one of these. */
+  | { type: "days_here"; threshold: number }
   | { type: "onboarding_complete" }
   | { type: "dedupe_count"; seenPrefix: string; threshold: number }
   | { type: "daily_set"; requiredKeys: string[]; utcDayScope: true }
@@ -1246,6 +1248,42 @@ export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
     points: 5,
     sortOrder: 2990,
     criteria: { type: "event", event: "feedback_submitted" },
+  },
+  {
+    id: "social-days-10",
+    title: "Familiar Face",
+    description: "Be here on 10 days, in a row or not.",
+    category: "social",
+    points: 10,
+    sortOrder: 2996,
+    criteria: { type: "days_here", threshold: 10 },
+  },
+  {
+    id: "social-days-30",
+    title: "Feels Like Home",
+    description: "Be here on 30 days, in a row or not.",
+    category: "social",
+    points: 20,
+    sortOrder: 2997,
+    criteria: { type: "days_here", threshold: 30 },
+  },
+  {
+    id: "social-days-100",
+    title: "Part of the Place",
+    description: "Be here on 100 days, in a row or not.",
+    category: "social",
+    points: 40,
+    sortOrder: 2998,
+    criteria: { type: "days_here", threshold: 100 },
+  },
+  {
+    id: "social-days-365",
+    title: "A Year of Days",
+    description: "Be here on 365 days, in a row or not.",
+    category: "social",
+    points: 80,
+    sortOrder: 2999,
+    criteria: { type: "days_here", threshold: 365 },
   },
   {
     id: "social-login-7",
@@ -2313,8 +2351,8 @@ export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
   },
   {
     id: "mining-jackpot",
-    title: "Jackpot!",
-    description: "Hit a Jackpot while mining.",
+    title: "Good Find",
+    description: "Mine a block with a lot of gold in it.",
     category: "mining",
     points: 20,
     sortOrder: 255,
@@ -2322,8 +2360,8 @@ export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
   },
   {
     id: "mining-high-roller",
-    title: "High Roller",
-    description: "Hit 10 Jackpots while mining.",
+    title: "Rich Seam",
+    description: "Mine 10 blocks with a lot of gold in them.",
     category: "mining",
     points: 50,
     sortOrder: 256,
@@ -2331,8 +2369,8 @@ export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
   },
   {
     id: "mining-front-row-seat",
-    title: "Front-Row Seat",
-    description: "Be in the room when someone else hits a Jackpot.",
+    title: "Good Company",
+    description: "Be in the room when someone else mines a block with a lot of gold in it.",
     category: "mining",
     points: 10,
     sortOrder: 257,
@@ -2579,6 +2617,7 @@ const definitionsByStreakCounter = new Map<
 >();
 const dailySetAchievements: AchievementDefinition[] = [];
 const loginStreakAchievements: AchievementDefinition[] = [];
+const daysHereAchievements: AchievementDefinition[] = [];
 const apThresholdAchievements: AchievementDefinition[] = [];
 const playerLevelAchievements: AchievementDefinition[] = [];
 
@@ -2593,6 +2632,8 @@ for (const def of ACHIEVEMENT_DEFINITIONS) {
     definitionsByCounter.set(def.criteria.counter, list);
   } else if (def.criteria.type === "login_streak") {
     loginStreakAchievements.push(def);
+  } else if (def.criteria.type === "days_here") {
+    daysHereAchievements.push(def);
   } else if (def.criteria.type === "ap_threshold") {
     apThresholdAchievements.push(def);
   } else if (def.criteria.type === "player_level") {
@@ -2634,6 +2675,10 @@ export function listAchievementsForCounter(
 
 export function listLoginStreakAchievements(): ReadonlyArray<AchievementDefinition> {
   return loginStreakAchievements;
+}
+
+export function listDaysHereAchievements(): ReadonlyArray<AchievementDefinition> {
+  return daysHereAchievements;
 }
 
 export function listApThresholdAchievements(): ReadonlyArray<AchievementDefinition> {

@@ -2,9 +2,9 @@ import { t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconTexture.js";
 import { MOSQUITO_EMOJI, mosquitoAssetUrl, mosquitoNeedsTwemoji } from "./flags.js";
 
-/** An open soccer Challenge, Mosquito Tag Call or community game, anchored at the player who raised it. */
+/** An open soccer Challenge, Mosquito Tag Call, community game or wave, anchored at the player who raised it. */
 export type GameCall = {
-  kind: "soccer" | "tag" | "community";
+  kind: "soccer" | "tag" | "community" | "wave";
   /** Player who raised it. */
   address: string;
   isSelf: boolean;
@@ -25,6 +25,8 @@ export type GameCall = {
     note: string;
     noteAddress: string;
   };
+  /** Name of the player who waves at this one. */
+  waving?: string;
 };
 
 export type GameCallAction = "accept" | "decline" | "join" | "start" | "cancel" | "watch";
@@ -44,8 +46,15 @@ export type GameCallButton = {
 
 /** Buttons for one card. Start keeps its place while disabled so Cancel never moves. */
 export function gameCallButtons(
-  call: Pick<GameCall, "kind" | "isSelf" | "party" | "joined" | "community">
+  call: Pick<GameCall, "kind" | "isSelf" | "party" | "joined" | "community" | "waving">
 ): GameCallButton[] {
+  if (call.kind === "wave") {
+    const name = call.waving ?? "";
+    return [
+      { action: "accept", label: t("wave.back"), ariaLabel: t("wave.ariaBack", { name }), tone: "go", disabled: false },
+      { action: "decline", label: "✕", ariaLabel: t("wave.ariaNoMore", { name }), tone: "quiet", disabled: false },
+    ];
+  }
   if (call.community) {
     const { mode, title } = call.community;
     const make = (action: GameCallAction, key: string, tone: "go" | "quiet"): GameCallButton => ({
@@ -104,16 +113,39 @@ export function gameCallButtons(
   ];
 }
 
-type Card = { el: HTMLDivElement; sig: string; half: number };
+type Card = { el: HTMLDivElement; sig: string; half: number; height: number };
 
-/** Space between a card and the side of the screen. */
+export const WAVE_EMOJI = "👋";
+
+/** Space between a card and the side of the screen, or the bars and buttons there. */
 const EDGE = 6;
+/** Space between a card and what its tail points at, and for one that hangs below the player. */
+const TAIL = 12;
+const BELOW = 28;
+/** The bars rarely change: how often to look where they are, while there are cards. */
+const LOOK_MS = 500;
+
+/** Where a card may be: between the bars, and clear of the round buttons in the corner. */
+export type CardRoom = { width: number; top: number; bottom: number; corner: { left: number; top: number } | null };
+
+/** How far to move a card with its tail at `x`, `y` so that all of it, its buttons too, can be reached. */
+export function cardShift(room: CardRoom, card: { half: number; height: number }, x: number, y: number, below = false): { x: number; y: number } {
+  const min = EDGE + card.half;
+  if (room.width <= 2 * min) return { x: 0, y: 0 };
+  const usual = below ? y + BELOW + card.height : y - TAIL;
+  const foot = Math.max(room.top + EDGE + card.height, Math.min(room.bottom - EDGE, usual));
+  const beside = room.corner && foot > room.corner.top - EDGE ? room.corner.left : room.width;
+  const at = Math.max(min, Math.min(beside - min, x));
+  return { x: at - x, y: foot - usual };
+}
 
 /** Cards above players with an open Challenge or Tag Call. Synced once per frame. */
 export class GameCallCards {
   readonly root: HTMLDivElement;
   private readonly cards = new Map<string, Card>();
   private handler: GameCallHandler | null = null;
+  private room: CardRoom = { width: 0, top: 0, bottom: 0, corner: null };
+  private lookedAt = -Infinity;
 
   constructor() {
     this.root = document.createElement("div");
@@ -127,7 +159,7 @@ export class GameCallCards {
   sync(calls: readonly GameCall[]): void {
     if (calls.length === 0 && this.cards.size === 0) return;
     const live = new Set<string>();
-    const width = this.root.clientWidth;
+    this.look();
     for (const call of calls) {
       const key = `${call.kind}:${call.community?.gameId ?? call.address}`;
       live.add(key);
@@ -135,19 +167,21 @@ export class GameCallCards {
       if (!card) {
         const el = document.createElement("div");
         this.root.appendChild(el);
-        card = { el, sig: "", half: 0 };
+        card = { el, sig: "", half: 0, height: 0 };
         this.cards.set(key, card);
       }
       const sig = `${call.isSelf}|${call.joined}|${call.party.join(",")}|${call.community?.mode}|${call.community?.note}`;
       if (card.sig !== sig) {
         card.sig = sig;
         this.fill(card.el, call);
-        card.half = (card.el.firstElementChild as HTMLElement).offsetWidth / 2;
+        const body = card.el.firstElementChild as HTMLElement;
+        card.half = body.offsetWidth / 2;
+        card.height = body.offsetHeight;
       }
       // The card stays on the screen; its tail keeps pointing at the player.
-      const min = EDGE + card.half;
-      const shift = Math.max(min, Math.min(width - min, call.x)) - call.x;
-      card.el.style.setProperty("--shift", `${width > 2 * min ? shift.toFixed(1) : 0}px`);
+      const shift = cardShift(this.room, card, call.x, call.y, call.community?.mode === "watch");
+      card.el.style.setProperty("--shift", `${shift.x.toFixed(1)}px`);
+      card.el.style.setProperty("--shift-y", `${shift.y.toFixed(1)}px`);
       card.el.style.transform = `translate(${call.x.toFixed(1)}px, ${call.y.toFixed(1)}px)`;
     }
     for (const [key, card] of this.cards) {
@@ -155,6 +189,25 @@ export class GameCallCards {
       card.el.remove();
       this.cards.delete(key);
     }
+  }
+
+  private look(): void {
+    const now = performance.now();
+    if (now - this.lookedAt < LOOK_MS) return;
+    this.lookedAt = now;
+    const hud = this.root.parentElement;
+    const own = this.root.getBoundingClientRect();
+    const seen = (query: string): DOMRect | null => {
+      const r = hud?.querySelector(query)?.getBoundingClientRect();
+      return r && r.width > 0 && r.height > 0 ? r : null;
+    };
+    const tools = seen(".player-menu__tools");
+    this.room = {
+      width: own.width,
+      top: (seen(".hud-top-wrap")?.bottom ?? own.top) - own.top,
+      bottom: (seen(".hud-bar")?.top ?? own.bottom) - own.top,
+      corner: tools && { left: tools.left - own.left, top: tools.top - own.top },
+    };
   }
 
   private fill(el: HTMLDivElement, call: GameCall): void {
@@ -173,11 +226,11 @@ export class GameCallCards {
       img.alt = "";
       icon.appendChild(img);
     } else {
-      icon.textContent = call.community?.icon ?? (call.kind === "tag" ? MOSQUITO_EMOJI : "⚽");
+      icon.textContent = call.community?.icon ?? { tag: MOSQUITO_EMOJI, wave: WAVE_EMOJI, soccer: "⚽", community: "" }[call.kind];
     }
     const title = document.createElement("span");
     title.className = "game-call__title";
-    title.textContent = call.community?.title ?? t(call.kind === "tag" ? "mosquitoTag.name" : "gameCall.soccer");
+    title.textContent = call.waving ?? call.community?.title ?? t(call.kind === "tag" ? "mosquitoTag.name" : "gameCall.soccer");
     head.append(icon, title);
     body.appendChild(head);
 

@@ -3,6 +3,7 @@
  * turn, clock, result, Rematch and the way out look the same in every game.
  */
 import { t } from "@nspace/i18n";
+import { CLOSE_ICON, layerOpened } from "../ui/window.js";
 import { GameFrame, limitFrames } from "./frame.js";
 import { localized, type AddonListEntry, type GameState, type Ref } from "./types.js";
 
@@ -64,7 +65,7 @@ export function statusText(s: GameState, secondsLeft: number): string {
 /**
  * What stands between the two faces. A game with points shows them all the time, with the clock
  * small beside the status line. Otherwise the clock is in the middle, and the games won once it is
- * over. Above that is the round, or without rounds the games won from the second game on.
+ * over. Above that is the round. The running score of the two is on their pictures.
  */
 export function middleText(s: GameState, secondsLeft: number): { over: string; big: string; small: string } {
   const playing = s.phase === "playing";
@@ -74,7 +75,7 @@ export function middleText(s: GameState, secondsLeft: number): { over: string; b
   const round = playing && typeof rounds === "number" && rounds > 1 ? t("games.round", { round: Number(turn), rounds }) : "";
   if (s.scores) return { over: round, big: score(s.scores), small: clock };
   if (s.phase === "result") return { over: "", big: score(s.wins), small: "" };
-  return { over: round || (playing && s.wins.p1 + s.wins.p2 > 0 ? score(s.wins) : ""), big: clock, small: "" };
+  return { over: round, big: clock, small: "" };
 }
 
 /**
@@ -90,6 +91,8 @@ export class GamePanel {
     p1: el("div", "game-panel__seat game-panel__seat--p1"),
     p2: el("div", "game-panel__seat game-panel__seat--p2"),
   };
+  /** Games won against each other. */
+  private readonly won: Record<Ref, HTMLElement> = { p1: el("b", "game-panel__won"), p2: el("b", "game-panel__won") };
   private readonly over = el("span", "game-panel__over");
   private readonly big = el("strong", "game-panel__big");
   private readonly status = el("span", "game-panel__status");
@@ -112,6 +115,7 @@ export class GamePanel {
   private drawn = "";
   private closed = false;
   private readonly timer: ReturnType<typeof setInterval>;
+  private readonly layerClosed: () => void;
 
   constructor(
     parent: HTMLElement,
@@ -125,7 +129,8 @@ export class GamePanel {
     const head = el("header", "game-panel__head");
     const icon = el("span", "game-panel__icon", addon.icon);
     icon.setAttribute("aria-hidden", "true");
-    const close = button("game-panel__close", "✕", () => host.close());
+    const close = button("game-panel__close", "", () => host.close());
+    close.innerHTML = CLOSE_ICON;
     close.setAttribute("aria-label", first.me ? t("games.leave") : t("games.stopWatching"));
     head.append(icon, el("h2", "game-panel__title", title), close);
     this.status.setAttribute("role", "status");
@@ -145,6 +150,8 @@ export class GamePanel {
     addEventListener("resize", this.onResize);
     addEventListener("keydown", this.onKey, true);
     addEventListener("blur", this.onBlur);
+    // The way out may ask first, so the panel itself says when it is gone.
+    this.layerClosed = layerOpened("game", () => (this.host.close(), true));
   }
 
   private async open(): Promise<void> {
@@ -254,6 +261,15 @@ export class GamePanel {
       e.classList.toggle("is-quiet", front.length > 0 && !front.includes(seat.ref));
       e.classList.toggle("is-away", !seat.here);
     }
+    // Once there is a score to keep. The end of a game without points has it in the middle.
+    const score = s.wins.p1 + s.wins.p2 > 0 && (s.phase !== "result" || s.scores !== null);
+    for (const { ref } of s.seats) {
+      const b = this.won[ref];
+      b.hidden = !score;
+      b.textContent = String(s.wins[ref]);
+      b.title = t("games.won", { count: s.wins[ref] });
+      b.setAttribute("aria-label", b.title);
+    }
     const sig = JSON.stringify(s.seats.map((x) => [x.ref, x.address, x.name]));
     if (sig === this.drawn) return;
     this.drawn = sig;
@@ -261,7 +277,9 @@ export class GamePanel {
       const pic = el("img", "");
       pic.alt = "";
       void this.host.picture(seat.address).then((url) => (pic.src = url));
-      this.seats[seat.ref].replaceChildren(pic, el("span", "game-panel__name", seat.name));
+      const face = el("span", "game-panel__face");
+      face.append(pic, this.won[seat.ref]);
+      this.seats[seat.ref].replaceChildren(face, el("span", "game-panel__name", seat.name));
     }
   }
 
@@ -300,6 +318,7 @@ export class GamePanel {
     removeEventListener("resize", this.onResize);
     removeEventListener("keydown", this.onKey, true);
     removeEventListener("blur", this.onBlur);
+    this.layerClosed();
     this.frame?.close();
     this.root.remove();
   }

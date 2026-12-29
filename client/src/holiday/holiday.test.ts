@@ -123,6 +123,7 @@ describe("mountHolidayDressing", () => {
       blockKeysInChunk: (ck) => (ck === "0,0" ? new Set(blocks.keys()) : new Set()),
       block: (k) => blocks.get(k),
       requestFrame: () => {},
+      requestAmbientFrame: () => {},
     });
     game = {
       overlayView: () => view(),
@@ -153,6 +154,31 @@ describe("mountHolidayDressing", () => {
     h.show(null);
     expect(hooks.size).toBe(0);
     expect(scene.children).toHaveLength(0);
+  });
+
+  it("asks for every frame only while fireworks fly", async () => {
+    const asked = { full: 0, slow: 0 };
+    const before = view;
+    view = () => ({
+      ...before(),
+      requestFrame: () => void asked.full++,
+      requestAmbientFrame: () => void asked.slow++,
+    });
+    const h = mountHolidayDressing(game);
+    const run = (from: number): typeof asked => {
+      Object.assign(asked, { full: 0, slow: 0 });
+      for (let i = 0; i < 10; i++) frame(from + i * 16);
+      return asked;
+    };
+    h.show({ theme: "new-year", fireworks: false });
+    await vi.waitFor(() => expect(hooks.size).toBe(1));
+    frame(1000);
+    expect(run(2000)).toEqual({ full: 0, slow: 10 });
+    h.show({ theme: "new-year", fireworks: true });
+    // The first rocket goes up after half a second and is over after three.
+    for (let i = 0; i < 60; i++) frame(3000 + i * 16);
+    expect(run(4000)).toEqual({ full: 10, slow: 0 });
+    h.destroy();
   });
 
   it("keeps the last room's decorations until the ring has taken them", async () => {

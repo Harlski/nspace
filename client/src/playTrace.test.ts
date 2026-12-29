@@ -97,6 +97,17 @@ describe("what is collected about play", () => {
     expect(v.slice(1, 6)).toEqual([10, 20, 120, 200, 0]);
     expect(v.slice(7)).toEqual([50, 20, 120, 200, 90]);
   });
+
+  it("says the view again after a lost connection, although it is the same", () => {
+    const s = setup();
+    s.trace.setOn(true);
+    s.wait(600);
+    s.wait(5000);
+    s.trace.newVisit();
+    s.wait(600);
+    s.wait(5000);
+    expect(s.sent.map((b) => b.v?.slice(1))).toEqual([[10, 20, 120, 200, 0], [10, 20, 120, 200, 0]]);
+  });
 });
 
 it("leaves out points on a straight line, but never a click", () => {
@@ -112,9 +123,9 @@ it("names windows after the code, not after what is in them", () => {
   el.className = "rooms-modal__dialog rooms-modal__dialog--catalog";
   expect(windowName(el)).toBe("rooms-modal");
   const shell = document.createElement("div");
-  shell.className = "external-visit-confirm sound-modal";
+  shell.className = "gw sound-modal";
   shell.append(el);
-  el.className = "external-visit-confirm__dialog sound-modal__dialog--feedback";
+  el.className = "gw__panel";
   expect(windowName(el)).toBe("sound-modal");
   el.className = "";
   expect(windowName(el)).toBeNull();

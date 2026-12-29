@@ -4,7 +4,6 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test, { mock } from "node:test";
-import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 
 import { ADMIN_ADDRESSES } from "../src/config.js";
@@ -25,6 +24,7 @@ import type { TerrainProps } from "../src/grid.js";
 import { copyRoom } from "../src/land/roomCopy.js";
 import { CHAMBER_ROOM_ID } from "../src/roomLayouts.js";
 import { addClient, getRoomLayoutSnapshot, startRoomTick } from "../src/rooms.js";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
 const EAST = { vx: 5, vz: 0 };
 const ORIGIN = { x: 0, z: 0 };
@@ -250,7 +250,7 @@ test("in a room: build, walk into it, move, delete", async () => {
   assert.equal(dice().length, 0);
 
   const { minX, maxX, minZ, maxZ } = getRoomLayoutSnapshot(roomId)!.roomBounds;
-  for (let x = minX; x <= maxX && !owner.last("error"); x++) {
+  for (let x = minX; x <= maxX && owner.last("error")?.code !== "dice_limit"; x++) {
     for (let z = minZ; z <= maxZ; z++) await send(owner, { type: "placeDie", x, z });
   }
   assert.equal(dice().length, MAX_DICE);
@@ -261,7 +261,7 @@ test("in a room: build, walk into it, move, delete", async () => {
 });
 
 // A run that fails halfway leaves its room behind, until the owner may not make another one.
-const roomsFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "rooms.json");
+const roomsFile = path.join(DATA_FOLDER, "rooms.json");
 const roomsBefore = fs.existsSync(roomsFile) ? fs.readFileSync(roomsFile) : null;
 
 // The world's own timers would keep this file running. The result is already out by then.

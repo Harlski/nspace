@@ -107,5 +107,54 @@ test("a visit leaves what a replay needs in the Event Log", async (t) => {
   assert.equal(log[log.length - 1]!.kind, "session_end");
 });
 
+test("a refused block says why, and frantic clicking is told once", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "refused-build-"));
+  const before = process.env.EVENT_LOG_DIR;
+  process.env.EVENT_LOG_DIR = dir;
+  t.after(() => {
+    if (before === undefined) delete process.env.EVENT_LOG_DIR;
+    else process.env.EVENT_LOG_DIR = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const join = (address: string, flags: { streamObserver?: boolean } = {}) => {
+    const sock = new FakeSocket();
+    addClient(HUB_ROOM_ID, sock as unknown as WebSocket, address, { x: 0, z: 0 }, flags);
+    const { x, z } = sock.sent.find((m) => m.type === "welcome")!.self as { x: number; z: number };
+    return { sock, x: Math.round(x), z: Math.round(z) };
+  };
+  const me = "NQ07 TESTREFUSEDBUILD00000000000001";
+  // Everyone comes back to the same tile. A stream viewer is not visible, so is not given away.
+  const unseen = join("NQ07 TESTREFUSEDBUILD00000000000003", { streamObserver: true });
+  const other = join("NQ07 TESTREFUSEDBUILD00000000000002");
+  const { sock, x, z } = join(me);
+  assert.deepEqual([unseen.x, unseen.z, other.x, other.z], [x, z, x, z]);
+  const place = async (px: number, pz: number, waitMs = 250): Promise<void> => {
+    sock.emit("message", JSON.stringify({ type: "placeBlock", x: px, z: pz }));
+    await new Promise((r) => setTimeout(r, waitMs));
+  };
+  const codes = () => sock.sent.filter((m) => m.type === "error").map((m) => m.code);
+
+  await place(x, z);
+  unseen.sock.close();
+  await place(x, z);
+  other.sock.close();
+  await place(x, z);
+  assert.deepEqual(codes(), ["place_blocked", "place_player", "place_own_tile"]);
+  await place(x + 40, z);
+  assert.deepEqual(codes().slice(3), ["place_too_far"]);
+  // Five at once are fine.
+  for (let i = 0; i < 8; i++) await place(x + 4, z + (i < 3 ? 0 : 1), 10);
+  assert.deepEqual(codes().slice(4), ["place_too_fast"]);
+  sock.close();
+
+  const why = fs
+    .readdirSync(dir)
+    .flatMap((f) => fs.readFileSync(path.join(dir, f), "utf8").trim().split("\n"))
+    .map((l) => JSON.parse(l) as EventRecord)
+    .filter((r) => r.address === me && r.kind === "refused")
+    .map((r) => r.payload!.why);
+  assert.deepEqual(why, codes());
+});
+
 // The rooms module keeps timers running.
 test.after(() => setTimeout(() => process.exit(), 100));

@@ -1,19 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { checkStoreFile } from "./storeGuard.js";
 import {
   invalidateStreamObserverAllowlistCache,
 } from "./streamObserverAllowlist.js";
 import { DEFAULT_LAND_PRICING, type LandPricing } from "./land/pricing.js";
 import { normalizeStreamObserverAddressesField } from "./walletAddresses.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 function storeFilePath(): string {
   return process.env.ADMIN_RUNTIME_SETTINGS_FILE
     ? path.resolve(process.env.ADMIN_RUNTIME_SETTINGS_FILE)
-    : path.join(__dirname, "..", "data", "admin-runtime-settings.json");
+    : path.join(DATA_FOLDER, "admin-runtime-settings.json");
 }
 
 export type AdminRuntimeSettings = {
@@ -49,10 +47,13 @@ export type AdminRuntimeSettings = {
   landMode: LandModeSetting | null;
   /** Paid membership: `off`, `admin` (admins only, for testing) or `on`. Off until an admin opens it. */
   membershipMode: ShaperModeSetting;
-  /** Friends and parties, homes, and experiences (`connected/access.ts`). Off until an admin opens them. */
+  /** Friends and parties, homes, experiences and the World map (`connected/access.ts`). Off until an admin opens them. */
   friendsMode: ShaperModeSetting;
   homesMode: ShaperModeSetting;
   coursesMode: ShaperModeSetting;
+  atlasMode: ShaperModeSetting;
+  /** Undo while building: like `shaperMode`, falling back to deploy env `BUILD_UNDO_ENABLED`. */
+  buildUndoMode: BuildUndoModeSetting | null;
   /** Land: what rooms without a price of their own charge. Set in `/admin/land`. */
   landDefaults: LandPricing;
   /** The Public Rooms hall (`directory`) and its Commons door. On by default. */
@@ -70,12 +71,14 @@ export type AdminRuntimeSettings = {
   playTraceEnabled: boolean;
   /** An AI service may read how people play when an admin asks it to (ADR 0033). */
   aiReviewEnabled: boolean;
+  /** Players can block a person (`playerBlocks.ts`). */
+  playerBlocksEnabled: boolean;
 };
 
 /** Plain switches that are off until an admin turns them on. */
-export const REPLAY_SWITCHES = ["roomRecordingEnabled", "playTraceEnabled", "aiReviewEnabled"] as const;
+export const PLAIN_SWITCHES = ["roomRecordingEnabled", "playTraceEnabled", "aiReviewEnabled", "playerBlocksEnabled"] as const;
 
-export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode"] as const;
+export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode", "atlasMode"] as const;
 export type ConnectedModeKey = (typeof CONNECTED_MODES)[number];
 
 /** `auto` follows the clock, `fast` is a one-minute day for testing, the rest stand still. */
@@ -104,6 +107,7 @@ export function parseShaperModeSetting(v: unknown): ShaperModeSetting | null {
 }
 
 export type LandModeSetting = ShaperModeSetting;
+export type BuildUndoModeSetting = ShaperModeSetting;
 
 export const parseLandModeSetting: (v: unknown) => LandModeSetting | null = parseShaperModeSetting;
 
@@ -120,6 +124,8 @@ const DEFAULTS: AdminRuntimeSettings = {
   friendsMode: "off",
   homesMode: "off",
   coursesMode: "off",
+  atlasMode: "off",
+  buildUndoMode: null,
   landDefaults: DEFAULT_LAND_PRICING,
   publicRoomsHallEnabled: true,
   holidayMode: "auto",
@@ -127,6 +133,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   roomRecordingEnabled: false,
   playTraceEnabled: false,
   aiReviewEnabled: false,
+  playerBlocksEnabled: false,
 };
 
 type StoreFile = { settings: AdminRuntimeSettings };
@@ -176,6 +183,7 @@ function readStore(): StoreFile {
     for (const key of CONNECTED_MODES) {
       merged[key] = parseShaperModeSetting((s as AdminRuntimeSettings)[key]) ?? DEFAULTS[key];
     }
+    merged.buildUndoMode = parseShaperModeSetting((s as AdminRuntimeSettings).buildUndoMode);
     merged.landDefaults = { ...DEFAULT_LAND_PRICING, ...(s as Partial<AdminRuntimeSettings>).landDefaults };
     merged.publicRoomsHallEnabled =
       (s as AdminRuntimeSettings).publicRoomsHallEnabled !== false;
@@ -183,7 +191,7 @@ function readStore(): StoreFile {
       parseHolidayModeSetting((s as AdminRuntimeSettings).holidayMode) ?? DEFAULTS.holidayMode;
     merged.dayNightMode =
       parseDayNightModeSetting((s as AdminRuntimeSettings).dayNightMode) ?? DEFAULTS.dayNightMode;
-    for (const key of REPLAY_SWITCHES) merged[key] = (s as AdminRuntimeSettings)[key] === true;
+    for (const key of PLAIN_SWITCHES) merged[key] = (s as AdminRuntimeSettings)[key] === true;
     return { settings: merged };
   } catch {
     checkStoreFile(storeFilePath());
@@ -233,6 +241,10 @@ export function getConnectedModeSetting(key: ConnectedModeKey): ShaperModeSettin
   return hotSettings()[key];
 }
 
+export function getBuildUndoModeSetting(): BuildUndoModeSetting | null {
+  return hotSettings().buildUndoMode;
+}
+
 export function getLandDefaults(): LandPricing {
   return hotSettings().landDefaults;
 }
@@ -259,6 +271,10 @@ export function isPlayTraceEnabled(): boolean {
 
 export function isAiReviewEnabled(): boolean {
   return hotSettings().aiReviewEnabled;
+}
+
+export function isPlayerBlocksEnabled(): boolean {
+  return hotSettings().playerBlocksEnabled;
 }
 
 export function getAdminRuntimeSettings(): AdminRuntimeSettings {
@@ -303,6 +319,9 @@ export function patchAdminRuntimeSettings(
   for (const key of CONNECTED_MODES) {
     if (patch[key] !== undefined) next[key] = parseShaperModeSetting(patch[key]) ?? cur[key];
   }
+  if (patch.buildUndoMode !== undefined) {
+    next.buildUndoMode = parseShaperModeSetting(patch.buildUndoMode);
+  }
   if (patch.publicRoomsHallEnabled !== undefined) {
     next.publicRoomsHallEnabled = Boolean(patch.publicRoomsHallEnabled);
   }
@@ -312,7 +331,7 @@ export function patchAdminRuntimeSettings(
   if (patch.dayNightMode !== undefined) {
     next.dayNightMode = parseDayNightModeSetting(patch.dayNightMode) ?? cur.dayNightMode;
   }
-  for (const key of REPLAY_SWITCHES) if (patch[key] !== undefined) next[key] = patch[key] === true;
+  for (const key of PLAIN_SWITCHES) if (patch[key] !== undefined) next[key] = patch[key] === true;
   writeStore({ settings: next });
   if (patch.streamObserverAddresses !== undefined) {
     invalidateStreamObserverAllowlistCache();

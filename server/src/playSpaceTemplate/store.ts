@@ -1,18 +1,17 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { isInviteLobbyRoomId } from "../directInvite/config.js";
 import {
   type BuildShell,
   buildShellFromLegacyPlaySpaceLayout,
 } from "./buildShell.js";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.WORLD_STATE_DIR
   ? path.resolve(process.env.WORLD_STATE_DIR)
-  : path.join(__dirname, "..", "..", "data");
+  : DATA_FOLDER;
 const TEMPLATES_FILE = path.join(DATA_DIR, "play-space-templates.json");
 
 export const DEFAULT_TEMPLATE_DISPLAY_NAME = "Default lounge";

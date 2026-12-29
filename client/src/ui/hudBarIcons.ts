@@ -1,5 +1,6 @@
 /** Line icons for the Bottom Bar and its Player Menu (24px grid, drawn with currentColor). */
 const ICONS = {
+  atlas: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5L16 8ZM12 3v1M3 12h1M20 12h1M12 20v1"/>',
   friends: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 5 0 0 1 13 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14c2.3.7 3.5 2.5 3.5 5v1"/>',
   homes: '<path d="m3 11 9-8 9 8M5 10v10h14V10M9 13l3-2 3 2v3l-3 2-3-2Z"/>',
   courses: '<path d="M5 21V4l4-1 6 2 5-1v10l-5 1-6-2-4 1M5 9l4-1 6 2 5-1M10 4v9M15 6v8"/>',
@@ -20,6 +21,7 @@ const ICONS = {
   "get-wallet": '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4V7Zm0 0 11-3v3"/><path d="M16 13.5h.01"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>',
   privacy: '<path d="M12 3 5 6v5.5c0 4.3 2.9 7.8 7 9.5 4.1-1.7 7-5.2 7-9.5V6l-7-3Z"/><path d="m9 12 2.2 2.2L15.2 10"/>',
+  blocked: '<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>',
   logout: '<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>',
   leave: '<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>',
 } as const;

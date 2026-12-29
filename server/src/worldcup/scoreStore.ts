@@ -17,10 +17,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "..", "data");
+const DATA_DIR = DATA_FOLDER;
 
 /** Resolved lazily so WORLDCUP_SCORES_FILE (tests / ops) can override the location. */
 function scoresFile(): string {

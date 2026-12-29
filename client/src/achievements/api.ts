@@ -1,4 +1,6 @@
 import { apiUrl } from "../net/apiBase.js";
+import { answerLimit } from "../net/answerLimit.js";
+import { createAccountMemory } from "../auth/accountMemory.js";
 import { loadCachedSession } from "../auth/session.js";
 
 export type AchievementProgress = {
@@ -44,43 +46,35 @@ export type AchievementUnlockMessage = {
 
 const ACHIEVEMENTS_SESSION_CACHE_MS = 60_000;
 
-let achievementsFetchInflight: Promise<AchievementMeResponse | null> | null =
-  null;
-let achievementsSessionCache: AchievementMeResponse | null = null;
-let achievementsSessionCachedAt = 0;
+const memory = createAccountMemory(async (token): Promise<AchievementMeResponse> => {
+  const r = await fetch(apiUrl("/api/achievements/me"), {
+    headers: { authorization: `Bearer ${token}` },
+    signal: answerLimit(),
+  });
+  if (!r.ok) throw new Error(`achievements_${r.status}`);
+  return (await r.json()) as AchievementMeResponse;
+});
 
-/** Clears the in-memory achievements snapshot (call after unlocks). */
-export function invalidateAchievementsCache(): void {
-  achievementsSessionCache = null;
-  achievementsSessionCachedAt = 0;
+function sessionToken(): string | null {
+  return loadCachedSession()?.token ?? null;
+}
+
+/** The server said that something changed: `change` puts it into the list we remember. */
+export function achievementsChanged(
+  change: (known: AchievementMeResponse) => AchievementMeResponse
+): void {
+  memory.changed(change);
+}
+
+/** What {@link fetchMyAchievements} last got for this account, however old. */
+export function lastKnownAchievements(): AchievementMeResponse | null {
+  return memory.known(sessionToken())?.data ?? null;
 }
 
 export async function fetchMyAchievements(opts?: {
   force?: boolean;
 }): Promise<AchievementMeResponse | null> {
-  const token = loadCachedSession()?.token ?? null;
+  const token = sessionToken();
   if (!token) return null;
-  const force = opts?.force === true;
-  const now = Date.now();
-  if (
-    !force &&
-    achievementsSessionCache &&
-    now - achievementsSessionCachedAt < ACHIEVEMENTS_SESSION_CACHE_MS
-  ) {
-    return achievementsSessionCache;
-  }
-  if (achievementsFetchInflight) return achievementsFetchInflight;
-  achievementsFetchInflight = (async () => {
-    const r = await fetch(apiUrl("/api/achievements/me"), {
-      headers: { authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) return null;
-    const payload = (await r.json()) as AchievementMeResponse;
-    achievementsSessionCache = payload;
-    achievementsSessionCachedAt = Date.now();
-    return payload;
-  })().finally(() => {
-    achievementsFetchInflight = null;
-  });
-  return achievementsFetchInflight;
+  return memory.get(token, opts?.force ? 0 : ACHIEVEMENTS_SESSION_CACHE_MS).catch(() => null);
 }

@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import type { BuildShell } from "../playSpaceTemplate/buildShell.js";
 import {
@@ -9,11 +8,11 @@ import {
   isValidTutorialTemplateSourceRoom,
 } from "./bootstrapShell.js";
 import type { RoomBackgroundNeutral } from "../roomRegistry.js";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.WORLD_STATE_DIR
   ? path.resolve(process.env.WORLD_STATE_DIR)
-  : path.join(__dirname, "..", "..", "data");
+  : DATA_FOLDER;
 const TEMPLATES_FILE = path.join(DATA_DIR, "tutorial-templates.json");
 
 export const DEFAULT_TUTORIAL_TEMPLATE_NAME = "Default tutorial";

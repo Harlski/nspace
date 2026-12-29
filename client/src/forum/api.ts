@@ -1,5 +1,6 @@
 /** Typed client for `/api/forum/*`, shared by the in-game panel and the `/forum` page. */
 import { apiUrl } from "../net/apiBase.js";
+import { answerLimit } from "../net/answerLimit.js";
 
 export const FORUM_CATEGORIES = ["news", "general", "ideas", "bugs", "builds"] as const;
 export type ForumCategory = (typeof FORUM_CATEGORIES)[number];
@@ -144,6 +145,8 @@ export function createForumApi(getToken: () => string) {
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        // Asking again is safe. Writing again could post twice.
+        signal: method === "GET" ? answerLimit() : undefined,
       });
     } catch {
       throw new ForumError("offline");

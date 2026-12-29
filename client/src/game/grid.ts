@@ -745,6 +745,9 @@ class TerrainOpenHeap {
 /**
  * Same rules as server `pathfindTerrain` (including ramp entry from low side only);
  * second coordinate is world Z (`FloorTile.y`). Floor layer uses cardinal steps only.
+ *
+ * With `beside` the goal is the nearest open tile next to `tx,tz`, floor or block top (only here,
+ * the server gets the tile that was found).
  */
 export function pathfindTerrain(
   sx: number,
@@ -758,7 +761,8 @@ export function pathfindTerrain(
   roomId: string,
   baseRemoved?: ReadonlySet<string> | null,
   moverCtx?: PathfindMoverContext | null,
-  noWalkFloor?: ReadonlySet<string> | null
+  noWalkFloor?: ReadonlySet<string> | null,
+  beside = false
 ): { x: number; z: number; layer: 0 | 1 }[] | null {
   const fw = (x: number, z: number): boolean =>
     moverCtx
@@ -784,11 +788,20 @@ export function pathfindTerrain(
           noWalkFloor
         );
 
-  const goalOk =
-    goalLayer === 0
-      ? fw(tx, tz)
-      : level1SurfaceOpen(placed, tx, tz);
-  if (!goalOk) {
+  const goals = new Set<number>();
+  const addGoal = (x: number, z: number, layer: 0 | 1): void => {
+    const open = layer === 0 ? fw(x, z) : level1SurfaceOpen(placed, x, z);
+    if (open) goals.add(terrainNodeId(x, z, layer));
+  };
+  if (beside) {
+    for (const [dx, dz] of DIRS4) {
+      addGoal(tx + dx, tz + dz, 0);
+      addGoal(tx + dx, tz + dz, 1);
+    }
+  } else {
+    addGoal(tx, tz, goalLayer);
+  }
+  if (goals.size === 0) {
     return null;
   }
 
@@ -799,7 +812,6 @@ export function pathfindTerrain(
   }
 
   const startKey = terrainNodeId(sx, sz, startLayer);
-  const goalKey = terrainNodeId(tx, tz, goalLayer);
 
   // A* (unit step cost, Manhattan heuristic): every move is one cardinal tile step, so the
   // heuristic is consistent and the result is still a shortest route, while far goals in big
@@ -909,11 +921,9 @@ export function pathfindTerrain(
   // draining every tile reachable from the start (~140 ms in the Commons) on each click.
   // Moves are symmetric (floor steps, ramps up/down, level-1 steps), so the pocket the
   // goal can reach is exactly the set of tiles that can reach the goal.
-  let probeActive = startKey !== goalKey;
-  const probeSeen = new Set<number>([goalKey]);
-  const probeQueue: { x: number; z: number; layer: 0 | 1 }[] = [
-    { x: tx, z: tz, layer: goalLayer },
-  ];
+  let probeActive = !goals.has(startKey);
+  const probeSeen = new Set<number>(goals);
+  const probeQueue: { x: number; z: number; layer: 0 | 1 }[] = [...goals].map(terrainNodeFromId);
   let probeHead = 0;
   const probeVisit = (nk: number, nx: number, nz: number, layer: 0 | 1): void => {
     if (probeSeen.has(nk)) return;
@@ -934,7 +944,7 @@ export function pathfindTerrain(
     const ck = terrainNodeId(cur.x, cur.z, cur.layer);
     if (closed.has(ck) || gScore.get(ck) !== cur.g) continue;
     closed.add(ck);
-    if (ck === goalKey) {
+    if (goals.has(ck)) {
       const out: { x: number; z: number; layer: 0 | 1 }[] = [];
       let k: number | null = ck;
       while (k !== null) {

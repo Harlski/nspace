@@ -4,6 +4,7 @@ import {
   AUTO_RECONNECT_WINDOW_MS,
   autoReconnectWelcomeDeadlineMs,
   nextAutoReconnectDelayMs,
+  quietReconnectDelayMs,
 } from "./reconnectPolicy.js";
 
 describe("reconnect policy", () => {
@@ -36,5 +37,20 @@ describe("reconnect policy", () => {
   it("gives up once the window is over", () => {
     expect(nextAutoReconnectDelayMs("closed", true)).toBeNull();
     expect(nextAutoReconnectDelayMs("timedOut", true)).toBeNull();
+  });
+
+  it("does not let everybody back in at once after a restart", () => {
+    const inOneSecond = (waits: number[]): number =>
+      Math.max(...waits.map((a) => waits.filter((b) => b >= a && b < a + 1000).length));
+    for (const wait of [() => nextAutoReconnectDelayMs("closed", false)!, () => quietReconnectDelayMs(0)]) {
+      expect(inOneSecond(Array.from({ length: 1000 }, wait))).toBeLessThan(450);
+    }
+  });
+
+  it("keeps trying behind the Reconnect offer, at most 12 s apart", () => {
+    for (let n = 0; n < 1000; n += 1) {
+      expect(quietReconnectDelayMs(n)).toBeGreaterThanOrEqual(1000);
+      expect(quietReconnectDelayMs(n)).toBeLessThanOrEqual(12_000);
+    }
   });
 });

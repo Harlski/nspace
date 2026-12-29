@@ -43,6 +43,7 @@ const PLAYED: ReadonlySet<string> = new Set([
   "matchPortalRemove",
   "worldcupLeaderboard",
   "mineBurst",
+  "wave",
   "mosquitoTag",
   "cosmeticDeployed",
   "achievementCelebration",

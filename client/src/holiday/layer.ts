@@ -331,6 +331,11 @@ export class HolidayLayer {
     return growing || !f.reducedMotion;
   }
 
+  /** A rocket or its sparks are in the air. */
+  get bursting(): boolean {
+    return this.fireworks.visible && this.uniforms.uBurst.value.some((b) => b.w >= 0);
+  }
+
   private applyRing(f: HolidayFrame): void {
     const u = this.uniforms;
     const w = f.ring?.warp;

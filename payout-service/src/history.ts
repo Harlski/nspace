@@ -13,6 +13,7 @@ type SnapshotJob = {
   createdAt: number;
   status: string;
   tileKey?: string;
+  priority?: boolean;
 };
 
 export const MANUAL_BULK_PAYOUT_TX_MESSAGE =
@@ -425,7 +426,8 @@ function isActivePendingStatus(status: string): boolean {
 export function isMiningHeldPendingJob(job: SnapshotJob): boolean {
   return isMiningPayoutHeldForBannedWallet(
     job.recipientAddress,
-    typeof job.tileKey === "string" ? job.tileKey : ""
+    typeof job.tileKey === "string" ? job.tileKey : "",
+    job.priority
   );
 }
 

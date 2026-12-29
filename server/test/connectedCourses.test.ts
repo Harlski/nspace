@@ -556,3 +556,20 @@ test("starts at once when nobody else is there to wait for", () => {
   w.op("OWNER", "join");
   assert.ok(w.courses.isPlaying("ADA") && w.courses.isPlaying("OWNER"));
 });
+
+test("tells the World map what there is to play, and when somebody is at it", () => {
+  const w = new World();
+  w.enter("OWNER", "ADA");
+  const now = () => w.courses.activity(w.roomId);
+  assert.equal(now(), null);
+  w.op("OWNER", "save", { rev: 0, course: { name: "Hop", parts: [spawn("s", 0, 0), finish(4, 0)] } });
+  w.op("OWNER", "test");
+  assert.equal(now(), null, "a draft and a try are the owner's own");
+  w.op("OWNER", "leave");
+  w.publish({ name: "Hop", minPlayers: 1, maxPlayers: 4, parts: [spawn("s", 0, 0), spawn("t", 0, 1), finish(4, 0)] });
+  assert.deepEqual(now(), { name: "Hop", phase: "available", players: 0 });
+  w.op("ADA", "join");
+  assert.deepEqual(now(), { name: "Hop", phase: "open", players: 1 });
+  w.op("OWNER", "join");
+  assert.deepEqual(now(), { name: "Hop", phase: "live", players: 2 });
+});

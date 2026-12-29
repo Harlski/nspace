@@ -1,7 +1,6 @@
 import nimiqIconsData from "nimiq-icons/icons.json";
 import * as THREE from "three";
 import {
-  ACHIEVEMENT_CELEBRATION_DURATION_MS,
   ACHIEVEMENT_CELEBRATION_ICON_COLOR,
   ACHIEVEMENT_CELEBRATION_POP_MS,
   celebrationOpacity,
@@ -111,6 +110,7 @@ export type AchievementCelebrationSprite = {
   sprite: THREE.Sprite;
   material: THREE.SpriteMaterial;
   startedAt: number;
+  durationMs: number;
 };
 
 export type AchievementCelebrationLayout = {
@@ -125,7 +125,8 @@ export function spawnAchievementCelebrationSprite(
   layout: AchievementCelebrationLayout,
   address: string,
   id: number,
-  startedAt: number
+  startedAt: number,
+  durationMs: number
 ): AchievementCelebrationSprite {
   const material = new THREE.SpriteMaterial({
     map: texture,
@@ -145,6 +146,7 @@ export function spawnAchievementCelebrationSprite(
     sprite,
     material,
     startedAt,
+    durationMs,
   };
 }
 
@@ -155,7 +157,7 @@ export function updateAchievementCelebrationSprite(
   layout: AchievementCelebrationLayout
 ): boolean {
   const elapsed = now - entry.startedAt;
-  const progress = elapsed / ACHIEVEMENT_CELEBRATION_DURATION_MS;
+  const progress = elapsed / entry.durationMs;
   if (progress >= 1) return false;
   const popProgress = Math.min(1, elapsed / ACHIEVEMENT_CELEBRATION_POP_MS);
   const scaleMul = celebrationPopScale(popProgress);

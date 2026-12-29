@@ -62,7 +62,7 @@ export class WorldcupMovementModeToggle {
     btn.type = "button";
     btn.style.cssText =
       "border:1px solid rgba(255,255,255,0.18);background:rgba(15,17,23,0.82);" +
-      "border-radius:8px;padding:0.22rem 0.55rem;font-size:0.72rem;font-weight:700;" +
+      "border-radius:8px;min-width:52px;min-height:40px;padding:0 0.7rem;font-size:0.8rem;font-weight:700;" +
       "cursor:pointer;color:#f4f5f7;font-family:inherit;letter-spacing:0.02em;" +
       "box-shadow:0 2px 12px rgba(0,0,0,0.28);backdrop-filter:blur(8px);";
     btn.addEventListener("click", () => {

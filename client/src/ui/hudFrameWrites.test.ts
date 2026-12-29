@@ -17,7 +17,6 @@ describe("HUD writes from the game loop", () => {
     return found;
   };
   const enter = (): HTMLElement => el(".hud-portal-enter");
-  const set = (): HTMLElement => el(".hud-teleporter-set");
   const count = (): HTMLElement => el(".hud-player-count");
 
   beforeEach(() => {
@@ -25,7 +24,7 @@ describe("HUD writes from the game loop", () => {
     document.body.innerHTML = `<div id="app"></div>`;
     hud = createHud(el("#app"));
     writes = new MutationObserver(() => {});
-    for (const node of [enter(), set(), count()]) {
+    for (const node of [enter(), count()]) {
       writes.observe(node, {
         attributes: true,
         characterData: true,
@@ -38,7 +37,6 @@ describe("HUD writes from the game loop", () => {
   it("leaves the page alone when nothing changed", () => {
     const frame = (): void => {
       hud.setPortalEnterLabel("Watch");
-      hud.setTeleporterSetVisible(true);
       hud.setPlayerCount(12, 5);
     };
     frame();
@@ -80,16 +78,6 @@ describe("HUD writes from the game loop", () => {
     enter().textContent = "Regarder";
     hud.setPortalEnterLabel("Watch");
     expect(enter().textContent).toBe("Watch");
-  });
-
-  it("shows and hides the teleporter Set button, also after other code changed it", () => {
-    for (const visible of [false, true, true, false, false, true]) {
-      hud.setTeleporterSetVisible(visible);
-      expect(set().hidden).toBe(!visible);
-    }
-    set().hidden = true;
-    hud.setTeleporterSetVisible(true);
-    expect(set().hidden).toBe(false);
   });
 
   it("updates the player count when either number changes", () => {

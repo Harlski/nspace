@@ -1,5 +1,4 @@
 import {
-  blockColorRgbToHueDeg,
   clampColorRgb,
   clampCubeRotStep,
   cubeRotStepLabel,
@@ -9,17 +8,11 @@ import {
   clampPyramidBaseScale,
   clampSphereRadiusScale,
   DEFAULT_BLOCK_COLOR_RGB,
-  formatColorRgbHex,
-  hueDegToBlockColorRgb,
   isPlainCubeTerrain,
   normalizeBlockPrismParts,
   resolveBlockColorRgb,
   resolveTeleporterPillarColorRgb,
   TELEPORTER_DEFAULT_PILLAR_COLOR_RGB,
-  roomBgColorFromRgb,
-  roomBgHueDegToRgb,
-  ROOM_BG_NEUTRAL_RGB,
-  type RoomBgNeutralId,
 } from "../game/blockStyle.js";
 // worldcup: seasonal soccer (feature-flagged, deletable). Country names also label the year-round profile flag chip.
 import { WORLDCUP_ENABLED as WORLDCUP_ENABLED_CLIENT } from "../worldcup/config.js";
@@ -43,7 +36,9 @@ import {
   mosquitoAssetUrl,
   mosquitoNeedsTwemoji,
 } from "./flags.js";
+import { visitDaysText } from "./visitDays.js";
 import { GameCallCards, type GameCall, type GameCallHandler } from "./gameCallCards.js";
+import { createNotes } from "./notes.js";
 import { ACTION_WHEEL_EMOTES } from "./emoteWheelEmotes.js";
 import { profileFlagChipLabels } from "./profileFlagChip.js";
 import { cleanUsernameInput, USERNAME_MAX_LEN } from "../auth/usernameConstants.js";
@@ -63,6 +58,7 @@ import type { PlayerState } from "../types.js";
 import {
   BILLBOARD_ADVERTS_CATALOG,
   BILLBOARD_MAX_ADVERT_SLOTS,
+  billboardPictureUrl,
 } from "../game/billboardAdvertsCatalog.js";
 import { BILLBOARD_VERTICAL_PLACEMENT_TEMP_DISABLED } from "../game/billboardPlacementFlags.js";
 import {
@@ -80,7 +76,6 @@ import {
 import type {
   BillboardState,
   ObstacleProps,
-  RoomBackgroundNeutral,
 } from "../net/ws.js";
 import { DESIGN_HEIGHT, DESIGN_WIDTH } from "../game/constants.js";
 import { HUB_ROOM_ID, normalizeRoomId } from "../game/roomLayouts.js";
@@ -95,13 +90,13 @@ import {
   rankWhisperCandidates,
   cycleWhisperDestination,
   findExactWhisperCandidate,
+  isLastWhisperDestination,
   compactWhisperAddress,
   WHISPER_PICKER_DEFAULT_LIMIT,
   type WhisperCandidate,
 } from "./whisperRecipients.js";
 import { remotePlayerIsNpc } from "../remotePlayerNpc.js";
 import {
-  NIMIQ_WALLET_URL,
   TELEGRAM_URL,
   X_URL,
   nimiqWalletRecipientDeepLink,
@@ -115,6 +110,7 @@ import {
   type OtherPlayerMenuPanelId,
   type OtherPlayerMenuRow,
 } from "./otherPlayerMenuModel.js";
+import { blockPerson, canBlock, hasBlocked, onBlockedPeople, unblockPerson } from "./blockedPeople.js";
 import { nimiqHexLoaderSvg } from "./nimiqHexLoader.js";
 import {
   getMobilePlayViewportSize,
@@ -129,8 +125,11 @@ import {
 import { shouldUseMobileBrowserPlay } from "./mobileBrowserPlay.js";
 import type { OverlayBackStack } from "./overlayBackStack.js";
 import { runJobsWhenIdle } from "./idleJobs.js";
+import { createPanelIntent } from "./panelIntent.js";
+import { quietRefresh } from "./quietRefresh.js";
 import { createOnlinePlayersMenu } from "./onlinePlayersMenu.js";
 import type { OnlinePlayerWire } from "../net/ws.js";
+import { answerLimit } from "../net/answerLimit.js";
 import {
   createObjectPrefabAuthoringUi,
   nimToLunaString,
@@ -147,30 +146,20 @@ import {
   type BuildDockContextParamId,
   type BuildDockContextTool,
 } from "./buildDockContextParams.js";
-import {
-  attachPaletteHueRingArrowKeys,
-  attachPaletteHueRingPointerHandlers,
-  createPaletteHueRing,
-  PALETTE_HUE_RING_BAND,
-  PALETTE_HUE_RING_CORE,
-} from "./paletteHueRing.js";
-import {
-  attachPaletteHueRingHexPopover,
-  attachPaletteHueHexTrigger,
-  closePaletteHueHexPopover,
-  isPaletteHueHexPopoverTyping,
-} from "./paletteHueHexPopover.js";
-import {
-  attachPaletteSvPickerHandlers,
-  createPaletteSvPicker,
-  setPaletteSvPickerRgb,
-} from "./paletteSvPicker.js";
+import { createColorField, type ColorField } from "./colorField.js";
 import { mountHeaderMarquee } from "./headerMarquee.js";
-import { createForumPanel } from "../forum/panel.js";
+import { createForumPanel, type ForumPanel } from "../forum/panel.js";
 import { GAME_UPDATES } from "../updates/data.js";
 import { markUpdateSeen, shouldShowSplash } from "../updates/seen.js";
 import { loadFirstCard, openUpdate } from "../updates/viewer.js";
 import "./hudBar.css";
+import "./profile.css";
+import { createFeedbackWindow } from "./feedbackWindow.js";
+import { paged } from "./pages.js";
+import { createGateWindow } from "./gateWindow.js";
+import { createLinksWindow } from "./linksWindow.js";
+import "./windows.css";
+import "./touch.css";
 import {
   createPlayerMenu,
   type PlayerMenuDensity,
@@ -181,11 +170,15 @@ import { createAchievementPanel } from "../achievements/panel.js";
 import { localizedAchievementTitle } from "../achievements/localized.js";
 import { t } from "@nspace/i18n";
 import type { WorldFeatures, WorldPanel } from "../connected/shared.js";
-import type { WardrobeResponse } from "../cosmetics/api.js";
+import { fetchWardrobe, lastKnownWardrobe, type WardrobeResponse } from "../cosmetics/api.js";
+import { deployableEmoji } from "../cosmetics/cosmeticLooks.js";
+import { fetchMyAchievements } from "../achievements/api.js";
 import { bindCopyToClipboardControl } from "../util/copyText.js";
 import { hudBarIcon } from "./hudBarIcons.js";
 import { closeWindows, onWindowsChanged, topWindow, windowClosed, windowOpened } from "./oneWindow.js";
-import { createUsableBag, type UsableBag } from "./usableBag.js";
+import { createSignWindow, type Sign } from "./signWindow.js";
+import { BACK_ICON, CLOSE_ICON, ask, gameWindow, labelWaysOut, layerOpened, syncWindowFrame, watchLayer } from "./window.js";
+import { createUsableBag, type UsableBag, type UsableBagItem } from "./usableBag.js";
 
 /** How long a status message stays: long enough to read it. */
 const STATUS_BASE_MS = 3000;
@@ -227,27 +220,8 @@ const SHAPE_PICKER_BODY_HTML = `
       </button>
     </div>`;
 
-function cssHex(n: number): string {
-  return `#${n.toString(16).padStart(6, "0")}`;
-}
-
-function estimateHueDegFromRgb(r255: number, g255: number, b255: number): number {
-  const r = r255 / 255;
-  const g = g255 / 255;
-  const b = b255 / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  if (max === min) return 0;
-  const d = max - min;
-  let h = 0;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  else if (max === g) h = (b - r) / d + 2 / 6;
-  else h = (r - g) / d + 4 / 6;
-  return (h * 360 + 360) % 360;
-}
-
 /** Inline SVG for Build mode toggle (label via text). */
-const HUD_MODE_ICON_BUILD = `<svg class="hud-mode-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="6" width="14" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="1.8" d="M5 10h14M5 14h8m3 0h6"/></svg>`;
+const HUD_MODE_ICON_BUILD = `<svg class="build-quick-control__icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="6" width="14" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="1.8" d="M5 10h14M5 14h8m3 0h6"/></svg>`;
 
 export type BuildBlockBarState = {
   visible: boolean;
@@ -404,6 +378,8 @@ export function createHud(
   setStatus: (s: string, opts?: { sticky?: boolean }) => void;
   /** The message on screen now, or "". */
   getStatus: () => string;
+  /** A message that shows whenever no other one does, until it is set to "". */
+  setStandingStatus: (s: string) => void;
   appendChat: (
     from: string,
     text: string,
@@ -417,8 +393,10 @@ export function createHud(
       cosmeticBubbleClass?: string | null;
       /** land: a line of the space chat opened with `setSpaceChat`. */
       inSpace?: boolean;
+      /** Our own line that the server has not repeated yet, or never will. */
+      own?: "sending" | "notSent";
     }
-  ) => void;
+  ) => HTMLElement | null;
   /**
    * Render a private whisper inline in the world chat lane (distinct styling, no 3D bubble).
    * `direction: "in"` shows "Name whispers:"; `direction: "out"` shows "To Name:".
@@ -428,7 +406,8 @@ export function createHud(
     partnerAddress: string;
     partnerName: string;
     text: string;
-  }) => void;
+    own?: "sending" | "notSent";
+  }) => HTMLElement;
   /** Active sticky whisper target (chip) that plain chat-input messages are sent to, or null. */
   getWhisperTarget: () => { address: string; name: string } | null;
   /** Clear the active whisper target chip (back to public chat). */
@@ -478,8 +457,6 @@ export function createHud(
     fn: GameCallHandler | null
   ) => void;
   /** Build-mode configure pill anchored on the selected teleporter tile. */
-  setTeleporterSetVisible: (visible: boolean) => void;
-  setTeleporterSetScreenPosition: (x: number, y: number) => void;
   onTeleporterSetClick: (fn: (() => void) | null) => void;
   triggerTeleporterDestinationOpen: () => void;
   getTeleporterConfigureTile: () => { x: number; z: number; y: number } | null;
@@ -615,7 +592,6 @@ export function createHud(
   /**
    * Daily Earn exhausted: cinematic + Open Achievements CTA.
    */
-  showDailyEarnLimitCinematic: () => void;
   /** Lesson-mode Tutorial Step Coach under the top HUD strip. */
   setTutorialStepCoach: (state: TutorialCoachState | null) => void;
   pulseTutorialStepCoach: (step: TutorialCoachStep) => void;
@@ -745,6 +721,9 @@ export function createHud(
   /** Player Menu: open the Membership window. */
   onMembershipOpen: (fn: () => void) => void;
   setMembershipVisible: (visible: boolean) => void;
+  /** New likes on the player's rooms, for the Forum's For you. */
+  setRoomLikes: ForumPanel["setRoomLikes"];
+  onRoomLikes: () => void;
   /** Guest-only: open the Get a Wallet prompt. */
   onGetWalletOpen: (fn: () => void) => void;
   /** Player Menu: end wallet session (clears cache in host). */
@@ -790,22 +769,10 @@ export function createHud(
     /** 1 = full, 0 = drained. */
     progress?: number;
   }) => void;
-  setRoomBackgroundHuePanelVisible: (visible: boolean) => void;
-  syncRoomBackgroundHueRing: (
-    hueDeg: number | null,
-    neutral: RoomBackgroundNeutral | null
-  ) => void;
-  onRoomBackgroundHueAdjust: (handlers: {
-    onHueDeg: (deg: number) => void;
-    onPointerUp: () => void;
-  }) => void;
-  onRoomBackgroundNeutralPick: (
-    fn: (neutral: RoomBackgroundNeutral) => void
-  ) => void;
-  /** Live preview only (no server) while editing room-bg hex. */
-  onRoomBackgroundNeutralPreview: (
-    fn: (neutral: RoomBackgroundNeutral) => void
-  ) => void;
+  setRoomColorVisible: (visible: boolean) => void;
+  showRoomColor: (rgb: number) => void;
+  /** `preview` runs on every step, `commit` now and then and at the end. */
+  onRoomColor: (preview: (rgb: number) => void, commit: (rgb: number) => void) => void;
   /** Rotate ramp “toward” (placement bar or object panel when ramp is on). */
   rotateRampToward: (delta: -1 | 1) => boolean;
   showObjectEditPanel: (
@@ -1008,6 +975,15 @@ export function createHud(
   dismissBuildTransient: () => boolean;
   /** Viewport position of the selected object (anchors the selection toolbar); null clears. */
   setBuildSelectionAnchor: (pt: { x: number; y: number } | null) => void;
+  /** Touch: the selection toolbar's Build on top button. */
+  onBuildOnTop: (fn: () => void) => void;
+  onBuildUndo: (fn: () => void) => void;
+  /** `on`: undo is switched on for this player. `possible`: there is a step to take back. */
+  setBuildUndo: (on: boolean, possible: boolean) => void;
+  setBuildOnTopEnabled: (enabled: boolean) => void;
+  isBuildOnTopShown: () => boolean;
+  /** Above a prefab ghost: how many blocks it would replace. Null hides it. */
+  setPrefabReplaceNote: (note: { count: number; x: number; y: number } | null) => void;
   refreshPrefabAuthoringChrome: () => void;
   setPrefabSnapshotForThumb: (
     fn: ((designId: string) => import("../game/designFootprint.js").DesignSnapshotV1 | null) | null
@@ -1234,7 +1210,8 @@ export function createHud(
   /** Drop the widget so a failed token can be tried again. */
   resetMiningChallengeWidget: () => void;
   /** Show or hide the centered disconnect modal (e.g. after WebSocket loss). */
-  setReconnectOffer: (visible: boolean, opts?: { label?: string }) => void;
+  /** `retrying`: the game keeps trying by itself meanwhile, and says so. */
+  setReconnectOffer: (visible: boolean, opts?: { label?: string; retrying?: boolean }) => void;
   /** Operator-scheduled maintenance: orange countdown strip + friendlier disconnect copy. */
   setServerRestartPendingNotice: (p: {
     etaSeconds: number;
@@ -1281,12 +1258,12 @@ export function createHud(
   };
   let wardrobeRevertAllPreview: (() => void) | null = null;
   let wardrobeDisposePreview: (() => void) | null = null;
-  /** Drives the mounted wardrobe panel's view from the profile's bottom tab bar (self only). */
+  /** Switches your own card between Wardrobe and Shop. */
   let wardrobeSetView: ((next: "wardrobe" | "shop") => void) | null = null;
-  /** Active profile bottom tab. */
-  let profileActiveTab: "wardrobe" | "shop" | "rooms" | "achievements" = "wardrobe";
-  /** Read-only cosmetics doll mounted for the open other-player profile. */
-  let otherProfileWardrobeMounted = false;
+  type ProfileTab = "profile" | "wardrobe" | "shop" | "rooms";
+  let profileActiveTab: ProfileTab = "profile";
+  /** What the other player on the open card wears. */
+  let otherProfileLooks = "";
   type ProfileFetchPayload = {
     message?: string;
     effectiveDisplayName?: string;
@@ -1316,6 +1293,8 @@ export function createHud(
       remainingNim?: string;
       ceilingNim?: string;
     };
+    /** Self-only: days with a visit. */
+    visits?: { daysHere?: number; streakDays?: number; bestStreakDays?: number };
     achievementHighlights?: Array<{
       achievementId?: string;
       title?: string;
@@ -1331,19 +1310,19 @@ export function createHud(
     fetchedAt: number;
   };
   /** Skip profile refetch while reopening the same card within this window. */
-  const PROFILE_FETCH_CACHE_MS = 60_000;
+  const PROFILE_FETCH_CACHE_MS = { self: 5_000, other: 60_000 };
   type SelfWardrobeMount = {
     address: string;
+    opened: () => void;
     refresh: (opts?: { force?: boolean }) => Promise<void>;
     revertAllPreview: () => void;
     disposePreviewCanvas: () => void;
     setView: (next: "wardrobe" | "shop") => void;
-    getData: () => WardrobeResponse | null;
     notifyShopAccessChanged: () => void;
   };
   const profileViewCache = new Map<string, ProfileViewCacheEntry>();
+  const profilesOnTheirWay = new Map<string, Promise<ProfileViewCacheEntry>>();
   let selfWardrobeMount: SelfWardrobeMount | null = null;
-  let cachedSelfWardrobe: WardrobeResponse | null = null;
 
   /** Room stats overlay; toggled from your profile identicon (hidden by default). */
   let debugPanelVisible = opts?.showDebug === true;
@@ -1357,15 +1336,6 @@ export function createHud(
     markMobileBrowserPlayHostDocument();
   }
   const mobilePlayHost = isMobilePlayHostDocument();
-  const payRightRail = mobilePlayHost
-    ? (() => {
-        const rail = document.createElement("div");
-        rail.className = "hud-pay-right-rail";
-        rail.setAttribute("aria-label", "Game actions");
-        rail.hidden = true;
-        return rail;
-      })()
-    : null;
   let mobilePlayLayoutMode: MobilePlayLayoutMode | null = null;
 
   const frame = document.createElement("div");
@@ -1375,15 +1345,12 @@ export function createHud(
   const letter = document.createElement("div");
   letter.className = "letterbox";
   frame.appendChild(letter);
+  /** The bottom band is measured at the end of this task. */
+  let bottomBandQueued = false;
 
   const canvasHost = document.createElement("div");
   canvasHost.className = "canvas-host";
   letter.appendChild(canvasHost);
-
-  const achievementUnlockFlash = document.createElement("div");
-  achievementUnlockFlash.className = "achievement-unlock-flash";
-  achievementUnlockFlash.setAttribute("aria-hidden", "true");
-  letter.appendChild(achievementUnlockFlash);
 
   const streamBroadcastOverlay = document.createElement("div");
   streamBroadcastOverlay.className = "stream-broadcast-overlay";
@@ -1429,6 +1396,8 @@ export function createHud(
     ui.classList.add("hud--mobile-play-host");
   }
   letter.appendChild(ui);
+  const notesColumn = createNotes();
+  ui.append(notesColumn);
 
   const worldCtx = createWorldContextMenu({ parent: letter });
 
@@ -1468,7 +1437,8 @@ export function createHud(
   achievementUnlockBanner.hidden = true;
   achievementUnlockBanner.setAttribute("aria-hidden", "true");
   achievementUnlockBanner.innerHTML = `
-    <button type="button" class="achievement-unlock-banner__card">
+    <div class="achievement-unlock-banner__card">
+      <button type="button" class="achievement-unlock-banner__open">
       <span class="achievement-unlock-banner__badge" aria-hidden="true">
         <img class="achievement-unlock-banner__identicon" alt="" width="40" height="40" />
       </span>
@@ -1477,10 +1447,9 @@ export function createHud(
         <span class="achievement-unlock-banner__title"></span>
         <span class="achievement-unlock-banner__meta"></span>
       </span>
-      <span class="achievement-unlock-banner__dismiss" aria-hidden="true">
-        ${nimiqIconUseMarkup("nq-cross", { width: 12, height: 12, class: "achievement-unlock-banner__dismiss-icon" })}
-      </span>
-    </button>
+      </button>
+      <button type="button" class="achievement-unlock-banner__dismiss">${CLOSE_ICON}</button>
+    </div>
   `;
 
   const achievementRewardUnlockToast = document.createElement("div");
@@ -1496,11 +1465,16 @@ export function createHud(
   `;
 
   achievementUnlockStack.append(achievementUnlockBanner, achievementRewardUnlockToast);
-  letter.appendChild(achievementUnlockStack);
+  notesColumn.append(achievementUnlockStack);
 
   const achievementUnlockCardBtn = achievementUnlockBanner.querySelector(
-    ".achievement-unlock-banner__card"
+    ".achievement-unlock-banner__open"
   ) as HTMLButtonElement;
+  const achievementUnlockDismissBtn = achievementUnlockBanner.querySelector(
+    ".achievement-unlock-banner__dismiss"
+  ) as HTMLButtonElement;
+  labelWaysOut(null, achievementUnlockDismissBtn);
+  achievementUnlockDismissBtn.addEventListener("click", () => advanceAchievementUnlockQueue());
   const achievementUnlockTitleEl = achievementUnlockBanner.querySelector(
     ".achievement-unlock-banner__title"
   ) as HTMLElement;
@@ -1515,6 +1489,7 @@ export function createHud(
   ) as HTMLElement;
 
   const achievementUnlockQueue: AchievementUnlockPayload[] = [];
+  let achievementUnlockShown: AchievementUnlockPayload | null = null;
   let achievementUnlockDismissTimer: ReturnType<typeof setTimeout> | null = null;
   let achievementRewardUnlockRevealTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1532,7 +1507,13 @@ export function createHud(
     }
   }
 
+  /** On phones the banner would cover the Close button of an open window, so it waits. */
+  function achievementUnlockWaits(): boolean {
+    return mobilePlayHost && topWindow() !== null;
+  }
+
   function dismissVisibleAchievementUnlock(): void {
+    achievementUnlockShown = null;
     clearAchievementUnlockDismissTimer();
     clearAchievementRewardUnlockRevealTimer();
     achievementUnlockStack.classList.remove("achievement-unlock-stack--visible");
@@ -1548,6 +1529,7 @@ export function createHud(
 
   function advanceAchievementUnlockQueue(): void {
     dismissVisibleAchievementUnlock();
+    if (achievementUnlockWaits()) return;
     const next = achievementUnlockQueue.shift();
     if (next) {
       renderAchievementUnlock(next);
@@ -1562,20 +1544,17 @@ export function createHud(
     }, ACHIEVEMENT_UNLOCK_AUTO_DISMISS_MS);
   }
 
-  function triggerAchievementUnlockFlash(): void {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    achievementUnlockFlash.classList.remove("achievement-unlock-flash--active");
-    void achievementUnlockFlash.offsetWidth;
-    achievementUnlockFlash.classList.add("achievement-unlock-flash--active");
+  function syncAchievementUnlockWithWindows(): void {
+    if (!achievementUnlockWaits()) {
+      if (!achievementUnlockShown) advanceAchievementUnlockQueue();
+    } else if (achievementUnlockShown) {
+      achievementUnlockQueue.unshift(achievementUnlockShown);
+      dismissVisibleAchievementUnlock();
+    }
   }
 
-  achievementUnlockFlash.addEventListener("animationend", (event) => {
-    if (event.target !== achievementUnlockFlash) return;
-    achievementUnlockFlash.classList.remove("achievement-unlock-flash--active");
-  });
-
   function renderAchievementUnlock(payload: AchievementUnlockPayload): void {
-    triggerAchievementUnlockFlash();
+    achievementUnlockShown = payload;
     achievementUnlockTitleEl.textContent = localizedAchievementTitle(
       payload.achievementId,
       payload.title
@@ -1622,19 +1601,19 @@ export function createHud(
 
   function showAchievementUnlock(payload: AchievementUnlockPayload): void {
     achievementPanel.applyUnlock(payload);
-    if (!achievementUnlockStack.hidden) {
+    if (achievementUnlockShown || achievementUnlockWaits()) {
       achievementUnlockQueue.push(payload);
       return;
     }
     renderAchievementUnlock(payload);
   }
 
-  const achievementPanel = createAchievementPanel(letter, {
-    overlayBack: opts?.overlayBack,
-  });
+  const achievementPanel = createAchievementPanel(letter, { onRefreshFailed: showNotRefreshed });
 
-  achievementUnlockCardBtn.addEventListener("click", () => {
-    achievementPanel.open();
+  achievementUnlockCardBtn.addEventListener("click", (e) => {
+    const dismiss = (e.target as Element).closest(".achievement-unlock-banner__dismiss");
+    dismissVisibleAchievementUnlock();
+    if (!dismiss) achievementPanel.open();
     advanceAchievementUnlockQueue();
   });
 
@@ -1693,6 +1672,13 @@ export function createHud(
   statusSub.setAttribute("role", "status");
   statusSub.setAttribute("aria-live", "polite");
   statusSub.textContent = "";
+  let standingStatus = "";
+  function showStatus(text: string): void {
+    if (statusTimer) clearTimeout(statusTimer);
+    statusTimer = null;
+    statusSub.textContent = text;
+    statusSub.hidden = !text;
+  }
 
   topStripMain.appendChild(brand);
   topStripMain.appendChild(playerBar);
@@ -1715,8 +1701,11 @@ export function createHud(
   fsBtn.className = "hud-fs hud-icon-btn";
   const FS_ENTER_SVG = `<svg class="hud-fs__icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>`;
   const FS_EXIT_SVG = `<svg class="hud-fs__icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>`;
+  let fsBtnShowsOn: boolean | null = null;
   const setFsBtnVisual = (): void => {
     const on = isVisualFullscreenActive();
+    if (on === fsBtnShowsOn) return;
+    fsBtnShowsOn = on;
     fsBtn.innerHTML = on ? FS_EXIT_SVG : FS_ENTER_SVG;
     fsBtn.classList.toggle("hud-fs--nudge", !on);
     fsBtn.setAttribute("aria-label", on ? "Exit fullscreen" : "Enter fullscreen");
@@ -1752,109 +1741,21 @@ export function createHud(
       <use href="/nimiq-style.icons.svg#nq-hexagon"/>
     </svg>
     <span class="hud-nim-balance__value">…</span>
-    <span class="hud-nim-balance__tooltip" role="tooltip">
-      <span class="hud-nim-balance__tip-inline">
-        This NIM can be earned by
-        <a class="hud-nim-balance__payouts-link" href="/stats" target="_blank" rel="noopener noreferrer">
-          playing Nimiq Space<span class="hud-nim-balance__tip-arrow" aria-hidden="true"> →</span>
-        </a>
-      </span>
-    </span>
   `;
   const nimBalanceValue = nimBalance.querySelector(
     ".hud-nim-balance__value"
   ) as HTMLElement | null;
-  const nimBalanceTip = nimBalance.querySelector(
-    ".hud-nim-balance__tooltip"
-  ) as HTMLElement;
-  nimBalanceTip.addEventListener("click", (e) => e.stopPropagation());
-
-  /** Toolbar uses horizontal scroll + overflow-y hidden; abs tooltips are clipped, so dock to viewport here. */
-  const HUD_STAT_TIP_VIEWPORT_MQ = window.matchMedia(
-    "(pointer: coarse) and (max-width: 960px)"
-  );
-
-  function syncHudStatTooltipViewport(
-    anchor: HTMLElement,
-    tip: HTMLElement,
-    visible: boolean,
-    opts?: { dockViewport?: boolean }
-  ): void {
-    const dockViewport = opts?.dockViewport !== false;
-    if (!visible) {
-      tip.classList.remove("hud-stat-tooltip--viewport");
-      tip.style.removeProperty("left");
-      tip.style.removeProperty("top");
-      tip.style.removeProperty("max-width");
-      return;
-    }
-    if (!dockViewport || !HUD_STAT_TIP_VIEWPORT_MQ.matches) {
-      tip.classList.remove("hud-stat-tooltip--viewport");
-      tip.style.removeProperty("left");
-      tip.style.removeProperty("top");
-      tip.style.removeProperty("max-width");
-      return;
-    }
-    tip.classList.add("hud-stat-tooltip--viewport");
-    requestAnimationFrame(() => {
-      const ar = anchor.getBoundingClientRect();
-      const margin = 8;
-      const maxW = Math.min(280, window.innerWidth - 2 * margin);
-      tip.style.maxWidth = `${maxW}px`;
-      const w = tip.getBoundingClientRect().width;
-      let left = ar.right - w;
-      left = Math.max(margin, Math.min(left, window.innerWidth - margin - w));
-      tip.style.left = `${Math.round(left)}px`;
-      tip.style.top = `${Math.round(ar.bottom + margin)}px`;
-    });
-  }
-
-  /** In-game profile Nimiq Pay badge, wired after `other-player-profile` DOM is built. */
-  let profileNimiqPayTipAnchor: HTMLElement | null = null;
-  let profileNimiqPayTipEl: HTMLElement | null = null;
-  let profileAliasTipAnchor: HTMLElement | null = null;
-  let profileAliasTipEl: HTMLElement | null = null;
-
-  function setProfileAliasTipVisible(show: boolean): void {
-    if (!profileAliasTipAnchor || !profileAliasTipEl) return;
-    profileAliasTipAnchor.classList.toggle("hud-player-count--show-tip", show);
-    syncHudStatTooltipViewport(profileAliasTipAnchor, profileAliasTipEl, show, {
-      dockViewport: false,
-    });
-  }
-
-  function setProfileNimiqPayTipVisible(show: boolean): void {
-    if (!profileNimiqPayTipAnchor || !profileNimiqPayTipEl) return;
-    profileNimiqPayTipAnchor.classList.toggle("hud-player-count--show-tip", show);
-    /* Profile lives under nested `position: fixed` / letterbox; viewport `left`/`top` px are wrong on mobile, so keep abs like desktop. */
-    syncHudStatTooltipViewport(profileNimiqPayTipAnchor, profileNimiqPayTipEl, show, {
-      dockViewport: false,
-    });
-  }
-
-  function repositionOpenHudStatTips(): void {
-    if (nimBalance.classList.contains("hud-nim-balance--show-tip")) {
-      syncHudStatTooltipViewport(nimBalance, nimBalanceTip, true);
-    }
-    if (
-      profileNimiqPayTipAnchor &&
-      profileNimiqPayTipEl &&
-      profileNimiqPayTipAnchor.classList.contains("hud-player-count--show-tip")
-    ) {
-      syncHudStatTooltipViewport(profileNimiqPayTipAnchor, profileNimiqPayTipEl, true, {
-        dockViewport: false,
-      });
-    }
-    if (
-      profileAliasTipAnchor &&
-      profileAliasTipEl &&
-      profileAliasTipAnchor.classList.contains("hud-player-count--show-tip")
-    ) {
-      syncHudStatTooltipViewport(profileAliasTipAnchor, profileAliasTipEl, true, {
-        dockViewport: false,
-      });
-    }
-  }
+  // Below the top bar and not inside it: the bar clips everything it does not have room for.
+  const nimTip = document.createElement("p");
+  nimTip.className = "hud-nim-tip";
+  nimTip.hidden = true;
+  const nimTipText = document.createElement("span");
+  const nimTipLink = document.createElement("a");
+  nimTipLink.href = "/stats";
+  nimTipLink.target = "_blank";
+  nimTipLink.rel = "noopener noreferrer";
+  nimTip.append(nimTipText, " ", nimTipLink);
+  nimTip.addEventListener("click", (e) => e.stopPropagation());
 
   const getWalletBtn = document.createElement("button");
   getWalletBtn.type = "button";
@@ -1878,24 +1779,37 @@ export function createHud(
   let playSpaceShareHandler: () => void = () => {};
   playSpaceShareBtn.addEventListener("click", () => playSpaceShareHandler());
 
+  let nimTipTimer: ReturnType<typeof setTimeout> | undefined;
   const setNimTipVisible = (show: boolean): void => {
-    nimBalance.classList.toggle("hud-nim-balance--show-tip", show);
-    syncHudStatTooltipViewport(nimBalance, nimBalanceTip, show);
+    clearTimeout(nimTipTimer);
+    if (show) {
+      nimTipText.textContent = t("hud.nimTip");
+      nimTipLink.textContent = `${t("hud.nimTip.link")} →`;
+      const frameRight = ui.getBoundingClientRect().right;
+      nimTip.style.setProperty("--tip-right", `${Math.round(frameRight - nimBalance.getBoundingClientRect().right)}px`);
+    }
+    nimTip.hidden = !show;
   };
-  const closeHudTooltips = (): void => {
-    setNimTipVisible(false);
-    setProfileNimiqPayTipVisible(false);
-    setProfileAliasTipVisible(false);
+  const closeHudTooltips = (): void => setNimTipVisible(false);
+  /** With the mouse: time to move from the balance to the link in the tip. */
+  const leaveNimTip = (): void => {
+    clearTimeout(nimTipTimer);
+    nimTipTimer = setTimeout(closeHudTooltips, 250);
   };
-  nimBalance.addEventListener("mouseenter", () => setNimTipVisible(true));
-  nimBalance.addEventListener("mouseleave", () => setNimTipVisible(false));
-  nimBalance.addEventListener("focus", () => setNimTipVisible(true));
-  nimBalance.addEventListener("blur", () => setNimTipVisible(false));
+  for (const el of [nimBalance, nimTip]) {
+    el.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && setNimTipVisible(true));
+    el.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && leaveNimTip());
+  }
   nimBalance.addEventListener("click", (e) => {
     e.stopPropagation();
-    setNimTipVisible(!nimBalance.classList.contains("hud-nim-balance--show-tip"));
+    setNimTipVisible(nimTip.hidden);
   });
-  let worldFeatures: WorldFeatures = { friends: false, homes: false, courses: false };
+  nimBalance.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    setNimTipVisible(nimTip.hidden);
+  });
+  let worldFeatures: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false };
   let worldPanelHandler: (id: WorldPanel, player?: string) => void = () => {};
   let membershipOpenHandler: () => void = () => {};
   let onlineMenuHandlers = {
@@ -1903,6 +1817,7 @@ export function createHud(
     goToPlayer: (_address: string): void => {},
     openMembership: (_usedUp: boolean): void => {},
   };
+  let onlineCount = 0;
   const openOnlineMenu = (): void => {
     closeHudTooltips();
     onlineMenu.open();
@@ -1918,93 +1833,92 @@ export function createHud(
     }
   });
   document.addEventListener("click", closeHudTooltips);
-  topToolbar.addEventListener("scroll", repositionOpenHudStatTips, {
-    passive: true,
-  });
-  window.addEventListener("resize", repositionOpenHudStatTips);
-  HUD_STAT_TIP_VIEWPORT_MQ.addEventListener("change", repositionOpenHudStatTips);
-  
-  const translateClipboardHintToast = document.createElement("div");
-  translateClipboardHintToast.className =
-    "hud-player-join-toast hud-translate-clipboard-hint";
-  translateClipboardHintToast.hidden = true;
-  translateClipboardHintToast.setAttribute("role", "status");
-  translateClipboardHintToast.setAttribute("aria-live", "polite");
-  translateClipboardHintToast.textContent =
-    "Message copied. Paste it into Google Translate if the page opens empty.";
-  let translateClipboardHintTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function showTranslateClipboardHintToast(): void {
-    translateClipboardHintToast.hidden = false;
-    translateClipboardHintToast.classList.add("hud-player-join-toast--visible");
-    if (translateClipboardHintTimer) clearTimeout(translateClipboardHintTimer);
-    translateClipboardHintTimer = setTimeout(() => {
-      translateClipboardHintToast.classList.remove(
-        "hud-player-join-toast--visible"
-      );
-      translateClipboardHintToast.hidden = true;
-      translateClipboardHintTimer = null;
-    }, 4000);
-  }
-
   const briefToast = document.createElement("div");
-  briefToast.className =
-    "hud-player-join-toast hud-translate-clipboard-hint hud-brief-toast";
+  briefToast.className = "hud-status-toast hud-brief-toast";
   briefToast.hidden = true;
   briefToast.setAttribute("role", "status");
   briefToast.setAttribute("aria-live", "polite");
   const briefToastIdenticon = document.createElement("img");
-  briefToastIdenticon.className = "hud-player-join-toast__identicon";
+  briefToastIdenticon.className = "hud-status-toast__identicon";
   briefToastIdenticon.alt = "";
   briefToastIdenticon.hidden = true;
   const briefToastText = document.createElement("span");
   briefToast.append(briefToastIdenticon, briefToastText);
   let briefToastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function showBriefToast(text: string, opts?: { address?: string }): void {
-    briefToastText.textContent = text;
-    briefToast.classList.remove("hud-player-join-toast--earn-pulse");
-    const addr = opts?.address?.replace(/\s+/g, "").trim();
-    if (addr) {
-      briefToastIdenticon.hidden = false;
-      void loadCtxIdenticon(briefToastIdenticon, addr);
-    } else {
-      briefToastIdenticon.hidden = true;
-    }
-    briefToast.hidden = false;
-    briefToast.classList.add("hud-player-join-toast--visible");
+  function hideBriefToast(): void {
     if (briefToastTimer) clearTimeout(briefToastTimer);
-    briefToastTimer = setTimeout(() => {
-      briefToast.classList.remove("hud-player-join-toast--visible");
-      briefToast.classList.remove("hud-player-join-toast--earn-pulse");
-      briefToast.hidden = true;
-      briefToastTimer = null;
-    }, 4200);
+    briefToastTimer = null;
+    briefToast.hidden = true;
+  }
+
+  /** One short line in the column of notices. A newer one takes its place. */
+  function showBriefToast(text: string, opts?: { address?: string }): void {
+    hideBriefToast();
+    briefToastText.textContent = text;
+    const addr = opts?.address?.replace(/\s+/g, "").trim();
+    briefToastIdenticon.hidden = !addr;
+    if (addr) void loadCtxIdenticon(briefToastIdenticon, addr);
+    briefToast.hidden = false;
+    briefToastTimer = setTimeout(hideBriefToast, 4200);
+  }
+
+  /** A whisper that comes in while the chat is out of sight. Only its button can be pressed. */
+  const WHISPER_TOAST_MS = 8000;
+  const whisperToast = document.createElement("div");
+  whisperToast.className = "hud-status-toast hud-whisper-toast";
+  whisperToast.hidden = true;
+  whisperToast.setAttribute("role", "status");
+  const whisperToastIdenticon = document.createElement("img");
+  whisperToastIdenticon.className = "hud-status-toast__identicon";
+  whisperToastIdenticon.alt = "";
+  const whisperToastText = document.createElement("span");
+  whisperToastText.className = "hud-whisper-toast__text chat-line--whisper";
+  const whisperToastReply = document.createElement("button");
+  whisperToastReply.type = "button";
+  whisperToastReply.className = "hud-whisper-toast__reply";
+  whisperToast.append(whisperToastIdenticon, whisperToastText, whisperToastReply);
+  let whisperToastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function hideWhisperToast(): void {
+    if (whisperToastTimer) clearTimeout(whisperToastTimer);
+    whisperToastTimer = null;
+    whisperToast.hidden = true;
+  }
+
+  function showWhisperToast(address: string, name: string, text: string): void {
+    hideWhisperToast();
+    const prefix = document.createElement("span");
+    prefix.className = "chat-line__prefix";
+    prefix.textContent = `${name} whispers: `;
+    whisperToastText.replaceChildren(prefix);
+    appendTextWithFlags(whisperToastText, text);
+    whisperToastReply.textContent = t("chat.reply");
+    whisperToastReply.onclick = () => {
+      hideWhisperToast();
+      closeBuildMenu();
+      beginWhisperTo(address, name);
+    };
+    void loadCtxIdenticon(whisperToastIdenticon, address);
+    whisperToast.hidden = false;
+    whisperToastTimer = setTimeout(hideWhisperToast, WHISPER_TOAST_MS);
+  }
+
+  /** A panel shows what was known last, and a newer answer could not be had. */
+  function showNotRefreshed(): void {
+    showBriefToast(t("common.notRefreshed"));
   }
 
   function showDailyEarnRemainingPulse(
     remainingNim: string,
     ceilingNim: string
   ): void {
-    const rem = String(remainingNim ?? "").trim() || "0";
-    const ceil = String(ceilingNim ?? "").trim() || "0";
-    briefToastText.textContent = t("dailyEarn.remainingPulse", {
-      remaining: rem,
-      ceiling: ceil,
-    });
-    briefToastIdenticon.hidden = true;
-    briefToast.hidden = false;
-    briefToast.classList.add(
-      "hud-player-join-toast--visible",
-      "hud-player-join-toast--earn-pulse"
+    showBriefToast(
+      t("dailyEarn.remainingPulse", {
+        remaining: String(remainingNim ?? "").trim() || "0",
+        ceiling: String(ceilingNim ?? "").trim() || "0",
+      })
     );
-    if (briefToastTimer) clearTimeout(briefToastTimer);
-    briefToastTimer = setTimeout(() => {
-      briefToast.classList.remove("hud-player-join-toast--visible");
-      briefToast.classList.remove("hud-player-join-toast--earn-pulse");
-      briefToast.hidden = true;
-      briefToastTimer = null;
-    }, 3600);
   }
 
   function prefersTranslateClipboardAssist(): boolean {
@@ -2169,14 +2083,6 @@ export function createHud(
     debugPanelVisible = visible;
     syncDebugPanelChrome();
     opts?.onDebugPanelVisibleChange?.(visible);
-    if (profileMessageKindOpen === "self") {
-      oppIdent.setAttribute("aria-pressed", visible ? "true" : "false");
-      oppIdent.title = visible ? "Hide debug info" : "Show debug info";
-      oppIdent.setAttribute(
-        "aria-label",
-        visible ? "Hide debug info" : "Show debug info"
-      );
-    }
   }
 
   syncDebugPanelChrome();
@@ -2195,7 +2101,6 @@ export function createHud(
   let perfHudEnabled = false;
   let perfHudLastNow = 0;
   let perfHudFpsSmoothed = 60;
-  let brandLinksTitleSecretClicks = 0;
 
   function setPerfHudEnabled(on: boolean): void {
     if (perfHudEnabled === on) return;
@@ -2274,16 +2179,6 @@ export function createHud(
     ".signboard-tooltip__author"
   ) as HTMLElement | null;
 
-  // Signpost message input overlay
-  const signpostOverlay = document.createElement("div");
-  /* Compose card: same compact layout on desktop and mobile (top-anchored so the keyboard never covers it). */
-  signpostOverlay.className = "signpost-overlay signpost-compose";
-  signpostOverlay.hidden = true;
-  const signpostDialog = document.createElement("div");
-  signpostDialog.className = "signpost-overlay__dialog signpost-compose__card";
-  signpostDialog.setAttribute("role", "dialog");
-  signpostDialog.setAttribute("aria-modal", "true");
-  signpostDialog.setAttribute("aria-labelledby", "signpost-compose-title");
   const SIGNPOST_MESSAGE_MAX = 256;
   /** Build hotbar slot icon for the signpost (matches the in-world post + board model). */
   const SIGNPOST_SLOT_ICON_URL = `data:image/svg+xml,${encodeURIComponent(
@@ -2329,194 +2224,74 @@ export function createHud(
       '<path d="M22 9h20v3H22zM14 17h8v3h-8zM42 17h8v3h-8z" fill="#fde68a"/>' +
     "</svg>"
   )}`;
-  signpostDialog.innerHTML = `
-    <div class="signpost-compose__head">
-      <span class="signpost-compose__icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-9"/><path d="M5 4h12l3 3.5-3 3.5H5z"/></svg>
-      </span>
-      <span class="signpost-compose__title" id="signpost-compose-title">New signpost</span>
-      <button type="button" class="signpost-compose__close" aria-label="Cancel">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
+  const billboardWindow = gameWindow({
+    parent: letter,
+    id: "billboard",
+    className: "billboard-window",
+    onClose: () => closeBillboardWindow(),
+  });
+  const billboardOverlay = billboardWindow.root;
+  const billboardTabs = document.createElement("div");
+  billboardTabs.className = "gw__tabs";
+  billboardTabs.setAttribute("role", "tablist");
+  billboardTabs.setAttribute("aria-label", "Billboard content");
+  billboardTabs.innerHTML = `
+    <button type="button" id="billboard-tab-images" class="gw__tab" role="tab" aria-selected="true">Images</button>
+    <button type="button" id="billboard-tab-campaign" class="gw__tab" role="tab" aria-selected="false" hidden>Campaign</button>
+    <button type="button" id="billboard-tab-other" class="gw__tab" role="tab" aria-selected="false">NIM price</button>`;
+  billboardWindow.head.root.after(billboardTabs);
+  billboardWindow.body.innerHTML = `
+    <div id="billboard-panel-images">
+      <div class="billboard-window__top">
+        <img id="billboard-preview-img" class="billboard-window__preview" alt="" decoding="async" />
+        <label class="billboard-window__seconds" for="billboard-rotation-interval">Seconds per picture
+          <input type="number" id="billboard-rotation-interval" class="gw__input" min="1" max="300" step="1" value="8" />
+        </label>
+      </div>
+      <ul id="billboard-rotation-list" class="billboard-window__list" aria-label="Pictures on this billboard"></ul>
+      <div class="billboard-window__row" data-page-keep>
+        <select id="billboard-rotation-add" class="gw__input" aria-label="Picture to add"></select>
+        <button type="button" id="billboard-rotation-add-btn" class="gw__btn">Add</button>
+      </div>
+      <p id="billboard-rotation-hint" class="gw__text billboard-window__hint"></p>
     </div>
-    <textarea class="signpost-overlay__textarea signpost-compose__input" maxlength="${SIGNPOST_MESSAGE_MAX}" placeholder="What should the sign say?" rows="3" aria-label="Sign message"></textarea>
-    <div class="signpost-compose__foot">
-      <span class="signpost-overlay__char-count signpost-compose__count">0 / ${SIGNPOST_MESSAGE_MAX}</span>
-      <span class="signpost-compose__hint">Ctrl+Enter to place</span>
-      <button type="button" class="signpost-overlay__btn signpost-overlay__btn--cancel signpost-compose__btn">Cancel</button>
-      <button type="button" class="signpost-overlay__btn signpost-overlay__btn--create signpost-compose__btn" disabled>Place sign</button>
+    <div id="billboard-panel-campaign" hidden>
+      <label class="billboard-window__field">Playlist
+        <select id="billboard-rotation-set" class="gw__input"></select>
+      </label>
+      <p class="gw__text billboard-window__hint">Pictures and approved campaigns from the admin page. They change when a player enters the room.</p>
     </div>
-  `;
-  signpostOverlay.appendChild(signpostDialog);
+    <div id="billboard-panel-other" hidden>
+      <canvas id="billboard-chart-preview" class="billboard-window__chart" width="${NIM_BILLBOARD_CHART_W}" height="${NIM_BILLBOARD_CHART_H}" aria-hidden="true"></canvas>
+      <label class="billboard-window__field billboard-window__field--line">Shows
+        <select id="billboard-chart-range" class="gw__input">
+          <option value="24h">24 hours</option>
+          <option value="7d">7 days</option>
+        </select>
+      </label>
+      <label class="billboard-window__check">
+        <input type="checkbox" id="billboard-chart-range-cycle" />
+        Switch between both
+      </label>
+      <label id="billboard-chart-cycle-interval-wrap" class="billboard-window__field billboard-window__field--line" hidden>Seconds each
+        <input type="number" id="billboard-chart-cycle-interval" class="gw__input" min="5" max="300" step="1" value="20" />
+      </label>
+      <label class="billboard-window__field billboard-window__field--line">Without a chart, show
+        <select id="billboard-chart-fallback" class="gw__input"></select>
+      </label>
+    </div>
+    <div class="billboard-window__sizes" role="group" aria-label="Size" data-page-keep>
+      <span>Size</span>
+      <button type="button" id="billboard-size-4x1" class="gw__tab" aria-pressed="true">4×1</button>
+      <button type="button" id="billboard-size-2x1" class="gw__tab" aria-pressed="false">2×1</button>
+      <span id="billboard-size-hint" class="billboard-window__hint" hidden></span>
+    </div>`;
+  const billboardCreateBtn = document.createElement("button");
+  billboardCreateBtn.type = "button";
+  billboardCreateBtn.className = "gw__btn gw__btn--primary";
+  billboardWindow.foot.append(billboardCreateBtn);
 
-  const signReadOverlay = document.createElement("div");
-  signReadOverlay.className = "other-player-profile sign-read-overlay";
-  signReadOverlay.hidden = true;
-  signReadOverlay.setAttribute("aria-hidden", "true");
-  signReadOverlay.innerHTML = `
-    <button type="button" class="other-player-profile__backdrop sign-read-overlay__backdrop" aria-label="Close"></button>
-    <div
-      class="other-player-profile__dialog sign-read-overlay__dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="sign-read-overlay-title"
-    >
-      <button type="button" class="other-player-profile__close sign-read-overlay__close" aria-label="Close">×</button>
-      <div class="other-player-profile__card">
-        <div class="other-player-profile__card-main">
-          <img class="other-player-profile__identicon sign-read-overlay__identicon" alt="" width="76" height="76" hidden />
-          <div class="other-player-profile__card-body">
-            <div class="other-player-profile__name-primary-wrap">
-              <button type="button" class="other-player-profile__display-name sign-read-overlay__author-name" id="sign-read-overlay-title"></button>
-              <span class="other-player-profile__wallet-short sign-read-overlay__wallet-short" hidden></span>
-            </div>
-            <div class="other-player-profile__message-wrap sign-read-overlay__message-wrap">
-              <div class="other-player-profile__message-text sign-read-overlay__message"></div>
-              <textarea class="other-player-profile__message-text other-player-profile__message-text--editing sign-read-overlay__edit" maxlength="${SIGNPOST_MESSAGE_MAX}" rows="4" hidden aria-label="Sign message"></textarea>
-              <div class="signpost-overlay__char-count sign-read-overlay__char-count" hidden></div>
-            </div>
-          </div>
-        </div>
-        <div class="other-player-profile__card-footer sign-read-overlay__footer" hidden>
-          <p class="sign-read-overlay__note" hidden role="status" aria-live="polite"></p>
-          <div class="sign-read-overlay__footer-actions">
-            <button type="button" class="signpost-overlay__btn signpost-overlay__btn--cancel sign-read-overlay__edit-btn">Edit message</button>
-            <button type="button" class="signpost-overlay__btn signpost-overlay__btn--create sign-read-overlay__save-btn" hidden>Save</button>
-            <button type="button" class="signpost-overlay__btn signpost-overlay__btn--cancel sign-read-overlay__cancel-edit-btn" hidden>Cancel</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-  const signReadMessageEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__message"
-  ) as HTMLElement;
-  const signReadEditEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__edit"
-  ) as HTMLTextAreaElement;
-  const signReadCharCountEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__char-count"
-  ) as HTMLElement;
-  const signReadNoteEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__note"
-  ) as HTMLElement;
-  const signReadAuthorBtn = signReadOverlay.querySelector(
-    ".sign-read-overlay__author-name"
-  ) as HTMLButtonElement;
-  const signReadWalletShortEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__wallet-short"
-  ) as HTMLElement;
-  const signReadIdenticonEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__identicon"
-  ) as HTMLImageElement;
-  const signReadCloseBtn = signReadOverlay.querySelector(
-    ".sign-read-overlay__close"
-  ) as HTMLButtonElement;
-  const signReadBackdrop = signReadOverlay.querySelector(
-    ".sign-read-overlay__backdrop"
-  ) as HTMLButtonElement;
-  const signReadFooterEl = signReadOverlay.querySelector(
-    ".sign-read-overlay__footer"
-  ) as HTMLElement;
-  const signReadEditBtn = signReadOverlay.querySelector(
-    ".sign-read-overlay__edit-btn"
-  ) as HTMLButtonElement;
-  const signReadSaveBtn = signReadOverlay.querySelector(
-    ".sign-read-overlay__save-btn"
-  ) as HTMLButtonElement;
-  const signReadCancelEditBtn = signReadOverlay.querySelector(
-    ".sign-read-overlay__cancel-edit-btn"
-  ) as HTMLButtonElement;
-
-  const billboardOverlay = document.createElement("div");
-  billboardOverlay.className = "billboard-modal";
-  billboardOverlay.hidden = true;
-  const billboardDialog = document.createElement("div");
-  billboardDialog.className = "billboard-modal__dialog";
-  billboardDialog.setAttribute("role", "dialog");
-  billboardDialog.setAttribute("aria-modal", "true");
-  billboardDialog.setAttribute("aria-labelledby", "billboard-modal-title");
-  billboardDialog.innerHTML = `
-    <div class="billboard-modal__header">
-      <h2 id="billboard-modal-title" class="billboard-modal__title">Place billboard</h2>
-      <div class="billboard-modal__header-actions">
-        <button type="button" class="billboard-modal__btn billboard-modal__btn--ghost billboard-modal__btn--cancel">Cancel</button>
-        <button type="button" class="billboard-modal__btn billboard-modal__btn--primary billboard-modal__btn--place">Place</button>
-      </div>
-    </div>
-    <div class="billboard-modal__body">
-      <div class="billboard-modal__field">
-        <span class="billboard-modal__label" id="billboard-size-label">Size</span>
-        <div class="billboard-modal__size-row" role="group" aria-labelledby="billboard-size-label">
-          <button type="button" id="billboard-size-4x1" class="billboard-modal__size-btn billboard-modal__size-btn--active" aria-pressed="true">4×1</button>
-          <button type="button" id="billboard-size-2x1" class="billboard-modal__size-btn" aria-pressed="false">2×1</button>
-        </div>
-        <p id="billboard-size-hint" class="billboard-modal__hint">4×1 is horizontal along the grid; 2×1 is vertical (tall).</p>
-      </div>
-      <div class="billboard-modal__tabs" role="tablist" aria-label="Billboard content">
-        <button type="button" id="billboard-tab-images" class="billboard-modal__tab billboard-modal__tab--active" role="tab" aria-selected="true">Images</button>
-        <button type="button" id="billboard-tab-campaign" class="billboard-modal__tab" role="tab" aria-selected="false" hidden>Campaign</button>
-        <button type="button" id="billboard-tab-other" class="billboard-modal__tab" role="tab" aria-selected="false">Other</button>
-      </div>
-      <div id="billboard-panel-images" class="billboard-modal__source-panel">
-        <div class="billboard-modal__field">
-          <span class="billboard-modal__label" id="billboard-rotation-label">Rotation</span>
-          <ul id="billboard-rotation-list" class="billboard-modal__slides-list" aria-labelledby="billboard-rotation-label"></ul>
-          <div class="billboard-modal__add-slide-row">
-            <select id="billboard-rotation-add" class="billboard-modal__select" aria-label="Advert to add to rotation"></select>
-            <button type="button" id="billboard-rotation-add-btn" class="billboard-modal__btn billboard-modal__btn--ghost">Add</button>
-          </div>
-          <p id="billboard-rotation-hint" class="billboard-modal__hint"></p>
-        </div>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="billboard-rotation-interval">Seconds per slide</label>
-          <input type="number" id="billboard-rotation-interval" class="billboard-modal__input billboard-modal__input--number" min="1" max="300" step="1" value="8" />
-        </div>
-        <div class="billboard-modal__preview" aria-hidden="true">
-          <img id="billboard-preview-img" class="billboard-modal__preview-img" alt="" decoding="async" />
-        </div>
-      </div>
-      <div id="billboard-panel-campaign" class="billboard-modal__source-panel" hidden>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="billboard-rotation-set">Rotation set</label>
-          <select id="billboard-rotation-set" class="billboard-modal__select" aria-label="Campaign rotation set"></select>
-          <p class="billboard-modal__hint">Admin-managed playlist of placeholders and approved campaigns. Content updates when players change rooms.</p>
-        </div>
-      </div>
-      <div id="billboard-panel-other" class="billboard-modal__source-panel" hidden>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="billboard-chart-range">NIM price chart</label>
-          <select id="billboard-chart-range" class="billboard-modal__select" aria-label="Chart time range">
-            <option value="24h">24 hours (candles)</option>
-            <option value="7d">7 days (candles)</option>
-          </select>
-          <p class="billboard-modal__hint">USD OHLC from CoinGecko (nim-chart-service). “Visit” opens CoinGecko while you stand on the board.</p>
-        </div>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label billboard-modal__label--inline">
-            <input type="checkbox" id="billboard-chart-range-cycle" class="billboard-modal__checkbox" />
-            Cycle views: 24h → 7d
-          </label>
-          <p class="billboard-modal__hint">When on, the board rotates these ranges. The range menu is used when cycling is off.</p>
-        </div>
-        <div id="billboard-chart-cycle-interval-wrap" class="billboard-modal__field" hidden>
-          <label class="billboard-modal__label" for="billboard-chart-cycle-interval">Seconds per view</label>
-          <input type="number" id="billboard-chart-cycle-interval" class="billboard-modal__input billboard-modal__input--number" min="5" max="300" step="1" value="20" />
-        </div>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="billboard-chart-fallback">If chart unavailable, show</label>
-          <select id="billboard-chart-fallback" class="billboard-modal__select" aria-label="Fallback image when chart cannot load"></select>
-          <p class="billboard-modal__hint">Uses a preset billboard image until the chart loads again.</p>
-        </div>
-        <div class="billboard-modal__chart-preview-wrap" aria-hidden="true">
-          <canvas id="billboard-chart-preview" class="billboard-modal__chart-preview" width="${NIM_BILLBOARD_CHART_W}" height="${NIM_BILLBOARD_CHART_H}"></canvas>
-        </div>
-      </div>
-    </div>
-  `;
-  billboardOverlay.appendChild(billboardDialog);
-
-  const billboardRotationAddSelect = billboardDialog.querySelector(
+  const billboardRotationAddSelect = billboardOverlay.querySelector(
     "#billboard-rotation-add"
   ) as HTMLSelectElement | null;
   if (billboardRotationAddSelect) {
@@ -2527,52 +2302,52 @@ export function createHud(
       billboardRotationAddSelect.appendChild(opt);
     }
   }
-  const billboardRotationListEl = billboardDialog.querySelector(
+  const billboardRotationListEl = billboardOverlay.querySelector(
     "#billboard-rotation-list"
   ) as HTMLUListElement | null;
-  const billboardRotationHintEl = billboardDialog.querySelector(
+  const billboardRotationHintEl = billboardOverlay.querySelector(
     "#billboard-rotation-hint"
   ) as HTMLElement | null;
-  const billboardRotationIntervalInput = billboardDialog.querySelector(
+  const billboardRotationIntervalInput = billboardOverlay.querySelector(
     "#billboard-rotation-interval"
   ) as HTMLInputElement | null;
-  const billboardRotationAddBtn = billboardDialog.querySelector(
+  const billboardRotationAddBtn = billboardOverlay.querySelector(
     "#billboard-rotation-add-btn"
   ) as HTMLButtonElement | null;
-  const billboardTabImagesBtn = billboardDialog.querySelector(
+  const billboardTabImagesBtn = billboardOverlay.querySelector(
     "#billboard-tab-images"
   ) as HTMLButtonElement | null;
-  const billboardTabOtherBtn = billboardDialog.querySelector(
+  const billboardTabOtherBtn = billboardOverlay.querySelector(
     "#billboard-tab-other"
   ) as HTMLButtonElement | null;
-  const billboardTabCampaignBtn = billboardDialog.querySelector(
+  const billboardTabCampaignBtn = billboardOverlay.querySelector(
     "#billboard-tab-campaign"
   ) as HTMLButtonElement | null;
-  const billboardPanelImagesEl = billboardDialog.querySelector(
+  const billboardPanelImagesEl = billboardOverlay.querySelector(
     "#billboard-panel-images"
   ) as HTMLElement | null;
-  const billboardPanelCampaignEl = billboardDialog.querySelector(
+  const billboardPanelCampaignEl = billboardOverlay.querySelector(
     "#billboard-panel-campaign"
   ) as HTMLElement | null;
-  const billboardPanelOtherEl = billboardDialog.querySelector(
+  const billboardPanelOtherEl = billboardOverlay.querySelector(
     "#billboard-panel-other"
   ) as HTMLElement | null;
-  const billboardRotationSetSelect = billboardDialog.querySelector(
+  const billboardRotationSetSelect = billboardOverlay.querySelector(
     "#billboard-rotation-set"
   ) as HTMLSelectElement | null;
-  const billboardChartRangeSelect = billboardDialog.querySelector(
+  const billboardChartRangeSelect = billboardOverlay.querySelector(
     "#billboard-chart-range"
   ) as HTMLSelectElement | null;
-  const billboardChartFallbackSelect = billboardDialog.querySelector(
+  const billboardChartFallbackSelect = billboardOverlay.querySelector(
     "#billboard-chart-fallback"
   ) as HTMLSelectElement | null;
-  const billboardChartRangeCycleInput = billboardDialog.querySelector(
+  const billboardChartRangeCycleInput = billboardOverlay.querySelector(
     "#billboard-chart-range-cycle"
   ) as HTMLInputElement | null;
-  const billboardChartCycleIntervalInput = billboardDialog.querySelector(
+  const billboardChartCycleIntervalInput = billboardOverlay.querySelector(
     "#billboard-chart-cycle-interval"
   ) as HTMLInputElement | null;
-  const billboardChartCycleIntervalWrap = billboardDialog.querySelector(
+  const billboardChartCycleIntervalWrap = billboardOverlay.querySelector(
     "#billboard-chart-cycle-interval-wrap"
   ) as HTMLElement | null;
   if (billboardChartFallbackSelect) {
@@ -2584,163 +2359,6 @@ export function createHud(
     }
     billboardChartFallbackSelect.value = DEFAULT_BILLBOARD_CHART_FALLBACK_ADVERT_ID;
   }
-
-  const externalVisitConfirmOverlay = document.createElement("div");
-  externalVisitConfirmOverlay.className = "external-visit-confirm";
-  externalVisitConfirmOverlay.hidden = true;
-  externalVisitConfirmOverlay.setAttribute("aria-hidden", "true");
-  externalVisitConfirmOverlay.innerHTML = `
-    <div class="external-visit-confirm__backdrop" aria-hidden="true"></div>
-    <div class="external-visit-confirm__dialog" role="dialog" aria-modal="true" aria-labelledby="external-visit-title">
-      <h2 id="external-visit-title" class="external-visit-confirm__title">Open external website?</h2>
-      <p class="external-visit-confirm__lead" id="external-visit-lead">You are about to leave Nimiq Space and open a link in a new tab.</p>
-      <p class="external-visit-confirm__url" id="external-visit-url"></p>
-      <p class="external-visit-confirm__disclaimer" id="external-visit-disclaimer"><em>Nimiq Space does not control the content or safety of external sites.</em></p>
-      <div class="external-visit-confirm__actions">
-        <button type="button" class="external-visit-confirm__btn external-visit-confirm__btn--cancel">Cancel</button>
-        <button type="button" class="external-visit-confirm__btn external-visit-confirm__btn--confirm">Continue</button>
-      </div>
-    </div>
-  `;
-
-  const confirmDialogOverlay = document.createElement("div");
-  confirmDialogOverlay.className = "external-visit-confirm confirm-dialog";
-  confirmDialogOverlay.hidden = true;
-  confirmDialogOverlay.setAttribute("aria-hidden", "true");
-  confirmDialogOverlay.innerHTML = `
-    <div class="external-visit-confirm__backdrop" aria-hidden="true"></div>
-    <div class="external-visit-confirm__dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
-      <h2 id="confirm-dialog-title" class="external-visit-confirm__title"></h2>
-      <p class="external-visit-confirm__lead" id="confirm-dialog-message"></p>
-      <p class="external-visit-confirm__url" id="confirm-dialog-detail" hidden></p>
-      <div class="external-visit-confirm__actions">
-        <button type="button" class="external-visit-confirm__btn external-visit-confirm__btn--cancel">Cancel</button>
-        <button type="button" class="external-visit-confirm__btn external-visit-confirm__btn--confirm">Confirm</button>
-      </div>
-    </div>
-  `;
-
-  const FEEDBACK_MESSAGE_MAX = 700;
-  const FEEDBACK_REPORT_REASON_MAX = 400;
-  const feedbackOverlay = document.createElement("div");
-  feedbackOverlay.className = "signpost-overlay feedback-overlay";
-  feedbackOverlay.hidden = true;
-  feedbackOverlay.setAttribute("aria-hidden", "true");
-  feedbackOverlay.innerHTML = `
-    <div class="feedback-overlay__backdrop" aria-hidden="true"></div>
-    <div class="signpost-overlay__dialog" role="dialog" aria-modal="true" aria-labelledby="hud-feedback-title">
-      <div class="signpost-overlay__header feedback-overlay__header">
-        <div class="feedback-overlay__header-side feedback-overlay__header-side--start">
-          <button type="button" class="signpost-overlay__btn signpost-overlay__btn--create" id="hud-feedback-primary">Send</button>
-        </div>
-        <div class="feedback-overlay__header-center">
-          <span id="hud-feedback-title" class="signpost-overlay__title feedback-overlay__title">Feedback</span>
-          <div class="feedback-overlay__tabs" role="tablist" aria-label="Feedback views">
-            <button type="button" class="feedback-overlay__tab is-active" data-feedback-tab="new" role="tab" aria-selected="true">New</button>
-            <button type="button" class="feedback-overlay__tab" data-feedback-tab="mine" role="tab" aria-selected="false">My feedback</button>
-          </div>
-        </div>
-        <div class="feedback-overlay__header-side feedback-overlay__header-side--end">
-          <button type="button" class="signpost-overlay__btn signpost-overlay__btn--cancel">Close</button>
-        </div>
-      </div>
-      <div class="signpost-overlay__body feedback-overlay__body">
-        <div class="feedback-overlay__panel" data-feedback-panel="new">
-          <div id="hud-feedback-kind-wrap" class="feedback-overlay__kind-wrap">
-            <label class="signpost-overlay__label" for="hud-feedback-kind">Type</label>
-            <select id="hud-feedback-kind" class="feedback-overlay__kind">
-              <option value="bug">Bug</option>
-              <option value="feature">Feature request</option>
-              <option value="suggestion" selected>Suggestion</option>
-            </select>
-          </div>
-          <div id="hud-feedback-report-context" class="feedback-overlay__report-context" hidden>
-            <div class="feedback-overlay__report-heading">Reported message</div>
-            <dl class="feedback-overlay__report-meta">
-              <div class="feedback-overlay__report-meta-row">
-                <dt>Player</dt>
-                <dd id="hud-feedback-report-player"></dd>
-              </div>
-              <div class="feedback-overlay__report-meta-row">
-                <dt>Wallet</dt>
-                <dd id="hud-feedback-report-wallet" class="mono"></dd>
-              </div>
-            </dl>
-            <div id="hud-feedback-report-message" class="feedback-overlay__report-message" aria-readonly="true"></div>
-          </div>
-          <label class="signpost-overlay__label" for="hud-feedback-textarea" id="hud-feedback-label">Share issue details and what you'd like improved (max ${FEEDBACK_MESSAGE_MAX} characters)</label>
-          <textarea id="hud-feedback-textarea" class="signpost-overlay__textarea" maxlength="${FEEDBACK_MESSAGE_MAX}" placeholder="Describe what happened, where it occurred, and what should be improved." rows="6"></textarea>
-          <div class="signpost-overlay__char-count" id="hud-feedback-char-count">0 / ${FEEDBACK_MESSAGE_MAX}</div>
-        </div>
-        <div class="feedback-overlay__panel" data-feedback-panel="mine" hidden>
-          <p class="feedback-overlay__hint">Your submitted tickets and admin replies.</p>
-          <div id="hud-feedback-list" class="feedback-overlay__list" role="list"></div>
-          <p id="hud-feedback-list-empty" class="feedback-overlay__empty" hidden>No feedback yet.</p>
-        </div>
-        <div class="feedback-overlay__panel" data-feedback-panel="thread" hidden>
-          <button type="button" class="feedback-overlay__back" id="hud-feedback-back">← Back to list</button>
-          <div id="hud-feedback-thread-meta" class="feedback-overlay__thread-meta"></div>
-          <div id="hud-feedback-thread-msgs" class="feedback-overlay__thread"></div>
-          <label class="signpost-overlay__label" for="hud-feedback-reply">Your reply</label>
-          <textarea id="hud-feedback-reply" class="signpost-overlay__textarea" maxlength="${FEEDBACK_MESSAGE_MAX}" placeholder="Add a follow-up…" rows="4"></textarea>
-          <div class="signpost-overlay__char-count" id="hud-feedback-reply-count">0 / ${FEEDBACK_MESSAGE_MAX}</div>
-        </div>
-        <p class="feedback-overlay__error" hidden></p>
-      </div>
-    </div>
-  `;
-
-  const brandLinksOverlay = document.createElement("div");
-  brandLinksOverlay.className = "brand-links-overlay";
-  brandLinksOverlay.hidden = true;
-  brandLinksOverlay.setAttribute("aria-hidden", "true");
-  brandLinksOverlay.innerHTML = `
-    <div class="brand-links-overlay__backdrop" aria-hidden="true"></div>
-    <div class="brand-links-overlay__dialog" role="dialog" aria-modal="true" aria-labelledby="brand-links-title">
-      <div class="brand-links-overlay__header">
-        <button type="button" class="brand-links-overlay__close" aria-label="Close">${nimiqIconUseMarkup("nq-close", { width: 20, height: 20, class: "brand-links-overlay__close-icon" })}</button>
-        <h2 class="main-menu__title brand-links-overlay__brand-title" id="brand-links-title">
-          <span class="main-menu__title-nimiq">NIMIQ</span>
-          <span class="main-menu__title-space">SPACE</span>
-        </h2>
-      </div>
-      <div class="brand-links-overlay__body">
-        <div class="brand-links-overlay__social">
-          <a class="brand-links-overlay__social-tile" href="${TELEGRAM_URL}" target="_blank" rel="noopener noreferrer">
-            <img class="brand-links-overlay__social-icon" src="${telegramIconUrl}" alt="" width="36" height="36" aria-hidden="true" />
-            <span class="brand-links-overlay__social-label">Telegram</span>
-          </a>
-          <a class="brand-links-overlay__social-tile" href="${X_URL}" target="_blank" rel="noopener noreferrer">
-            <img class="brand-links-overlay__social-icon" src="${xIconUrl}" alt="" width="36" height="36" aria-hidden="true" />
-            <span class="brand-links-overlay__social-label">X (Twitter)</span>
-          </a>
-        </div>
-        <button type="button" class="brand-links-overlay__feedback" hidden aria-label="Feedback">
-          <span class="brand-links-overlay__feedback-label">Feedback</span>
-        </button>
-        <div class="brand-links-overlay__wallet-stack">
-          <img class="brand-links-overlay__wallet-identicon" alt="" hidden />
-          <div class="brand-links-overlay__address-row">
-            <button type="button" class="brand-links-overlay__address-copy" hidden aria-label="Copy wallet address to clipboard"></button>
-            <span class="brand-links-overlay__copy-feedback" hidden aria-live="polite"></span>
-          </div>
-          <a class="brand-links-overlay__wallet nq-button-pill light-blue" href="${NIMIQ_WALLET_URL}" target="_blank" rel="noopener noreferrer">
-            <span>Open Wallet</span>
-          </a>
-        </div>
-        <div
-          class="brand-links-overlay__qr-view"
-          hidden
-          aria-hidden="true"
-          tabindex="0"
-          role="button"
-          aria-label="Return to links and wallet"
-        >
-          <div class="brand-links-overlay__qr-canvas-host"></div>
-        </div>
-      </div>
-    </div>
-  `;
 
   leftStack.appendChild(debugPanel);
   leftStack.appendChild(latencyGraph);
@@ -2756,7 +2374,7 @@ export function createHud(
   
   topWrap.appendChild(restartBanner);
   topWrap.appendChild(topStrip);
-  ui.appendChild(statusSub);
+  notesColumn.append(statusSub, briefToast, whisperToast);
 
   const tutorialStepCoach = document.createElement("div");
   tutorialStepCoach.className = "tutorial-step-coach";
@@ -2818,26 +2436,14 @@ export function createHud(
     <div class="tutorial-cinematic__veil" aria-hidden="true"></div>
     <div class="tutorial-cinematic__stack">
       <p class="tutorial-cinematic__title"></p>
-      <p class="tutorial-cinematic__subtitle" hidden></p>
-      <button type="button" class="tutorial-cinematic__cta nq-button-pill" hidden></button>
     </div>
   `;
   const tutorialCinematicTitle = tutorialCinematic.querySelector(
     ".tutorial-cinematic__title"
   ) as HTMLElement;
-  const tutorialCinematicSubtitle = tutorialCinematic.querySelector(
-    ".tutorial-cinematic__subtitle"
-  ) as HTMLElement;
-  const tutorialCinematicCta = tutorialCinematic.querySelector(
-    ".tutorial-cinematic__cta"
-  ) as HTMLButtonElement;
   letter.appendChild(tutorialCinematic);
 
-  type TutorialCinematicItem =
-    | { kind: "title"; title: string }
-    | { kind: "daily_earn_limit" };
-
-  const tutorialCinematicQueue: TutorialCinematicItem[] = [];
+  const tutorialCinematicQueue: string[] = [];
   let tutorialCinematicPlaying = false;
   let tutorialCinematicHideTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -2860,19 +2466,6 @@ export function createHud(
     );
   }
 
-  function clearTutorialCinematicChrome(): void {
-    tutorialCinematicTitle.innerHTML = "";
-    tutorialCinematicSubtitle.textContent = "";
-    tutorialCinematicSubtitle.hidden = true;
-    tutorialCinematicCta.hidden = true;
-    tutorialCinematicCta.textContent = "";
-    tutorialCinematicCta.onclick = null;
-    tutorialCinematic.classList.remove("tutorial-cinematic--interactive");
-    tutorialCinematic.setAttribute("role", "status");
-    tutorialCinematic.removeAttribute("aria-modal");
-    window.removeEventListener("keydown", onDailyEarnLimitCinematicKeydown, true);
-  }
-
   function hideTutorialCinematicOverlay(): void {
     tutorialCinematic.classList.remove("tutorial-cinematic--visible");
     if (tutorialCinematicHideTimer !== null) {
@@ -2880,19 +2473,11 @@ export function createHud(
     }
     tutorialCinematicHideTimer = setTimeout(() => {
       tutorialCinematic.hidden = true;
-      clearTutorialCinematicChrome();
+      tutorialCinematicTitle.innerHTML = "";
       tutorialCinematicPlaying = false;
       tutorialCinematicHideTimer = null;
       playNextTutorialCinematic();
     }, 700);
-  }
-
-  function onDailyEarnLimitCinematicKeydown(ev: KeyboardEvent): void {
-    if (ev.key !== "Escape") return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    window.removeEventListener("keydown", onDailyEarnLimitCinematicKeydown, true);
-    hideTutorialCinematicOverlay();
   }
 
   function playNextTutorialCinematic(): void {
@@ -2900,32 +2485,7 @@ export function createHud(
     const next = tutorialCinematicQueue.shift();
     if (!next) return;
     tutorialCinematicPlaying = true;
-    clearTutorialCinematicChrome();
-    window.removeEventListener("keydown", onDailyEarnLimitCinematicKeydown, true);
-    if (next.kind === "daily_earn_limit") {
-      tutorialCinematicTitle.innerHTML = formatTutorialCinematicTitle(
-        t("dailyEarn.limitTitle")
-      );
-      tutorialCinematicSubtitle.textContent = t("dailyEarn.limitSubtitle");
-      tutorialCinematicSubtitle.hidden = false;
-      tutorialCinematicCta.textContent = t("dailyEarn.openAchievements");
-      tutorialCinematicCta.hidden = false;
-      tutorialCinematic.classList.add("tutorial-cinematic--interactive");
-      tutorialCinematic.setAttribute("role", "dialog");
-      tutorialCinematic.setAttribute("aria-modal", "true");
-      tutorialCinematicCta.onclick = () => {
-        window.removeEventListener(
-          "keydown",
-          onDailyEarnLimitCinematicKeydown,
-          true
-        );
-        hideTutorialCinematicOverlay();
-        achievementPanel.open();
-      };
-      window.addEventListener("keydown", onDailyEarnLimitCinematicKeydown, true);
-    } else {
-      tutorialCinematicTitle.innerHTML = formatTutorialCinematicTitle(next.title);
-    }
+    tutorialCinematicTitle.innerHTML = formatTutorialCinematicTitle(next);
     tutorialCinematic.hidden = false;
     // Force reflow so the enter class animates even on back-to-back shows.
     void tutorialCinematic.offsetWidth;
@@ -2933,80 +2493,53 @@ export function createHud(
     if (tutorialCinematicHideTimer !== null) {
       clearTimeout(tutorialCinematicHideTimer);
     }
-    const dwellMs = next.kind === "daily_earn_limit" ? 5200 : 2800;
-    tutorialCinematicHideTimer = setTimeout(() => {
-      window.removeEventListener(
-        "keydown",
-        onDailyEarnLimitCinematicKeydown,
-        true
-      );
-      hideTutorialCinematicOverlay();
-    }, dwellMs);
-    if (next.kind === "daily_earn_limit") {
-      requestAnimationFrame(() => tutorialCinematicCta.focus());
-    }
+    tutorialCinematicHideTimer = setTimeout(hideTutorialCinematicOverlay, 2800);
   }
 
   function showTutorialCinematic(title: string): void {
     const text = String(title ?? "").trim();
     if (!text) return;
-    tutorialCinematicQueue.push({ kind: "title", title: text });
-    playNextTutorialCinematic();
-  }
-
-  function showDailyEarnLimitCinematic(): void {
-    tutorialCinematicQueue.push({ kind: "daily_earn_limit" });
+    tutorialCinematicQueue.push(text);
     playNextTutorialCinematic();
   }
 
   ui.appendChild(topWrap);
-  ui.appendChild(translateClipboardHintToast);
-  ui.appendChild(briefToast);
+  ui.appendChild(nimTip);
   ui.appendChild(leftStack);
   ui.appendChild(perfHud);
-  letter.appendChild(signpostOverlay);
-  letter.appendChild(signReadOverlay);
-  letter.appendChild(billboardOverlay);
 
-  const unlockPadSettingsOverlay = document.createElement("div");
-  unlockPadSettingsOverlay.className = "billboard-modal unlock-pad-settings-modal";
-  unlockPadSettingsOverlay.hidden = true;
-  unlockPadSettingsOverlay.innerHTML = `
-    <div class="billboard-modal__dialog unlock-pad-settings-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="unlock-pad-settings-title">
-      <div class="billboard-modal__header">
-        <h2 id="unlock-pad-settings-title" class="billboard-modal__title">Unlock Pad Settings</h2>
-        <div class="billboard-modal__header-actions">
-          <button type="button" class="billboard-modal__btn billboard-modal__btn--ghost" id="unlock-pad-settings-cancel">Cancel</button>
-          <button type="button" class="billboard-modal__btn billboard-modal__btn--primary" id="unlock-pad-settings-save">Save</button>
-        </div>
-      </div>
-      <div class="billboard-modal__body">
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="unlock-pad-settings-amount">Amount (NIM)</label>
-          <input type="text" id="unlock-pad-settings-amount" class="billboard-modal__input" inputmode="decimal" autocomplete="off" />
-          <p class="billboard-modal__hint">Stored as luna on the server. Example: 0.01</p>
-        </div>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="unlock-pad-settings-recipient">Recipient (optional — server default if blank)</label>
-          <input type="text" id="unlock-pad-settings-recipient" class="billboard-modal__input" autocomplete="off" spellcheck="false" />
-        </div>
-        <div class="billboard-modal__field">
-          <label class="billboard-modal__label" for="unlock-pad-settings-button-label">Button label</label>
-          <input type="text" id="unlock-pad-settings-button-label" class="billboard-modal__input" autocomplete="off" maxlength="48" />
-        </div>
-        <div class="billboard-modal__field" id="unlock-pad-settings-proof-field">
-          <label class="billboard-modal__label" for="unlock-pad-settings-proof-mode">Proof mode</label>
-          <select id="unlock-pad-settings-proof-mode" class="billboard-modal__select">
-            <option value="payment_intent">Payment intent</option>
-            <option value="optimistic">Optimistic</option>
-          </select>
-          <p class="billboard-modal__hint" id="unlock-pad-settings-proof-hint" hidden>Optimistic — tutorial (forced in this room).</p>
-        </div>
-        <p class="billboard-modal__hint unlock-pad-settings-modal__error" id="unlock-pad-settings-error" hidden></p>
-      </div>
+  const unlockPadWindow = gameWindow({
+    parent: letter,
+    id: "unlock-pad",
+    className: "unlock-pad-window",
+    onClose: () => closeUnlockPadSettingsModal(),
+  });
+  const unlockPadSettingsOverlay = unlockPadWindow.root;
+  unlockPadWindow.head.title.textContent = "Unlock Pad";
+  unlockPadWindow.body.innerHTML = `
+    <div class="unlock-pad-window__row">
+      <label class="billboard-window__field">Price in NIM
+        <input type="text" id="unlock-pad-settings-amount" class="gw__input" inputmode="decimal" autocomplete="off" placeholder="0.01" />
+      </label>
+      <label class="billboard-window__field">Text on the button
+        <input type="text" id="unlock-pad-settings-button-label" class="gw__input" autocomplete="off" maxlength="48" />
+      </label>
     </div>
-  `;
-  letter.appendChild(unlockPadSettingsOverlay);
+    <label class="billboard-window__field">Who gets the NIM
+      <input type="text" id="unlock-pad-settings-recipient" class="gw__input" autocomplete="off" spellcheck="false" placeholder="Nimiq Space" />
+    </label>
+    <label class="billboard-window__field" id="unlock-pad-settings-proof-field">Opens
+      <select id="unlock-pad-settings-proof-mode" class="gw__input">
+        <option value="payment_intent">When the payment has arrived</option>
+        <option value="optimistic">At once</option>
+      </select>
+    </label>
+    <p class="gw__note gw__note--error" id="unlock-pad-settings-error" role="alert" hidden></p>`;
+  const unlockPadSettingsSaveBtn = document.createElement("button");
+  unlockPadSettingsSaveBtn.type = "button";
+  unlockPadSettingsSaveBtn.className = "gw__btn gw__btn--primary";
+  unlockPadSettingsSaveBtn.textContent = "Save";
+  unlockPadWindow.foot.append(unlockPadSettingsSaveBtn);
   const unlockPadSettingsAmountInput = unlockPadSettingsOverlay.querySelector(
     "#unlock-pad-settings-amount"
   ) as HTMLInputElement;
@@ -3021,23 +2554,9 @@ export function createHud(
     unlockPadSettingsOverlay.querySelector(
       "#unlock-pad-settings-proof-mode"
     ) as HTMLSelectElement;
-  const unlockPadSettingsProofHint = unlockPadSettingsOverlay.querySelector(
-    "#unlock-pad-settings-proof-hint"
-  ) as HTMLElement;
   const unlockPadSettingsError = unlockPadSettingsOverlay.querySelector(
     "#unlock-pad-settings-error"
   ) as HTMLElement;
-  const unlockPadSettingsCancelBtn = unlockPadSettingsOverlay.querySelector(
-    "#unlock-pad-settings-cancel"
-  ) as HTMLButtonElement;
-  const unlockPadSettingsSaveBtn = unlockPadSettingsOverlay.querySelector(
-    "#unlock-pad-settings-save"
-  ) as HTMLButtonElement;
-
-  letter.appendChild(externalVisitConfirmOverlay);
-  letter.appendChild(confirmDialogOverlay);
-  letter.appendChild(feedbackOverlay);
-  letter.appendChild(brandLinksOverlay);
 
   // Loading overlay for room transitions
   const loadingOverlay = document.createElement("div");
@@ -3061,7 +2580,7 @@ export function createHud(
     <div class="loading-overlay__content">
       ${nimiqHexLoaderSvg("loading-overlay__spinner")}
       <div class="loading-overlay__text">Loading room...</div>
-      <button type="button" class="loading-overlay__return-hub nq-button-pill light-blue" hidden>Return to Hub</button>
+      <button type="button" class="loading-overlay__return-hub gw__btn" hidden>Return to Hub</button>
     </div>
   `;
   const loadingOverlayText = loadingOverlay.querySelector(
@@ -3090,9 +2609,10 @@ export function createHud(
   disconnectDialog.innerHTML = `
     ${nimiqHexLoaderSvg("hud-disconnect-modal__spinner")}
     <p class="hud-disconnect-modal__line" id="hud-disconnect-label">Disconnected.</p>
+    <p class="hud-disconnect-modal__retrying" hidden></p>
     <div class="hud-disconnect-modal__actions">
-      <button type="button" class="hud-disconnect-modal__reconnect nq-button-pill light-blue">Reconnect?</button>
-      <button type="button" class="hud-disconnect-modal__exit nq-button-pill">Exit</button>
+      <button type="button" class="hud-disconnect-modal__exit gw__btn">Exit</button>
+      <button type="button" class="hud-disconnect-modal__reconnect gw__btn gw__btn--primary">Reconnect</button>
     </div>
     <div class="hud-disconnect-modal__social">
       <a class="main-menu__social-tile" href="${TELEGRAM_URL}" target="_blank" rel="noopener noreferrer">
@@ -3108,6 +2628,9 @@ export function createHud(
   const disconnectLabel = disconnectDialog.querySelector(
     "#hud-disconnect-label"
   ) as HTMLParagraphElement | null;
+  const disconnectRetrying = disconnectDialog.querySelector(
+    ".hud-disconnect-modal__retrying"
+  ) as HTMLParagraphElement;
   const disconnectReconnectBtn = disconnectDialog.querySelector(
     ".hud-disconnect-modal__reconnect"
   ) as HTMLButtonElement | null;
@@ -3204,17 +2727,13 @@ export function createHud(
   };
   const teleporterSetBtn = document.createElement("button");
   teleporterSetBtn.type = "button";
-  teleporterSetBtn.className = "hud-teleporter-set nq-button-pill light-blue";
-  teleporterSetBtn.textContent = "Set";
+  teleporterSetBtn.className =
+    "hud-build-bottom-dock__rotate hud-build-bottom-dock__rotate--teleporter-set";
+  teleporterSetBtn.textContent = "Set destination";
   teleporterSetBtn.hidden = true;
   const gameCallCards = new GameCallCards();
-  teleporterSetBtn.setAttribute("aria-label", "Set teleporter destination");
   const topActions = document.createElement("div");
   topActions.className = "hud-top-actions";
-
-  const modeTablist = document.createElement("div");
-  modeTablist.className = "hud-mode-sidebar__tabs";
-  modeTablist.setAttribute("aria-label", "Build mode");
 
   const buildEditKindWrap = document.createElement("div");
   buildEditKindWrap.className = "hud-build-bottom-dock__edit-scope";
@@ -3335,13 +2854,22 @@ export function createHud(
     "aria-label",
     "Solid collision. Activate for walk-through."
   );
-  /** Billboards: the panel with Move in it is not on screen any more since the build hotbar. */
+  /** Touch only: with a mouse, clicking the top of a block builds there. */
+  const buildDockOnTopBtn = document.createElement("button");
+  buildDockOnTopBtn.type = "button";
+  buildDockOnTopBtn.className =
+    "hud-build-bottom-dock__rotate hud-build-bottom-dock__rotate--on-top";
+  buildDockOnTopBtn.hidden = true;
+  buildDockOnTopBtn.title = t("buildDock.onTop");
+  buildDockOnTopBtn.setAttribute("aria-label", t("buildDock.onTop"));
+  buildDockOnTopBtn.innerHTML = `<svg class="hud-build-bottom-dock__rotate-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 9h12v6H2z" fill="currentColor"/><path d="M8 .9v5.8M5.1 3.8h5.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+  /** The panel with Move in it is not on screen any more since the build hotbar. */
   const buildDockMoveBtn = document.createElement("button");
   buildDockMoveBtn.type = "button";
   buildDockMoveBtn.className = "hud-build-bottom-dock__rotate";
   buildDockMoveBtn.hidden = true;
-  buildDockMoveBtn.title = "Move";
-  buildDockMoveBtn.setAttribute("aria-label", "Move selected object");
+  buildDockMoveBtn.title = t("buildDock.move");
+  buildDockMoveBtn.setAttribute("aria-label", t("buildDock.move"));
   buildDockMoveBtn.innerHTML = `<svg class="hud-build-bottom-dock__rotate-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v12M2 8h12M6 4l2-2 2 2M6 12l2 2 2-2M4 6 2 8l2 2M12 6l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const buildDockDeleteBtn = document.createElement("button");
   buildDockDeleteBtn.type = "button";
@@ -3368,6 +2896,8 @@ export function createHud(
   buildDockPrefabCancelBtn.title = "Cancel prefab placement preview";
   buildDockPrefabCancelBtn.setAttribute("aria-label", "Cancel prefab placement");
   buildDockRotateScope.append(
+    buildDockOnTopBtn,
+    teleporterSetBtn,
     buildDockRotateCcw,
     buildDockRotateCw,
     buildDockGatePermissionsBtn,
@@ -3405,19 +2935,6 @@ export function createHud(
   let placementClaimable = false;
   let placementIsAdmin = false;
 
-  const buildToggleBtn = document.createElement("button");
-  buildToggleBtn.type = "button";
-  buildToggleBtn.className = "hud-mode-sidebar__tab hud-mode-sidebar__build-toggle";
-  buildToggleBtn.id = "hud-mode-tab-build";
-  buildToggleBtn.setAttribute("role", "button");
-  buildToggleBtn.setAttribute("aria-pressed", "false");
-  buildToggleBtn.innerHTML = `<span class="hud-mode-sidebar__tab-inner">${HUD_MODE_ICON_BUILD}<span class="hud-mode-sidebar__tab-label">Build</span></span>`;
-  buildToggleBtn.setAttribute(
-    "aria-label",
-    "Build. Turn on to edit objects or rooms; turn off to move."
-  );
-  buildToggleBtn.title = "Build. Turn on to edit; turn off to move. Shortcut: B.";
-
   const modeSidebarBuildMount = document.createElement("div");
   modeSidebarBuildMount.className =
     "hud-mode-sidebar__build-mount hud-build-block-bar-offdock";
@@ -3425,27 +2942,13 @@ export function createHud(
   const hueDock = document.createElement("div");
   hueDock.className = "hud-mode-sidebar__hue-dock";
 
-  const ROOM_BG_HUE_DEFAULT_RING = 198;
-  const roomBgHuePanel = document.createElement("div");
-  roomBgHuePanel.className = "hud-mode-sidebar__room-bg";
-  roomBgHuePanel.hidden = true;
-  const roomBgHueParts = createPaletteHueRing({
-    ariaLabel: "Room background hue",
-    title: "Drag the ring for hue. Click the center for a custom hex code.",
-    ariaValueNow: ROOM_BG_HUE_DEFAULT_RING,
+  let roomColorPreviewHandler: ((rgb: number) => void) | null = null;
+  let roomColorHandler: ((rgb: number) => void) | null = null;
+  const roomColor = createColorField({
+    label: "Room background",
+    onInput: (rgb) => roomColorPreviewHandler?.(rgb),
+    onCommit: (rgb) => roomColorHandler?.(rgb),
   });
-  const roomBgHueWrap = roomBgHueParts.wrap;
-  const roomBgHueRing = roomBgHueParts.ring;
-  const roomBgHueCore = roomBgHueParts.core;
-  const roomBgHueWheelPad = document.createElement("div");
-  roomBgHueWheelPad.className = "hud-mode-sidebar__room-bg-wheel-pad";
-  roomBgHueWheelPad.appendChild(roomBgHueWrap);
-  roomBgHuePanel.appendChild(roomBgHueWheelPad);
-
-  let roomBgNeutralPickHandler: ((n: RoomBackgroundNeutral) => void) | null =
-    null;
-  let roomBgNeutralPreviewHandler: ((n: RoomBackgroundNeutral) => void) | null =
-    null;
 
   const roomEntrySpawnPanel = document.createElement("div");
   roomEntrySpawnPanel.className = "hud-mode-sidebar__room-entry-spawn";
@@ -3520,121 +3023,7 @@ export function createHud(
     }
   }
 
-  let roomBgHueDragging = false;
-  let roomBgHueInputHandler: ((deg: number) => void) | null = null;
-  let roomBgHueUpHandler: (() => void) | null = null;
   let roomBgSettingsAllowed = false;
-  let roomBgActiveNeutral: RoomBackgroundNeutral | null = null;
-  let roomBgLastHueDeg = ROOM_BG_HUE_DEFAULT_RING;
-  let buildDockRoomBgPopover: HTMLDivElement | null = null;
-
-  function roomBgHueDegFromRing(): number {
-    const raw = Number(roomBgHueRing.getAttribute("aria-valuenow"));
-    return Number.isFinite(raw)
-      ? Math.round(((raw % 360) + 360) % 360)
-      : roomBgLastHueDeg;
-  }
-
-  function getRoomBgColorRgb(): number {
-    if (roomBgActiveNeutral) {
-      return ROOM_BG_NEUTRAL_RGB[roomBgActiveNeutral];
-    }
-    return roomBgHueDegToRgb(roomBgHueDegFromRing());
-  }
-
-  function syncRoomBgNeutralUi(neutral: RoomBgNeutralId): void {
-    roomBgActiveNeutral = neutral;
-    const coreBg =
-      neutral === "black"
-        ? "#070a0f"
-        : neutral === "white"
-          ? "#d4dce8"
-          : "#2a313c";
-    roomBgHueCore.style.background = coreBg;
-    syncRoomBgDockSwatchFill();
-  }
-
-  function applyRoomBgHueDeg(deg: number, flush = false): void {
-    roomBgActiveNeutral = null;
-    const ringDeg = Math.round(((deg % 360) + 360) % 360);
-    roomBgLastHueDeg = ringDeg;
-    roomBgHueRing.setAttribute("aria-valuenow", String(ringDeg));
-    roomBgHueCore.style.background = `hsl(${ringDeg} 42% 11%)`;
-    syncRoomBgDockSwatchFill();
-    roomBgHueInputHandler?.(ringDeg);
-    if (flush) roomBgHueUpHandler?.();
-  }
-
-  function applyRoomBgFromRgb(rgb: number, flush = false): void {
-    const style = roomBgColorFromRgb(rgb);
-    if (style.mode === "neutral") {
-      syncRoomBgNeutralUi(style.neutral);
-      if (flush) {
-        roomBgNeutralPickHandler?.(style.neutral);
-      } else {
-        roomBgNeutralPreviewHandler?.(style.neutral);
-      }
-      return;
-    }
-    applyRoomBgHueDeg(style.hueDeg, flush);
-  }
-
-  function previewRoomBgColorRgb(rgb: number): void {
-    applyRoomBgFromRgb(rgb, false);
-  }
-
-  function commitRoomBgColorRgb(rgb: number): void {
-    applyRoomBgFromRgb(rgb, true);
-  }
-
-  function syncRoomBgDockSwatchFill(): void {
-    buildDockRoomBgSwatchFill.style.background = roomBgHueCore.style.background;
-  }
-
-  attachPaletteHueRingPointerHandlers(
-    roomBgHueWrap,
-    roomBgHueRing,
-    (hue) => {
-      applyRoomBgHueDeg(Math.round(hue));
-    },
-    {
-      guard: () =>
-        buildDockRoomBgPopover !== null && !buildDockRoomBgPopover.hidden,
-      onPointerDownAccepted: () => {
-        roomBgHueDragging = true;
-      },
-      onPointerUpAfterRelease: () => {
-        roomBgHueDragging = false;
-        roomBgHueUpHandler?.();
-      },
-    }
-  );
-  attachPaletteHueRingArrowKeys(
-    roomBgHueRing,
-    roomBgHueDegFromRing,
-    (deg) => {
-      applyRoomBgHueDeg(deg);
-    }
-  );
-  attachPaletteHueRingHexPopover({
-    wrap: roomBgHueWrap,
-    core: roomBgHueCore,
-    getRgb: getRoomBgColorRgb,
-    onRgbPreview: previewRoomBgColorRgb,
-    onRgbCommit: commitRoomBgColorRgb,
-    guard: () =>
-      buildDockRoomBgPopover !== null && !buildDockRoomBgPopover.hidden,
-    triggerTitle: "Custom hex color",
-    triggerAriaLabel: "Custom hex color",
-  });
-
-
-  modeTablist.appendChild(buildToggleBtn);
-
-  const buildModeStrip = document.createElement("div");
-  buildModeStrip.className = "hud-build-mode-strip";
-  buildModeStrip.setAttribute("aria-label", "Build mode");
-  buildModeStrip.appendChild(modeTablist);
 
   let roomAllowPlaceBlocks = true;
   let roomAllowExtraFloor = true;
@@ -3642,12 +3031,13 @@ export function createHud(
   let roomPermNoWalk = true;
   let roomPermJoinSpawn = true;
   let roomPermRoomSettings = true;
-  let roomPermCourses = false;
+  function roomBuildable(): boolean {
+    return roomAllowPlaceBlocks || roomAllowExtraFloor;
+  }
   function applyRoomEditCaps(): void {
     const objectsOk = roomAllowPlaceBlocks;
-    const showRail = objectsOk || roomAllowExtraFloor;
-    buildModeStrip.hidden = !showRail;
-    buildQuickBtn.hidden = !showRail || buildQuickGuestMode;
+    /* Phones have no B key, so there a guest who may build here gets the button too. */
+    buildQuickBtn.hidden = !roomBuildable() || (buildQuickGuestMode && !mobilePlayHost);
     buildEditOptObjects.disabled = !objectsOk;
     buildEditOptRoom.disabled = !roomAllowExtraFloor;
     if (objectsOk && !roomAllowExtraFloor) {
@@ -3658,21 +3048,13 @@ export function createHud(
     buildEditKindOptObjectsBtn.disabled = !objectsOk;
     buildEditKindOptRoomBtn.disabled = !roomAllowExtraFloor;
     syncBuildEditKindTriggerFromSelect();
-    buildToggleBtn.title = showRail
-      ? "Build. Turn on to edit objects or rooms; turn off to move. Shortcut: B."
-      : "Editing is disabled in this room";
   }
 
   ui.appendChild(signboardTooltip);
   topBar.appendChild(leaveShaperBtn);
   topBar.appendChild(topActions);
   ui.appendChild(topBar);
-  ui.appendChild(buildModeStrip);
-  if (payRightRail) {
-    ui.appendChild(payRightRail);
-  }
   letter.appendChild(portalEnterBtn);
-  letter.appendChild(teleporterSetBtn);
   ui.appendChild(gameCallCards.root);
 
   /*
@@ -3795,7 +3177,12 @@ export function createHud(
   actionWheelBackdrop.setAttribute("aria-hidden", "true");
   let actionWheelPortaled = false;
 
-  const positionActionWheel = (anchorX: number, anchorY: number): void => {
+  const positionActionWheel = (x: number, y: number): void => {
+    // All of it in the picture, with the names above and below the ring.
+    const inside = (at: number, size: number, need: number): number =>
+      size > 2 * need ? Math.min(size - need, Math.max(need, at)) : size / 2;
+    const anchorX = inside(x, letter.clientWidth, 116);
+    const anchorY = inside(y, letter.clientHeight, 140);
     if (actionWheelPortaled) {
       const lr = letter.getBoundingClientRect();
       actionWheel.classList.add("action-wheel--portaled");
@@ -3963,9 +3350,8 @@ export function createHud(
     if (actionWheel.contains(e.target as Node)) return;
     closeActionWheel();
   };
-  const onActionWheelEscape = (e: KeyboardEvent): void => {
-    if (e.key === "Escape") closeActionWheel();
-  };
+  /** Takes the wheel off the back button and Escape again. */
+  let actionWheelLayerClosed: (() => void) | null = null;
   function bindActionWheelOutside(): void {
     if (actionWheelOutsideBound) return;
     actionWheelOutsideBound = true;
@@ -3975,7 +3361,14 @@ export function createHud(
     window.addEventListener("pointercancel", onActionWheelOutsidePointerCancel, {
       capture: true,
     });
-    window.addEventListener("keydown", onActionWheelEscape);
+    // One ring back, and closed at the first one.
+    actionWheelLayerClosed = layerOpened("action-wheel", () => {
+      if (actionWheelNav.length > 0) {
+        popActionWheelLevel();
+        return true;
+      }
+      return closeActionWheel();
+    });
   }
   function unbindActionWheelOutside(): void {
     if (!actionWheelOutsideBound) return;
@@ -3988,7 +3381,8 @@ export function createHud(
       onActionWheelOutsidePointerCancel,
       { capture: true }
     );
-    window.removeEventListener("keydown", onActionWheelEscape);
+    actionWheelLayerClosed?.();
+    actionWheelLayerClosed = null;
   }
   function closeActionWheel(): void {
     actionWheel.hidden = true;
@@ -4631,7 +4025,7 @@ export function createHud(
   otherPlayerCtxBackBtn.type = "button";
   otherPlayerCtxBackBtn.className = "other-player-ctx__back";
   otherPlayerCtxBackBtn.setAttribute("aria-label", "Back");
-  otherPlayerCtxBackBtn.textContent = "← Back";
+  otherPlayerCtxBackBtn.innerHTML = BACK_ICON;
   const otherPlayerCtxHeaderTitle = document.createElement("span");
   otherPlayerCtxHeaderTitle.className = "other-player-ctx__header-title";
   otherPlayerCtxHeader.append(otherPlayerCtxBackBtn, otherPlayerCtxHeaderTitle);
@@ -4640,6 +4034,9 @@ export function createHud(
   otherPlayerCtxBody.setAttribute("role", "group");
   otherPlayerCtxSingle.append(otherPlayerCtxHeader, otherPlayerCtxBody);
   otherPlayerCtx.append(otherPlayerCtxMulti, otherPlayerCtxSingle);
+  const otherPlayerCtxPages = paged(otherPlayerCtxMulti);
+  /** Opened from the list of the players here, which is one step back. */
+  let otherPlayerCtxPicked = false;
 
   type OtherPlayerCtxTarget = {
     address: string;
@@ -4657,6 +4054,7 @@ export function createHud(
   let otherPlayerJoinTagHandler: (() => void) | null = null;
   let otherPlayerGames: readonly { id: string; icon: string; title: string }[] = [];
   let otherPlayerPlayGameHandler: ((gameId: string, address: string) => void) | null = null;
+  let otherPlayerWaveHandler: ((address: string) => void) | null = null;
   let otherPlayerFreezeHandler:
     | ((address: string, freeze: boolean) => void)
     | null = null;
@@ -4667,103 +4065,14 @@ export function createHud(
   otherPlayerCtxIdent.width = 22;
   otherPlayerCtxIdent.height = 22;
 
-  const otherPlayerProfile = document.createElement("div");
-  otherPlayerProfile.className = "other-player-profile";
-  otherPlayerProfile.hidden = true;
-  otherPlayerProfile.setAttribute("aria-hidden", "true");
-  // Bottom-sheet vs centered modal: on narrow viewports OR the Nimiq Pay host the profile becomes a
-  // bottom-anchored sheet with tabs pinned inside the panel bottom; on desktop it is a centered modal
-  // whose tabs hang off the bottom edge over the backdrop.
-  const profileSheetMql = window.matchMedia("(max-width: 560px)");
-  const applyProfileSheetMode = (): void => {
-    const sheet =
-      profileSheetMql.matches ||
-      document.documentElement.classList.contains("nspace-mobile-play-host");
-    otherPlayerProfile.classList.toggle("is-sheet", sheet);
-  };
-  applyProfileSheetMode();
-  profileSheetMql.addEventListener("change", applyProfileSheetMode);
-  const oppBackdrop = document.createElement("button");
-  oppBackdrop.type = "button";
-  oppBackdrop.className = "other-player-profile__backdrop";
-  oppBackdrop.setAttribute("aria-label", "Dismiss profile");
-  const oppDialog = document.createElement("div");
-  oppDialog.className = "other-player-profile__dialog";
-  oppDialog.setAttribute("role", "dialog");
-  oppDialog.setAttribute("aria-modal", "true");
-  oppDialog.setAttribute("aria-labelledby", "other-player-profile-title");
-  const oppClose = document.createElement("button");
-  oppClose.type = "button";
-  oppClose.className = "other-player-profile__close";
-  oppClose.setAttribute("aria-label", "Close");
-  oppClose.textContent = "×";
-  const oppCard = document.createElement("div");
-  oppCard.className = "other-player-profile__card";
-  const oppCardMain = document.createElement("div");
-  oppCardMain.className = "other-player-profile__card-main";
-  const oppIdent = document.createElement("img");
-  oppIdent.className = "other-player-profile__identicon";
-  oppIdent.alt = "";
-  oppIdent.width = 76;
-  oppIdent.height = 76;
-  oppIdent.hidden = true;
-  oppIdent.addEventListener("click", (e) => {
-    if (profileMessageKindOpen !== "self") return;
-    e.stopPropagation();
-    applyDebugPanelVisible(!debugPanelVisible);
+  const oppWindow = gameWindow({
+    parent: letter,
+    id: "profile",
+    className: "profile",
+    onClose: () => closeOtherPlayerProfile(),
+    onBack: () => handleProfileDismissLayer(),
   });
-  oppIdent.addEventListener("keydown", (e) => {
-    if (profileMessageKindOpen !== "self") return;
-    if (e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    e.stopPropagation();
-    applyDebugPanelVisible(!debugPanelVisible);
-  });
-  const oppNimiqPayHost = document.createElement("div");
-  oppNimiqPayHost.className = "other-player-profile__nimiq-pay-inline";
-  oppNimiqPayHost.hidden = true;
-  oppNimiqPayHost.setAttribute("role", "button");
-  oppNimiqPayHost.setAttribute("tabindex", "0");
-  oppNimiqPayHost.setAttribute(
-    "aria-label",
-    "Nimiq Pay. Select for details about this session."
-  );
-  oppNimiqPayHost.innerHTML = `${nimiqIconUseMarkup("nq-logos-fm-mono", {
-    width: 16,
-    height: 15,
-    class: "other-player-profile__nimiq-pay-icon",
-  })}<span class="hud-player-count__tooltip" role="tooltip">This user is playing from the Nimiq Pay application.</span>`;
-  const oppNimiqPayTip = oppNimiqPayHost.querySelector(
-    ".hud-player-count__tooltip"
-  ) as HTMLElement;
-  profileNimiqPayTipAnchor = oppNimiqPayHost;
-  profileNimiqPayTipEl = oppNimiqPayTip;
-  oppNimiqPayHost.addEventListener("mouseenter", () =>
-    setProfileNimiqPayTipVisible(true)
-  );
-  oppNimiqPayHost.addEventListener("mouseleave", () =>
-    setProfileNimiqPayTipVisible(false)
-  );
-  oppNimiqPayHost.addEventListener("focus", () => setProfileNimiqPayTipVisible(true));
-  oppNimiqPayHost.addEventListener("blur", () => setProfileNimiqPayTipVisible(false));
-  oppNimiqPayHost.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setProfileNimiqPayTipVisible(
-      !oppNimiqPayHost.classList.contains("hud-player-count--show-tip")
-    );
-  });
-  oppNimiqPayHost.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setProfileNimiqPayTipVisible(
-        !oppNimiqPayHost.classList.contains("hud-player-count--show-tip")
-      );
-    }
-  });
-  const oppCardBody = document.createElement("div");
-  oppCardBody.className = "other-player-profile__card-body";
-  const oppNamePrimaryWrap = document.createElement("div");
-  oppNamePrimaryWrap.className = "other-player-profile__name-primary-wrap";
+  const otherPlayerProfile = oppWindow.root;
   const oppDisplayNameEl = document.createElement("span");
   oppDisplayNameEl.className = "other-player-profile__display-name";
   const oppUsernameInput = document.createElement("input");
@@ -4804,54 +4113,20 @@ export function createHud(
     e.stopPropagation();
     opts?.onEditOwnCountry?.();
   });
-  const oppNameBlock = document.createElement("div");
-  oppNameBlock.className = "other-player-profile__name-block";
-  // Flag chip reads inline before the username (hidden when unset on other players' cards).
-  oppNamePrimaryWrap.append(
-    oppFlagBtn,
-    oppDisplayNameEl,
-    oppUsernameInput,
-    oppUsernameCommitBtn
-  );
-  oppNameBlock.append(oppNamePrimaryWrap);
+  // The card is named after its player: flag, name (or the field to change it), then the way out.
+  oppWindow.head.title.append(oppDisplayNameEl);
+  oppWindow.head.title.before(oppFlagBtn);
+  oppWindow.head.title.after(oppUsernameInput, oppUsernameCommitBtn);
   const oppWalletShortEl = document.createElement("span");
   oppWalletShortEl.className = "other-player-profile__wallet-short";
-  const oppAliasHost = document.createElement("div");
-  oppAliasHost.className =
-    "other-player-profile__alias-icon-wrap other-player-profile__nimiq-pay-inline";
-  oppAliasHost.setAttribute("role", "button");
-  oppAliasHost.setAttribute("tabindex", "0");
-  oppAliasHost.setAttribute("aria-label", "Previously known as");
-  oppAliasHost.hidden = true;
-  oppAliasHost.innerHTML = `${nimiqIconUseMarkup("nq-contacts", {
-    width: 16,
-    height: 16,
-    class: "other-player-profile__alias-nq-icon",
-  })}<span class="hud-player-count__tooltip other-player-profile__alias-tooltip" role="tooltip"></span>`;
-  const oppAliasTip = oppAliasHost.querySelector(
-    ".hud-player-count__tooltip"
-  ) as HTMLElement;
-  profileAliasTipAnchor = oppAliasHost;
-  profileAliasTipEl = oppAliasTip;
-  oppAliasHost.addEventListener("mouseenter", () => setProfileAliasTipVisible(true));
-  oppAliasHost.addEventListener("mouseleave", () => setProfileAliasTipVisible(false));
-  oppAliasHost.addEventListener("focus", () => setProfileAliasTipVisible(true));
-  oppAliasHost.addEventListener("blur", () => setProfileAliasTipVisible(false));
-  oppAliasHost.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setProfileAliasTipVisible(
-      !oppAliasHost.classList.contains("hud-player-count--show-tip")
-    );
-  });
-  oppAliasHost.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setProfileAliasTipVisible(
-        !oppAliasHost.classList.contains("hud-player-count--show-tip")
-      );
-    }
-  });
-  oppDisplayNameEl.id = "other-player-profile-title";
+  const oppAliasLine = document.createElement("p");
+  oppAliasLine.className = "other-player-profile__fact";
+  oppAliasLine.hidden = true;
+  const oppNimiqPayLine = document.createElement("p");
+  oppNimiqPayLine.className = "other-player-profile__fact";
+  oppNimiqPayLine.innerHTML = nimiqIconUseMarkup("nq-logos-fm-mono", { width: 14, height: 13 });
+  oppNimiqPayLine.append("Playing from the Nimiq Pay app");
+  oppNimiqPayLine.hidden = true;
   const oppAddrRow = document.createElement("div");
   oppAddrRow.className = "other-player-profile__addr-row";
   // The short wallet address is itself the copy control: clicking it copies the full address.
@@ -4869,12 +4144,7 @@ export function createHud(
     class: "other-player-profile__copy-address-icon",
   });
   oppCopyAddressBtn.append(oppWalletShortEl, oppCopyAddressIcon);
-  oppAddrRow.append(
-    oppNameBlock,
-    oppCopyAddressBtn,
-    oppAliasHost,
-    oppNimiqPayHost
-  );
+  oppAddrRow.append(oppCopyAddressBtn);
   const oppAdminRow = document.createElement("div");
   oppAdminRow.className = "other-player-profile__admin-mod";
   oppAdminRow.hidden = true;
@@ -5011,145 +4281,87 @@ export function createHud(
   });
   const oppProfileMessage = document.createElement("div");
   oppProfileMessage.className = "other-player-profile__message-wrap";
+  const oppDays = document.createElement("p");
+  oppDays.className = "other-player-profile__fact other-player-profile__days";
+  oppDays.hidden = true;
   const oppAchievements = document.createElement("div");
   oppAchievements.className = "other-player-profile__achievements";
-  oppAchievements.hidden = true;
   const oppProfileRooms = document.createElement("div");
   oppProfileRooms.className = "other-player-profile__rooms";
-  const oppProfileRoomsPanel = document.createElement("div");
-  oppProfileRoomsPanel.className = "other-player-profile__rooms-panel";
-  oppProfileRoomsPanel.hidden = true;
-  oppProfileRoomsPanel.appendChild(oppProfileRooms);
+  oppProfileRooms.hidden = true;
+  /** Your own Wardrobe and Shop, with a shelf and buttons of its own. */
   const oppProfileWardrobe = document.createElement("div");
-  oppProfileWardrobe.className = "other-player-profile__wardrobe";
+  oppProfileWardrobe.className = "gw__body";
   oppProfileWardrobe.hidden = true;
+  /** Somebody else's look, on top of their card. */
+  const oppLook = document.createElement("div");
+  oppLook.className = "other-player-profile__look";
+  oppLook.dataset.pageKeep = "";
   const oppProfileNote = document.createElement("p");
   oppProfileNote.className = "other-player-profile__message-note";
   oppProfileNote.hidden = true;
-  // Send NIM (other players only) lives inline in the identity header (appended to the address row
-  // below) rather than in a footer, so the bottom of the sheet is reserved for the pinned tabs.
-  // Feedback moved to the brand ("Nimiq Space") modal; the self "Open Wallet" action was removed.
+  // Other players only.
   const oppSendNim = document.createElement("button");
   oppSendNim.type = "button";
-  oppSendNim.className = "other-player-profile__send-nim";
+  oppSendNim.className = "gw__btn other-player-profile__send-nim";
   oppSendNim.textContent = "Send NIM";
   oppSendNim.hidden = true;
   oppAddrRow.append(oppSendNim);
-  // "User Rooms" is now a bottom tab (see oppTabBar) rather than a footer button. It keeps the
-  // rooms-btn class for existing show/hide + active wiring, plus the shared tab class.
-  const oppProfileRoomsBtn = document.createElement("button");
-  oppProfileRoomsBtn.type = "button";
-  oppProfileRoomsBtn.className = "other-player-profile__rooms-btn other-player-profile__tab";
-  oppProfileRoomsBtn.textContent = "User Rooms";
-  oppProfileRoomsBtn.setAttribute("aria-expanded", "false");
-  oppProfileRoomsBtn.setAttribute("aria-controls", "other-player-profile-rooms-panel");
-  oppProfileRoomsBtn.hidden = true;
-  // Bottom tab bar: Wardrobe / Shop (self only) + User Rooms. Switches the content area above.
-  const oppWardrobeTabBtn = document.createElement("button");
-  oppWardrobeTabBtn.type = "button";
-  oppWardrobeTabBtn.className = "other-player-profile__tab";
-  oppWardrobeTabBtn.textContent = "Wardrobe";
-  oppWardrobeTabBtn.hidden = true;
-  const oppShopTabBtn = document.createElement("button");
-  oppShopTabBtn.type = "button";
-  oppShopTabBtn.className = "other-player-profile__tab";
-  oppShopTabBtn.textContent = "Shop";
-  oppShopTabBtn.hidden = true;
-  // Achievements is a bottom tab for both self and other profiles; the panel content lives in the
-  // scrollable area (oppAchievements) and is toggled by this tab.
-  const oppAchievementsTabBtn = document.createElement("button");
-  oppAchievementsTabBtn.type = "button";
-  oppAchievementsTabBtn.className = "other-player-profile__tab";
-  oppAchievementsTabBtn.textContent = "Achievements";
-  oppAchievementsTabBtn.setAttribute("aria-controls", "other-player-profile-achievements");
-  oppAchievementsTabBtn.setAttribute("aria-expanded", "false");
-  oppAchievementsTabBtn.hidden = true;
-  oppAchievements.id = "other-player-profile-achievements";
-  const oppTabBar = document.createElement("div");
-  oppTabBar.className = "other-player-profile__tabbar";
-  oppTabBar.setAttribute("role", "tablist");
-  oppTabBar.append(
-    oppWardrobeTabBtn,
-    oppShopTabBtn,
-    oppAchievementsTabBtn,
-    oppProfileRoomsBtn
-  );
-  oppProfileRoomsPanel.id = "other-player-profile-rooms-panel";
-  oppCardBody.append(oppAddrRow, oppAdminRow, oppProfileMessage);
-  oppCardMain.append(oppCardBody);
-  // Scrollable middle zone between the fixed identity header (oppCardMain) and the pinned tab bar.
-  // Holds the wardrobe, the inline note, the achievements panel, and the rooms panel; it scrolls
-  // internally when content is tall so the tabs stay pinned to the bottom of the sheet.
-  const oppContent = document.createElement("div");
-  oppContent.className = "other-player-profile__content";
-  oppContent.append(
-    oppProfileWardrobe,
-    oppProfileNote,
-    oppAchievements,
-    oppProfileRoomsPanel
-  );
-  oppCard.append(oppCardMain, oppContent, oppTabBar);
-  oppDialog.appendChild(oppClose);
-  oppDialog.appendChild(oppCard);
-  otherPlayerProfile.appendChild(oppBackdrop);
-  otherPlayerProfile.appendChild(oppDialog);
-  // The Wardrobe's Bag (owned cosmetics) is its own window beside the profile dialog; CSS shows it
-  // only on the self Wardrobe tab (`is-wardrobe-split`).
-  const oppBagWindow = document.createElement("div");
-  oppBagWindow.className = "wardrobe-bag-window";
-  otherPlayerProfile.appendChild(oppBagWindow);
-  // Side by side, the Bag matches the dialog's height so the two read as a pair.
-  if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => {
-      oppBagWindow.style.setProperty("--wardrobe-dialog-h", `${oppDialog.offsetHeight}px`);
-    }).observe(oppDialog);
+  // Block or unblock (`blockedPeople.ts`). Not there while it is switched off, and not on admins.
+  const oppBlock = document.createElement("button");
+  oppBlock.type = "button";
+  oppBlock.className = "gw__btn other-player-profile__block";
+  oppBlock.hidden = true;
+  function syncProfileBlock(): void {
+    const name = oppDisplayNameEl.textContent ?? "";
+    const blocked = hasBlocked(profileOpenCompact);
+    oppBlock.hidden = profileMessageKindOpen !== "other" || !(blocked || canBlock(profileOpenCompact, name));
+    oppBlock.textContent = t(blocked ? "block.unblock" : "block.block");
   }
+  onBlockedPeople(syncProfileBlock);
+  oppBlock.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const name = oppDisplayNameEl.textContent ?? "";
+    if (hasBlocked(profileOpenCompact)) unblockPerson(profileOpenCompact, name);
+    else void blockPerson(profileOpenCompact, name);
+  });
+  oppAddrRow.append(oppBlock);
+  const oppTabBar = document.createElement("div");
+  oppTabBar.className = "gw__tabs";
+  oppTabBar.setAttribute("role", "tablist");
+  const oppTabs = new Map<ProfileTab, HTMLButtonElement>();
+  for (const [tab, label] of [
+    ["profile", "playerMenu.profile"],
+    ["wardrobe", "playerMenu.wardrobe"],
+    ["shop", "playerMenu.shop"],
+    ["rooms", "playerMenu.rooms"],
+  ] as const) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "gw__tab";
+    btn.setAttribute("role", "tab");
+    btn.textContent = t(label);
+    btn.addEventListener("click", () => setProfileTab(tab));
+    oppTabs.set(tab, btn);
+    oppTabBar.append(btn);
+  }
+  const oppInfo = document.createElement("div");
+  oppInfo.className = "other-player-profile__info";
+  oppInfo.append(
+    oppProfileNote,
+    oppLook,
+    oppProfileMessage,
+    oppDays,
+    oppAddrRow,
+    oppAliasLine,
+    oppNimiqPayLine,
+    oppAdminRow,
+    oppAchievements
+  );
+  oppWindow.head.root.after(oppTabBar);
+  oppWindow.body.append(oppInfo, oppProfileRooms);
+  oppWindow.panel.append(oppProfileWardrobe);
   letter.appendChild(otherPlayerCtx);
-  const profileRoomConfirm = document.createElement("div");
-  profileRoomConfirm.className = "other-player-profile-room-confirm";
-  profileRoomConfirm.hidden = true;
-  profileRoomConfirm.setAttribute("aria-hidden", "true");
-  const profileRoomConfirmBackdrop = document.createElement("button");
-  profileRoomConfirmBackdrop.type = "button";
-  profileRoomConfirmBackdrop.className =
-    "other-player-profile-room-confirm__backdrop";
-  profileRoomConfirmBackdrop.setAttribute("aria-label", "Cancel room join");
-  const profileRoomConfirmDialog = document.createElement("div");
-  profileRoomConfirmDialog.className = "other-player-profile-room-confirm__dialog";
-  profileRoomConfirmDialog.setAttribute("role", "dialog");
-  profileRoomConfirmDialog.setAttribute("aria-modal", "true");
-  profileRoomConfirmDialog.setAttribute(
-    "aria-labelledby",
-    "other-player-profile-room-confirm-title"
-  );
-  const profileRoomConfirmTitle = document.createElement("h2");
-  profileRoomConfirmTitle.id = "other-player-profile-room-confirm-title";
-  profileRoomConfirmTitle.className = "other-player-profile-room-confirm__title";
-  const profileRoomConfirmLead = document.createElement("p");
-  profileRoomConfirmLead.className = "other-player-profile-room-confirm__lead";
-  profileRoomConfirmLead.textContent = "Join this room?";
-  const profileRoomConfirmActions = document.createElement("div");
-  profileRoomConfirmActions.className = "other-player-profile-room-confirm__actions";
-  const profileRoomConfirmCancel = document.createElement("button");
-  profileRoomConfirmCancel.type = "button";
-  profileRoomConfirmCancel.className =
-    "other-player-profile-room-confirm__btn other-player-profile-room-confirm__btn--cancel";
-  profileRoomConfirmCancel.textContent = "Cancel";
-  const profileRoomConfirmJoin = document.createElement("button");
-  profileRoomConfirmJoin.type = "button";
-  profileRoomConfirmJoin.className =
-    "other-player-profile-room-confirm__btn other-player-profile-room-confirm__btn--join";
-  profileRoomConfirmJoin.textContent = "Join room";
-  profileRoomConfirmActions.append(profileRoomConfirmCancel, profileRoomConfirmJoin);
-  profileRoomConfirmDialog.append(
-    profileRoomConfirmTitle,
-    profileRoomConfirmLead,
-    profileRoomConfirmActions
-  );
-  profileRoomConfirm.append(profileRoomConfirmBackdrop, profileRoomConfirmDialog);
-  letter.appendChild(profileRoomConfirm);
-  letter.appendChild(otherPlayerProfile);
-
   type ChatLineCtxPayload = {
     fromAddress: string;
     displayName: string;
@@ -5200,7 +4412,8 @@ export function createHud(
         },
       });
     }
-    if (payload.fromAddress && !payload.profileIsSelf) {
+    const blocked = hasBlocked(payload.fromAddress);
+    if (payload.fromAddress && !payload.profileIsSelf && !blocked) {
       items.push({
         id: "whisper",
         // "Reply" reads better on a received whisper; "Whisper" on a public line.
@@ -5216,14 +4429,22 @@ export function createHud(
         label: "Report Message",
         onSelect: () => {
           const message = payload.translateText.trim();
-          showFeedbackOverlay({
-            title: "Report message",
-            report: {
-              reportedDisplayName: payload.displayName || "Unknown",
-              reportedWallet: payload.fromAddress,
-              reportedMessage: message,
-            },
+          feedbackWindow.open({
+            reportedDisplayName: payload.displayName || "Unknown",
+            reportedWallet: payload.fromAddress,
+            reportedMessage: message,
           });
+        },
+      });
+    }
+    if (blocked || (!payload.profileIsSelf && canBlock(payload.fromAddress, payload.displayName))) {
+      const name = payload.displayName || walletDisplayName(payload.fromAddress);
+      items.push({
+        id: "block",
+        label: t(blocked ? "block.unblock" : "block.block"),
+        onSelect: () => {
+          if (blocked) unblockPerson(payload.fromAddress, name);
+          else void blockPerson(payload.fromAddress, name);
         },
       });
     }
@@ -5257,7 +4478,7 @@ export function createHud(
                 const assist = prefersTranslateClipboardAssist();
                 if (assist && navigator.clipboard?.writeText) {
                   void navigator.clipboard.writeText(text).then(
-                    () => showTranslateClipboardHintToast(),
+                    () => showBriefToast("Message copied. Paste it into Google Translate if the page opens empty."),
                     () => {}
                   );
                 }
@@ -5286,45 +4507,24 @@ export function createHud(
   let profileUsernameEditing = false;
   let profileUsernameSavedCustom = "";
   let profileUsernameEditBaseline = "";
-  let profileRoomJoinPending: { id: string; displayName: string } | null = null;
-  let profileRoomConfirmEsc: ((e: KeyboardEvent) => void) | null = null;
-
-  function hideProfileRoomJoinConfirm(): void {
-    profileRoomJoinPending = null;
-    profileRoomConfirm.hidden = true;
-    profileRoomConfirm.setAttribute("aria-hidden", "true");
-    if (profileRoomConfirmEsc) {
-      window.removeEventListener("keydown", profileRoomConfirmEsc);
-      profileRoomConfirmEsc = null;
-    }
-  }
+  let closeProfileRoomConfirm: (() => void) | null = null;
 
   function presentProfileRoomJoinConfirm(room: {
     id: string;
     displayName: string;
   }): void {
-    profileRoomJoinPending = room;
-    profileRoomConfirmTitle.textContent =
-      room.displayName || `Room ${room.id.toUpperCase()}`;
-    profileRoomConfirm.hidden = false;
-    profileRoomConfirm.setAttribute("aria-hidden", "false");
-    profileRoomConfirmEsc = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      hideProfileRoomJoinConfirm();
-    };
-    window.addEventListener("keydown", profileRoomConfirmEsc);
-    profileRoomConfirmJoin.focus({ preventScroll: true });
+    closeProfileRoomConfirm = ask({
+      parent: letter,
+      id: "profile-room",
+      title: room.displayName || `Room ${room.id.toUpperCase()}`,
+      text: "Join this room?",
+      yes: "Join room",
+      onYes: () => {
+        profileRoomJoinHandler(room.id);
+        closeOtherPlayerProfile();
+      },
+    });
   }
-  profileRoomConfirmBackdrop.addEventListener("click", hideProfileRoomJoinConfirm);
-  profileRoomConfirmCancel.addEventListener("click", hideProfileRoomJoinConfirm);
-  profileRoomConfirmJoin.addEventListener("click", () => {
-    const pending = profileRoomJoinPending;
-    hideProfileRoomJoinConfirm();
-    if (!pending) return;
-    profileRoomJoinHandler(pending.id);
-    closeOtherPlayerProfile();
-  });
 
   function endUsernameEditVisual(): void {
     profileUsernameEditing = false;
@@ -5518,44 +4718,32 @@ export function createHud(
     oppProfileMessage.appendChild(box);
   }
 
-  function setProfileRoomsPanelOpen(open: boolean): void {
-    oppProfileRoomsPanel.hidden = !open;
-    oppProfileRoomsBtn.classList.toggle("is-active", open);
-    oppProfileRoomsBtn.setAttribute("aria-expanded", open ? "true" : "false");
-  }
-
-  /**
-   * Switches the profile bottom tab bar. Self: wardrobe/shop/rooms/achievements (cosmetics via
-   * `wardrobeSetView`). Other: achievements and rooms are exclusive; the read-only preview doll
-   * stays visible whenever it was mounted.
-   */
-  function setProfileTab(tab: "wardrobe" | "shop" | "rooms" | "achievements"): void {
+  /** Profile and Rooms for everybody, Wardrobe and Shop on your own card. */
+  function setProfileTab(tab: ProfileTab): void {
     const prevTab = profileActiveTab;
     profileActiveTab = tab;
     const isSelf = profileMessageKindOpen === "self";
-    oppWardrobeTabBtn.classList.toggle("is-active", tab === "wardrobe");
-    oppShopTabBtn.classList.toggle("is-active", tab === "shop");
-    oppAchievementsTabBtn.classList.toggle("is-active", tab === "achievements");
-    oppAchievementsTabBtn.setAttribute(
-      "aria-expanded",
-      tab === "achievements" ? "true" : "false"
-    );
+    for (const [id, btn] of oppTabs) btn.setAttribute("aria-selected", String(id === tab));
     syncBarWindow();
-    setProfileRoomsPanelOpen(tab === "rooms");
-    oppAchievements.hidden = tab !== "achievements";
-    const showSelfWardrobe = isSelf && (tab === "wardrobe" || tab === "shop");
-    const showOtherWardrobe = !isSelf && otherProfileWardrobeMounted;
-    // Self Wardrobe / Shop: the dialog is capped to the play area (below the top HUD) and scrolls
-    // inside; the Wardrobe tab also widens to fit the character + Bag side by side.
-    otherPlayerProfile.classList.toggle("is-self-wardrobe", showSelfWardrobe);
-    otherPlayerProfile.classList.toggle("is-wardrobe-split", isSelf && tab === "wardrobe");
-    oppProfileWardrobe.hidden = !(showSelfWardrobe || showOtherWardrobe);
-    if (showSelfWardrobe && wardrobeSetView) {
-      wardrobeSetView(tab === "shop" ? "shop" : "wardrobe");
-    }
+    const dress = isSelf && (tab === "wardrobe" || tab === "shop");
+    oppWindow.pages.first();
+    oppWindow.body.hidden = dress;
+    oppInfo.hidden = tab !== "profile";
+    oppProfileRooms.hidden = tab !== "rooms";
+    oppProfileWardrobe.hidden = !dress;
+    if (dress) wardrobeSetView?.(tab === "shop" ? "shop" : "wardrobe");
+    // What was tried on belongs to these two tabs.
+    else if (isSelf) wardrobeRevertAllPreview?.();
     if (isSelf && tab === "shop" && prevTab !== "shop") {
       opts?.onAchievementUiSignal?.("open_shop");
     }
+  }
+
+  function showProfileTabs(kind: "self" | "other", rooms: boolean): void {
+    for (const [id, btn] of oppTabs) {
+      btn.hidden = id === "rooms" ? !rooms : id !== "profile" && kind !== "self";
+    }
+    oppTabBar.hidden = kind !== "self" && !rooms;
   }
 
   function renderProfileRooms(
@@ -5567,29 +4755,19 @@ export function createHud(
       playerCount?: number;
     }>
   ): void {
-    oppProfileRooms.replaceChildren();
-    setProfileRoomsPanelOpen(false);
-    const showRoomsBtn = kind === "self" || rooms.length > 0;
-    oppProfileRoomsBtn.hidden = !showRoomsBtn;
-    if (!showRoomsBtn) return;
-    const title = document.createElement("div");
-    title.className = "other-player-profile__rooms-title";
-    title.textContent = "Rooms";
-    oppProfileRooms.appendChild(title);
+    showProfileTabs(kind, kind === "self" || rooms.length > 0);
     if (rooms.length === 0) {
-      const empty = document.createElement("div");
+      const empty = document.createElement("p");
       empty.className = "other-player-profile__rooms-empty";
-      empty.textContent =
-        kind === "self" ? "No rooms yet." : "No public rooms yet.";
-      oppProfileRooms.appendChild(empty);
+      empty.textContent = "No rooms yet.";
+      quietRefresh(oppProfileRooms, [empty]);
       return;
     }
-    const list = document.createElement("div");
-    list.className = "other-player-profile__rooms-list";
     for (const room of rooms) {
       const row = document.createElement("button");
       row.type = "button";
       row.className = "other-player-profile__room";
+      row.dataset.key = room.id;
       const n = Math.max(0, Math.floor(room.playerCount ?? 0));
       const disp = room.displayName || `Room ${room.id.toUpperCase()}`;
       const pub = room.isPublic === true;
@@ -5628,9 +4806,8 @@ export function createHud(
           displayName: disp,
         });
       });
-      list.appendChild(row);
+      oppProfileRooms.appendChild(row);
     }
-    oppProfileRooms.appendChild(list);
   }
 
   async function commitSelfProfileMessageEdit(): Promise<void> {
@@ -5832,64 +5009,24 @@ export function createHud(
     })();
   });
 
-  /** Set after `createPlayerMenu`; used to float the menu above the profile sheet. */
-  let playerMenuLayer: ReturnType<typeof createPlayerMenu> | null = null;
-
-  function playerMenuHitTest(clientX: number, clientY: number): boolean {
-    const root = playerMenuLayer?.root;
-    if (!root || root.hidden) return false;
-    const rect = root.getBoundingClientRect();
-    return (
-      clientX >= rect.left &&
-      clientX <= rect.right &&
-      clientY >= rect.top &&
-      clientY <= rect.bottom
-    );
-  }
-
-  function syncSelfProfileOpenHudClass(): void {
-    const selfProfileOpen =
-      !otherPlayerProfile.hidden && profileMessageKindOpen === "self";
-    ui.classList.toggle("hud--self-profile-open", selfProfileOpen);
-    const menu = playerMenuLayer;
-    if (!menu) return;
-    const root = menu.root;
-    if (selfProfileOpen) {
-      if (root.parentElement !== letter) {
-        root.classList.add("player-menu--elevated");
-        letter.appendChild(root);
-      }
-      return;
-    }
-    if (root.parentElement === letter) {
-      root.classList.remove("player-menu--elevated");
-      ui.appendChild(root);
-    }
-  }
-
-  function closeOtherPlayerProfile(fromHistory = false): void {
-    if (!fromHistory && opts?.overlayBack?.isOpen("profile")) {
-      opts.overlayBack.dismiss("profile");
-    }
+  function closeOtherPlayerProfile(): void {
+    if (otherPlayerProfile.hidden) return;
     windowClosed("profile");
-    hideProfileRoomJoinConfirm();
-    setProfileNimiqPayTipVisible(false);
-    setProfileAliasTipVisible(false);
-    detachProfileEscape();
+    closeProfileRoomConfirm?.();
+    closeProfileRoomConfirm = null;
+    otherPlayerProfile.hidden = true;
     const wasSelf = profileMessageKindOpen === "self";
     profileOpenCompact = "";
     profileMessageKindOpen = null;
+    profileActiveTab = "profile";
     wardrobeRevertAllPreview?.();
     wardrobeRevertAllPreview = null;
-    if (wasSelf && selfWardrobeMount) {
-      selfWardrobeMount.disposePreviewCanvas();
-      wardrobeSetView = null;
+    wardrobeSetView = null;
+    if (wasSelf) {
+      selfWardrobeMount?.disposePreviewCanvas();
       oppProfileWardrobe.hidden = true;
     } else {
-      wardrobeDisposePreview?.();
-      wardrobeDisposePreview = null;
-      wardrobeSetView = null;
-      oppProfileWardrobe.replaceChildren();
+      clearOtherPlayerLook();
     }
     cosmeticHandlers.onRevertAllPreview?.();
     if (profileMessageEditor && profileDescEditBlurHandler) {
@@ -5898,24 +5035,14 @@ export function createHud(
     profileDescEditBlurHandler = null;
     profileMessageEditor = null;
     oppProfileMessage.replaceChildren();
+    renderProfileDays(undefined);
     oppProfileRooms.replaceChildren();
-    setProfileRoomsPanelOpen(false);
-    oppProfileRoomsBtn.hidden = true;
     oppAchievements.replaceChildren();
-    oppAchievements.hidden = true;
-    oppAchievementsTabBtn.hidden = true;
-    oppAchievementsTabBtn.classList.remove("is-active");
-    oppAchievementsTabBtn.setAttribute("aria-expanded", "false");
-    oppTabBar.classList.remove("other-player-profile__tabbar--other");
-    otherProfileWardrobeMounted = false;
-    oppProfileWardrobe.hidden = true;
     clearProfileMessageNote();
     oppSendNim.hidden = true;
-    oppSendNim.textContent = "Send NIM";
     endUsernameEditVisual();
     oppDisplayNameEl.textContent = "";
-    oppAliasTip.textContent = "";
-    oppAliasHost.hidden = true;
+    oppAliasLine.hidden = true;
     oppWalletShortEl.textContent = "";
     oppCopyAddressBtn.hidden = true;
     profileUsernameSavedCustom = "";
@@ -5924,15 +5051,16 @@ export function createHud(
     oppAdminRow.hidden = true;
     oppAdminActions.replaceChildren();
     oppChallengeBtn.hidden = true;
-    otherPlayerProfile.hidden = true;
-    otherPlayerProfile.setAttribute("aria-hidden", "true");
-    oppIdent.hidden = true;
-    oppIdent.removeAttribute("src");
-    delete oppIdent.dataset.address;
-    oppNimiqPayHost.hidden = true;
+    oppNimiqPayLine.hidden = true;
     delete oppCopyAddressBtn.dataset.fullAddress;
     oppCopyAddressBtn.removeAttribute("title");
-    syncSelfProfileOpenHudClass();
+  }
+
+  /** Take the avatar of another player off their card. */
+  function clearOtherPlayerLook(): void {
+    wardrobeDisposePreview?.();
+    wardrobeDisposePreview = null;
+    oppLook.replaceChildren();
   }
 
   function resetOtherPlayerContextMenuVisual(): void {
@@ -5949,6 +5077,7 @@ export function createHud(
     otherPlayerCtxTarget = null;
     otherPlayerCtxModel = null;
     otherPlayerCtxPanelId = "root";
+    otherPlayerCtxPicked = false;
   }
 
   function closeOtherPlayerContextMenu(): void {
@@ -6000,7 +5129,9 @@ export function createHud(
       targetIsGameAdmin: t.targetIsGameAdmin,
       targetFrozen: t.targetFrozen,
       games: otherPlayerGames,
+      canWave: otherPlayerWaveHandler !== null && !t.address.includes("FAKENPC"),
       ...(!buildQuickGuestMode && !t.address.startsWith("guest:") && !t.address.includes("FAKENPC") && { social: worldFeatures }),
+      block: hasBlocked(t.address) ? "blocked" : canBlock(t.address, username) ? "can" : undefined,
     });
   }
 
@@ -6030,9 +5161,21 @@ export function createHud(
         closeOtherPlayerContextMenu();
         if (addr) worldPanelHandler(row.id, addr);
         break;
+      case "wave":
+        closeOtherPlayerContextMenu();
+        if (addr) otherPlayerWaveHandler?.(addr);
+        break;
       case "whisper":
         closeOtherPlayerContextMenu();
         if (addr) beginWhisperTo(addr, disp);
+        break;
+      case "block":
+        closeOtherPlayerContextMenu();
+        void blockPerson(addr, disp.trim() || walletDisplayName(addr));
+        break;
+      case "unblock":
+        closeOtherPlayerContextMenu();
+        unblockPerson(addr, disp.trim() || walletDisplayName(addr));
         break;
       case "accept1v1":
         closeOtherPlayerContextMenu();
@@ -6064,8 +5207,11 @@ export function createHud(
     if (!panel) return;
 
     const isRoot = panel.id === "root";
-    otherPlayerCtxHeader.hidden = isRoot;
-    otherPlayerCtxHeaderTitle.textContent = panel.title ?? "";
+    otherPlayerCtxHeader.hidden = isRoot && !otherPlayerCtxPicked;
+    otherPlayerCtxHeaderTitle.textContent =
+      panel.title ??
+      (otherPlayerCtxTarget?.displayName.trim() ||
+        walletDisplayName(otherPlayerCtxTarget?.address ?? ""));
 
     for (const row of panel.rows) {
       const btn = document.createElement("button");
@@ -6133,6 +5279,7 @@ export function createHud(
     otherPlayerCtxPanelId = "root";
     rebuildOtherPlayerCtxModel();
     renderOtherPlayerCtxPanel();
+    warmProfile("other", compact);
   }
 
   function openOtherPlayerMultiPicker(
@@ -6186,6 +5333,7 @@ export function createHud(
       row.addEventListener("click", () => {
         otherPlayerCtxMulti.hidden = true;
         otherPlayerCtxSingle.hidden = false;
+        otherPlayerCtxPicked = true;
         setSingleCtxTarget(t.address, t.displayName, t.challengeOpen ?? false, {
           targetIsGameAdmin: t.targetIsGameAdmin,
           targetFrozen: t.targetFrozen,
@@ -6196,31 +5344,34 @@ export function createHud(
     }
     otherPlayerCtxMulti.hidden = false;
     otherPlayerCtxSingle.hidden = true;
+    otherPlayerCtxPages.first();
   }
 
-  otherPlayerCtxBackBtn.addEventListener("click", () => {
+  function otherPlayerCtxBack(): boolean {
+    if (otherPlayerCtxSingle.hidden) return false;
     if (otherPlayerCtxPanelId === "administrative") {
       otherPlayerCtxPanelId = "more";
     } else if (otherPlayerCtxPanelId === "more") {
       otherPlayerCtxPanelId = "actions";
     } else if (otherPlayerCtxPanelId === "actions") {
       otherPlayerCtxPanelId = "root";
+    } else if (otherPlayerCtxPicked) {
+      otherPlayerCtxPicked = false;
+      otherPlayerCtxMulti.hidden = false;
+      otherPlayerCtxSingle.hidden = true;
+      return true;
     } else {
-      return;
+      return false;
     }
     renderOtherPlayerCtxPanel();
-  });
+    return true;
+  }
+  otherPlayerCtxBackBtn.addEventListener("click", otherPlayerCtxBack);
 
   // worldcup: accept the target's open 1v1 Challenge (wired via showOtherPlayerContextMenu).
 
-  let profileEscapeHandler: ((e: KeyboardEvent) => void) | null = null;
-
   /** One dismiss layer for Escape and hardware back (deepest first). Return true if handled in-place. */
   function handleProfileDismissLayer(): boolean {
-    if (!profileRoomConfirm.hidden && profileRoomJoinPending) {
-      hideProfileRoomJoinConfirm();
-      return true;
-    }
     if (profileMessageEditor) {
       cancelSelfProfileMessageEdit();
       return true;
@@ -6231,24 +5382,6 @@ export function createHud(
       return true;
     }
     return false;
-  }
-
-  function detachProfileEscape(): void {
-    if (!profileEscapeHandler) return;
-    window.removeEventListener("keydown", profileEscapeHandler);
-    profileEscapeHandler = null;
-  }
-  function attachProfileEscape(): void {
-    if (profileEscapeHandler) return;
-    profileEscapeHandler = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      if (handleProfileDismissLayer()) {
-        e.preventDefault();
-        return;
-      }
-      closeOtherPlayerProfile();
-    };
-    window.addEventListener("keydown", profileEscapeHandler);
   }
 
   function walletKeyForProfile(a: string): string {
@@ -6283,16 +5416,28 @@ export function createHud(
     }
   }
 
-  // Populates the Achievements tab content (points + recent highlights). Visibility is owned by the
-  // bottom tab bar (setProfileTab / the achievements tab toggle), not by this renderer.
+  /** Days here in all, and the days in a row beside it. */
+  function renderProfileDays(visits: ProfileFetchPayload["visits"]): void {
+    const line = visitDaysText(visits);
+    oppDays.hidden = !line;
+    oppDays.replaceChildren();
+    if (!line) return;
+    const total = document.createElement("strong");
+    total.textContent = line.days;
+    oppDays.append(total, line.runs && ` · ${line.runs}`);
+  }
+
+  // Level, what can still be earned today, and the latest achievements.
   function renderProfileAchievements(
     kind: "self" | "other",
     points: number,
     highlights: Array<{ title: string; points: number }>,
     level?: number,
-    dailyEarn?: ProfileFetchPayload["dailyEarnAllowance"]
+    dailyEarn?: ProfileFetchPayload["dailyEarnAllowance"],
+    /** Not an answer of just now: what is left to earn today may be something else. */
+    old = false
   ): void {
-    oppAchievements.replaceChildren();
+    const parts: HTMLElement[] = [];
     const head = document.createElement("p");
     head.className = "other-player-profile__achievements-head";
     const lv =
@@ -6303,18 +5448,18 @@ export function createHud(
       points === 1
         ? t("dailyEarn.profileLevel", { level: lv, points })
         : t("dailyEarn.profileLevelPlural", { level: lv, points });
-    oppAchievements.appendChild(head);
+    parts.push(head);
     if (kind === "self" && dailyEarn) {
       const wrap = document.createElement("div");
       wrap.className = "other-player-profile__earn-allowance";
       const label = document.createElement("p");
       label.className = "other-player-profile__earn-allowance-label";
-      if (dailyEarn.uncapped) {
+      if (dailyEarn.uncapped && !old) {
         label.textContent = t("dailyEarn.uncapped");
         wrap.appendChild(label);
       } else {
-        const remaining = String(dailyEarn.remainingNim ?? "0");
-        const ceiling = String(dailyEarn.ceilingNim ?? "0");
+        const remaining = old ? "…" : String(dailyEarn.remainingNim ?? "0");
+        const ceiling = old ? "…" : String(dailyEarn.ceilingNim ?? "0");
         label.textContent = t("dailyEarn.remainingToday", {
           remaining,
           ceiling,
@@ -6322,6 +5467,8 @@ export function createHud(
         wrap.appendChild(label);
         const track = document.createElement("div");
         track.className = "other-player-profile__earn-allowance-track";
+        // An empty bar would say that nothing is left.
+        if (old) track.style.visibility = "hidden";
         track.setAttribute("role", "progressbar");
         const remN = Number(remaining);
         const ceilN = Number(ceiling);
@@ -6342,20 +5489,15 @@ export function createHud(
         track.appendChild(fill);
         wrap.appendChild(track);
       }
-      oppAchievements.appendChild(wrap);
+      parts.push(wrap);
     }
     const recent = highlights.slice(0, 3);
     if (recent.length > 0) {
-      const list = document.createElement("div");
+      const list = document.createElement("ul");
       list.className = "other-player-profile__achievements-list";
-      list.setAttribute("role", "list");
       list.setAttribute("aria-label", "Recent achievements");
       for (const h of recent) {
-        const row = document.createElement("div");
-        row.className = "other-player-profile__achievement-row";
-        row.setAttribute("role", "listitem");
-        const card = document.createElement("div");
-        card.className = "other-player-profile__achievement-card";
+        const card = document.createElement("li");
         const title = document.createElement("span");
         title.className = "other-player-profile__achievement-title";
         title.textContent = h.title;
@@ -6363,10 +5505,9 @@ export function createHud(
         pts.className = "other-player-profile__achievement-points";
         pts.textContent = `+${h.points} AP`;
         card.append(title, pts);
-        row.appendChild(card);
-        list.appendChild(row);
+        list.appendChild(card);
       }
-      oppAchievements.appendChild(list);
+      parts.push(list);
     } else {
       const empty = document.createElement("p");
       empty.className = "other-player-profile__achievements-empty";
@@ -6374,18 +5515,19 @@ export function createHud(
         kind === "self"
           ? "No achievements unlocked yet - start exploring!"
           : "No achievements unlocked yet.";
-      oppAchievements.appendChild(empty);
+      parts.push(empty);
     }
     if (kind === "self") {
       const viewAll = document.createElement("button");
       viewAll.type = "button";
-      viewAll.className = "other-player-profile__achievements-view-all";
-      viewAll.textContent = "View All Achievements";
+      viewAll.className = "gw__btn";
+      viewAll.textContent = "View all achievements";
       viewAll.addEventListener("click", () => {
         achievementPanel.open();
       });
-      oppAchievements.appendChild(viewAll);
+      parts.push(viewAll);
     }
+    quietRefresh(oppAchievements, parts);
   }
 
   function profileViewCacheKey(kind: "self" | "other", compact: string): string {
@@ -6396,17 +5538,11 @@ export function createHud(
     return JSON.stringify(j);
   }
 
-  function syncSelfWardrobeCacheFromMount(): void {
-    if (!selfWardrobeMount) return;
-    cachedSelfWardrobe = selfWardrobeMount.getData();
-  }
-
   function tearDownSelfWardrobeMount(): void {
     if (!selfWardrobeMount) return;
     selfWardrobeMount.disposePreviewCanvas();
     selfWardrobeMount = null;
     oppProfileWardrobe.replaceChildren();
-    oppBagWindow.replaceChildren();
   }
 
   function wireSelfWardrobeHandlers(mounted: SelfWardrobeMount): void {
@@ -6416,8 +5552,10 @@ export function createHud(
   }
 
   function invalidateProfileViewCache(compact: string): void {
-    profileViewCache.delete(profileViewCacheKey("self", compact));
-    profileViewCache.delete(profileViewCacheKey("other", compact));
+    for (const kind of ["self", "other"] as const) {
+      profileViewCache.delete(profileViewCacheKey(kind, compact));
+      profilesOnTheirWay.delete(profileViewCacheKey(kind, compact));
+    }
   }
 
   function patchProfileViewCache(
@@ -6426,63 +5564,102 @@ export function createHud(
     patch: Partial<ProfileFetchPayload>
   ): void {
     const key = profileViewCacheKey(kind, compact);
+    profilesOnTheirWay.delete(key);
     const entry = profileViewCache.get(key);
     if (!entry) return;
     entry.payload = { ...entry.payload, ...patch };
     entry.fingerprint = profilePayloadFingerprint(entry.payload);
   }
 
-  async function attachSelfWardrobePanel(
-    openFor: string,
-    tab: typeof profileActiveTab
-  ): Promise<void> {
-    if (
-      selfWardrobeMount?.address === openFor &&
-      oppProfileWardrobe.firstElementChild != null
-    ) {
-      wireSelfWardrobeHandlers(selfWardrobeMount);
-      oppProfileWardrobe.hidden = false;
-      if (!selfWardrobeMount.getData()) {
-        void selfWardrobeMount.refresh().then(syncSelfWardrobeCacheFromMount);
-      }
-      setProfileTab(tab === "rooms" ? "rooms" : tab);
-      return;
+  /** Whoever asks for a card while its answer is on its way shares it. Changed meanwhile: not kept. */
+  function loadProfile(kind: "self" | "other", compact: string): Promise<ProfileViewCacheEntry> {
+    const key = profileViewCacheKey(kind, compact);
+    const asked = profilesOnTheirWay.get(key);
+    if (asked) return asked;
+    const tok = opts?.getGameAuthToken?.() ?? null;
+    const answer = fetch(`/api/player-profile/${encodeURIComponent(compact)}`, {
+      headers: tok ? { authorization: `Bearer ${tok}` } : {},
+      signal: answerLimit(),
+    })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`profile_${r.status}`);
+        const payload = (await r.json()) as ProfileFetchPayload;
+        const entry = {
+          fingerprint: profilePayloadFingerprint(payload),
+          payload,
+          fetchedAt: Date.now(),
+        };
+        if (profilesOnTheirWay.get(key) === answer) profileViewCache.set(key, entry);
+        return entry;
+      })
+      .finally(() => {
+        if (profilesOnTheirWay.get(key) === answer) profilesOnTheirWay.delete(key);
+      });
+    profilesOnTheirWay.set(key, answer);
+    return answer;
+  }
+
+  function isProfileFresh(kind: "self" | "other", entry: ProfileViewCacheEntry | undefined): boolean {
+    return entry !== undefined && Date.now() - entry.fetchedAt < PROFILE_FETCH_CACHE_MS[kind];
+  }
+
+  /** The player is about to open this card. */
+  function warmProfile(kind: "self" | "other", address: string): void {
+    const compact = walletKeyForProfile(address);
+    if (!compact || isProfileFresh(kind, profileViewCache.get(profileViewCacheKey(kind, compact)))) return;
+    void loadProfile(kind, compact).catch(() => {});
+  }
+
+  /** Kept once loaded: even a loaded import() answers a task later, and the card would show empty first. */
+  let wardrobeCode: typeof import("../cosmetics/wardrobePanel.js") | null = null;
+  async function loadWardrobeCode(): Promise<typeof import("../cosmetics/wardrobePanel.js")> {
+    return (wardrobeCode ??= await import("../cosmetics/wardrobePanel.js"));
+  }
+
+  /** The Wardrobe and Shop of the own card; they load on their own, not after the card. */
+  async function attachSelfWardrobePanel(openFor: string): Promise<void> {
+    const isUp = (): boolean =>
+      selfWardrobeMount?.address === openFor && oppProfileWardrobe.firstElementChild != null;
+    const { mountWardrobePanel } = wardrobeCode ?? (await loadWardrobeCode());
+    if (profileOpenCompact !== openFor || profileMessageKindOpen !== "self") return;
+    if (isUp()) {
+      selfWardrobeMount!.opened();
+    } else {
+      tearDownSelfWardrobeMount();
+      const mounted = mountWardrobePanel(oppProfileWardrobe, openFor, {
+        onRefreshFailed: showNotRefreshed,
+        onLoadoutChanged: () => {
+          cosmeticHandlers.onLoadoutChanged?.();
+          // It may have been closed and opened anew since the choice.
+          void (selfWardrobeMount ?? mounted).refresh({ force: true }).catch(() => {});
+        },
+        onPreviewSlot: (slot, presetId) =>
+          cosmeticHandlers.onPreviewSlot?.(slot, presetId),
+        onPreviewCanvas: (canvas, wallet) =>
+          cosmeticHandlers.onPreviewCanvas?.(canvas, wallet),
+        onPreviewCosmeticsChange: (presets) =>
+          cosmeticHandlers.onPreviewCosmeticsChange?.(presets),
+        onVisitCosmeticShop: () => {
+          closeOtherPlayerProfile();
+          cosmeticHandlers.onVisitCosmeticShop?.();
+        },
+        onOpenAchievements: () => achievementPanel.open(),
+      });
+      selfWardrobeMount = { address: openFor, ...mounted };
     }
-    tearDownSelfWardrobeMount();
-    oppProfileWardrobe.hidden = false;
-    const { mountWardrobePanel } = await import("../cosmetics/wardrobePanel.js");
-    const mounted = mountWardrobePanel(oppProfileWardrobe, openFor, {
-      hideTabs: true,
-      bagHost: oppBagWindow,
-      initialData: cachedSelfWardrobe ?? undefined,
-      onLoadoutChanged: () => {
-        cosmeticHandlers.onLoadoutChanged?.();
-        void mounted.refresh({ force: true }).then(syncSelfWardrobeCacheFromMount);
-      },
-      onPreviewSlot: (slot, presetId) =>
-        cosmeticHandlers.onPreviewSlot?.(slot, presetId),
-      onPreviewCanvas: (canvas, wallet) =>
-        cosmeticHandlers.onPreviewCanvas?.(canvas, wallet),
-      onPreviewCosmeticsChange: (presets) =>
-        cosmeticHandlers.onPreviewCosmeticsChange?.(presets),
-      onVisitCosmeticShop: () => {
-        closeOtherPlayerProfile();
-        cosmeticHandlers.onVisitCosmeticShop?.();
-      },
-      onOpenAchievements: () => setProfileTab("achievements"),
-    });
-    selfWardrobeMount = { address: openFor, ...mounted };
-    wireSelfWardrobeHandlers(selfWardrobeMount);
-    void mounted.refresh().then(syncSelfWardrobeCacheFromMount);
-    setProfileTab(tab === "rooms" ? "rooms" : tab);
+    wireSelfWardrobeHandlers(selfWardrobeMount!);
+    if (profileActiveTab === "wardrobe" || profileActiveTab === "shop") {
+      setProfileTab(profileActiveTab);
+    }
   }
 
   async function applyProfilePayloadFromFetch(
     openFor: string,
     compact: string,
     kind: "self" | "other",
-    j: ProfileFetchPayload,
-    tabAfter: typeof profileActiveTab
+    { payload: j, fetchedAt }: ProfileViewCacheEntry,
+    /** The card is already up with an older answer. */
+    quietly = false
   ): Promise<void> {
     if (typeof j.effectiveDisplayName === "string" && j.effectiveDisplayName.trim()) {
       oppDisplayNameEl.textContent = j.effectiveDisplayName.trim();
@@ -6490,9 +5667,8 @@ export function createHud(
     const aliases = Array.isArray(j.recentAliases)
       ? j.recentAliases.map((x) => String(x).trim()).filter(Boolean)
       : [];
-    oppAliasTip.textContent =
-      aliases.length > 0 ? `Previously known as\n${aliases.join("\n")}` : "";
-    oppAliasHost.hidden = aliases.length === 0;
+    oppAliasLine.textContent = `Previously known as ${aliases.join(", ")}`;
+    oppAliasLine.hidden = aliases.length === 0;
     const profileCountry =
       typeof j.country === "string" && j.country.trim()
         ? j.country.trim().toUpperCase()
@@ -6519,7 +5695,7 @@ export function createHud(
       oppWalletShortEl.textContent = walletDisplayName(compact);
       oppCopyAddressBtn.hidden = false;
     }
-    if (kind === "self") {
+    if (kind === "self" && !profileUsernameEditing) {
       oppUsernameInput.value = profileUsernameSavedCustom;
       const bannedSelf = j.usernameSetBanned === true;
       const until = j.usernameLockedUntil ?? 0;
@@ -6538,14 +5714,16 @@ export function createHud(
       }
       updateProfileNameHitInteractivity("self");
       opts?.onSelfProfileFlags?.({ miningBanned: j.miningBanned === true });
-    } else {
+    } else if (!profileUsernameEditing) {
       oppUsernameInput.value = "";
       oppUsernameInput.readOnly = false;
       updateProfileNameHitInteractivity("other");
     }
     const msg = typeof j.message === "string" ? j.message : "";
-    profileMessageLastSaved = msg;
-    renderProfileMessageDisplay(kind, msg);
+    if (!profileMessageEditor && !(quietly && msg === profileMessageLastSaved)) {
+      profileMessageLastSaved = msg;
+      renderProfileMessageDisplay(kind, msg);
+    }
     const achPoints =
       typeof j.achievementPoints === "number" && Number.isFinite(j.achievementPoints)
         ? Math.max(0, Math.floor(j.achievementPoints))
@@ -6570,8 +5748,10 @@ export function createHud(
       achPoints,
       achHighlights,
       achLevel,
-      kind === "self" ? j.dailyEarnAllowance : undefined
+      kind === "self" ? j.dailyEarnAllowance : undefined,
+      Date.now() - fetchedAt >= PROFILE_FETCH_CACHE_MS.self
     );
+    renderProfileDays(kind === "self" ? j.visits : undefined);
     const rooms = Array.isArray(j.rooms)
       ? j.rooms
           .map((room) => {
@@ -6604,87 +5784,52 @@ export function createHud(
         a.id.localeCompare(b.id)
     );
     renderProfileRooms(kind, rooms.slice(0, 10));
-    if (kind === "self") {
-      await attachSelfWardrobePanel(openFor, tabAfter);
-      return;
-    }
-    tearDownSelfWardrobeMount();
-    otherProfileWardrobeMounted = false;
+    if (kind === "self") return;
+    if (rooms.length === 0 && profileActiveTab === "rooms") setProfileTab("profile");
     const loadout = j.cosmeticLoadout;
-    const deployables = j.cosmeticDeployables ?? [];
-    if (loadout || deployables.length > 0) {
-      const { mountWardrobeReadOnly } = await import("../cosmetics/wardrobePanel.js");
-      oppProfileWardrobe.replaceChildren();
-      const readonlyMounted = mountWardrobeReadOnly(
-        oppProfileWardrobe,
-        openFor,
-        {
-          aura: loadout?.aura ?? null,
-          nameplate: loadout?.nameplate ?? null,
-          chatBubble: loadout?.chatBubble ?? null,
-          trail: loadout?.trail ?? null,
-        },
-        deployables,
-        {
-          onPreviewCanvas: (canvas, wallet) =>
-            cosmeticHandlers.onPreviewCanvas?.(canvas, wallet),
-          onPreviewCosmeticsChange: (presets) =>
-            cosmeticHandlers.onPreviewCosmeticsChange?.(presets),
-        }
-      );
-      wardrobeDisposePreview = () => readonlyMounted.disposePreviewCanvas();
-      otherProfileWardrobeMounted = true;
-    } else {
-      oppProfileWardrobe.replaceChildren();
+    const looks = JSON.stringify(loadout ?? null);
+    if (quietly && looks === otherProfileLooks) return;
+    otherProfileLooks = looks;
+    clearOtherPlayerLook();
+    if (loadout) {
+      const { mountWardrobeReadOnly } = wardrobeCode ?? (await loadWardrobeCode());
+      if (profileOpenCompact !== openFor) return;
+      const mounted = mountWardrobeReadOnly(oppLook, openFor, loadout, {
+        onPreviewCanvas: (canvas, wallet) =>
+          cosmeticHandlers.onPreviewCanvas?.(canvas, wallet),
+        onPreviewCosmeticsChange: (presets) =>
+          cosmeticHandlers.onPreviewCosmeticsChange?.(presets),
+      });
+      wardrobeDisposePreview = () => mounted.disposePreviewCanvas();
     }
-    if (oppProfileRoomsBtn.hidden && profileActiveTab === "rooms") {
-      profileActiveTab = "achievements";
-    }
-    setProfileTab(profileActiveTab);
   }
 
+  let profileOpenSeq = 0;
   async function showPlayerProfileView(
     address: string,
     _displayName: string,
     kind: "self" | "other",
-    initialTab?: typeof profileActiveTab
+    initialTab?: ProfileTab
   ): Promise<void> {
     const compact = walletKeyForProfile(address);
     if (!compact) return;
+    if (profileOpenCompact !== compact || profileMessageKindOpen !== kind) closeOtherPlayerProfile();
     void import("../game/identiconTexture.js").then(({ warmIdenticonCache }) =>
       warmIdenticonCache(compact)
     );
     const openFor = compact;
-    const cacheKey = profileViewCacheKey(kind, compact);
-    const cachedEntry = profileViewCache.get(cacheKey);
+    const cachedEntry = profileViewCache.get(profileViewCacheKey(kind, compact));
 
     profileOpenCompact = compact;
     profileMessageKindOpen = kind;
-    otherProfileWardrobeMounted = false;
     clearProfileMessageNote();
-    setProfileNimiqPayTipVisible(false);
-    setProfileAliasTipVisible(false);
     endUsernameEditVisual();
     wardrobeSetView = null;
-    if (kind === "other") profileActiveTab = "rooms";
-    else if (initialTab !== undefined) profileActiveTab = initialTab;
-    else if (!cachedEntry) profileActiveTab = "wardrobe";
-    oppTabBar.classList.toggle("other-player-profile__tabbar--other", kind === "other");
-    oppWardrobeTabBtn.hidden = kind !== "self";
-    oppShopTabBtn.hidden = kind !== "self";
-    oppWardrobeTabBtn.classList.toggle(
-      "is-active",
-      kind === "self" && profileActiveTab === "wardrobe"
-    );
-    oppShopTabBtn.classList.toggle(
-      "is-active",
-      kind === "self" && profileActiveTab === "shop"
-    );
-    oppAchievementsTabBtn.hidden = false;
-    oppAchievementsTabBtn.classList.remove("is-active");
-    oppAchievementsTabBtn.setAttribute("aria-expanded", "false");
-    oppAchievements.hidden = true;
+    clearOtherPlayerLook();
     oppAchievements.replaceChildren();
+    showProfileTabs(kind, kind === "self");
+    setProfileTab(kind === "self" ? (initialTab ?? "profile") : "profile");
+    renderProfileDays(undefined);
     renderProfileFlag(kind, kind === "self" ? selfCountryCode : null);
     oppDisplayNameEl.textContent =
       _displayName.trim() || walletDisplayName(compact);
@@ -6694,24 +5839,16 @@ export function createHud(
       kind === "self"
         ? opts?.didSessionUseNimiqPay?.() === true
         : opts?.playerUsesNimiqPayInRoom?.(compact) === true;
-    oppNimiqPayHost.hidden = !showNimiqPayBadge;
+    oppNimiqPayLine.hidden = !showNimiqPayBadge;
     if (profileMessageEditor && profileDescEditBlurHandler) {
       profileMessageEditor.removeEventListener("blur", profileDescEditBlurHandler);
     }
     profileDescEditBlurHandler = null;
     profileMessageEditor = null;
     oppProfileRooms.replaceChildren();
-    setProfileRoomsPanelOpen(false);
-    oppProfileRoomsBtn.hidden = true;
 
     if (cachedEntry) {
-      await applyProfilePayloadFromFetch(
-        openFor,
-        compact,
-        kind,
-        cachedEntry.payload,
-        profileActiveTab
-      );
+      await applyProfilePayloadFromFetch(openFor, compact, kind, cachedEntry);
     } else {
       profileMessageLastSaved = "";
       oppProfileMessage.replaceChildren();
@@ -6728,69 +5865,35 @@ export function createHud(
       oppSendNim.hidden = true;
     } else {
       oppSendNim.hidden = false;
-      oppSendNim.textContent = "Send NIM";
       oppSendNim.dataset.walletUrl = nimiqWalletRecipientDeepLink(compact);
     }
-    applyProfileSheetMode();
-    otherPlayerProfile.hidden = false;
-    otherPlayerProfile.setAttribute("aria-hidden", "false");
-    syncSelfProfileOpenHudClass();
-    if (kind === "self" && (profileActiveTab === "wardrobe" || profileActiveTab === "shop")) {
-      oppProfileWardrobe.hidden = false;
-      void import("../cosmetics/wardrobePanel.js").then(({ mountWardrobePanelSkeleton }) => {
-        if (profileOpenCompact !== openFor || profileMessageKindOpen !== "self") return;
-        if (selfWardrobeMount?.address === openFor && oppProfileWardrobe.firstElementChild) return;
-        mountWardrobePanelSkeleton(oppProfileWardrobe);
-      });
-    }
-    attachProfileEscape();
+    syncProfileBlock();
+    // Before the card shows: its 3D character is then drawn a moment later, not before the first picture.
+    if (kind === "self") void attachSelfWardrobePanel(openFor).catch(showNotRefreshed);
     // A player looked up from the Forum: the topic stays open underneath.
     windowOpened("profile", closeOtherPlayerProfile, kind === "other" ? "forum" : undefined);
-    opts?.overlayBack?.push("profile", () => {
-      if (handleProfileDismissLayer()) return true;
-      closeOtherPlayerProfile(true);
-      return false;
-    });
-    oppClose.focus({ preventScroll: true });
+    otherPlayerProfile.hidden = false;
+    syncBarWindow();
+    // Now that the avatar can be seen it knows its size.
+    if (kind === "self") setProfileTab(profileActiveTab);
+    oppWindow.head.close.focus({ preventScroll: true });
 
-    const tok = opts?.getGameAuthToken?.() ?? null;
-    const headers: Record<string, string> = {};
-    if (tok) headers.authorization = `Bearer ${tok}`;
-    const profileCacheFresh =
-      cachedEntry != null &&
-      Date.now() - cachedEntry.fetchedAt < PROFILE_FETCH_CACHE_MS;
-    if (profileCacheFresh) return;
+    const mine = ++profileOpenSeq;
+    if (isProfileFresh(kind, cachedEntry)) return;
     try {
-      const r = await fetch(
-        `/api/player-profile/${encodeURIComponent(openFor)}`,
-        { headers }
-      );
-      const j = (await r.json().catch(() => ({}))) as ProfileFetchPayload;
-      if (profileOpenCompact !== openFor) return;
-      const fingerprint = profilePayloadFingerprint(j);
-      if (cachedEntry?.fingerprint === fingerprint) {
-        profileViewCache.set(cacheKey, {
-          fingerprint,
-          payload: j,
-          fetchedAt: Date.now(),
-        });
+      const entry = await loadProfile(kind, compact);
+      // Closed or opened anew since, or changed by the player: that is newer than this answer.
+      if (mine !== profileOpenSeq || profileOpenCompact !== openFor) return;
+      if (profileViewCache.get(profileViewCacheKey(kind, compact)) !== entry) return;
+      // The own card still has what is left to earn today to fill in.
+      if (kind === "other" && cachedEntry?.fingerprint === entry.fingerprint) return;
+      await applyProfilePayloadFromFetch(openFor, compact, kind, entry, cachedEntry !== undefined);
+    } catch {
+      if (mine !== profileOpenSeq || profileOpenCompact !== openFor) return;
+      if (cachedEntry) {
+        showNotRefreshed();
         return;
       }
-      profileViewCache.set(cacheKey, {
-        fingerprint,
-        payload: j,
-        fetchedAt: Date.now(),
-      });
-      await applyProfilePayloadFromFetch(
-        openFor,
-        compact,
-        kind,
-        j,
-        profileActiveTab
-      );
-    } catch {
-      if (profileOpenCompact !== openFor) return;
-      if (cachedEntry) return;
       profileMessageLastSaved = "";
       oppProfileRooms.replaceChildren();
       if (kind === "self") {
@@ -6806,46 +5909,6 @@ export function createHud(
     }
   }
 
-  oppClose.addEventListener("click", () => {
-    closeOtherPlayerProfile();
-  });
-  oppBackdrop.addEventListener("click", (e) => {
-    if (
-      profileMessageKindOpen === "self" &&
-      playerMenuHitTest(e.clientX, e.clientY)
-    ) {
-      return;
-    }
-    closeOtherPlayerProfile();
-  });
-  oppWardrobeTabBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    setProfileTab("wardrobe");
-  });
-  oppShopTabBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    setProfileTab("shop");
-  });
-  oppAchievementsTabBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (profileMessageKindOpen === "self") {
-      setProfileTab(profileActiveTab === "achievements" ? "wardrobe" : "achievements");
-    } else {
-      setProfileTab("achievements");
-    }
-  });
-  oppProfileRoomsBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (profileMessageKindOpen === "self") {
-      setProfileTab(profileActiveTab === "rooms" ? "wardrobe" : "rooms");
-    } else {
-      setProfileTab("rooms");
-    }
-  });
   oppSendNim.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -7070,9 +6133,17 @@ export function createHud(
   };
   const addTalkLine = (tab: ChatTab, line: HTMLElement): void => {
     const { log } = chatTabParts[tab];
-    log.appendChild(line);
+    // Our own words on their way stay last: that is where the server will put them.
+    const sending = line.classList.contains("chat-line--sending");
+    log.insertBefore(line, sending ? null : log.querySelector(".chat-line--sending"));
     while (log.childElementCount > 200) log.firstElementChild!.remove();
     log.scrollTop = log.scrollHeight;
+  };
+  const markOwnLine = (line: HTMLElement, own: "sending" | "notSent" | undefined): void => {
+    if (own === "sending") line.classList.add("chat-line--sending");
+    if (own !== "notSent") return;
+    line.classList.add("chat-line--not-sent");
+    line.append(` (${t("chat.notSent")})`);
   };
   const setSpaceChat = (title: string | null, fresh: boolean, emptyHint = ""): void => {
     if (title === null && !spaceOpen) return;
@@ -7197,7 +6268,7 @@ export function createHud(
       });
   }
 
-  ui.appendChild(nimClaimBar);
+  notesColumn.append(nimClaimBar);
   const canvasCountdown = document.createElement("div");
   canvasCountdown.className = "canvas-countdown";
   canvasCountdown.hidden = true;
@@ -7233,7 +6304,12 @@ export function createHud(
   whisperPicker.setAttribute("role", "listbox");
   whisperPicker.setAttribute("aria-label", "Chat destinations");
   whisperPicker.hidden = true;
+  const whisperList = document.createElement("div");
+  whisperList.className = "whisper-picker__list";
+  whisperPicker.appendChild(whisperList);
   chatField.appendChild(whisperPicker);
+  const whisperPages = paged(whisperList);
+  watchLayer(whisperPicker, "whisper-picker", () => closeWhisperPicker());
   chatRow.appendChild(chatField);
 
   // Destination: null = "Say" (public room); otherwise the whisper target.
@@ -7328,7 +6404,7 @@ export function createHud(
     whisperPickerRows = [];
     whisperPickerActive = -1;
     whisperPicker.hidden = true;
-    whisperPicker.replaceChildren();
+    whisperList.replaceChildren();
   }
 
   function setWhisperPickerActive(index: number): void {
@@ -7340,7 +6416,7 @@ export function createHud(
       const active = idx === index;
       row.setAttribute("aria-selected", active ? "true" : "false");
       row.classList.toggle("whisper-picker__option--active", active);
-      if (active) row.scrollIntoView({ block: "nearest" });
+      if (active) whisperPages.show(row);
     });
   }
 
@@ -7352,12 +6428,12 @@ export function createHud(
   }
 
   function renderWhisperPicker(): void {
-    whisperPicker.replaceChildren();
+    whisperList.replaceChildren();
     if (whisperPickerRows.length === 0) {
       const empty = document.createElement("div");
       empty.className = "whisper-picker__empty";
       empty.textContent = "No matching players";
-      whisperPicker.appendChild(empty);
+      whisperList.appendChild(empty);
       return;
     }
     const pendingIdenticons: Array<{ el: HTMLImageElement; address: string }> =
@@ -7401,8 +6477,9 @@ export function createHud(
         commitWhisperRow(i);
       });
       row.addEventListener("mouseenter", () => setWhisperPickerActive(i));
-      whisperPicker.appendChild(row);
+      whisperList.appendChild(row);
     });
+    whisperPages.first();
     void import("../game/identiconTexture.js").then(({ identiconDataUrl }) => {
       for (const { el, address } of pendingIdenticons) {
         void identiconDataUrl(address).then((url) => {
@@ -7525,7 +6602,11 @@ export function createHud(
     chatInput.focus();
   }
   /** Visual-only unread cue for an incoming whisper the player may not be looking at. */
-  function notifyWhisperUnread(): void {
+  function notifyWhisperUnread(address: string, name: string, text: string): void {
+    const building = ui.classList.contains("hud--build-bottom-dock-visible");
+    if ((chatMinimized || building) && !chatHiddenForTutorial) {
+      showWhisperToast(address, name, text);
+    }
     if (chatMinimized) {
       chatRestoreBtn.classList.add("chat-row__restore--has-unread");
       return;
@@ -7576,11 +6657,19 @@ export function createHud(
       }
       return;
     }
-    // Picker closed: Tab / Shift+Tab cycle the destination (keeps focus + typed text).
+    // Picker closed: Tab / Shift+Tab cycle the destination (keeps focus + typed text). From an
+    // empty field they move on after the last one, so the keyboard is not stuck in the chat.
     if (ev.key === "Tab") {
+      const delta = ev.shiftKey ? -1 : 1;
+      if (
+        chatInput.value === "" &&
+        isLastWhisperDestination(whisperTarget, recentWhisperPartners, delta)
+      ) {
+        return;
+      }
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      cycleDestination(ev.shiftKey ? -1 : 1);
+      cycleDestination(delta);
       return;
     }
     if (ev.key === "Escape") {
@@ -7712,45 +6801,6 @@ export function createHud(
   if (finePointerMql?.matches) {
     armChatLogIdleCollapse();
   }
-
-  const lobbyConfirm = document.createElement("div");
-  lobbyConfirm.className = "hud-lobby-confirm";
-  lobbyConfirm.hidden = true;
-  lobbyConfirm.setAttribute("aria-hidden", "true");
-  const lobbyConfirmBackdrop = document.createElement("div");
-  lobbyConfirmBackdrop.className = "hud-lobby-confirm__backdrop";
-  const lobbyConfirmDialog = document.createElement("div");
-  lobbyConfirmDialog.className = "hud-lobby-confirm__dialog";
-  lobbyConfirmDialog.setAttribute("role", "dialog");
-  lobbyConfirmDialog.setAttribute("aria-modal", "true");
-  lobbyConfirmDialog.setAttribute(
-    "aria-labelledby",
-    "hud-lobby-confirm-label"
-  );
-  const lobbyConfirmMsg = document.createElement("p");
-  lobbyConfirmMsg.className = "hud-lobby-confirm__msg";
-  lobbyConfirmMsg.id = "hud-lobby-confirm-label";
-  lobbyConfirmMsg.textContent =
-    "Are you sure you want to return to lobby?";
-  const lobbyConfirmActions = document.createElement("div");
-  lobbyConfirmActions.className = "hud-lobby-confirm__actions";
-  const lobbyConfirmCancel = document.createElement("button");
-  lobbyConfirmCancel.type = "button";
-  lobbyConfirmCancel.className =
-    "hud-lobby-confirm__btn hud-lobby-confirm__btn--cancel";
-  lobbyConfirmCancel.textContent = "Cancel";
-  const lobbyConfirmOk = document.createElement("button");
-  lobbyConfirmOk.type = "button";
-  lobbyConfirmOk.className =
-    "hud-lobby-confirm__btn hud-lobby-confirm__btn--confirm";
-  lobbyConfirmOk.textContent = "Go to lobby";
-  lobbyConfirmActions.appendChild(lobbyConfirmCancel);
-  lobbyConfirmActions.appendChild(lobbyConfirmOk);
-  lobbyConfirmDialog.appendChild(lobbyConfirmMsg);
-  lobbyConfirmDialog.appendChild(lobbyConfirmActions);
-  lobbyConfirm.appendChild(lobbyConfirmBackdrop);
-  lobbyConfirm.appendChild(lobbyConfirmDialog);
-  letter.appendChild(lobbyConfirm);
 
   const buildBlockBar = document.createElement("div");
   buildBlockBar.className = "build-block-bar";
@@ -7966,11 +7016,12 @@ export function createHud(
       <input type="checkbox" class="build-block-bar__ramp" tabindex="-1" aria-hidden="true" style="position:absolute;width:0;height:0;opacity:0;pointer-events:none" />
       <div class="build-block-bar__teleporter" id="build-block-bar-teleporter" hidden>
         <div id="tile-inspector-teleporter-dock" class="tile-inspector-tp-dock" hidden>
+          <span class="tile-inspector-tp-dock__label" id="dock-tp-label">Goes to</span>
           <button
             type="button"
             id="dock-tp-summary"
             class="tile-inspector-tp-dock__summary"
-            aria-label="Set teleporter destination"
+            aria-describedby="dock-tp-label"
           >Not set</button>
         </div>
       </div>
@@ -8121,14 +7172,12 @@ export function createHud(
     "hud-mode-sidebar__shape-color-row hud-mode-sidebar__shape-color-row--placement hud-mode-sidebar__shape-color-row--hue-only";
   barShapeColorRow.hidden = true;
 
-  const barHueRingParts = createPaletteHueRing({
-    ariaLabel: "Block color",
-    title: "Drag the ring for hue. Click the center for a custom hex code.",
+  const barColor = createColorField({
+    label: "Color",
+    onInput: (rgb) => previewActiveBlockColorRgb(rgb),
+    onCommit: (rgb) => commitActiveBlockColorRgb(rgb),
   });
-  const barHueRingWrap = barHueRingParts.wrap;
-  const barHueRing = barHueRingParts.ring;
-  const barHueCore = barHueRingParts.core;
-  barShapeColorRow.appendChild(barHueRingWrap);
+  barShapeColorRow.appendChild(barColor.root);
 
   /** Extra floor tile top color today (`Game.ts` `TERRAIN_TILE_EXTRA_COLOR`). */
   const FLOOR_TILE_DEFAULT_COLOR_RGB = 0x3d5a4a;
@@ -8136,20 +7185,13 @@ export function createHud(
   floorShapeColorRow.className =
     "hud-mode-sidebar__shape-color-row hud-mode-sidebar__shape-color-row--floor";
   floorShapeColorRow.hidden = true;
-  const floorSvPickerParts = createPaletteSvPicker({
-    ariaLabel: "Floor tile color",
-    title:
-      "Drag the square for light/dark and intensity; hue strip for color. Use hex below for exact values.",
+  const floorColor = createColorField({
+    label: "Floor color",
+    onInput: (rgb) => {
+      floorColorRgb = rgb;
+      floorPlacementColorHandler?.(rgb);
+    },
   });
-
-  const floorColorPickerColumn = document.createElement("div");
-  floorColorPickerColumn.className =
-    "hud-build-bottom-dock__floor-color-picker";
-  floorColorPickerColumn.appendChild(floorSvPickerParts.wrap);
-
-  const floorColorMetaRow = document.createElement("div");
-  floorColorMetaRow.className = "hud-build-bottom-dock__floor-color-meta";
-  floorColorMetaRow.hidden = true;
 
   const floorEyedropperBtn = document.createElement("button");
   floorEyedropperBtn.type = "button";
@@ -8160,14 +7202,7 @@ export function createHud(
   floorEyedropperBtn.setAttribute("aria-pressed", "false");
   floorEyedropperBtn.innerHTML = `<svg class="hud-build-bottom-dock__floor-eyedropper-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 21v-6l8.5-8.5a2.12 2.12 0 0 1 3 3L10 18H7zm2-4h1l7.5-7.5-1-1L9 16v1zm9.5-11a2.12 2.12 0 0 1 0 3L18 4.5 16.5 3l1.5-1.5a2.12 2.12 0 0 1 3 0z"/></svg>`;
 
-  const floorHexLabel = document.createElement("button");
-  floorHexLabel.type = "button";
-  floorHexLabel.className = "hud-build-bottom-dock__floor-hex-label";
-  floorHexLabel.setAttribute("aria-label", "Custom floor hex color");
-  floorHexLabel.title = "Custom floor hex color";
-
-  floorColorMetaRow.append(floorEyedropperBtn, floorHexLabel);
-  floorColorPickerColumn.appendChild(floorColorMetaRow);
+  floorColor.side.prepend(floorEyedropperBtn);
 
   const buildDockFloorBrushSettingRow = document.createElement("div");
   buildDockFloorBrushSettingRow.className =
@@ -8175,7 +7210,7 @@ export function createHud(
   buildDockFloorBrushSettingRow.hidden = true;
   const floorBrushSizeLabel = document.createElement("span");
   floorBrushSizeLabel.className = "hud-build-bottom-dock__room-setting-label";
-  floorBrushSizeLabel.textContent = "Size:";
+  floorBrushSizeLabel.textContent = "Size";
   const floorBrushSizeSelect = document.createElement("select");
   floorBrushSizeSelect.className = "hud-floor-brush-size-select";
   floorBrushSizeSelect.setAttribute("aria-label", "Floor brush size");
@@ -8198,13 +7233,13 @@ export function createHud(
   roomFloorSpawnActions.hidden = true;
   const roomFloorSpawnHint = document.createElement("span");
   roomFloorSpawnHint.className = "hud-build-bottom-dock__room-setting-label";
-  roomFloorSpawnHint.textContent = "Click a walkable tile";
+  roomFloorSpawnHint.textContent = "Pick a tile people can stand on";
   roomFloorSpawnActions.append(roomFloorSpawnHint);
 
   floorShapeColorRow.append(
     buildDockFloorBrushSettingRow,
     roomFloorSpawnActions,
-    floorColorPickerColumn
+    floorColor.root
   );
 
   const hueDockBlockPreview = document.createElement("div");
@@ -8252,9 +7287,7 @@ export function createHud(
   let panelObjectEditAttentionMarker = false;
   let panelPyramidCb: HTMLInputElement | null = null;
   let panelRampCb: HTMLInputElement | null = null;
-  /** Block color ring docked in `.hud-mode-sidebar__hue-dock` while editing a placed tile. */
-  let panelDockHueWrap: HTMLElement | null = null;
-  /** Row: hue ring while editing a placed block (shape controls live in Advanced). */
+  /** Row: color of a placed block that is selected (shape controls live in Advanced). */
   let panelShapeColorRow: HTMLElement | null = null;
 
   /** GL selection slot (blocks, teleporters, billboards, Attention Markers). */
@@ -8474,6 +7507,16 @@ export function createHud(
     return false;
   }
 
+  /** Not on a ramp: nothing stands on one. */
+  function buildDockOnTopApplicable(): boolean {
+    return (
+      coarsePointerBuildUi() &&
+      isBuildObjectSelectionActive() &&
+      panelOnPropsChange !== null &&
+      !panelRampCb?.checked
+    );
+  }
+
   function syncBuildDockRotateChrome(): void {
     const roomEdit =
       hudPlayMode === "floor" ||
@@ -8487,11 +7530,13 @@ export function createHud(
       coarsePointerBuildUi();
     const showScope =
       !roomEdit &&
-      buildToggleBtn.getAttribute("aria-pressed") === "true" &&
+      buildModeOn() &&
       (selection || rotate || prefabTouchPlace);
     buildDockRotateScope.hidden = !showScope;
     buildDockDeleteBtn.hidden = !selection;
-    buildDockMoveBtn.hidden = !selection || !billboardSelectionMoveHandler;
+    buildDockMoveBtn.hidden = !selection || !selectionMoveHandler;
+    buildDockOnTopBtn.hidden = !buildDockOnTopApplicable();
+    teleporterSetBtn.hidden = !selection || !teleporterSelectionDockActive;
     const walkThrough = buildDockPassableToggleApplicable();
     buildDockWalkThroughBtn.hidden = !walkThrough;
     if (walkThrough) {
@@ -8659,7 +7704,7 @@ export function createHud(
       !prefabToolActive &&
       tileInspectorToolSelect.value === "block";
     const placementContext =
-      buildToggleBtn.getAttribute("aria-pressed") === "true" &&
+      buildModeOn() &&
       buildEditKindSelect.value !== "room" &&
       blockTool;
     const show =
@@ -8778,7 +7823,7 @@ export function createHud(
   let prefabSnapshotForThumb:
     | ((designId: string) => import("../game/designFootprint.js").DesignSnapshotV1 | null)
     | null = null;
-  const objectPrefabAuthoring = createObjectPrefabAuthoringUi();
+  const objectPrefabAuthoring = createObjectPrefabAuthoringUi(letter);
   {
     const prefabCapturePreviewSlot = hueDockBlockPreview.querySelector(
       "#tile-inspector-preview-prefab-capture-slot"
@@ -8797,9 +7842,7 @@ export function createHud(
     syncBuildDockPreviewCaption();
     syncBuildDockPreviewSatelliteVisibility();
   });
-  const prefabDockPicker = createPrefabDockPickerUi();
-  letter.appendChild(objectPrefabAuthoring.root);
-  letter.appendChild(prefabDockPicker.root);
+  const prefabDockPicker = createPrefabDockPickerUi(letter);
   /** Teleporter tool: place pending tiles; configure destination via object panel. */
   let teleporterModeActive = false;
   /** Gate tool: solid block with authorized opener and exit neighbor. */
@@ -8943,8 +7986,12 @@ export function createHud(
   bhbExperienceIcon.className = "bhb-cat-icon";
   bhbExperienceIcon.append(hudBarIcon("courses"));
   const bhbExperienceLabel = document.createElement("span");
+  bhbExperienceLabel.className = "bhb-cat-label";
   bhbExperienceBtn.append(bhbExperienceIcon, bhbExperienceLabel);
   bhbExperienceBtn.addEventListener("click", () => worldPanelHandler("courses"));
+  const bhbCats = document.createElement("div");
+  bhbCats.className = "bhb-cats";
+  bhbCats.append(bhbCatBtn, bhbExperienceBtn);
   const bhbCatMenu = document.createElement("div");
   bhbCatMenu.className = "bhb-menu";
   bhbCatMenu.hidden = true;
@@ -8954,6 +8001,16 @@ export function createHud(
   bhbRecent.className = "bhb-recent";
   bhbRecent.setAttribute("role", "group");
   bhbRecent.setAttribute("aria-label", "Recently used");
+  const buildUndo = { on: false, possible: false };
+  let buildUndoHandler = (): void => {};
+  /** Only there while undo is switched on. Keeps its place while there is nothing to take back. */
+  const bhbUndoBtn = document.createElement("button");
+  bhbUndoBtn.type = "button";
+  bhbUndoBtn.className = "bhb-undo bhb-undo--idle";
+  bhbUndoBtn.hidden = true;
+  bhbUndoBtn.setAttribute("aria-label", t("buildDock.undo"));
+  bhbUndoBtn.title = `${t("buildDock.undo")} (${/Mac/i.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"})`;
+  bhbUndoBtn.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const bhbColorBtn = document.createElement("button");
   bhbColorBtn.type = "button";
   bhbColorBtn.className = "bhb-color";
@@ -8975,22 +8032,32 @@ export function createHud(
   bhbOptions.className = "bhb-options";
   bhbOptions.setAttribute("role", "dialog");
   bhbOptions.setAttribute("aria-label", "Build options");
+  const bhbOptionsClose = document.createElement("button");
+  bhbOptionsClose.type = "button";
+  bhbOptionsClose.className = "bhb-options__close";
+  bhbOptionsClose.innerHTML = CLOSE_ICON;
+  labelWaysOut(null, bhbOptionsClose);
   const bhbSepA = document.createElement("span");
   bhbSepA.className = "bhb-sep";
   const bhbSepB = document.createElement("span");
   bhbSepB.className = "bhb-sep bhb-sep--tail";
-  const buildBottomDockDeselectBtn = document.createElement("button");
-  buildBottomDockDeselectBtn.type = "button";
-  buildBottomDockDeselectBtn.className = "hud-build-bottom-dock__deselect";
-  buildBottomDockDeselectBtn.hidden = true;
-  buildBottomDockDeselectBtn.setAttribute("aria-label", "Deselect object");
-  buildBottomDockDeselectBtn.title = "Deselect";
-  buildBottomDockDeselectBtn.innerHTML = nimiqIconUseMarkup("nq-cross", {
-    width: 14,
-    height: 14,
-    class: "hud-build-bottom-dock__deselect-icon",
-  });
-  buildDockPreviewSatelliteInner.appendChild(buildBottomDockDeselectBtn);
+  const bhbCross = (label: string, title: string): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "hud-build-bottom-dock__deselect";
+    b.setAttribute("aria-label", label);
+    b.title = title;
+    b.innerHTML = nimiqIconUseMarkup("nq-cross", {
+      width: 14,
+      height: 14,
+      class: "hud-build-bottom-dock__deselect-icon",
+    });
+    return b;
+  };
+  /** Leaves build mode: always there, at the end of the bar. */
+  const bhbLeaveBtn = bhbCross("Close build menu", "Close build");
+  /** Lets go of the selected object: on its toolbar. */
+  const bhbDeselectBtn = bhbCross("Deselect object", "Deselect");
   const buildBottomDockTabs = document.createElement("div");
   /* Legacy tab rows stay in the DOM as state holders; the hotbar category menu drives them. */
   buildBottomDockTabs.className = "bhb-legacy-tabs";
@@ -9127,7 +8194,6 @@ export function createHud(
         b.setAttribute("aria-selected", on ? "true" : "false");
         b.classList.toggle("hud-build-bottom-dock__tab--active", on);
       }
-      setBuildDockRoomBgPopoverOpen(false);
       syncBuildDockRoomCategoryChrome();
       syncBuildDockToolStrip();
       requestAnimationFrame(() => updateBuildBottomDockInset());
@@ -9156,28 +8222,11 @@ export function createHud(
   buildDockRoomSettingsPanel.setAttribute("role", "group");
   buildDockRoomSettingsPanel.setAttribute("aria-label", "Room settings");
   const buildDockRoomBgSettingRow = document.createElement("div");
-  buildDockRoomBgSettingRow.className =
-    "hud-build-bottom-dock__room-setting";
+  buildDockRoomBgSettingRow.className = "bhb-room-color";
   const buildDockRoomBgLabel = document.createElement("span");
-  buildDockRoomBgLabel.className = "hud-build-bottom-dock__room-setting-label";
-  buildDockRoomBgLabel.textContent = "Room BG Color";
-  const buildDockRoomBgSwatch = document.createElement("button");
-  buildDockRoomBgSwatch.type = "button";
-  buildDockRoomBgSwatch.className = "hud-build-bottom-dock__room-bg-swatch";
-  buildDockRoomBgSwatch.setAttribute("aria-label", "Room background color");
-  buildDockRoomBgSwatch.setAttribute("aria-haspopup", "dialog");
-  buildDockRoomBgSwatch.setAttribute("aria-expanded", "false");
-  buildDockRoomBgSwatch.title = "Change room background color";
-  const buildDockRoomBgSwatchFill = document.createElement("span");
-  buildDockRoomBgSwatchFill.className =
-    "hud-build-bottom-dock__room-bg-swatch-fill";
-  buildDockRoomBgSwatchFill.setAttribute("aria-hidden", "true");
-  buildDockRoomBgSwatchFill.style.background = `hsl(${ROOM_BG_HUE_DEFAULT_RING} 42% 11%)`;
-  buildDockRoomBgSwatch.appendChild(buildDockRoomBgSwatchFill);
-  buildDockRoomBgSettingRow.append(
-    buildDockRoomBgLabel,
-    buildDockRoomBgSwatch
-  );
+  buildDockRoomBgLabel.className = "bhb-place";
+  buildDockRoomBgLabel.textContent = "Room background";
+  buildDockRoomBgSettingRow.append(buildDockRoomBgLabel, roomColor.root);
   buildDockRoomSettingsPanel.appendChild(buildDockRoomBgSettingRow);
   // Join Spawn lives on Floor → SPAWN; keep deployables here for wallet rooms.
   roomDeployablesRow.classList.add(
@@ -9204,7 +8253,7 @@ export function createHud(
   let objectSelectionDismissHandler: (() => void) | null = null;
   let objectSelectionDeleteHandler: (() => void) | null = null;
   let billboardSelectionEditHandler: (() => void) | null = null;
-  let billboardSelectionMoveHandler: (() => void) | null = null;
+  let selectionMoveHandler: (() => void) | null = null;
   let billboardSelectionRotateHandler: ((delta: -1 | 1) => void) | null = null;
 
   function isBuildObjectSelectionActive(): boolean {
@@ -9252,7 +8301,7 @@ export function createHud(
       ? objectPrefabAuthoring.getSelectedDesign()
       : null;
     const text = prefabSaveActive
-      ? objectPrefabAuthoring.statsEl.textContent.trim() || null
+      ? objectPrefabAuthoring.getStats() || null
       : placeDesign
         ? `${placeDesign.name} · ${placeDesign.footprintW}×${placeDesign.footprintD}`
         : buildDockSelectionPreviewCaption();
@@ -9277,21 +8326,7 @@ export function createHud(
   }
 
   function syncBuildDockDeselectChrome(): void {
-    const show = !buildBottomDock.hidden;
-    buildBottomDockDeselectBtn.hidden = !show;
-    const selectionActive = isBuildObjectSelectionActive();
-    buildBottomDockDeselectBtn.setAttribute(
-      "aria-label",
-      selectionActive ? "Deselect object" : "Close build menu"
-    );
-    buildBottomDockDeselectBtn.title = selectionActive
-      ? "Deselect"
-      : "Close build";
-    /* Hotbar: Deselect lives on the selection toolbar; otherwise it is the bar's close. */
-    const mountTarget = selectionActive ? bhbPill : buildBottomDockPanel;
-    if (buildBottomDockDeselectBtn.parentElement !== mountTarget) {
-      mountTarget.appendChild(buildBottomDockDeselectBtn);
-    }
+    bhbDeselectBtn.hidden = !isBuildObjectSelectionActive();
     try {
       syncBhbPill();
     } catch {
@@ -9310,6 +8345,7 @@ export function createHud(
       on
     );
     buildDockContextTop.hidden = on;
+    syncBuildDockPlaceLabel();
     syncBuildDockDeselectChrome();
     syncBuildDockRotateChrome();
     syncBuildDockTerrainShapeCardHighlights();
@@ -9329,17 +8365,27 @@ export function createHud(
     }
   }
 
-  const onBuildDockDeselectPointer = (e: Event): void => {
+  /*
+   * Buttons that make themselves go away act on `click`, not on `pointerdown`: otherwise the click
+   * of the same tap lands on whatever appears under the finger.
+   */
+  bhbDeselectBtn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (isBuildObjectSelectionActive()) {
-      dismissBuildObjectSelection();
-      return;
-    }
+    dismissBuildObjectSelection();
+  });
+  bhbLeaveBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     closeBuildMenu();
+  });
+
+  /** For buttons that act on pointerdown: a key press only sends a click, without a pointer. */
+  const onKeyboardPress = (btn: HTMLElement, press: (e: Event) => void): void => {
+    btn.addEventListener("click", (e) => {
+      if (e.detail === 0) press(e);
+    });
   };
-  buildBottomDockDeselectBtn.addEventListener("pointerdown", onBuildDockDeselectPointer);
-  buildBottomDockDeselectBtn.addEventListener("click", onBuildDockDeselectPointer);
 
   const onBuildDockRotatePointer = (delta: -1 | 1) => (e: Event): void => {
     e.preventDefault();
@@ -9352,19 +8398,17 @@ export function createHud(
     onBuildDockRotatePointer(-1)
   );
   buildDockRotateCw.addEventListener("pointerdown", onBuildDockRotatePointer(1));
+  onKeyboardPress(buildDockRotateCcw, onBuildDockRotatePointer(-1));
+  onKeyboardPress(buildDockRotateCw, onBuildDockRotatePointer(1));
 
-  const onBuildDockGatePermissionsPointer = (e: Event): void => {
+  buildDockGatePermissionsBtn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (buildDockGatePermissionsBtn.hidden || buildDockGatePermissionsBtn.disabled) {
       return;
     }
     panelOnEditGateAcl?.();
-  };
-  buildDockGatePermissionsBtn.addEventListener(
-    "pointerdown",
-    onBuildDockGatePermissionsPointer
-  );
+  });
 
   const onBuildDockWalkThroughPointer = (e: Event): void => {
     e.preventDefault();
@@ -9377,46 +8421,37 @@ export function createHud(
     "pointerdown",
     onBuildDockWalkThroughPointer
   );
+  onKeyboardPress(buildDockWalkThroughBtn, onBuildDockWalkThroughPointer);
 
-  const onBuildDockDeletePointer = (e: Event): void => {
+  buildDockDeleteBtn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (buildDockDeleteBtn.hidden) return;
     objectSelectionDeleteHandler?.();
-  };
-  buildDockDeleteBtn.addEventListener("pointerdown", onBuildDockDeletePointer);
-  buildDockDeleteBtn.addEventListener("click", onBuildDockDeletePointer);
+  });
+  let buildOnTopHandler: (() => void) | null = null;
+  buildDockOnTopBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    buildOnTopHandler?.();
+  });
   buildDockMoveBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    billboardSelectionMoveHandler?.();
+    selectionMoveHandler?.();
   });
-  const onBuildDockPrefabPlacePointer = (e: Event): void => {
+  buildDockPrefabPlaceBtn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (buildDockPrefabPlaceBtn.hidden || buildDockPrefabPlaceBtn.disabled) {
       return;
     }
     prefabPlaceConfirmHandler?.();
-  };
-  buildDockPrefabPlaceBtn.addEventListener(
-    "pointerdown",
-    onBuildDockPrefabPlacePointer
-  );
-  buildDockPrefabPlaceBtn.addEventListener("click", onBuildDockPrefabPlacePointer);
-  const onBuildDockPrefabCancelPointer = (e: Event): void => {
+  });
+  buildDockPrefabCancelBtn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (buildDockPrefabCancelBtn.hidden) return;
     prefabPlaceCancelHandler?.();
-  };
-  buildDockPrefabCancelBtn.addEventListener(
-    "pointerdown",
-    onBuildDockPrefabCancelPointer
-  );
-  buildDockPrefabCancelBtn.addEventListener(
-    "click",
-    onBuildDockPrefabCancelPointer
-  );
+  });
   const buildDockContextGrid = buildBottomDockContext.querySelector(
     ".bhb-context-grid"
   ) as HTMLElement;
@@ -9438,7 +8473,6 @@ export function createHud(
   if (teleporterSection) {
     tileInspectorRoot.insertAdjacentElement("afterend", teleporterSection);
   }
-  buildDockContextMods.appendChild(objectPrefabAuthoring.dockPanel);
   let prefabDesignManageHandler:
     | ((
         action: import("./prefabDockPicker.js").PrefabDesignManageAction,
@@ -9477,30 +8511,19 @@ export function createHud(
   buildBottomDockTools.appendChild(buildDockTerrainPreviewHost);
 
   buildBottomDockRowA.appendChild(buildBottomDockTools);
-  bhbOptions.appendChild(buildBottomDockContext);
+  bhbOptions.append(buildBottomDockContext, bhbOptionsClose);
 
-  buildDockRoomBgPopover = document.createElement("div");
-  buildDockRoomBgPopover.className =
-    "hud-build-bottom-dock__room-bg-popover";
-  buildDockRoomBgPopover.id = "hud-build-dock-room-bg-popover";
-  buildDockRoomBgPopover.hidden = true;
-  buildDockRoomBgPopover.setAttribute("role", "dialog");
-  buildDockRoomBgPopover.setAttribute("aria-label", "Room background color");
-  const buildDockRoomBgPopoverInner = document.createElement("div");
-  buildDockRoomBgPopoverInner.className =
-    "hud-build-bottom-dock__room-bg-popover-inner";
-  buildDockRoomBgPopoverInner.appendChild(roomBgHuePanel);
-  buildDockRoomBgPopover.appendChild(buildDockRoomBgPopoverInner);
 
   buildBottomDockPanel.append(
-    bhbCatBtn,
-    bhbExperienceBtn,
+    bhbCats,
     bhbSepA,
     buildBottomDockRowA,
     bhbRecent,
     bhbSepB,
+    bhbUndoBtn,
     bhbColorBtn,
     bhbMoreBtn,
+    bhbLeaveBtn,
     buildBottomDockTabs
   );
   buildBottomDockStack.appendChild(buildBottomDockPreviewSatellite);
@@ -9508,7 +8531,12 @@ export function createHud(
   buildBottomDockStack.appendChild(bhbCatMenu);
   buildBottomDockStack.appendChild(buildBottomDockPanel);
   buildBottomDock.appendChild(buildBottomDockStack);
+  bhbPill.appendChild(bhbDeselectBtn);
   ui.appendChild(bhbPill);
+  const prefabReplaceNote = document.createElement("div");
+  prefabReplaceNote.className = "hud-prefab-replaces";
+  prefabReplaceNote.hidden = true;
+  ui.appendChild(prefabReplaceNote);
 
   /* ================= Build hotbar behaviour ================= */
   type BhbMenuEntry =
@@ -9529,6 +8557,8 @@ export function createHud(
     | "prefab";
   let buildRooms: { label: string; open: () => void } | null = null;
   let bhbOptionsOpen = false;
+  /** Options that open by themselves stay closed once the player has closed them. */
+  let bhbOptionsClosed = false;
   let bhbCatMenuOpen = false;
   let bhbAnchor: { x: number; y: number } | null = null;
   const bhbRecents: Array<{ tool: BhbToolId; shape?: DockTerrainShapeId }> = [];
@@ -9572,17 +8602,19 @@ export function createHud(
   }
 
   function setBhbOptionsOpen(open: boolean): void {
+    // Some tools have no options, so there is also no button that would close them again.
+    if (open && bhbMoreBtn.hidden && !bhbOptionsSticky()) return;
     bhbOptionsOpen = open;
+    bhbOptionsClosed = !open && bhbOptionsSticky();
     bhbOptions.classList.toggle("bhb-options--open", open);
     bhbMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
     bhbMoreBtn.classList.toggle("bhb-more--on", open);
     ui.classList.toggle("hud--bhb-options-open", open);
+    if (!bhbPill.hidden) placeBhbPill();
     if (open) {
       setBhbCatMenuOpen(false);
     } else {
       setBuildDockCubeRotPopoverOpen(false);
-      setBuildDockRoomBgPopoverOpen(false);
-      closePaletteHueHexPopover();
     }
   }
 
@@ -9644,9 +8676,6 @@ export function createHud(
       group.appendChild(item);
     }
     if (lastKind === "objects") appendBuildRoomsItem(group);
-    if (roomPermCourses && bhbCatMenu.lastElementChild) {
-      appendBhbAction(bhbCatMenu.lastElementChild as HTMLElement, t("courses.edit.menu"), () => worldPanelHandler("courses"));
-    }
   }
 
   function setBhbCatMenuOpen(open: boolean): void {
@@ -9842,8 +8871,8 @@ export function createHud(
     let show = false;
     let css = "";
     if (room) {
-      show = !floorColorPickerColumn.hidden && !floorShapeColorRow.hidden;
-      css = floorHexLabel.textContent?.trim() || rgbToCssHex(floorColorRgb);
+      show = !floorColor.root.hidden && !floorShapeColorRow.hidden;
+      css = rgbToCssHex(floorColor.rgb());
     } else {
       /* Signposts are always wood, dice white, and text has its own panel: color does nothing for them. */
       show =
@@ -9858,9 +8887,68 @@ export function createHud(
         css = "";
       }
     }
-    bhbColorBtn.hidden = !show;
     if (css) bhbColorDot.style.background = css;
-    bhbSepB.hidden = !show && (bhbRecent.hidden || bhbMoreBtn.hidden);
+    const undoWasHidden = bhbUndoBtn.hidden;
+    // Floor and room settings are no steps, and text has an undo of its own.
+    bhbUndoBtn.hidden = !buildUndo.on || room || tileInspectorToolSelect.value === "voxel-text";
+    bhbSepB.hidden = !show && bhbUndoBtn.hidden && (bhbRecent.hidden || bhbMoreBtn.hidden);
+    if (bhbColorBtn.hidden === show || bhbUndoBtn.hidden !== undoWasHidden) {
+      bhbColorBtn.hidden = !show;
+      fitBuildBar();
+    }
+  }
+
+  /**
+   * Keeps the bar on one row (`--bhb-rows: 2` in the CSS: the slots and recents have a row of their
+   * own above the rest). What does not fit goes in this order: the word Experience, the recent
+   * slots, prefabs from the end (all of them are in the library), the word of the category.
+   */
+  function fitBuildBar(): void {
+    if (buildBottomDock.hidden) return;
+    const bar = buildBottomDockPanel;
+    const recents = Array.from(bhbRecent.querySelectorAll<HTMLElement>(".bhb-recent-slot"));
+    const prefabs = Array.from(
+      buildBottomDockTools.querySelectorAll<HTMLElement>(".hud-build-bottom-dock__prefab-design-card")
+    );
+    bhbCatBtn.classList.remove("bhb-cat--icon");
+    bhbExperienceBtn.classList.remove("bhb-cat--icon");
+    for (const slot of [...recents, ...prefabs]) slot.hidden = false;
+    bhbRecent.hidden = recents.length === 0;
+    buildBottomDock.classList.add("bhb--measure");
+
+    const px = (v: string): number => Number.parseFloat(v) || 0;
+    const outer = (el: HTMLElement): number => {
+      const s = getComputedStyle(el);
+      return el.getBoundingClientRect().width + px(s.marginLeft) + px(s.marginRight);
+    };
+    const style = getComputedStyle(bar);
+    const gap = px(style.columnGap);
+    const free = bar.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
+    const all = Array.from(bar.children) as HTMLElement[];
+    const slotRow: HTMLElement[] = [buildBottomDockRowA, bhbRecent];
+    const rows =
+      style.getPropertyValue("--bhb-rows").trim() === "2"
+        ? [slotRow, all.filter((el) => !slotRow.includes(el) && el !== bhbSepA)]
+        : [all];
+    const tooWide = (el: HTMLElement): boolean => {
+      const shown = rows.find((row) => row.includes(el))!.filter((c) => c.offsetWidth > 0);
+      return shown.reduce((sum, c) => sum + outer(c) + gap, -gap) > free + 0.5;
+    };
+
+    if (tooWide(bhbCats)) bhbExperienceBtn.classList.add("bhb-cat--icon");
+    while (recents.length > 0 && tooWide(bhbRecent)) {
+      recents.pop()!.hidden = true;
+      bhbRecent.hidden = recents.length === 0;
+    }
+    for (const card of prefabs.reverse()) {
+      if (!tooWide(buildBottomDockRowA)) break;
+      card.hidden = !card.classList.contains("hud-build-bottom-dock__tool-card--active");
+    }
+    if (tooWide(bhbCats)) {
+      bhbCatBtn.classList.add("bhb-cat--icon");
+      if (tooWide(bhbCats)) bhbCatBtn.classList.remove("bhb-cat--icon");
+    }
+    buildBottomDock.classList.remove("bhb--measure");
   }
 
   function scheduleBhbColorSync(): void {
@@ -9897,9 +8985,15 @@ export function createHud(
     left = Math.max(pw / 2 + margin, Math.min(left, r.width - pw / 2 - margin));
     let top = bhbAnchor.y - r.top - ph - 18;
     if (top < margin) top = bhbAnchor.y - r.top + 28;
-    const dockTop =
-      buildBottomDockPanel.getBoundingClientRect().top - r.top - ph - 10;
-    top = Math.max(margin, Math.min(top, dockTop));
+    let floor = buildBottomDockPanel.getBoundingClientRect().top - 10;
+    if (bhbOptionsOpen) {
+      // Not on the options: above them where the two would share the width.
+      const o = bhbOptions.getBoundingClientRect();
+      if (o.left < r.left + left + pw / 2 + margin && o.right > r.left + left - pw / 2 - margin) {
+        floor = o.top - margin;
+      }
+    }
+    top = Math.max(margin, Math.min(top, floor - r.top - ph));
     bhbPill.style.left = `${Math.round(left)}px`;
     bhbPill.style.top = `${Math.round(top)}px`;
   }
@@ -9922,6 +9016,7 @@ export function createHud(
       return;
     }
     bhbCatLabel.textContent = bhbEntryLabel(entry);
+    bhbCatBtn.setAttribute("aria-label", bhbEntryLabel(entry));
     const single = bhbMenuEntries().length <= 1;
     bhbCatBtn.disabled = single;
     bhbCatBtn.classList.toggle("bhb-cat--single", single);
@@ -9945,11 +9040,13 @@ export function createHud(
     if (nothingToTune && bhbOptionsOpen) setBhbOptionsOpen(false);
     syncBhbColor();
     if (bhbCatMenuOpen) renderBhbCatMenu();
-    if (bhbOptionsSticky() && !bhbOptionsOpen) setBhbOptionsOpen(true);
+    if (!bhbOptionsSticky()) bhbOptionsClosed = false;
+    else if (!bhbOptionsOpen && !bhbOptionsClosed) setBhbOptionsOpen(true);
     if (buildBottomDock.hidden) {
       if (bhbOptionsOpen) setBhbOptionsOpen(false);
       if (bhbCatMenuOpen) setBhbCatMenuOpen(false);
     }
+    fitBuildBar();
     syncBhbPill();
   }
 
@@ -9960,6 +9057,14 @@ export function createHud(
   bhbMoreBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     setBhbOptionsOpen(!bhbOptionsOpen);
+  });
+  bhbUndoBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    buildUndoHandler();
+  });
+  bhbOptionsClose.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setBhbOptionsOpen(false);
   });
   bhbColorBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -10056,7 +9161,6 @@ export function createHud(
     },
     { capture: true, passive: true }
   );
-  ui.appendChild(buildDockRoomBgPopover);
 
   let buildDockCubeRotPopover: HTMLDivElement | null = null;
   /* Trigger lives under tileInspectorRoot (moved into the dock context above). */
@@ -10162,7 +9266,6 @@ export function createHud(
       );
       return;
     }
-    setBuildDockRoomBgPopoverOpen(false);
     setBuildDockCubeRotPopoverOpen(false);
     buildEditKindPopover.hidden = false;
     buildEditKindTrigger.setAttribute("aria-expanded", "true");
@@ -10173,6 +9276,8 @@ export function createHud(
       requestAnimationFrame(() => layoutBuildEditKindPopover());
     });
   }
+
+  watchLayer(buildEditKindPopover, "build-edit-kind", () => setBuildEditKindOverlayOpen(false));
 
   buildEditKindTrigger.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -10236,7 +9341,6 @@ export function createHud(
     syncBuildEditKindTriggerFromSelect();
     resetBuildDockRoomCategoryToFloor();
     resetBuildDockCategoryToTerrain();
-    setBuildDockRoomBgPopoverOpen(false);
     setBuildEditKindOverlayOpen(false);
   }
 
@@ -10354,7 +9458,8 @@ export function createHud(
 
   function syncBuildDockPlaceLabel(): void {
     if (!buildDockPlaceEl) return;
-    buildDockPlaceEl.textContent = buildDockPlacementPlaceLabel();
+    buildDockPlaceEl.textContent =
+      buildDockSelectionPreviewCaption() ?? buildDockPlacementPlaceLabel();
   }
 
   function categoryForToolDock(
@@ -10448,7 +9553,6 @@ export function createHud(
       inDock: false,
       compactDockChrome: false,
     });
-    buildBottomDockTools.scrollLeft = 0;
     for (const el of buildBottomDockTools.querySelectorAll(
       ".hud-build-bottom-dock__terrain-shape-card, .hud-build-bottom-dock__tool-card, .hud-build-bottom-dock__prefab-actions"
     )) {
@@ -10691,7 +9795,7 @@ export function createHud(
     }
     if (tool === "noWalk" && !roomPermNoWalk) return;
     roomFloorTool = tool;
-    if (buildToggleBtn.getAttribute("aria-pressed") !== "true") return;
+    if (!buildModeOn()) return;
     if (!buildDockRoomEditActive()) {
       buildEditKindSelect.value = "room";
       syncBuildEditKindTriggerFromSelect();
@@ -10704,7 +9808,6 @@ export function createHud(
         b.setAttribute("aria-selected", on ? "true" : "false");
         b.classList.toggle("hud-build-bottom-dock__tab--active", on);
       }
-      setBuildDockRoomBgPopoverOpen(false);
       syncBuildDockRoomCategoryChrome();
     }
     if (tool === "noWalk") {
@@ -11308,7 +10411,6 @@ export function createHud(
     if (roomEdit) {
       syncBuildDockRoomCategoryChrome();
     } else {
-      setBuildDockRoomBgPopoverOpen(false);
       buildDockRoomSettingsPanel.hidden = true;
       buildBottomDockContext.classList.remove(
         "hud-build-bottom-dock__context--room-settings",
@@ -11412,11 +10514,6 @@ export function createHud(
     }
     updateBuildBottomDockToolsRowHeight();
     const panelH = Math.ceil(buildBottomDockPanel.getBoundingClientRect().height);
-    const previewFloated =
-      mobilePlayLayoutMode === "portrait" ||
-      (payRightRail !== null &&
-        buildBottomDockPreviewSatellite.parentElement === payRightRail);
-    void previewFloated;
     /* Hotbar: the preview satellite floats above the bar and never pushes the inset. */
     const satelliteH = 0;
     ui.style.setProperty(
@@ -11428,10 +10525,8 @@ export function createHud(
   }
 
   function syncBuildBottomDockVisibility(): void {
-    const editMode = hudPlayMode === "build" || hudPlayMode === "floor";
-    const show = editMode && !buildModeStrip.hidden;
+    const show = buildModeOn() && roomBuildable();
     if (!show) {
-      setBuildDockRoomBgPopoverOpen(false);
     }
     buildBottomDock.hidden = !show;
     ui.classList.toggle("hud--build-bottom-dock-visible", show);
@@ -11448,6 +10543,7 @@ export function createHud(
   }
 
   const buildBottomDockResizeRo = new ResizeObserver(() => {
+    fitBuildBar();
     updateBuildBottomDockInset();
     if (buildDockCubeRotPopover && !buildDockCubeRotPopover.hidden) {
       layoutBuildDockCubeRotPopover();
@@ -11459,57 +10555,6 @@ export function createHud(
   buildBottomDockResizeRo.observe(buildBottomDockPreviewSatellite);
   buildBottomDockResizeRo.observe(buildDockContextColor);
   buildBottomDockResizeRo.observe(buildBottomDockContext);
-
-  function layoutBuildDockRoomBgPopover(): void {
-    if (!buildDockRoomBgPopover || buildDockRoomBgPopover.hidden) return;
-    const margin = 8;
-    const anchor = buildDockRoomBgSwatch;
-    const ar = anchor.getBoundingClientRect();
-    const pr = buildDockRoomBgPopover.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let left = ar.left + ar.width / 2 - pr.width / 2;
-    left = Math.max(margin, Math.min(left, vw - margin - pr.width));
-    let top = ar.top - pr.height - margin;
-    const minTop = margin;
-    if (top < minTop) {
-      top = ar.bottom + margin;
-    }
-    if (top + pr.height > vh - margin) {
-      top = Math.max(minTop, vh - margin - pr.height);
-    }
-    buildDockRoomBgPopover.style.left = `${left}px`;
-    buildDockRoomBgPopover.style.top = `${top}px`;
-  }
-
-  function setBuildDockRoomBgPopoverOpen(open: boolean): void {
-    if (!buildDockRoomBgPopover) return;
-    if (!open) {
-      closePaletteHueHexPopover();
-      buildDockRoomBgPopover.hidden = true;
-      buildDockRoomBgSwatch.setAttribute("aria-expanded", "false");
-      buildDockRoomBgSwatch.classList.remove(
-        "hud-build-bottom-dock__room-bg-swatch--open"
-      );
-      return;
-    }
-    if (!roomBgSettingsAllowed || !buildDockRoomEditActive()) return;
-    setBuildDockCubeRotPopoverOpen(false);
-    setBuildEditKindOverlayOpen(false);
-    buildDockRoomBgPopover.hidden = false;
-    buildDockRoomBgSwatch.setAttribute("aria-expanded", "true");
-    buildDockRoomBgSwatch.classList.add(
-      "hud-build-bottom-dock__room-bg-swatch--open"
-    );
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => layoutBuildDockRoomBgPopover());
-    });
-  }
-
-  buildDockRoomBgSwatch.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setBuildDockRoomBgPopoverOpen(buildDockRoomBgPopover.hidden);
-  });
 
   function layoutBuildDockCubeRotPopover(): void {
     if (!buildDockCubeRotPopover || buildDockCubeRotPopover.hidden) return;
@@ -11558,7 +10603,6 @@ export function createHud(
     if (buildDockRoomEditActive()) return;
     const { pyramid, hex, sphere, ramp } = buildDockContextShapeState();
     if (hex || pyramid || sphere || ramp) return;
-    setBuildDockRoomBgPopoverOpen(false);
     setBuildEditKindOverlayOpen(false);
     buildDockCubeRotPopover.hidden = false;
     buildDockCubeRotTrigger.setAttribute("aria-expanded", "true");
@@ -11581,6 +10625,8 @@ export function createHud(
     });
   }
 
+  watchLayer(buildDockCubeRotPopover, "build-rotation", () => setBuildDockCubeRotPopoverOpen(false));
+
   ui.addEventListener(
     "pointerdown",
     (e) => {
@@ -11594,14 +10640,6 @@ export function createHud(
           setBuildDockCubeRotPopoverOpen(false);
         }
       }
-      if (buildDockRoomBgPopover && !buildDockRoomBgPopover.hidden) {
-        if (
-          !buildDockRoomBgPopover.contains(t) &&
-          !buildDockRoomBgSwatch.contains(t)
-        ) {
-          setBuildDockRoomBgPopoverOpen(false);
-        }
-      }
       if (!buildEditKindPopover.hidden) {
         if (
           !buildEditKindPopover.contains(t) &&
@@ -11613,19 +10651,6 @@ export function createHud(
     },
     true
   );
-
-  window.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    if (buildDockCubeRotPopover && !buildDockCubeRotPopover.hidden) {
-      setBuildDockCubeRotPopoverOpen(false);
-    }
-    if (buildDockRoomBgPopover && !buildDockRoomBgPopover.hidden) {
-      setBuildDockRoomBgPopoverOpen(false);
-    }
-    if (!buildEditKindPopover.hidden) {
-      setBuildEditKindOverlayOpen(false);
-    }
-  });
 
   function syncBuildDockFloorHueRowVisibility(): void {
     const floorTabActive =
@@ -11644,8 +10669,7 @@ export function createHud(
       roomEntrySpawnSettingsAllowed;
     floorShapeColorRow.hidden = !floorTabActive;
     buildDockFloorBrushSettingRow.hidden = !brushSizeActive;
-    floorColorPickerColumn.hidden = !colorPaintActive;
-    floorColorMetaRow.hidden = !colorPaintActive;
+    floorColor.root.hidden = !colorPaintActive;
     roomFloorSpawnActions.hidden = !spawnToolActive;
     if (!colorPaintActive) {
       exitFloorEyedropperMode();
@@ -11682,7 +10706,6 @@ export function createHud(
     buildBottomDockTools.hidden = settingsTab;
     buildDockRoomSettingsPanel.hidden = !roomSettingsVisible;
     buildDockRoomBgSettingRow.hidden = !roomBgSettingsAllowed;
-    buildDockRoomBgSwatch.disabled = !roomBgSettingsAllowed;
     buildBottomDockContext.classList.toggle(
       "hud-build-bottom-dock__context--room-settings",
       roomSettingsVisible
@@ -11701,7 +10724,6 @@ export function createHud(
       syncBuildDockFloorHueRowVisibility();
       return;
     }
-    setBuildDockRoomBgPopoverOpen(false);
     setBuildDockCubeRotPopoverOpen(false);
     if (floorTab) {
       /* Floor tab: color wheel + brush in the context column (tile tint wired later). */
@@ -11729,39 +10751,36 @@ export function createHud(
     goToPlayer: (address) => onlineMenuHandlers.goToPlayer(address),
     openMembership: (usedUp) => onlineMenuHandlers.openMembership(usedUp),
     loadIdenticon: (img, address) => void loadCtxIdenticon(img, address),
-    onOpenChange: (open) => {
-      if (open) windowOpened("online", () => onlineMenu.close());
-      else windowClosed("online");
-      if (open) opts?.overlayBack?.push("online", () => onlineMenu.close());
-      else if (opts?.overlayBack?.isOpen("online")) opts.overlayBack.dismiss("online");
-    },
+    onlineCount: () => onlineCount,
   });
-  playerMenuLayer = playerMenu;
   const usableBag = createUsableBag(ui);
   let usableBagLoadSeq = 0;
-  /** Owned Deployables for the Bag; refetched on every open so a fresh purchase shows up. */
+  const usableItems = (w: WardrobeResponse): UsableBagItem[] => {
+    const owned = new Set(w.entitlements.map((e) => e.cosmeticSku));
+    return w.shop
+      .filter((s) => s.slot === "deployable" && owned.has(s.cosmeticSku))
+      .map((s) => ({
+        sku: s.cosmeticSku,
+        label: s.displayName,
+        glyph: deployableEmoji(s.presetId),
+        description: s.description,
+      }));
+  };
+  /** Owned Deployables for the Bag; asked for on every open so a fresh purchase shows up. */
   async function loadUsableBagItems(): Promise<void> {
     const seq = ++usableBagLoadSeq;
-    usableBag.setItems(null);
+    const known = lastKnownWardrobe();
+    const items = known && usableItems(known.data);
+    // "Nothing in your Bag" is for the server to say.
+    usableBag.setItems(known?.fresh || items?.length ? items : null);
+    if (known?.fresh) return;
     try {
-      const { fetchWardrobe } = await import("../cosmetics/api.js");
-      const { deployableEmoji } = await import("../cosmetics/cosmeticLooks.js");
-      const w = await fetchWardrobe({ force: true });
-      if (seq !== usableBagLoadSeq) return;
-      const owned = new Set(w.entitlements.map((e) => e.cosmeticSku));
-      usableBag.setItems(
-        w.shop
-          .filter((s) => s.slot === "deployable" && owned.has(s.cosmeticSku))
-          .map((s) => ({
-            sku: s.cosmeticSku,
-            label: s.displayName,
-            glyph: deployableEmoji(s.presetId),
-            description: s.description,
-          }))
-      );
+      const w = await fetchWardrobe({ fresh: true });
+      if (seq === usableBagLoadSeq) usableBag.setItems(usableItems(w));
     } catch {
-      if (seq !== usableBagLoadSeq) return;
-      usableBag.setLoadError("Couldn't load your items. Try again in a moment.");
+      if (seq !== usableBagLoadSeq || !usableBag.isOpen()) return;
+      if (items?.length) showNotRefreshed();
+      else usableBag.setLoadError("Couldn't load your items. Try again in a moment.");
     }
   }
   usableBag.onOpenChange((open) => {
@@ -11784,19 +10803,16 @@ export function createHud(
   buildQuickBtn.setAttribute("aria-pressed", "false");
   buildQuickBtn.setAttribute("aria-label", "Build");
   buildQuickBtn.title = "Build. Turn on to edit; turn off to move. Shortcut: B.";
-  buildQuickBtn.innerHTML = HUD_MODE_ICON_BUILD.replace(
-    "hud-mode-icon",
-    "build-quick-control__icon"
-  );
+  buildQuickBtn.innerHTML = HUD_MODE_ICON_BUILD;
   playerMenu.tools.appendChild(buildQuickBtn);
   const forumPanel = createForumPanel({
     parent: ui,
     buttonSlot: playerMenu.forumSlot,
-    openPrivate: () => showFeedbackOverlay(),
+    openPrivate: () => feedbackWindow.open(),
     openUpdate: (update, start) =>
-      openUpdate(update, { parent: frame, overlayBack: opts?.overlayBack, start, feedback: forumPanel.feedback }),
+      openUpdate(update, { parent: frame, start, feedback: forumPanel.feedback }),
     openProfile: openPlayerProfileByAddress,
-    overlayBack: opts?.overlayBack,
+    onRefreshFailed: showNotRefreshed,
   });
   forumPanel.onUnreadChange((unread) => playerMenu.setForumUnread(unread));
   let buildQuickGuestMode = false;
@@ -12313,18 +11329,9 @@ export function createHud(
     if (tileInspectorRoot) {
       tileInspectorRoot.hidden = prefabToolActive;
     }
-    objectPrefabAuthoring.dockPanel.classList.toggle(
-      "hud-prefab-dock--place",
-      placeMode
-    );
-    objectPrefabAuthoring.dockPanel.classList.toggle(
-      "hud-prefab-dock--save",
-      saveMode
-    );
     buildDockContextColor.hidden = prefabToolActive;
     buildDockContextTop.hidden = prefabToolActive;
     buildDockPlaceEl.hidden = prefabToolActive;
-    objectPrefabAuthoring.dockPanel.hidden = true;
     buildBottomDockContext.hidden = prefabToolActive;
   }
 
@@ -12349,22 +11356,15 @@ export function createHud(
 
   /** Matches the mode passed to `setPlayModeState`; keeps placement shape+hue hidden in floor (room) edit. */
   let hudPlayMode: "walk" | "build" | "floor" = "walk";
-
-  function syncModeSidebarBodyInteractive(): void {
-    buildModeStrip.classList.toggle(
-      "hud-build-mode-strip--interactive",
-      !roomBgHuePanel.hidden ||
-        roomEntrySpawnSettingsAllowed ||
-        !buildBlockBar.hidden ||
-        objectPanel !== null
-    );
+  function buildModeOn(): boolean {
+    return hudPlayMode !== "walk";
   }
 
   function syncHueDockVisibility(): void {
     /* Placement row = next block to paint; selection row = selected tile. Only one at a time. */
     const editRoomTab =
       hudPlayMode === "floor" ||
-      (buildToggleBtn.getAttribute("aria-pressed") === "true" &&
+      (buildModeOn() &&
         buildEditKindSelect.value === "room");
     syncBuildDockFloorHueRowVisibility();
     if (panelShapeColorRow !== null) {
@@ -12386,15 +11386,8 @@ export function createHud(
     syncBuildDockRotateChrome();
   }
 
-  let lastHueDeg = 0;
   let placementColorRgb = DEFAULT_BLOCK_COLOR_RGB;
 
-  const signpostTextarea = signpostOverlay.querySelector(".signpost-overlay__textarea") as HTMLTextAreaElement;
-  const signpostCharCount = signpostOverlay.querySelector(".signpost-overlay__char-count") as HTMLElement;
-  const signpostCancelBtn = signpostOverlay.querySelector(".signpost-overlay__btn--cancel") as HTMLButtonElement;
-  const signpostCreateBtn = signpostOverlay.querySelector(".signpost-overlay__btn--create") as HTMLButtonElement;
-  
-  let signpostPendingTile: { x: number; z: number } | null = null;
   let signpostPlaceHandler: ((x: number, z: number, message: string) => void) | null = null;
 
   function activateBuildTool(
@@ -12460,292 +11453,48 @@ export function createHud(
     );
   }
 
-  // Signpost textarea character counter
-  if (signpostTextarea && signpostCharCount) {
-    signpostTextarea.addEventListener("input", () => {
-      const len = signpostTextarea.value.length;
-      signpostCharCount.textContent = `${len} / ${SIGNPOST_MESSAGE_MAX}`;
-      if (signpostCreateBtn) {
-        signpostCreateBtn.disabled = signpostTextarea.value.trim() === "";
-      }
-    });
-  }
-  signpostOverlay
-    .querySelector(".signpost-compose__close")
-    ?.addEventListener("click", (e) => {
-      e.preventDefault();
-      signpostCancelBtn?.click();
-    });
-  /* Tap outside the card cancels, like the other build dialogs. */
-  signpostOverlay.addEventListener("pointerdown", (e) => {
-    if (e.target === signpostOverlay) signpostCancelBtn?.click();
-  });
-
-  if (signpostCancelBtn) {
-    signpostCancelBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      signpostOverlay.hidden = true;
-      if (signpostTextarea) signpostTextarea.value = "";
-      if (signpostCharCount) signpostCharCount.textContent = `0 / ${SIGNPOST_MESSAGE_MAX}`;
-      signpostPendingTile = null;
-    });
-  }
-
-  if (signpostCreateBtn) {
-    signpostCreateBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!signpostTextarea || !signpostPendingTile) return;
-      const message = signpostTextarea.value.trim();
-      if (!message) return;
-      
-      signpostPlaceHandler?.(signpostPendingTile.x, signpostPendingTile.z, message);
-      signpostOverlay.hidden = true;
-      signpostTextarea.value = "";
-      if (signpostCharCount) signpostCharCount.textContent = `0 / ${SIGNPOST_MESSAGE_MAX}`;
-      signpostPendingTile = null;
-    });
-  }
-
-  if (signpostTextarea) {
-    signpostTextarea.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        signpostCreateBtn?.click();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        signpostCancelBtn?.click();
-      }
-      e.stopPropagation();
-    });
-  }
-
-  let signReadDismissAc: AbortController | null = null;
-  let signReadOpenSignboard: {
-    id: string;
-    x: number;
-    z: number;
-    message: string;
-    createdBy: string;
-    createdAt: number;
-  } | null = null;
-  let signReadEditing = false;
   let signpostUpdateHandler: ((signboardId: string, message: string) => void) | null =
     null;
 
-  function signReadOwnerKey(createdBy: string): string {
-    return createdBy.replace(/\s+/g, "").trim().toUpperCase();
-  }
-
-  function isSignReadOwner(createdBy: string): boolean {
-    const self = brandLinksPlayerAddress.replace(/\s+/g, "").trim().toUpperCase();
-    const owner = signReadOwnerKey(createdBy);
-    return Boolean(self) && self === owner;
-  }
-
-  function clearSignReadNote(): void {
-    signReadNoteEl.textContent = "";
-    signReadNoteEl.hidden = true;
-    signReadNoteEl.classList.remove("sign-read-overlay__note--error");
-  }
-
-  function setSignReadNote(text: string, isError = false): void {
-    signReadNoteEl.textContent = text;
-    signReadNoteEl.hidden = !text;
-    signReadNoteEl.classList.toggle("sign-read-overlay__note--error", Boolean(text) && isError);
-  }
-
-  function syncSignReadCharCount(): void {
-    const len = signReadEditEl.value.length;
-    signReadCharCountEl.textContent = `${len} / ${SIGNPOST_MESSAGE_MAX}`;
-  }
-
-  function endSignReadEditMode(opts?: { keepNote?: boolean }): void {
-    signReadEditing = false;
-    signReadMessageEl.hidden = false;
-    signReadEditEl.hidden = true;
-    signReadCharCountEl.hidden = true;
-    signReadEditBtn.hidden = false;
-    signReadSaveBtn.hidden = true;
-    signReadCancelEditBtn.hidden = true;
-    if (!opts?.keepNote) clearSignReadNote();
-  }
-
-  function beginSignReadEditMode(): void {
-    if (!signReadOpenSignboard) return;
-    signReadEditing = true;
-    signReadEditEl.value = signReadOpenSignboard.message;
-    syncSignReadCharCount();
-    signReadMessageEl.hidden = true;
-    signReadEditEl.hidden = false;
-    signReadCharCountEl.hidden = false;
-    signReadEditBtn.hidden = true;
-    signReadSaveBtn.hidden = false;
-    signReadCancelEditBtn.hidden = false;
-    clearSignReadNote();
-    requestAnimationFrame(() => {
-      signReadEditEl.focus();
-      signReadEditEl.select();
-    });
-  }
-
-  function hideSignReadModal(): void {
-    signReadDismissAc?.abort();
-    signReadDismissAc = null;
-    signReadOpenSignboard = null;
-    signReadEditing = false;
-    signReadOverlay.hidden = true;
-    signReadOverlay.setAttribute("aria-hidden", "true");
-    endSignReadEditMode();
-    signReadFooterEl.hidden = true;
-    clearSignReadNote();
-  }
-
-  async function resolveSignAuthorProfile(
-    compact: string
-  ): Promise<{ displayName: string; hasCustomUsername: boolean }> {
-    try {
-      const r = await fetch(
-        `/api/player-profile/${encodeURIComponent(compact)}`
-      );
-      if (!r.ok) {
-        return { displayName: walletDisplayName(compact), hasCustomUsername: false };
+  const signWindow = createSignWindow({
+    parent: letter,
+    maxLength: SIGNPOST_MESSAGE_MAX,
+    isOwner: (address) =>
+      Boolean(brandLinksPlayerAddress.trim()) &&
+      walletKeyForProfile(address) === walletKeyForProfile(brandLinksPlayerAddress),
+    shortName: (address) => walletDisplayName(walletKeyForProfile(address)),
+    async author(address) {
+      const compact = walletKeyForProfile(address);
+      try {
+        const r = await fetch(`/api/player-profile/${encodeURIComponent(compact)}`);
+        const j = r.ok ? ((await r.json()) as { effectiveDisplayName?: string }) : {};
+        return String(j.effectiveDisplayName ?? "").trim() || walletDisplayName(compact);
+      } catch {
+        return walletDisplayName(compact);
       }
-      const j = (await r.json()) as {
-        effectiveDisplayName?: string;
-        customUsername?: string | null;
-      };
-      const custom = String(j.customUsername ?? "").trim();
-      const effective = String(j.effectiveDisplayName ?? "").trim();
-      return {
-        displayName: effective || walletDisplayName(compact),
-        hasCustomUsername: Boolean(custom),
-      };
-    } catch {
-      return { displayName: walletDisplayName(compact), hasCustomUsername: false };
-    }
-  }
+    },
+    identicon: (img, address) => void loadCtxIdenticon(img, walletKeyForProfile(address)),
+    onAuthor: (address, name) => void showPlayerProfileView(address, name, "other"),
+    onPlace: (x, z, message) => signpostPlaceHandler?.(x, z, message),
+    onSave: (id, message) => signpostUpdateHandler?.(id, message),
+    onClose: () => {
+      signboardTooltipActiveId = null;
+    },
+  });
 
-  function showSignReadModal(signboard: {
-    id: string;
-    x: number;
-    z: number;
-    message: string;
-    createdBy: string;
-    createdAt: number;
-  }): void {
+  function showSignReadModal(signboard: Sign): void {
     closeActionWheel();
     worldCtx.close();
-    closeOtherPlayerProfile();
     signboardTooltip.hidden = true;
     signboardTooltipActiveId = signboard.id;
-    signReadOpenSignboard = { ...signboard };
-    signReadEditing = false;
-    signReadMessageEl.textContent = signboard.message;
-    signReadMessageEl.hidden = false;
-    signReadEditEl.hidden = true;
-    signReadCharCountEl.hidden = true;
-    signReadSaveBtn.hidden = true;
-    signReadCancelEditBtn.hidden = true;
-    clearSignReadNote();
-    const compact = signReadOwnerKey(signboard.createdBy);
-    const fallback = walletDisplayName(compact);
-    signReadAuthorBtn.textContent = fallback;
-    signReadAuthorBtn.dataset.address = compact;
-    signReadAuthorBtn.dataset.displayName = fallback;
-    signReadWalletShortEl.textContent = fallback;
-    signReadWalletShortEl.hidden = true;
-    const isOwner = isSignReadOwner(signboard.createdBy);
-    signReadEditBtn.hidden = false;
-    signReadFooterEl.hidden = !isOwner;
-    signReadOverlay.hidden = false;
-    signReadOverlay.setAttribute("aria-hidden", "false");
-    if (!isOwner) {
+    if (walletKeyForProfile(signboard.createdBy) !== walletKeyForProfile(brandLinksPlayerAddress)) {
       opts?.onAchievementUiSignal?.("open_signboard", {
         signboardId: signboard.id,
         authorAddress: signboard.createdBy,
       });
     }
-    void loadCtxIdenticon(signReadIdenticonEl, compact);
-    void resolveSignAuthorProfile(compact).then((profile) => {
-      if (signReadOpenSignboard?.id !== signboard.id) return;
-      signReadAuthorBtn.textContent = profile.displayName;
-      signReadAuthorBtn.dataset.displayName = profile.displayName;
-      signReadWalletShortEl.textContent = fallback;
-      signReadWalletShortEl.hidden = !profile.hasCustomUsername;
-    });
-    signReadDismissAc?.abort();
-    signReadDismissAc = new AbortController();
-    const { signal } = signReadDismissAc;
-    signReadCloseBtn.addEventListener("click", () => hideSignReadModal(), {
-      signal,
-      once: true,
-    });
-    signReadBackdrop.addEventListener("click", () => hideSignReadModal(), {
-      signal,
-      once: true,
-    });
-    document.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.key === "Escape") {
-          if (signReadEditing) {
-            endSignReadEditMode();
-            if (signReadOpenSignboard) {
-              signReadEditEl.value = signReadOpenSignboard.message;
-            }
-            return;
-          }
-          hideSignReadModal();
-        }
-      },
-      { signal }
-    );
-    requestAnimationFrame(() => signReadCloseBtn.focus());
+    signWindow.read(signboard);
   }
-
-  signReadAuthorBtn.addEventListener("click", () => {
-    if (signReadEditing) return;
-    const addr = signReadAuthorBtn.dataset.address?.trim();
-    if (!addr) return;
-    const name =
-      signReadAuthorBtn.dataset.displayName?.trim() ||
-      signReadAuthorBtn.textContent?.trim() ||
-      walletDisplayName(addr);
-    hideSignReadModal();
-    signboardTooltipActiveId = null;
-    void showPlayerProfileView(addr, name, "other");
-  });
-
-  signReadEditBtn.addEventListener("click", () => beginSignReadEditMode());
-
-  signReadCancelEditBtn.addEventListener("click", () => {
-    if (signReadOpenSignboard) {
-      signReadEditEl.value = signReadOpenSignboard.message;
-    }
-    endSignReadEditMode();
-  });
-
-  signReadEditEl.addEventListener("input", () => syncSignReadCharCount());
-
-  signReadSaveBtn.addEventListener("click", () => {
-    if (!signReadOpenSignboard || !signpostUpdateHandler) return;
-    const message = signReadEditEl.value.trim();
-    if (!message) {
-      setSignReadNote("Message cannot be empty.", true);
-      return;
-    }
-    if (message.length > SIGNPOST_MESSAGE_MAX) {
-      setSignReadNote("Message is too long.", true);
-      return;
-    }
-    signpostUpdateHandler(signReadOpenSignboard.id, message);
-    signReadOpenSignboard = { ...signReadOpenSignboard, message };
-    signReadMessageEl.textContent = message;
-    setSignReadNote("Saving…");
-  });
 
   function syncSignboardTooltipFromSignboards(
     signboards: Array<{
@@ -12773,62 +11522,18 @@ export function createHud(
       not_signboard_owner: "Only the sign owner can edit this.",
       signboard_not_found: "Signpost not found.",
     };
-    if (signReadOpenSignboard) {
-      signReadEditEl.value = signReadOpenSignboard.message;
-      signReadMessageEl.textContent = signReadOpenSignboard.message;
-    }
-    setSignReadNote(map[code] ?? "Could not save.", true);
+    signWindow.saveFailed(map[code] ?? "Could not save.");
   }
 
-  function syncSignReadFromSignboards(
-    signboards: Array<{ id: string; message: string }>
-  ): void {
-    if (!signReadOpenSignboard) return;
-    const sb = signboards.find((s) => s.id === signReadOpenSignboard!.id);
-    if (!sb) return;
-    const wasSaving = signReadNoteEl.textContent === "Saving…";
-    signReadOpenSignboard = { ...signReadOpenSignboard, message: sb.message };
-    signReadEditEl.value = sb.message;
-    signReadMessageEl.textContent = sb.message;
-    if (wasSaving) {
-      endSignReadEditMode({ keepNote: true });
-      setSignReadNote("Saved.");
-      window.setTimeout(() => {
-        if (signReadOpenSignboard && !signReadEditing) clearSignReadNote();
-      }, 1800);
-    }
-  }
-
-  signReadEditEl.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      signReadCancelEditBtn.click();
-      return;
-    }
-    if (e.key === "Enter" && e.ctrlKey) {
-      e.preventDefault();
-      signReadSaveBtn.click();
-    }
-  });
-
-  const billboardSize4x1Btn = billboardDialog.querySelector(
+  const billboardSize4x1Btn = billboardOverlay.querySelector(
     "#billboard-size-4x1"
   ) as HTMLButtonElement | null;
-  const billboardSize2x1Btn = billboardDialog.querySelector(
+  const billboardSize2x1Btn = billboardOverlay.querySelector(
     "#billboard-size-2x1"
   ) as HTMLButtonElement | null;
-  const billboardSizeHintEl = billboardDialog.querySelector(
-    "#billboard-size-hint"
-  ) as HTMLElement | null;
   const billboardPreviewImg = billboardOverlay.querySelector(
     "#billboard-preview-img"
   ) as HTMLImageElement | null;
-  const billboardCancelBtn = billboardOverlay.querySelector(
-    ".billboard-modal__btn--cancel"
-  ) as HTMLButtonElement | null;
-  const billboardCreateBtn = billboardOverlay.querySelector(
-    ".billboard-modal__btn--place"
-  ) as HTMLButtonElement | null;
 
   let billboardPendingTile: { x: number; z: number } | null = null;
   let billboardPlaceHandler:
@@ -12884,9 +11589,22 @@ export function createHud(
       ) => void)
     | null = null;
 
-  const billboardModalTitleEl = billboardOverlay.querySelector(
-    "#billboard-modal-title"
-  ) as HTMLElement | null;
+  function openBillboardWindow(title: string, button: string): void {
+    windowOpened("billboard", closeBillboardWindow);
+    billboardWindow.head.title.textContent = title;
+    billboardCreateBtn.textContent = button;
+    billboardOverlay.hidden = false;
+    billboardWindow.pages.first();
+    syncBillboardPreviewFromRotation();
+  }
+
+  function closeBillboardWindow(): void {
+    if (billboardOverlay.hidden) return;
+    windowClosed("billboard");
+    billboardOverlay.hidden = true;
+    billboardPendingTile = null;
+    billboardEditTargetId = null;
+  }
 
   let billboardDraftChangeHandler:
     | ((
@@ -12984,12 +11702,6 @@ export function createHud(
   function syncBillboardSourceTabUi(): void {
     const img = billboardSourceTab === "images";
     const campaign = billboardSourceTab === "campaign";
-    billboardTabImagesBtn?.classList.toggle("billboard-modal__tab--active", img);
-    billboardTabCampaignBtn?.classList.toggle(
-      "billboard-modal__tab--active",
-      campaign
-    );
-    billboardTabOtherBtn?.classList.toggle("billboard-modal__tab--active", !img && !campaign);
     billboardTabImagesBtn?.setAttribute("aria-selected", img ? "true" : "false");
     billboardTabCampaignBtn?.setAttribute(
       "aria-selected",
@@ -13007,7 +11719,7 @@ export function createHud(
 
   let chartPreviewBusy = false;
   async function refreshBillboardChartPreview(): Promise<void> {
-    const cv = billboardDialog.querySelector(
+    const cv = billboardOverlay.querySelector(
       "#billboard-chart-preview"
     ) as HTMLCanvasElement | null;
     if (!cv) return;
@@ -13057,17 +11769,21 @@ export function createHud(
     const sec = getBillboardRotationIntervalSec();
     billboardRotationHintEl.textContent =
       n > 1
-        ? `${n} adverts · ${sec}s per slide · “Visit” follows the active slide`
-        : `Add more adverts to rotate (max ${BILLBOARD_MAX_ADVERT_SLOTS}). Seconds per slide applies when there are 2+.`;
+        ? `Each picture shows for ${sec} seconds. “Visit” opens the one on show.`
+        : `Add up to ${BILLBOARD_MAX_ADVERT_SLOTS} pictures and the billboard switches between them.`;
+    billboardRotationIntervalInput?.closest("label")?.toggleAttribute("hidden", n < 2);
+    if (billboardRotationAddBtn) {
+      billboardRotationAddBtn.disabled = n >= BILLBOARD_MAX_ADVERT_SLOTS;
+    }
   }
 
   function syncBillboardPreviewFromRotation(): void {
     if (!billboardPreviewImg) return;
-    // Advert art is up to 2 MB: only fetch it while the Images panel is on screen.
+    // Only fetch advert art while the Images panel is on screen.
     if (billboardOverlay.hidden || billboardSourceTab !== "images") return;
     const id = billboardRotationAdvertIds[0] ?? defaultBillboardAdvertId();
     const a = BILLBOARD_ADVERTS_CATALOG.find((x) => x.id === id);
-    billboardPreviewImg.src = a?.slides[0] ?? "";
+    billboardPreviewImg.src = billboardPictureUrl(a?.slides[0] ?? "");
   }
 
   function renderBillboardRotationList(): void {
@@ -13079,15 +11795,14 @@ export function createHud(
       const name =
         BILLBOARD_ADVERTS_CATALOG.find((a) => a.id === id)?.name ?? id;
       const li = document.createElement("li");
-      li.className = "billboard-modal__slide-item";
+      li.className = "billboard-window__item";
       const lab = document.createElement("span");
-      lab.className = "billboard-modal__slide-label";
       lab.textContent = `${i + 1}. ${name}`;
       const rm = document.createElement("button");
       rm.type = "button";
-      rm.className = "billboard-modal__slide-remove";
+      rm.className = "gw__btn";
       rm.textContent = "Remove";
-      rm.disabled = billboardRotationAdvertIds.length <= 1;
+      rm.hidden = billboardRotationAdvertIds.length <= 1;
       rm.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -13142,23 +11857,13 @@ export function createHud(
 
   function setBillboardSizeUi(orientation: "horizontal" | "vertical"): void {
     const horiz = orientation !== "vertical";
-    billboardSize4x1Btn?.classList.toggle(
-      "billboard-modal__size-btn--active",
-      horiz
-    );
-    billboardSize2x1Btn?.classList.toggle(
-      "billboard-modal__size-btn--active",
-      !horiz
-    );
     billboardSize4x1Btn?.setAttribute("aria-pressed", horiz ? "true" : "false");
     billboardSize2x1Btn?.setAttribute("aria-pressed", horiz ? "false" : "true");
   }
 
   function emitBillboardDraftFromForm(): void {
     const orientation: "horizontal" | "vertical" =
-      billboardSize2x1Btn?.classList.contains(
-        "billboard-modal__size-btn--active"
-      )
+      billboardSize2x1Btn?.getAttribute("aria-pressed") === "true"
         ? "vertical"
         : "horizontal";
     const fallback = defaultBillboardAdvertId();
@@ -13257,29 +11962,6 @@ export function createHud(
     emitBillboardDraftFromForm();
   });
 
-  if (billboardCancelBtn) {
-    billboardCancelBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      billboardOverlay.hidden = true;
-      billboardPendingTile = null;
-      billboardEditTargetId = null;
-      billboardSourceTab = "images";
-      syncBillboardSourceTabUi();
-      if (billboardChartRangeCycleInput) {
-        billboardChartRangeCycleInput.checked = false;
-      }
-      if (billboardChartCycleIntervalInput) {
-        billboardChartCycleIntervalInput.value = "20";
-      }
-      syncBillboardChartCycleUi();
-      if (billboardModalTitleEl) {
-        billboardModalTitleEl.textContent = "Place billboard";
-      }
-      if (billboardCreateBtn) billboardCreateBtn.textContent = "Place";
-    });
-  }
-
   if (billboardRotationSetSelect) {
     billboardRotationSetSelect.addEventListener("change", () => {
       billboardRotationSetId = billboardRotationSetSelect.value.trim();
@@ -13287,387 +11969,117 @@ export function createHud(
     });
   }
 
-  if (billboardCreateBtn) {
-    billboardCreateBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const orientation: "horizontal" | "vertical" =
-        billboardSize2x1Btn?.classList.contains(
-          "billboard-modal__size-btn--active"
-        )
-          ? "vertical"
-          : "horizontal";
-      const fallback = defaultBillboardAdvertId();
-      const advertIds =
-        billboardRotationAdvertIds.length > 0
-          ? [...billboardRotationAdvertIds]
-          : [fallback];
-      const advertId = advertIds[0] ?? fallback;
-      if (!advertId) return;
-      const intervalSec = getBillboardRotationIntervalSec();
-      const opts =
-        billboardSourceTab === "campaign"
-          ? {
-              orientation,
-              rotationSetId:
-                billboardRotationSetSelect?.value?.trim() ||
-                billboardRotationSetId,
-            }
-          : billboardSourceTab === "other"
-          ? {
-              orientation,
-              advertId: fallback,
-              advertIds: [fallback],
-              intervalSec: 8,
-              liveChart: {
-                range: chartRangeFromSelect(),
-                fallbackAdvertId: chartFallbackFromSelect(),
-                ...(billboardChartRangeCycleInput?.checked
-                  ? {
-                      rangeCycle: true as const,
-                      cycleIntervalSec: chartCycleIntervalFromInput(),
-                    }
-                  : {}),
-              } as const,
-            }
-          : { orientation, advertId, advertIds, intervalSec };
-      if (billboardEditTargetId) {
-        if (billboardSourceTab === "campaign") {
-          appendChat(
-            "System",
-            "Campaign rotation billboards cannot be edited in-game."
-          );
-          return;
-        }
-        billboardUpdateHandler?.(billboardEditTargetId, opts as never);
-      } else {
-        if (!billboardPendingTile) return;
-        billboardPlaceHandler?.(
-          billboardPendingTile.x,
-          billboardPendingTile.z,
-          opts
+  billboardCreateBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const orientation: "horizontal" | "vertical" =
+      billboardSize2x1Btn?.getAttribute("aria-pressed") === "true"
+        ? "vertical"
+        : "horizontal";
+    const fallback = defaultBillboardAdvertId();
+    const advertIds =
+      billboardRotationAdvertIds.length > 0
+        ? [...billboardRotationAdvertIds]
+        : [fallback];
+    const advertId = advertIds[0] ?? fallback;
+    if (!advertId) return;
+    const intervalSec = getBillboardRotationIntervalSec();
+    const opts =
+      billboardSourceTab === "campaign"
+        ? {
+            orientation,
+            rotationSetId:
+              billboardRotationSetSelect?.value?.trim() ||
+              billboardRotationSetId,
+          }
+        : billboardSourceTab === "other"
+        ? {
+            orientation,
+            advertId: fallback,
+            advertIds: [fallback],
+            intervalSec: 8,
+            liveChart: {
+              range: chartRangeFromSelect(),
+              fallbackAdvertId: chartFallbackFromSelect(),
+              ...(billboardChartRangeCycleInput?.checked
+                ? {
+                    rangeCycle: true as const,
+                    cycleIntervalSec: chartCycleIntervalFromInput(),
+                  }
+                : {}),
+            } as const,
+          }
+        : { orientation, advertId, advertIds, intervalSec };
+    if (billboardEditTargetId) {
+      if (billboardSourceTab === "campaign") {
+        appendChat(
+          "System",
+          "Campaign rotation billboards cannot be edited in-game."
         );
+        return;
       }
-      billboardOverlay.hidden = true;
-      billboardPendingTile = null;
-      billboardEditTargetId = null;
-      billboardSourceTab = "images";
-      syncBillboardSourceTabUi();
-      if (billboardModalTitleEl) {
-        billboardModalTitleEl.textContent = "Place billboard";
-      }
-      if (billboardCreateBtn) billboardCreateBtn.textContent = "Place";
-    });
-  }
+      billboardUpdateHandler?.(billboardEditTargetId, opts as never);
+    } else {
+      if (!billboardPendingTile) return;
+      billboardPlaceHandler?.(
+        billboardPendingTile.x,
+        billboardPendingTile.z,
+        opts
+      );
+    }
+    closeBillboardWindow();
+  });
 
   if (BILLBOARD_VERTICAL_PLACEMENT_TEMP_DISABLED) {
     if (billboardSize2x1Btn) {
       billboardSize2x1Btn.disabled = true;
       billboardSize2x1Btn.title = "2×1 billboards are temporarily unavailable.";
     }
-    if (billboardSizeHintEl) {
-      billboardSizeHintEl.innerHTML =
-        "<i>2x1 temporarily unavailable</i>";
+    const later = billboardOverlay.querySelector<HTMLElement>("#billboard-size-hint");
+    if (later) {
+      later.textContent = "2×1 is not available for now";
+      later.hidden = false;
     }
   }
 
   resetBillboardRotationFromDraft({});
 
-  const extVisitBackdrop = externalVisitConfirmOverlay.querySelector(
-    ".external-visit-confirm__backdrop"
-  ) as HTMLElement | null;
-  const extVisitTitleEl = externalVisitConfirmOverlay.querySelector(
-    "#external-visit-title"
-  ) as HTMLElement | null;
-  const extVisitLeadEl = externalVisitConfirmOverlay.querySelector(
-    "#external-visit-lead"
-  ) as HTMLElement | null;
-  const extVisitUrlEl = externalVisitConfirmOverlay.querySelector(
-    "#external-visit-url"
-  ) as HTMLElement | null;
-  const extVisitDisclaimerEl = externalVisitConfirmOverlay.querySelector(
-    "#external-visit-disclaimer"
-  ) as HTMLElement | null;
-  const extVisitCancel = externalVisitConfirmOverlay.querySelector(
-    ".external-visit-confirm__btn--cancel"
-  ) as HTMLButtonElement | null;
-  const extVisitConfirm = externalVisitConfirmOverlay.querySelector(
-    ".external-visit-confirm__btn--confirm"
-  ) as HTMLButtonElement | null;
-
-  let extVisitPending: { onConfirm: () => void } | null = null;
-  let extVisitEsc: ((e: KeyboardEvent) => void) | null = null;
-
-  function hideExternalVisitConfirm(): void {
-    extVisitPending = null;
-    externalVisitConfirmOverlay.hidden = true;
-    externalVisitConfirmOverlay.setAttribute("aria-hidden", "true");
-    if (extVisitEsc) {
-      window.removeEventListener("keydown", extVisitEsc);
-      extVisitEsc = null;
-    }
-  }
+  /** Only one question at a time: a new one answers the last one with no. */
+  let dropQuestion = (): void => {};
 
   function presentNavigateAwayConfirm(p: NavigateAwayConfirmRequest): void {
     const copy = navigateAwayConfirmCopy(p.kind, p.displayName);
-    extVisitPending = { onConfirm: p.onConfirm };
-    if (extVisitTitleEl) extVisitTitleEl.textContent = copy.title;
-    if (extVisitLeadEl) extVisitLeadEl.textContent = copy.lead;
-    if (extVisitUrlEl) extVisitUrlEl.textContent = p.url;
-    if (extVisitDisclaimerEl) {
-      extVisitDisclaimerEl.innerHTML = `<em>${copy.disclaimer}</em>`;
-    }
-    externalVisitConfirmOverlay.hidden = false;
-    externalVisitConfirmOverlay.setAttribute("aria-hidden", "false");
-    extVisitEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        hideExternalVisitConfirm();
-      }
-    };
-    window.addEventListener("keydown", extVisitEsc);
-    extVisitConfirm?.focus();
-  }
-
-  extVisitBackdrop?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    hideExternalVisitConfirm();
-  });
-  extVisitCancel?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    hideExternalVisitConfirm();
-  });
-  extVisitConfirm?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const pending = extVisitPending;
-    hideExternalVisitConfirm();
-    pending?.onConfirm();
-  });
-
-  const confirmDialogBackdrop = confirmDialogOverlay.querySelector(
-    ".external-visit-confirm__backdrop"
-  ) as HTMLElement | null;
-  const confirmDialogTitleEl = confirmDialogOverlay.querySelector(
-    "#confirm-dialog-title"
-  ) as HTMLElement | null;
-  const confirmDialogMessageEl = confirmDialogOverlay.querySelector(
-    "#confirm-dialog-message"
-  ) as HTMLElement | null;
-  const confirmDialogDetailEl = confirmDialogOverlay.querySelector(
-    "#confirm-dialog-detail"
-  ) as HTMLElement | null;
-  const confirmDialogCancelBtn = confirmDialogOverlay.querySelector(
-    ".external-visit-confirm__btn--cancel"
-  ) as HTMLButtonElement | null;
-  const confirmDialogConfirmBtn = confirmDialogOverlay.querySelector(
-    ".external-visit-confirm__btn--confirm"
-  ) as HTMLButtonElement | null;
-
-  let confirmDialogResolve: ((confirmed: boolean) => void) | null = null;
-  let confirmDialogEsc: ((e: KeyboardEvent) => void) | null = null;
-
-  function settleConfirmDialog(confirmed: boolean): void {
-    const resolve = confirmDialogResolve;
-    confirmDialogResolve = null;
-    confirmDialogOverlay.hidden = true;
-    confirmDialogOverlay.setAttribute("aria-hidden", "true");
-    if (confirmDialogEsc) {
-      window.removeEventListener("keydown", confirmDialogEsc);
-      confirmDialogEsc = null;
-    }
-    resolve?.(confirmed);
-  }
-
-  function presentConfirmDialog(
-    p: import("./confirmDialog.js").ConfirmRequest
-  ): Promise<boolean> {
-    // Only one confirm dialog at a time; cancel any prior pending one.
-    settleConfirmDialog(false);
-    if (confirmDialogTitleEl) confirmDialogTitleEl.textContent = p.title;
-    if (confirmDialogMessageEl) confirmDialogMessageEl.textContent = p.message;
-    if (confirmDialogDetailEl) {
-      const detail = String(p.detail ?? "").trim();
-      confirmDialogDetailEl.textContent = detail;
-      confirmDialogDetailEl.hidden = detail.length === 0;
-    }
-    if (confirmDialogConfirmBtn) {
-      confirmDialogConfirmBtn.textContent = p.confirmLabel ?? t("common.confirm");
-    }
-    if (confirmDialogCancelBtn) {
-      confirmDialogCancelBtn.textContent = p.cancelLabel ?? t("common.cancel");
-    }
-    confirmDialogOverlay.hidden = false;
-    confirmDialogOverlay.setAttribute("aria-hidden", "false");
-    confirmDialogEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        settleConfirmDialog(false);
-      }
-    };
-    window.addEventListener("keydown", confirmDialogEsc);
-    confirmDialogConfirmBtn?.focus();
-    return new Promise<boolean>((resolve) => {
-      confirmDialogResolve = resolve;
+    dropQuestion();
+    dropQuestion = ask({
+      parent: letter,
+      id: "navigate-away",
+      title: copy.title,
+      text: [copy.lead, copy.disclaimer],
+      detail: p.url,
+      yes: t("common.continue"),
+      onYes: p.onConfirm,
     });
   }
 
-  confirmDialogBackdrop?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    settleConfirmDialog(false);
-  });
-  confirmDialogCancelBtn?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    settleConfirmDialog(false);
-  });
-  confirmDialogConfirmBtn?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    settleConfirmDialog(true);
-  });
-
-  const feedbackBackdropEl = feedbackOverlay.querySelector(
-    ".feedback-overlay__backdrop"
-  ) as HTMLElement | null;
-  const feedbackHeaderEl = feedbackOverlay.querySelector(
-    ".feedback-overlay__header"
-  ) as HTMLElement | null;
-  const feedbackTitleEl = feedbackOverlay.querySelector(
-    "#hud-feedback-title"
-  ) as HTMLElement | null;
-  const feedbackLabelEl = feedbackOverlay.querySelector(
-    "#hud-feedback-label"
-  ) as HTMLLabelElement | null;
-  const feedbackKindSelect = feedbackOverlay.querySelector(
-    "#hud-feedback-kind"
-  ) as HTMLSelectElement | null;
-  const feedbackKindWrap = feedbackOverlay.querySelector(
-    "#hud-feedback-kind-wrap"
-  ) as HTMLElement | null;
-  const feedbackTextarea = feedbackOverlay.querySelector(
-    "#hud-feedback-textarea"
-  ) as HTMLTextAreaElement | null;
-  const feedbackCharCount = feedbackOverlay.querySelector(
-    "#hud-feedback-char-count"
-  ) as HTMLElement | null;
-  const feedbackCancelBtn = feedbackOverlay.querySelector(
-    ".signpost-overlay__btn--cancel"
-  ) as HTMLButtonElement | null;
-  const feedbackPrimaryBtn = feedbackOverlay.querySelector(
-    "#hud-feedback-primary"
-  ) as HTMLButtonElement | null;
-  const feedbackErrorEl = feedbackOverlay.querySelector(
-    ".feedback-overlay__error"
-  ) as HTMLElement | null;
-  const feedbackTabBtns = feedbackOverlay.querySelectorAll<HTMLButtonElement>(
-    "[data-feedback-tab]"
-  );
-  const feedbackPanels = feedbackOverlay.querySelectorAll<HTMLElement>(
-    "[data-feedback-panel]"
-  );
-  const feedbackListEl = feedbackOverlay.querySelector(
-    "#hud-feedback-list"
-  ) as HTMLElement | null;
-  const feedbackListEmptyEl = feedbackOverlay.querySelector(
-    "#hud-feedback-list-empty"
-  ) as HTMLElement | null;
-  const feedbackThreadMetaEl = feedbackOverlay.querySelector(
-    "#hud-feedback-thread-meta"
-  ) as HTMLElement | null;
-  const feedbackThreadMsgsEl = feedbackOverlay.querySelector(
-    "#hud-feedback-thread-msgs"
-  ) as HTMLElement | null;
-  const feedbackReplyTextarea = feedbackOverlay.querySelector(
-    "#hud-feedback-reply"
-  ) as HTMLTextAreaElement | null;
-  const feedbackReplyCount = feedbackOverlay.querySelector(
-    "#hud-feedback-reply-count"
-  ) as HTMLElement | null;
-  const feedbackBackBtn = feedbackOverlay.querySelector(
-    "#hud-feedback-back"
-  ) as HTMLButtonElement | null;
-  const feedbackReportContextEl = feedbackOverlay.querySelector(
-    "#hud-feedback-report-context"
-  ) as HTMLElement | null;
-  const feedbackReportPlayerEl = feedbackOverlay.querySelector(
-    "#hud-feedback-report-player"
-  ) as HTMLElement | null;
-  const feedbackReportWalletEl = feedbackOverlay.querySelector(
-    "#hud-feedback-report-wallet"
-  ) as HTMLElement | null;
-  const feedbackReportMessageEl = feedbackOverlay.querySelector(
-    "#hud-feedback-report-message"
-  ) as HTMLElement | null;
-
-  let feedbackHandlers: FeedbackHandlers = {
-    createTicket: async () => ({ ok: false, error: "Feedback is not available." }),
-    listMine: async () => ({ ok: false, error: "Feedback is not available." }),
-    getTicket: async () => ({ ok: false, error: "Feedback is not available." }),
-    reply: async () => ({ ok: false, error: "Feedback is not available." }),
-  };
-
-  let feedbackEscapeHandler: ((e: KeyboardEvent) => void) | null = null;
-  let feedbackSending = false;
-  let feedbackView: "new" | "mine" | "thread" = "new";
-  let feedbackActiveTicketId = "";
-  let feedbackReportSource = false;
-  let feedbackReportRoomId = "";
-  let feedbackReportContext: {
-    reportedWallet: string;
-    reportedDisplayName: string;
-    reportedMessage: string;
-    reportedAtMs?: number;
-  } | null = null;
-  const feedbackDefaultTitle = feedbackTitleEl?.textContent ?? "Feedback";
-  const feedbackDefaultLabel =
-    feedbackLabelEl?.textContent ??
-    "Share issue details and what you'd like improved (max 700 characters)";
-
-  function setFeedbackError(msg: string | null): void {
-    if (!feedbackErrorEl) return;
-    if (msg) {
-      feedbackErrorEl.textContent = msg;
-      feedbackErrorEl.hidden = false;
-    } else {
-      feedbackErrorEl.textContent = "";
-      feedbackErrorEl.hidden = true;
-    }
-  }
-
-  function syncFeedbackKindVisibility(): void {
-    if (feedbackKindWrap) feedbackKindWrap.hidden = feedbackReportSource;
-  }
-
-  function syncFeedbackFormLimits(): void {
-    if (!feedbackTextarea || !feedbackCharCount) return;
-    const max = feedbackReportSource ? FEEDBACK_REPORT_REASON_MAX : FEEDBACK_MESSAGE_MAX;
-    feedbackTextarea.maxLength = max;
-    syncFeedbackCharCount(feedbackTextarea, feedbackCharCount, max);
-  }
-
-  function syncFeedbackCharCount(
-    ta: HTMLTextAreaElement | null,
-    countEl: HTMLElement | null,
-    max = FEEDBACK_MESSAGE_MAX
-  ): void {
-    if (!ta || !countEl) return;
-    countEl.textContent = `${ta.value.length} / ${max}`;
-  }
-
-  function feedbackStatusLabel(status: string): string {
-    const s = String(status || "open");
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  }
-
-  function feedbackRewardNimLabel(rewardLuna?: string): string {
-    if (!rewardLuna) return "";
-    const n = Number(rewardLuna);
-    if (!Number.isFinite(n)) return "";
-    return `+${(n / 100_000).toFixed(2)} NIM`;
+  function presentConfirmDialog(p: import("./confirmDialog.js").ConfirmRequest): Promise<boolean> {
+    dropQuestion();
+    return new Promise<boolean>((resolve) => {
+      const gone = ask({
+        parent: letter,
+        id: "confirm",
+        title: p.title,
+        text: p.message,
+        detail: p.detail?.trim(),
+        yes: p.confirmLabel ?? t("common.confirm"),
+        no: p.cancelLabel,
+        onYes: () => resolve(true),
+        onNo: () => resolve(false),
+      });
+      dropQuestion = () => {
+        gone();
+        resolve(false);
+      };
+    });
   }
 
   let feedbackHasUnread = false;
@@ -13687,15 +12099,7 @@ export function createHud(
 
   function syncFeedbackUnreadBadge(hasUnread: boolean): void {
     feedbackHasUnread = hasUnread;
-    const label = hasUnread ? "Feedback - new reply" : "Feedback";
-    if (brandLinksFeedbackBtn) {
-      brandLinksFeedbackBtn.classList.toggle(
-        "brand-links-overlay__feedback--unread",
-        hasUnread
-      );
-      brandLinksFeedbackBtn.setAttribute("aria-label", label);
-      brandLinksFeedbackBtn.title = label;
-    }
+    linksWindow.setUnread(hasUnread);
     playerBar.classList.toggle("hud-player-bar--feedback-unread", hasUnread);
     forumPanel.setPrivateUnread(hasUnread);
     if (brandLinksPlayerAddress.trim()) {
@@ -13703,394 +12107,19 @@ export function createHud(
     }
   }
 
-  async function refreshFeedbackUnreadBadge(): Promise<void> {
-    const out = await feedbackHandlers.listMine();
-    if (!out.ok) return;
-    const count =
-      typeof out.unreadCount === "number"
-        ? out.unreadCount
-        : (out.tickets ?? []).filter((t) => t.unread).length;
-    syncFeedbackUnreadBadge(count > 0);
-  }
-
   let feedbackUnreadPoll: ReturnType<typeof setInterval> | null = null;
-
-  function setFeedbackView(view: "new" | "mine" | "thread"): void {
-    feedbackView = view;
-    feedbackPanels.forEach((panel) => {
-      const name = panel.getAttribute("data-feedback-panel");
-      panel.hidden = name !== view;
-    });
-    feedbackTabBtns.forEach((btn) => {
-      const tab = btn.getAttribute("data-feedback-tab");
-      const active = view === "new" ? tab === "new" : view !== "new" && tab === "mine";
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-      btn.hidden = view === "thread";
-    });
-    if (feedbackPrimaryBtn) {
-      if (view === "new") {
-        feedbackPrimaryBtn.textContent = "Send";
-        feedbackPrimaryBtn.hidden = false;
-      } else if (view === "thread") {
-        feedbackPrimaryBtn.textContent = "Reply";
-        feedbackPrimaryBtn.hidden = false;
-      } else {
-        feedbackPrimaryBtn.hidden = true;
-      }
-    }
-    feedbackHeaderEl?.classList.toggle(
-      "feedback-overlay__header--thread",
-      view === "thread"
-    );
-    if (feedbackTitleEl) {
-      feedbackTitleEl.textContent =
-        view === "thread" ? "Feedback thread" : feedbackDefaultTitle;
-    }
-  }
-
-  function renderFeedbackList(tickets: FeedbackTicketSummary[]): void {
-    if (!feedbackListEl || !feedbackListEmptyEl) return;
-    feedbackListEl.innerHTML = "";
-    if (!tickets.length) {
-      feedbackListEmptyEl.hidden = false;
-      return;
-    }
-    feedbackListEmptyEl.hidden = true;
-    for (const t of tickets) {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "feedback-overlay__list-item";
-      row.setAttribute("role", "listitem");
-      const reward = feedbackRewardNimLabel(t.rewardLuna);
-      const unreadMark = t.unread
-        ? '<span class="feedback-overlay__list-unread">New reply</span>'
-        : "";
-      row.innerHTML = `
-        <span class="feedback-overlay__list-status">${feedbackStatusLabel(t.status)}</span>
-        <span class="feedback-overlay__list-kind">${t.kind}</span>
-        ${unreadMark}
-        ${reward ? `<span class="feedback-overlay__list-reward">${reward}</span>` : ""}
-        <span class="feedback-overlay__list-preview">${t.preview}</span>
-      `;
-      row.addEventListener("click", () => {
-        void openFeedbackThread(t.id);
-      });
-      feedbackListEl.appendChild(row);
-    }
-  }
-
-  function renderFeedbackThread(ticket: FeedbackTicketDetail): void {
-    if (!feedbackThreadMetaEl || !feedbackThreadMsgsEl) return;
-    const reward = feedbackRewardNimLabel(ticket.rewardLuna);
-    feedbackThreadMetaEl.innerHTML = `
-      <span class="feedback-overlay__thread-badge">${feedbackStatusLabel(ticket.status)}</span>
-      <span class="feedback-overlay__thread-kind">${ticket.kind}</span>
-      ${reward ? `<span class="feedback-overlay__thread-reward">${reward}</span>` : ""}
-    `;
-    feedbackThreadMsgsEl.innerHTML = "";
-    const msgs = [...ticket.messages].sort((a, b) => b.createdAtMs - a.createdAtMs);
-    for (const m of msgs) {
-      const el = document.createElement("div");
-      el.className = `feedback-overlay__msg${m.isAdmin ? " feedback-overlay__msg--admin" : ""}`;
-      const who = m.isAdmin ? "Team" : "You";
-      el.innerHTML = `
-        <div class="feedback-overlay__msg-meta">${who}</div>
-        <div class="feedback-overlay__msg-body"></div>
-      `;
-      const body = el.querySelector(".feedback-overlay__msg-body");
-      if (body) body.textContent = m.body;
-      feedbackThreadMsgsEl.appendChild(el);
-    }
-    if (feedbackReplyTextarea) {
-      feedbackReplyTextarea.value = "";
-      syncFeedbackCharCount(feedbackReplyTextarea, feedbackReplyCount);
-      feedbackReplyTextarea.disabled = ticket.status === "closed";
-    }
-    if (feedbackPrimaryBtn) {
-      feedbackPrimaryBtn.disabled = ticket.status === "closed";
-    }
-  }
-
-  async function refreshFeedbackList(): Promise<void> {
-    const out = await feedbackHandlers.listMine();
-    if (!out.ok) {
-      setFeedbackError(out.error ?? "Could not load your feedback.");
-      return;
-    }
-    renderFeedbackList(out.tickets ?? []);
-  }
-
-  async function openFeedbackThread(ticketId: string): Promise<void> {
-    setFeedbackError(null);
-    const out = await feedbackHandlers.getTicket(ticketId);
-    if (!out.ok || !out.ticket) {
-      setFeedbackError(out.error ?? "Could not open that ticket.");
-      return;
-    }
-    feedbackActiveTicketId = ticketId;
-    renderFeedbackThread(out.ticket);
-    setFeedbackView("thread");
-    feedbackReplyTextarea?.focus();
-    void refreshFeedbackUnreadBadge();
-  }
-
-  function resetFeedbackForm(): void {
-    if (feedbackTextarea) feedbackTextarea.value = "";
-    if (feedbackKindSelect) feedbackKindSelect.value = "suggestion";
-    if (feedbackReportContextEl) feedbackReportContextEl.hidden = true;
-    if (feedbackReportPlayerEl) feedbackReportPlayerEl.textContent = "";
-    if (feedbackReportWalletEl) feedbackReportWalletEl.textContent = "";
-    if (feedbackReportMessageEl) feedbackReportMessageEl.textContent = "";
-    feedbackReportContext = null;
-    syncFeedbackFormLimits();
-    if (feedbackTitleEl) feedbackTitleEl.textContent = feedbackDefaultTitle;
-    if (feedbackLabelEl) feedbackLabelEl.textContent = feedbackDefaultLabel;
-    if (feedbackTextarea) {
-      feedbackTextarea.placeholder =
-        "Describe what happened, where it occurred, and what should be improved.";
-    }
-    feedbackReportSource = false;
-    syncFeedbackKindVisibility();
-  }
-
-  function hideFeedbackOverlay(): void {
-    windowClosed("private-messages");
-    feedbackOverlay.hidden = true;
-    feedbackOverlay.setAttribute("aria-hidden", "true");
-    resetFeedbackForm();
-    if (feedbackReplyTextarea) feedbackReplyTextarea.value = "";
-    syncFeedbackCharCount(feedbackReplyTextarea, feedbackReplyCount);
-    feedbackActiveTicketId = "";
-    setFeedbackView("new");
-    setFeedbackError(null);
-    if (feedbackEscapeHandler) {
-      window.removeEventListener("keydown", feedbackEscapeHandler);
-      feedbackEscapeHandler = null;
-    }
-    feedbackSending = false;
-    if (feedbackPrimaryBtn) {
-      feedbackPrimaryBtn.disabled = false;
-      feedbackPrimaryBtn.hidden = false;
-    }
-    if (feedbackCancelBtn) feedbackCancelBtn.disabled = false;
-    void refreshFeedbackUnreadBadge();
-  }
-
-  function showFeedbackOverlay(opts?: {
-    title?: string;
-    report?: {
-      reportedWallet: string;
-      reportedDisplayName: string;
-      reportedMessage: string;
-      reportedAtMs?: number;
-    };
-  }): void {
-    windowOpened("private-messages", hideFeedbackOverlay);
-    setFeedbackError(null);
-    resetFeedbackForm();
-    setFeedbackView("new");
-    if (opts?.report) {
-      if (feedbackKindSelect) feedbackKindSelect.value = "bug";
-      feedbackReportSource = true;
-      feedbackReportContext = {
-        reportedWallet: opts.report.reportedWallet.replace(/\s+/g, "").trim(),
-        reportedDisplayName: opts.report.reportedDisplayName.trim() || "Unknown",
-        reportedMessage: opts.report.reportedMessage.trim(),
-        ...(opts.report.reportedAtMs !== undefined
-          ? { reportedAtMs: opts.report.reportedAtMs }
-          : {}),
-      };
-      if (feedbackTitleEl) feedbackTitleEl.textContent = opts.title ?? "Report message";
-      if (feedbackLabelEl) {
-        feedbackLabelEl.textContent = `Why are you reporting this message? (max ${FEEDBACK_REPORT_REASON_MAX} characters)`;
-      }
-      if (feedbackTextarea) {
-        feedbackTextarea.placeholder = "Explain why this message should be reviewed…";
-        feedbackTextarea.value = "";
-      }
-      if (feedbackReportContextEl) feedbackReportContextEl.hidden = false;
-      if (feedbackReportPlayerEl) {
-        feedbackReportPlayerEl.textContent = feedbackReportContext.reportedDisplayName;
-      }
-      if (feedbackReportWalletEl) {
-        feedbackReportWalletEl.textContent = feedbackReportContext.reportedWallet;
-      }
-      if (feedbackReportMessageEl) {
-        feedbackReportMessageEl.textContent =
-          feedbackReportContext.reportedMessage || "(empty message)";
-      }
-      syncFeedbackFormLimits();
-      syncFeedbackKindVisibility();
-    }
-    feedbackOverlay.hidden = false;
-    feedbackOverlay.setAttribute("aria-hidden", "false");
-    if (!feedbackEscapeHandler) {
-      feedbackEscapeHandler = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          if (feedbackView === "thread") {
-            setFeedbackView("mine");
-            void refreshFeedbackList();
-            return;
-          }
-          hideFeedbackOverlay();
-        }
-      };
-      window.addEventListener("keydown", feedbackEscapeHandler);
-    }
-    feedbackTextarea?.focus();
-  }
-
-  const dismissFeedbackFromBackdrop = (e: Event): void => {
-    e.preventDefault();
-    e.stopPropagation();
-    hideFeedbackOverlay();
-  };
-  if (feedbackBackdropEl) {
-    feedbackBackdropEl.addEventListener("click", dismissFeedbackFromBackdrop);
-  }
-
-  if (feedbackTextarea && feedbackCharCount) {
-    feedbackTextarea.addEventListener("input", () => {
-      syncFeedbackCharCount(feedbackTextarea, feedbackCharCount);
-      setFeedbackError(null);
-    });
-  }
-  if (feedbackReplyTextarea && feedbackReplyCount) {
-    feedbackReplyTextarea.addEventListener("input", () => {
-      syncFeedbackCharCount(feedbackReplyTextarea, feedbackReplyCount);
-      setFeedbackError(null);
-    });
-  }
-
-  if (feedbackCancelBtn) {
-    feedbackCancelBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      hideFeedbackOverlay();
-    });
-  }
-
-  feedbackTabBtns.forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const tab = btn.getAttribute("data-feedback-tab");
-      if (tab === "mine") {
-        setFeedbackView("mine");
-        void refreshFeedbackList();
-      } else {
-        setFeedbackView("new");
-      }
-      setFeedbackError(null);
-    });
+  let feedbackReportRoomId = "";
+  const feedbackWindow = createFeedbackWindow({
+    parent: letter,
+    roomId: () => feedbackReportRoomId,
+    onUnread: syncFeedbackUnreadBadge,
   });
-
-  if (feedbackBackBtn) {
-    feedbackBackBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      feedbackActiveTicketId = "";
-      setFeedbackView("mine");
-      void refreshFeedbackList();
-    });
-  }
-
-  if (feedbackPrimaryBtn) {
-    feedbackPrimaryBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      void (async () => {
-        if (feedbackSending) return;
-        setFeedbackError(null);
-        if (feedbackView === "thread") {
-          const text = feedbackReplyTextarea?.value.trim() ?? "";
-          if (!text) {
-            setFeedbackError("Please enter a reply.");
-            return;
-          }
-          if (!feedbackActiveTicketId) return;
-          feedbackSending = true;
-          feedbackPrimaryBtn.disabled = true;
-          try {
-            const result = await feedbackHandlers.reply(feedbackActiveTicketId, text);
-            if (result.ok) {
-              await openFeedbackThread(feedbackActiveTicketId);
-            } else {
-              setFeedbackError(result.error ?? "Could not send reply.");
-            }
-          } catch {
-            setFeedbackError("Could not send reply.");
-          } finally {
-            feedbackSending = false;
-            feedbackPrimaryBtn.disabled = false;
-          }
-          return;
-        }
-        const text = feedbackTextarea?.value.trim() ?? "";
-        if (!text) {
-          setFeedbackError(
-            feedbackReportSource
-              ? "Please explain why you are reporting this message."
-              : "Please enter a message."
-          );
-          return;
-        }
-        const kind = (
-          feedbackReportSource ? "bug" : (feedbackKindSelect?.value ?? "suggestion")
-        ) as FeedbackKind;
-        feedbackSending = true;
-        feedbackPrimaryBtn.disabled = true;
-        try {
-          const reportPayload =
-            feedbackReportSource && feedbackReportContext
-              ? {
-                  source: "report" as const,
-                  report: {
-                    ...feedbackReportContext,
-                    ...(feedbackReportRoomId
-                      ? { roomId: feedbackReportRoomId }
-                      : {}),
-                  },
-                }
-              : undefined;
-          const result = await feedbackHandlers.createTicket(
-            kind,
-            text,
-            reportPayload
-          );
-          if (result.ok) {
-            hideFeedbackOverlay();
-          } else {
-            setFeedbackError(result.error ?? "Could not send feedback.");
-          }
-        } catch {
-          setFeedbackError("Could not send feedback.");
-        } finally {
-          feedbackSending = false;
-          feedbackPrimaryBtn.disabled = false;
-        }
-      })();
-    });
-  }
-
-  if (feedbackTextarea) {
-    feedbackTextarea.addEventListener("input", () => {
-      syncFeedbackFormLimits();
-    });
-    feedbackTextarea.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && e.ctrlKey) {
-        e.preventDefault();
-        if (feedbackView === "new") feedbackPrimaryBtn?.click();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        hideFeedbackOverlay();
-      }
-      e.stopPropagation();
-    });
-  }
+  const linksWindow = createLinksWindow({
+    parent: letter,
+    address: () => brandLinksPlayerAddress,
+    onMessage: () => feedbackWindow.open(),
+    onSecret: () => setPerfHudEnabled(!perfHudEnabled),
+  });
 
   let brandLinksPlayerAddress = "";
   let playerBarDisplayName = "";
@@ -14106,7 +12135,7 @@ export function createHud(
   }
 
   function openOwnPlayerProfileFromBar(
-    initialTab?: typeof profileActiveTab
+    initialTab?: ProfileTab
   ): void {
     const compact = brandLinksPlayerAddress.trim();
     if (!compact) return;
@@ -14152,13 +12181,47 @@ export function createHud(
     achievementPanel.open();
   }
 
-  playerBar.addEventListener("click", openOwnPlayerProfileFromBar);
+  playerBar.addEventListener("click", () => openOwnPlayerProfileFromBar());
   playerBar.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       openOwnPlayerProfileFromBar();
     }
   });
+
+  const watchForIntent = createPanelIntent((panel) => {
+    switch (panel) {
+      case "wardrobe":
+      case "shop":
+        void loadWardrobeCode().catch(() => {});
+        warmProfile("self", brandLinksPlayerAddress);
+        void fetchWardrobe({ fresh: true }).catch(() => {});
+        break;
+      case "bag":
+        void fetchWardrobe({ fresh: true }).catch(() => {});
+        break;
+      case "achievements":
+        void fetchMyAchievements();
+        break;
+      case "forum":
+        forumPanel.soon();
+        break;
+      case "online":
+        onlineMenu.soon();
+        break;
+    }
+  });
+  watchForIntent(playerMenu.root, (button) =>
+    button === forumPanel.button
+      ? "forum"
+      : (button.dataset.playerMenuBarItem ?? button.dataset.playerMenuItem)
+  );
+  watchForIntent(playerBar, () => (usableBagGuestMode ? undefined : "wardrobe"));
+  watchForIntent(playerCount, () => "online");
+  // A finger gives no hint before it presses: have the code of the Wardrobe once the game has settled.
+  setTimeout(() => {
+    if (!usableBagGuestMode) runJobsWhenIdle([() => void loadWardrobeCode().catch(() => {})], () => true);
+  }, 6_000);
 
   playerMenu.onAction((id: PlayerMenuItemId) => {
     switch (id) {
@@ -14189,6 +12252,7 @@ export function createHud(
       case "friends":
       case "homes":
       case "courses":
+      case "atlas":
         worldPanelHandler(id);
         break;
       case "membership":
@@ -14218,13 +12282,13 @@ export function createHud(
   /** Mark the bar button whose window is open: pressing it again closes that window. */
   function syncBarWindow(): void {
     const top = topWindow();
-    playerMenu.setOpenWindow(
-      top !== "profile" ? top : isOwnPlayerProfileOpen() ? profileActiveTab : null
-    );
+    const dress = isOwnPlayerProfileOpen() && profileActiveTab !== "rooms" ? profileActiveTab : null;
+    playerMenu.setOpenWindow(top === "profile" ? dress : top);
   }
   const offWindowsChanged = onWindowsChanged(() => {
     if (topWindow()) playerMenu.close();
     syncBarWindow();
+    syncAchievementUnlockWithWindows();
   });
 
   playerMenu.onConfirm((kind) => {
@@ -14301,285 +12365,11 @@ export function createHud(
     })();
   }
 
-  const brandLinksBackdrop = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__backdrop"
-  ) as HTMLElement | null;
-  const brandLinksCloseBtn = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__close"
-  ) as HTMLButtonElement | null;
-  const brandLinksBody = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__body"
-  ) as HTMLElement | null;
-  const brandLinksWalletImg = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__wallet-identicon"
-  ) as HTMLImageElement | null;
-  const brandLinksAddressCopyBtn = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__address-copy"
-  ) as HTMLButtonElement | null;
-  const brandLinksCopyFeedback = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__copy-feedback"
-  ) as HTMLSpanElement | null;
-  const brandLinksQrView = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__qr-view"
-  ) as HTMLElement | null;
-  const brandLinksQrCanvasHost = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__qr-canvas-host"
-  ) as HTMLElement | null;
-  const brandLinksTitleEl = brandLinksOverlay.querySelector(
-    "#brand-links-title"
-  ) as HTMLElement | null;
-  const brandLinksFeedbackBtn = brandLinksOverlay.querySelector(
-    ".brand-links-overlay__feedback"
-  ) as HTMLButtonElement | null;
-
-  const onBrandLinksTitleSecretClick = (e: MouseEvent): void => {
-    e.stopPropagation();
-    brandLinksTitleSecretClicks += 1;
-    if (brandLinksTitleSecretClicks >= 5) {
-      brandLinksTitleSecretClicks = 0;
-      setPerfHudEnabled(!perfHudEnabled);
-    }
-  };
-
-  let brandLinksEscapeHandler: ((e: KeyboardEvent) => void) | null = null;
-  let brandLinksCopyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function closeBrandQrFullscreen(): void {
-    if (!brandLinksQrView) return;
-    const wasQrOpen = !brandLinksQrView.hidden;
-    brandLinksQrView.hidden = true;
-    brandLinksQrView.setAttribute("aria-hidden", "true");
-    brandLinksBody?.classList.remove("brand-links-overlay__body--qr-open");
-    if (brandLinksQrCanvasHost) {
-      brandLinksQrCanvasHost.replaceChildren();
-    }
-    if (wasQrOpen) {
-      if (brandLinksWalletImg && !brandLinksWalletImg.hidden) {
-        brandLinksWalletImg.focus({ preventScroll: true });
-      } else if (brandLinksCloseBtn) {
-        brandLinksCloseBtn.focus({ preventScroll: true });
-      }
-    }
-  }
-
-  function syncBrandLinksWalletAddressDisplay(): void {
-    if (!brandLinksAddressCopyBtn) return;
-    if (brandLinksCopyFeedbackTimer) {
-      clearTimeout(brandLinksCopyFeedbackTimer);
-      brandLinksCopyFeedbackTimer = null;
-    }
-    if (brandLinksCopyFeedback) {
-      brandLinksCopyFeedback.hidden = true;
-      brandLinksCopyFeedback.textContent = "";
-    }
-    const raw = brandLinksPlayerAddress.trim();
-    if (!raw) {
-      brandLinksAddressCopyBtn.hidden = true;
-      brandLinksAddressCopyBtn.textContent = "";
-      brandLinksAddressCopyBtn.removeAttribute("title");
-      return;
-    }
-    const normalized = raw.replace(/\s+/g, "").trim();
-    brandLinksAddressCopyBtn.hidden = false;
-    brandLinksAddressCopyBtn.textContent = formatWalletAddressGap4(raw);
-    brandLinksAddressCopyBtn.title = normalized;
-  }
-
-  function hideBrandLinksOverlay(): void {
-    closeBrandQrFullscreen();
-    brandLinksTitleSecretClicks = 0;
-    if (brandLinksCopyFeedbackTimer) {
-      clearTimeout(brandLinksCopyFeedbackTimer);
-      brandLinksCopyFeedbackTimer = null;
-    }
-    if (brandLinksCopyFeedback) {
-      brandLinksCopyFeedback.hidden = true;
-      brandLinksCopyFeedback.textContent = "";
-    }
-    brandLinksOverlay.hidden = true;
-    brandLinksOverlay.setAttribute("aria-hidden", "true");
-    if (brandLinksEscapeHandler) {
-      window.removeEventListener("keydown", brandLinksEscapeHandler);
-      brandLinksEscapeHandler = null;
-    }
-  }
-
-  function syncBrandLinksWalletIdenticon(): void {
-    syncBrandLinksWalletAddressDisplay();
-    if (!brandLinksWalletImg) return;
-    const addr = brandLinksPlayerAddress.trim();
-    if (!addr) {
-      brandLinksWalletImg.hidden = true;
-      brandLinksWalletImg.removeAttribute("src");
-      brandLinksWalletImg.removeAttribute("tabindex");
-      brandLinksWalletImg.removeAttribute("role");
-      brandLinksWalletImg.removeAttribute("aria-label");
-      return;
-    }
-    brandLinksWalletImg.hidden = false;
-    brandLinksWalletImg.tabIndex = 0;
-    brandLinksWalletImg.setAttribute("role", "button");
-    brandLinksWalletImg.setAttribute("aria-label", "Show payment QR in modal");
-    brandLinksWalletImg.removeAttribute("src");
-    brandLinksWalletImg.dataset.address = addr;
-    void (async (): Promise<void> => {
-      try {
-        const { identiconDataUrl } = await import("../game/identiconTexture.js");
-        const url = await identiconDataUrl(addr);
-        if (brandLinksWalletImg.dataset.address !== addr) return;
-        brandLinksWalletImg.src = url;
-      } catch {
-        if (brandLinksWalletImg.dataset.address === addr) {
-          brandLinksWalletImg.hidden = true;
-        }
-      }
-    })();
-  }
-
-  async function openBrandQrFullscreen(): Promise<void> {
-    const normalized = brandLinksPlayerAddress.replace(/\s+/g, "").trim().toUpperCase();
-    if (!normalized || !brandLinksQrCanvasHost || !brandLinksQrView) return;
-    const qrUrl = nimiqWalletRecipientDeepLink(brandLinksPlayerAddress);
-    brandLinksBody?.classList.add("brand-links-overlay__body--qr-open");
-    brandLinksQrView.hidden = false;
-    brandLinksQrView.setAttribute("aria-hidden", "false");
-    brandLinksQrCanvasHost.replaceChildren();
-    const bodyEl = brandLinksQrView.closest(
-      ".brand-links-overlay__body"
-    ) as HTMLElement | null;
-    const inset = 28;
-    const bw = bodyEl?.clientWidth ?? 300;
-    const bh = bodyEl?.clientHeight ?? 300;
-    const size = Math.max(120, Math.min(260, Math.floor(Math.min(bw, bh) - inset)));
-    try {
-      const { default: QrCreator } = await import("qr-creator");
-      QrCreator.render(
-        {
-          text: qrUrl,
-          radius: 0.45,
-          ecLevel: "M",
-          fill: "#e8eaef",
-          background: "rgba(5, 7, 12, 0.98)",
-          size,
-        },
-        brandLinksQrCanvasHost
-      );
-      brandLinksQrView.focus({ preventScroll: true });
-    } catch {
-      closeBrandQrFullscreen();
-    }
-  }
-
-  if (brandLinksAddressCopyBtn) {
-    bindCopyToClipboardControl(
-      brandLinksAddressCopyBtn,
-      () => brandLinksPlayerAddress.replace(/\s+/g, "").trim(),
-      {
-        onCopied: () => {
-          if (brandLinksCopyFeedback) {
-            brandLinksCopyFeedback.textContent = "✓ Copied to clipboard";
-            brandLinksCopyFeedback.hidden = false;
-          }
-          if (brandLinksCopyFeedbackTimer) {
-            clearTimeout(brandLinksCopyFeedbackTimer);
-          }
-          brandLinksCopyFeedbackTimer = setTimeout(() => {
-            if (brandLinksCopyFeedback) {
-              brandLinksCopyFeedback.hidden = true;
-              brandLinksCopyFeedback.textContent = "";
-            }
-            brandLinksCopyFeedbackTimer = null;
-          }, 2200);
-        },
-      }
-    );
-  }
-
-  if (brandLinksWalletImg) {
-    brandLinksWalletImg.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      void openBrandQrFullscreen();
-    });
-    brandLinksWalletImg.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        e.stopPropagation();
-        void openBrandQrFullscreen();
-      }
-    });
-  }
-
-  if (brandLinksQrView) {
-    brandLinksQrView.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      closeBrandQrFullscreen();
-    });
-    brandLinksQrView.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeBrandQrFullscreen();
-      }
-    });
-  }
-
-  function showBrandLinksOverlay(): void {
-    if (!brandLinksOverlay.hidden) return;
-    closeBrandQrFullscreen();
-    syncBrandLinksWalletIdenticon();
-    if (brandLinksFeedbackBtn) {
-      // Feedback is a signed-in action; only surface it once we know the player's wallet.
-      const signedIn = brandLinksPlayerAddress.trim().length > 0;
-      brandLinksFeedbackBtn.hidden = !signedIn;
-      if (signedIn) void refreshFeedbackUnreadBadge();
-    }
-    brandLinksOverlay.hidden = false;
-    brandLinksOverlay.setAttribute("aria-hidden", "false");
-    brandLinksEscapeHandler = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (brandLinksQrView && !brandLinksQrView.hidden) {
-        closeBrandQrFullscreen();
-        return;
-      }
-      hideBrandLinksOverlay();
-    };
-    window.addEventListener("keydown", brandLinksEscapeHandler);
-  }
-
   brand.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    showBrandLinksOverlay();
+    linksWindow.open();
   });
-
-  if (brandLinksBackdrop) {
-    brandLinksBackdrop.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      hideBrandLinksOverlay();
-    });
-  }
-  if (brandLinksCloseBtn) {
-    brandLinksCloseBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      hideBrandLinksOverlay();
-    });
-  }
-  if (brandLinksTitleEl) {
-    brandLinksTitleEl.addEventListener("click", onBrandLinksTitleSecretClick);
-  }
-  if (brandLinksFeedbackBtn) {
-    brandLinksFeedbackBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      hideBrandLinksOverlay();
-      showFeedbackOverlay();
-    });
-  }
 
   tileInspectorToolSelect.addEventListener("change", () => {
     const raw = tileInspectorToolSelect.value;
@@ -15082,15 +12872,8 @@ export function createHud(
 
   function syncTeleporterSelectionHueUi(colorRgb: number): void {
     panelSelectedColorRgb = clampColorRgb(colorRgb);
-    const deg = blockColorRgbToHueDeg(panelSelectedColorRgb);
-    lastHueDeg = deg;
-    panelLastHueDeg = deg;
-    barHueRing.setAttribute("aria-valuenow", String(deg));
-    barHueCore.style.background = cssHex(panelSelectedColorRgb);
-    if (panelHueRing && panelHueCore) {
-      panelHueRing.setAttribute("aria-valuenow", String(deg));
-      panelHueCore.style.background = cssHex(panelSelectedColorRgb);
-    }
+    barColor.set(panelSelectedColorRgb);
+    panelColor?.set(panelSelectedColorRgb);
   }
 
   function previewTeleporterSelectionColorRgb(rgb: number): void {
@@ -15136,12 +12919,11 @@ export function createHud(
     }
   }
 
-  /** Update bar hue UI only (no `placementStyleHandler` - avoids syncBuildHud ↔ setBuildBlockBarState loop). */
+  /** Update the color field only (no `placementStyleHandler` - avoids syncBuildHud ↔ setBuildBlockBarState loop). */
   function syncPlacementColorRgbUi(rgb: number): void {
     placementColorRgb = clampColorRgb(rgb);
-    lastHueDeg = blockColorRgbToHueDeg(placementColorRgb);
-    barHueRing.setAttribute("aria-valuenow", String(lastHueDeg));
-    barHueCore.style.background = cssHex(placementColorRgb);
+    // While a teleporter is selected the same square is for its color.
+    if (!isTeleporterSelectionColorEditActive()) barColor.set(placementColorRgb);
   }
 
   /** Live hex typing: UI + 3D preview only (no `syncBuildHud` - same idea as `previewPanelColorRgb`). */
@@ -15157,77 +12939,19 @@ export function createHud(
     placementStyleHandler({ colorRgb: placementColorRgb });
   }
 
-  function applyHueDegrees(hueDeg: number): void {
-    const h = ((hueDeg % 360) + 360) % 360;
-    lastHueDeg = Math.round(h);
-    const rgb = hueDegToBlockColorRgb(h);
-    if (isTeleporterSelectionColorEditActive()) {
-      applyTeleporterSelectionColorRgb(rgb);
-    } else if (
-      panelShapeColorRow !== null &&
-      !panelShapeColorRow.hidden &&
-      panelHueRing
-    ) {
-      applyPanelHueDegrees(hueDeg);
-    } else {
-      applyPlacementColorRgb(rgb);
-    }
-  }
-
-  attachPaletteHueRingPointerHandlers(barHueRingWrap, barHueRing, (hue) => {
-    applyHueDegrees(hue);
-  });
-  attachPaletteHueRingArrowKeys(barHueRing, () => lastHueDeg, applyHueDegrees);
-  attachPaletteHueRingHexPopover({
-    wrap: barHueRingWrap,
-    core: barHueCore,
-    getRgb: getActiveBlockColorRgb,
-    onRgbPreview: previewActiveBlockColorRgb,
-    onRgbCommit: commitActiveBlockColorRgb,
-    guard: () => !barShapeColorRow.hidden,
-    triggerTitle: "Custom hex color",
-    triggerAriaLabel: "Custom hex color",
-  });
-
   let floorColorRgb = FLOOR_TILE_DEFAULT_COLOR_RGB;
   let floorEyedropperAltHeld = false;
   let floorEyedropperButtonActive = false;
 
-  let floorSvPickerCtl!: ReturnType<typeof attachPaletteSvPickerHandlers>;
-
-  function paintFloorColorChrome(rgb: number, syncPicker: boolean): void {
-    floorColorRgb = clampColorRgb(rgb);
-    if (syncPicker) {
-      const hsv = setPaletteSvPickerRgb(floorSvPickerParts, floorColorRgb);
-      floorSvPickerCtl.setHsv(hsv, false);
-    }
-    floorHexLabel.textContent = formatColorRgbHex(floorColorRgb);
-  }
-
   function syncFloorColorRgbUi(rgb: number): void {
-    paintFloorColorChrome(rgb, true);
+    floorColorRgb = clampColorRgb(rgb);
+    floorColor.set(floorColorRgb);
     floorPlacementColorHandler?.(floorColorRgb);
   }
-
-  floorSvPickerCtl = attachPaletteSvPickerHandlers(
-    floorSvPickerParts,
-    (rgb) => {
-      paintFloorColorChrome(rgb, false);
-      floorPlacementColorHandler?.(floorColorRgb);
-    },
-    {
-      guard: () => !floorShapeColorRow.hidden,
-    }
-  );
-  paintFloorColorChrome(floorColorRgb, true);
-
-  function syncFloorEyedropperPreviewUi(rgb: number): void {
-    setPaletteSvPickerRgb(floorSvPickerParts, rgb);
-    floorHexLabel.textContent = formatColorRgbHex(rgb);
-  }
+  floorColor.set(floorColorRgb);
 
   function revertFloorEyedropperPreview(): void {
-    paintFloorColorChrome(floorColorRgb, true);
+    floorColor.set(floorColorRgb);
   }
 
   function syncFloorEyedropperMode(): void {
@@ -15302,7 +13026,6 @@ export function createHud(
     ) {
       return false;
     }
-    if (isPaletteHueHexPopoverTyping()) return false;
     return true;
   }
 
@@ -15356,7 +13079,7 @@ export function createHud(
       if (rgb === null) {
         revertFloorEyedropperPreview();
       } else {
-        syncFloorEyedropperPreviewUi(rgb);
+        floorColor.set(rgb);
       }
     });
     game?.setFloorEyedropperSampleHandler(onFloorEyedropperSampled);
@@ -15364,16 +13087,6 @@ export function createHud(
       exitFloorEyedropperMode();
     }
   }
-
-  attachPaletteHueHexTrigger({
-    anchor: floorHexLabel,
-    getRgb: () => floorColorRgb,
-    onRgbPreview: syncFloorColorRgbUi,
-    onRgbCommit: syncFloorColorRgbUi,
-    guard: () => !floorShapeColorRow.hidden,
-    triggerTitle: "Custom floor hex color",
-    triggerAriaLabel: "Custom floor hex color",
-  });
 
   function syncFloorBrushSizeUi(size: 1 | 2): void {
     floorBrushSize = size;
@@ -15529,41 +13242,18 @@ export function createHud(
   let roomsOpenHandler = (): void => {};
   let profileRoomJoinHandler: (roomId: string) => void = (): void => {};
   let playModeHandler: (mode: "walk" | "build" | "floor") => void = (): void => {};
-  let lobbyConfirmEscapeHandler: ((e: KeyboardEvent) => void) | null = null;
-
-  const hideLobbyConfirm = (): void => {
-    if (lobbyConfirm.hidden) return;
-    lobbyConfirm.hidden = true;
-    lobbyConfirm.setAttribute("aria-hidden", "true");
-    if (lobbyConfirmEscapeHandler) {
-      window.removeEventListener("keydown", lobbyConfirmEscapeHandler);
-      lobbyConfirmEscapeHandler = null;
-    }
-  };
 
   const openLobbyConfirm = (): void => {
-    lobbyConfirm.hidden = false;
-    lobbyConfirm.setAttribute("aria-hidden", "false");
-    lobbyConfirmEscapeHandler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        hideLobbyConfirm();
-      }
-    };
-    window.addEventListener("keydown", lobbyConfirmEscapeHandler);
-    lobbyConfirmCancel.focus();
+    dropQuestion();
+    dropQuestion = ask({
+      parent: letter,
+      id: "lobby",
+      title: t("lobby.confirm.title"),
+      text: t("lobby.confirm.text"),
+      yes: t("lobby.confirm.yes"),
+      onYes: () => lobbyHandler(),
+    });
   };
-
-  lobbyConfirmBackdrop.addEventListener("click", () => {
-    hideLobbyConfirm();
-  });
-  lobbyConfirmCancel.addEventListener("click", () => {
-    hideLobbyConfirm();
-  });
-  lobbyConfirmOk.addEventListener("click", () => {
-    hideLobbyConfirm();
-    lobbyHandler();
-  });
 
   fsBtn.addEventListener("click", () => fsHandler());
   disconnectReconnectBtn?.addEventListener("click", () => reconnectHandler());
@@ -15578,15 +13268,13 @@ export function createHud(
     triggerTeleporterDestinationOpen();
   });
   lobbyBtn.addEventListener("click", () => openLobbyConfirm());
-  buildToggleBtn.addEventListener("click", () => onBuildToolbarToggle());
   buildQuickBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     onBuildToolbarToggle();
   });
 
   function onBuildToolbarToggle(): void {
-    const editOn = buildToggleBtn.getAttribute("aria-pressed") === "true";
-    if (editOn) {
+    if (buildModeOn()) {
       playModeHandler("walk");
       return;
     }
@@ -15599,7 +13287,6 @@ export function createHud(
       playModeHandler("build");
     } else {
       resetBuildDockRoomCategoryToFloor();
-      setBuildDockRoomBgPopoverOpen(false);
       setBuildDockCubeRotPopoverOpen(false);
       setBuildEditKindOverlayOpen(false);
       playModeHandler("floor");
@@ -15607,11 +13294,10 @@ export function createHud(
   }
 
   function onBuildEditKindChanged(): void {
-    if (buildToggleBtn.getAttribute("aria-pressed") !== "true") return;
+    if (!buildModeOn()) return;
     const wantRoom = buildEditKindSelect.value === "room";
     if (wantRoom && !roomAllowExtraFloor) return;
     if (!wantRoom && !roomAllowPlaceBlocks) return;
-    setBuildDockRoomBgPopoverOpen(false);
     setBuildDockCubeRotPopoverOpen(false);
     setBuildEditKindOverlayOpen(false);
     playModeHandler(wantRoom ? "floor" : "build");
@@ -15634,8 +13320,20 @@ export function createHud(
     }
   }
 
-  /** Bottom inset for overlays that sit above the chat stack or build dock (achievements rail). */
+  /**
+   * Bottom inset for overlays that sit above the chat stack or build dock (achievements rail).
+   * Measuring lays out the page, so all changes of one task are measured once, before it is drawn.
+   */
   function syncHudAboveBottomBand(): void {
+    if (bottomBandQueued) return;
+    bottomBandQueued = true;
+    queueMicrotask(() => {
+      bottomBandQueued = false;
+      measureHudAboveBottomBand();
+    });
+  }
+
+  function measureHudAboveBottomBand(): void {
     const letterRect = letter.getBoundingClientRect();
     if (letterRect.height <= 0) return;
 
@@ -15692,87 +13390,36 @@ export function createHud(
 
   function syncHudLayoutInsets(): void {
     syncHudBelowTopWrap();
+    syncWindowFrame(letter, topStrip, mobilePlayHost);
     fitHudBar();
     syncHudAboveBottomBand();
-  }
-
-  function mountPayPreviewSatellite(mode: MobilePlayLayoutMode): void {
-    if (mode === "landscape" && payRightRail) {
-      if (buildBottomDockPreviewSatellite.parentElement !== payRightRail) {
-        payRightRail.appendChild(buildBottomDockPreviewSatellite);
-      }
-      return;
-    }
-    if (buildBottomDockPreviewSatellite.parentElement !== buildBottomDockStack) {
-      buildBottomDockStack.insertBefore(
-        buildBottomDockPreviewSatellite,
-        buildBottomDockPanel
-      );
-    }
-  }
-
-  function mountPayActionChrome(mode: MobilePlayLayoutMode): void {
-    if (!mobilePlayHost || !payRightRail) return;
-
-    if (mode === "landscape") {
-      payRightRail.hidden = false;
-      if (topBar.contains(buildModeStrip)) {
-        topBar.removeChild(buildModeStrip);
-      }
-      if (ui.contains(buildModeStrip)) {
-        ui.removeChild(buildModeStrip);
-      }
-      payRightRail.replaceChildren(buildModeStrip);
-      mountPayPreviewSatellite(mode);
-      return;
-    }
-
-    payRightRail.hidden = true;
-    if (payRightRail.contains(buildModeStrip)) {
-      payRightRail.removeChild(buildModeStrip);
-    }
-    if (ui.contains(buildModeStrip)) {
-      ui.removeChild(buildModeStrip);
-    }
-    if (!topBar.contains(buildModeStrip)) {
-      topBar.insertBefore(buildModeStrip, topActions);
-    }
-    mountPayPreviewSatellite(mode);
   }
 
   /** Portrait Pay: Get a wallet button (guests only) under Return Home. */
   function mountPayPortraitTopChrome(portrait: boolean): void {
     if (!mobilePlayHost) return;
 
-    const toolbarStats: HTMLElement[] = [playerCount, nimBalance, lobbyBtn];
+    const toolbarStats: HTMLElement[] = [playSpaceShareBtn, playerCount, nimBalance, fsBtn, lobbyBtn];
     const roomsSlotBtn = getWalletBtn;
 
     if (portrait) {
       if (!getWalletBtn.hidden) {
-        const roomsAnchor = topBar.contains(buildModeStrip)
-          ? buildModeStrip
-          : topActions;
-        if (roomsSlotBtn.parentElement !== topBar) {
-          topBar.insertBefore(roomsSlotBtn, roomsAnchor);
-        } else if (roomsSlotBtn.nextElementSibling !== roomsAnchor) {
-          topBar.insertBefore(roomsSlotBtn, roomsAnchor);
+        if (roomsSlotBtn.nextElementSibling !== topActions) {
+          topBar.insertBefore(roomsSlotBtn, topActions);
         }
       }
 
       let after: HTMLElement = topStripMid;
       for (const el of toolbarStats) {
-        if (el.parentElement !== topStripMain) {
-          topStripMain.insertBefore(el, after.nextSibling);
-        } else {
-          topStripMain.insertBefore(el, after.nextSibling);
-        }
+        // Moving an element to where it already is would lay out the whole HUD again.
+        if (after.nextSibling !== el) topStripMain.insertBefore(el, after.nextSibling);
         after = el;
       }
       return;
     }
 
     if (roomsSlotBtn.parentElement === topBar || playerCount.parentElement === topStripMain) {
-      for (const el of [getWalletBtn, ...toolbarStats, fsBtn]) {
+      for (const el of [getWalletBtn, ...toolbarStats]) {
         topToolbar.appendChild(el);
       }
     }
@@ -15799,7 +13446,6 @@ export function createHud(
       playerMenu.close();
       ui.classList.toggle("hud--mobile-portrait", next === "portrait");
       ui.classList.toggle("hud--mobile-landscape", next === "landscape");
-      mountPayActionChrome(next);
     }
     mountPayPortraitTopChrome(next === "portrait");
     const fw = frame.clientWidth || vw;
@@ -15827,7 +13473,6 @@ export function createHud(
   });
   ro.observe(frame);
   ro.observe(topWrap);
-  ro.observe(buildModeStrip);
   ro.observe(buildBottomDock);
   ro.observe(bottomLeftStack);
   ro.observe(letter);
@@ -15903,17 +13548,12 @@ export function createHud(
   let panelUnlockPadButtonLabelInput: HTMLInputElement | null = null;
   let panelUnlockPadProofModeSelect: HTMLSelectElement | null = null;
   let panelUnlockPadApplyBtn: HTMLButtonElement | null = null;
-  let gateAclBackdrop: HTMLDivElement | null = null;
-  let gateAclKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   let panelContextHeightRow: HTMLElement | null = null;
   let panelAdvancedToggle: HTMLButtonElement | null = null;
   let panelSelectedColorRgb = DEFAULT_BLOCK_COLOR_RGB;
   let panelClaimable = false;
   let panelClaimableActive = false;
-  let panelLastHueDeg = 0;
-  let panelHueRingWrap: HTMLElement | null = null;
-  let panelHueRing: HTMLElement | null = null;
-  let panelHueCore: HTMLElement | null = null;
+  let panelColor: ColorField | null = null;
   let panelTileInspectorHeightInput: HTMLInputElement | null = null;
   let panelTileInspectorHeightVal: HTMLElement | null = null;
   let panelTileInspectorResetBtn: HTMLButtonElement | null = null;
@@ -15977,15 +13617,15 @@ export function createHud(
     const room = panelTeleporterDraftRoom || panelTeleporterCommittedRoom;
     if (!room) return "Not set";
     if (room === TELEPORTER_THIS_ROOM_VALUE) {
-      return `→ This room (${panelTeleporterDestX}, ${panelTeleporterDestZ})`;
+      return `This room (${panelTeleporterDestX}, ${panelTeleporterDestZ})`;
     }
-    if (room === TELEPORTER_PRIVATE_ROOM_VALUE) return `→ ${t("online.private")}`;
-    if (normalizeRoomId(room) === HUB_ROOM_ID) return "→ Hub";
+    if (room === TELEPORTER_PRIVATE_ROOM_VALUE) return t("online.private");
+    if (normalizeRoomId(room) === HUB_ROOM_ID) return "Hub";
     const row = panelTeleporterRoomRows?.find(
       (r) => normalizeRoomId(r.id) === normalizeRoomId(room)
     );
     const name = row?.displayName ?? room;
-    return `→ ${name} (${panelTeleporterDestX}, ${panelTeleporterDestZ})`;
+    return `${name} (${panelTeleporterDestX}, ${panelTeleporterDestZ})`;
   }
 
   function syncTeleporterDockSummary(): void {
@@ -16013,10 +13653,10 @@ export function createHud(
     }
     if (panelTeleporterLeadEl) {
       panelTeleporterLeadEl.innerHTML = pending
-        ? "Tap <strong>Set</strong> on the teleporter or the summary below to choose a destination room and landing tile."
+        ? "Tap <strong>Set destination</strong> to choose a room and a landing tile."
         : isBidirectionalPair
-          ? "Tap <strong>Set</strong> to change the linked exit tile in this room."
-          : "Tap <strong>Set</strong> to change the destination room or landing tile.";
+          ? "Tap <strong>Set destination</strong> to change the linked exit tile in this room."
+          : "Tap <strong>Set destination</strong> to change the room or the landing tile.";
     }
     syncTeleporterDockSummary();
   }
@@ -16032,222 +13672,7 @@ export function createHud(
     syncTeleporterDockSummary();
   }
 
-  function hideGateAclEditor(): void {
-    if (gateAclKeyHandler) {
-      window.removeEventListener("keydown", gateAclKeyHandler, true);
-      gateAclKeyHandler = null;
-    }
-    gateAclBackdrop?.remove();
-    gateAclBackdrop = null;
-  }
-
-  function showGateAclEditor(opts: {
-    x: number;
-    z: number;
-    y: number;
-    adminAddress: string;
-    addresses: string[];
-    players: readonly PlayerState[];
-    onSave: (addresses: string[]) => void;
-  }): void {
-    hideGateAclEditor();
-    const backdrop = document.createElement("div");
-    backdrop.className = "gate-acl-overlay";
-    backdrop.setAttribute("role", "presentation");
-    const dlg = document.createElement("div");
-    dlg.className = "gate-acl-dialog";
-    dlg.setAttribute("role", "dialog");
-    dlg.setAttribute("aria-modal", "true");
-    dlg.setAttribute("aria-labelledby", "gate-acl-title");
-    dlg.innerHTML = `
-      <div class="gate-acl-dialog__head">
-        <h2 class="gate-acl-dialog__title" id="gate-acl-title">Gate access</h2>
-        <p class="gate-acl-dialog__coords">Tile (${opts.x}, ${opts.z}, stack ${opts.y})</p>
-        <button type="button" class="gate-acl-dialog__close" aria-label="Close">×</button>
-      </div>
-      <p class="gate-acl-dialog__hint">These wallets can use <strong>Open gate</strong> from the context menu. The owner stays on the list.</p>
-      <div class="gate-acl-table-wrap">
-        <table class="gate-acl-table" aria-label="Authorized openers">
-          <tbody id="gate-acl-tbody"></tbody>
-        </table>
-      </div>
-      <div class="gate-acl-add-row">
-        <span class="gate-acl-add-label" id="gate-acl-add-label">Add someone in this room</span>
-        <div id="gate-acl-add-picker" class="gate-acl-add-picker" role="list" aria-labelledby="gate-acl-add-label"></div>
-      </div>
-      <div class="gate-acl-dialog__actions">
-        <button type="button" class="gate-acl-btn gate-acl-btn--secondary" id="gate-acl-cancel">Cancel</button>
-        <button type="button" class="gate-acl-btn gate-acl-btn--primary" id="gate-acl-save">Save</button>
-      </div>`;
-    backdrop.appendChild(dlg);
-    letter.appendChild(backdrop);
-    gateAclBackdrop = backdrop;
-
-    const adminC = normalizeWalletKey(opts.adminAddress);
-    let local = [...opts.addresses]
-      .map((a) => normalizeWalletKey(String(a)))
-      .filter(Boolean);
-    local = [...new Set(local)].slice(0, GATE_AUTH_MAX);
-    if (!local.includes(adminC)) {
-      local = [adminC, ...local.filter((a) => a !== adminC)].slice(0, GATE_AUTH_MAX);
-    }
-
-    const tbody = dlg.querySelector("#gate-acl-tbody") as HTMLTableSectionElement;
-    const addPicker = dlg.querySelector("#gate-acl-add-picker") as HTMLDivElement;
-    const closeBtn = dlg.querySelector(".gate-acl-dialog__close") as HTMLButtonElement;
-    const cancelBtn = dlg.querySelector("#gate-acl-cancel") as HTMLButtonElement;
-    const saveBtn = dlg.querySelector("#gate-acl-save") as HTMLButtonElement;
-
-    function displayForAddress(addr: string): string {
-      const c = normalizeWalletKey(addr);
-      const p = opts.players.find((pl) => normalizeWalletKey(pl.address) === c);
-      if (p) return p.displayName.trim() || walletDisplayName(p.address);
-      return formatWalletAddressGap4(addr);
-    }
-
-    async function rebuildAddPickerList(): Promise<void> {
-      addPicker.replaceChildren();
-      if (local.length >= GATE_AUTH_MAX) {
-        const empty = document.createElement("p");
-        empty.className = "gate-acl-add-picker-empty";
-        empty.textContent = "Maximum authorized wallets reached.";
-        addPicker.appendChild(empty);
-        return;
-      }
-      const localSet = new Set(local.map((a) => normalizeWalletKey(a)));
-      const available = opts.players.filter((pl) => {
-        const c = normalizeWalletKey(pl.address);
-        return !localSet.has(c);
-      });
-      if (available.length === 0) {
-        const empty = document.createElement("p");
-        empty.className = "gate-acl-add-picker-empty";
-        empty.textContent = "No other room players to add.";
-        addPicker.appendChild(empty);
-        return;
-      }
-      const { identiconDataUrl } = await import("../game/identiconTexture.js");
-      if (!addPicker.isConnected) return;
-      for (const pl of available) {
-        const c = normalizeWalletKey(pl.address);
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "gate-acl-add-option";
-        btn.setAttribute(
-          "aria-label",
-          `Add ${pl.displayName.trim() || walletDisplayName(pl.address)}`
-        );
-        const img = document.createElement("img");
-        img.className = "gate-acl-add-option-ident";
-        img.alt = "";
-        img.width = 24;
-        img.height = 24;
-        void identiconDataUrl(pl.address).then((url) => {
-          if (img.isConnected) img.src = url;
-        });
-        const span = document.createElement("span");
-        span.className = "gate-acl-add-option-name";
-        span.textContent =
-          pl.displayName.trim() || walletDisplayName(pl.address);
-        btn.appendChild(img);
-        btn.appendChild(span);
-        btn.addEventListener("click", () => {
-          if (local.some((a) => normalizeWalletKey(a) === c)) return;
-          if (local.length >= GATE_AUTH_MAX) return;
-          local.push(c);
-          void renderRows();
-          void rebuildAddPickerList();
-        });
-        addPicker.appendChild(btn);
-      }
-    }
-
-    async function renderRows(): Promise<void> {
-      tbody.replaceChildren();
-      const { identiconDataUrl } = await import("../game/identiconTexture.js");
-      for (const addr of local) {
-        const tr = document.createElement("tr");
-        tr.className = "gate-acl-row";
-        const k = normalizeWalletKey(addr);
-        const isOwner = k === adminC;
-        const tdIcon = document.createElement("td");
-        tdIcon.className = "gate-acl-cell gate-acl-cell--icon";
-        const img = document.createElement("img");
-        img.className = "gate-acl-ident";
-        img.alt = "";
-        img.width = 28;
-        img.height = 28;
-        tdIcon.appendChild(img);
-        void identiconDataUrl(addr).then((url) => {
-          if (img.isConnected) img.src = url;
-        });
-        const tdMain = document.createElement("td");
-        tdMain.className = "gate-acl-cell gate-acl-cell--main";
-        const nameDiv = document.createElement("div");
-        nameDiv.className = "gate-acl-name";
-        nameDiv.textContent = displayForAddress(addr);
-        const monoDiv = document.createElement("div");
-        monoDiv.className = "gate-acl-mono";
-        monoDiv.textContent = formatWalletAddressGap4(addr);
-        tdMain.appendChild(nameDiv);
-        tdMain.appendChild(monoDiv);
-        const rmCell = document.createElement("td");
-        rmCell.className = "gate-acl-cell gate-acl-cell--rm";
-        if (!isOwner) {
-          const rm = document.createElement("button");
-          rm.type = "button";
-          rm.className = "gate-acl-remove";
-          rm.setAttribute(
-            "aria-label",
-            `Remove ${formatWalletAddressGap4(addr)}`
-          );
-          rm.title = "Remove access";
-          rm.textContent = "×";
-          rm.addEventListener("click", () => {
-            local = local.filter((a) => normalizeWalletKey(a) !== k);
-            void renderRows();
-            void rebuildAddPickerList();
-          });
-          rmCell.appendChild(rm);
-        } else {
-          const sp = document.createElement("span");
-          sp.className = "gate-acl-owner-mark";
-          sp.textContent = "Owner";
-          rmCell.appendChild(sp);
-        }
-        tr.appendChild(tdIcon);
-        tr.appendChild(tdMain);
-        tr.appendChild(rmCell);
-        tbody.appendChild(tr);
-      }
-    }
-
-    const closeAll = (): void => {
-      hideGateAclEditor();
-    };
-
-    closeBtn.addEventListener("click", closeAll);
-    cancelBtn.addEventListener("click", closeAll);
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) closeAll();
-    });
-    saveBtn.addEventListener("click", () => {
-      if (!local.includes(adminC)) return;
-      opts.onSave([...local]);
-      closeAll();
-    });
-
-    gateAclKeyHandler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeAll();
-      }
-    };
-    window.addEventListener("keydown", gateAclKeyHandler, true);
-
-    void renderRows();
-    void rebuildAddPickerList();
-  }
+  const gateWindow = createGateWindow({ parent: letter, max: GATE_AUTH_MAX });
 
   /** Context card + object Advanced popover, anchored above the bottom build dock. */
   function layoutObjectPanelSatellites(): void {
@@ -16672,9 +14097,9 @@ export function createHud(
   }
 
   function closeUnlockPadSettingsModal(): void {
+    if (unlockPadSettingsOverlay.hidden) return;
+    windowClosed("unlock-pad");
     unlockPadSettingsOverlay.hidden = true;
-    unlockPadSettingsError.hidden = true;
-    unlockPadSettingsError.textContent = "";
   }
 
   function openUnlockPadSettingsModal(): void {
@@ -16687,17 +14112,12 @@ export function createHud(
     unlockPadSettingsProofModeSelect.value = forced
       ? "optimistic"
       : unlockPadDraftProofMode;
-    unlockPadSettingsProofModeSelect.disabled = forced;
-    unlockPadSettingsProofModeSelect.hidden = forced;
-    unlockPadSettingsProofHint.hidden = !forced;
-    const proofLabel = unlockPadSettingsOverlay.querySelector(
-      'label[for="unlock-pad-settings-proof-mode"]'
-    ) as HTMLElement | null;
-    if (proofLabel) proofLabel.hidden = forced;
+    // In the tutorial it always opens at once: nothing to choose.
+    unlockPadSettingsProofModeSelect.closest("label")!.hidden = forced;
     unlockPadSettingsError.hidden = true;
-    unlockPadSettingsError.textContent = "";
+    windowOpened("unlock-pad", closeUnlockPadSettingsModal);
     unlockPadSettingsOverlay.hidden = false;
-    requestAnimationFrame(() => unlockPadSettingsAmountInput.focus());
+    unlockPadWindow.pages.first();
   }
 
   function saveUnlockPadSettingsModal(): void {
@@ -16705,7 +14125,7 @@ export function createHud(
     if (luna === null) {
       unlockPadSettingsError.hidden = false;
       unlockPadSettingsError.textContent =
-        "Enter a valid NIM amount greater than zero (e.g. 0.01).";
+        "The price must be more than 0 NIM, such as 0.01.";
       unlockPadSettingsAmountInput.focus();
       return;
     }
@@ -16741,24 +14161,10 @@ export function createHud(
     e.stopPropagation();
     openUnlockPadSettingsModal();
   });
-  unlockPadSettingsCancelBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    closeUnlockPadSettingsModal();
-  });
   unlockPadSettingsSaveBtn.addEventListener("click", (e) => {
     e.preventDefault();
     saveUnlockPadSettingsModal();
   });
-  unlockPadSettingsOverlay.addEventListener("click", (e) => {
-    if (e.target === unlockPadSettingsOverlay) closeUnlockPadSettingsModal();
-  });
-  unlockPadSettingsOverlay.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeUnlockPadSettingsModal();
-    }
-  });
-
   function syncUnlockPadPanelInputsFromState(): void {
     if (panelUnlockPadAmountInput) {
       panelUnlockPadAmountInput.value = panelUnlockPadAmount;
@@ -17013,11 +14419,9 @@ export function createHud(
   });
 
   function previewPanelColorRgb(rgb: number): void {
-    if (!panelHueRing || !panelHueCore) return;
+    if (!panelColor) return;
     panelSelectedColorRgb = clampColorRgb(rgb);
-    panelLastHueDeg = blockColorRgbToHueDeg(panelSelectedColorRgb);
-    panelHueRing.setAttribute("aria-valuenow", String(panelLastHueDeg));
-    panelHueCore.style.background = cssHex(panelSelectedColorRgb);
+    panelColor.set(panelSelectedColorRgb);
     const next = buildLivePanelObstacleProps();
     if (next) {
       inspectorPreviewGameRef?.syncInspectorSelectionTilePreview(next);
@@ -17030,25 +14434,16 @@ export function createHud(
     emitPanelProps();
   }
 
-  function applyPanelHueDegrees(hueDeg: number): void {
-    const h = ((hueDeg % 360) + 360) % 360;
-    panelLastHueDeg = Math.round(h);
-    applyPanelColorRgb(hueDegToBlockColorRgb(h));
-  }
-
   function syncPanelHueVisualFromColorRgb(colorRgb: number): void {
-    if (!panelHueRing || !panelHueCore) return;
+    if (!panelColor) return;
     panelSelectedColorRgb = clampColorRgb(colorRgb);
-    panelLastHueDeg = blockColorRgbToHueDeg(panelSelectedColorRgb);
-    panelHueRing.setAttribute("aria-valuenow", String(panelLastHueDeg));
-    panelHueCore.style.background = cssHex(panelSelectedColorRgb);
+    panelColor.set(panelSelectedColorRgb);
   }
 
   function hideObjectEditPanel(): void {
-    closePaletteHueHexPopover();
     teleporterSelectionDockActive = false;
     syncTeleporterDockSectionVisibility();
-    hideGateAclEditor();
+    gateWindow.close();
     inspectorPreviewGameRef?.bindInspectorTilePreviewCanvas("selection", null);
     inspectorPreviewGameRef?.syncInspectorSelectionTeleporterPreview(null);
     inspectorPreviewGameRef?.syncInspectorSelectionBillboardPreview(null);
@@ -17106,7 +14501,6 @@ export function createHud(
       panelShapeColorRow.remove();
       panelShapeColorRow = null;
     }
-    panelDockHueWrap = null;
     panelTileInspectorHeightInput = null;
     panelTileInspectorHeightVal = null;
     panelTileInspectorResetBtn = null;
@@ -17114,7 +14508,6 @@ export function createHud(
     panelPyramidBaseInput = null;
     panelPyramidBaseVal = null;
     syncHueDockVisibility();
-    syncModeSidebarBodyInteractive();
     panelCollisionToggle = null;
     panelLockToggle = null;
     lockOptionBlock = null;
@@ -17143,14 +14536,12 @@ export function createHud(
     panelUnlockPadProofModeSelect = null;
     panelUnlockPadApplyBtn = null;
     billboardSelectionEditHandler = null;
-    billboardSelectionMoveHandler = null;
+    selectionMoveHandler = null;
     billboardSelectionRotateHandler = null;
     syncBuildDockContextParams();
     panelContextHeightRow = null;
     panelAdvancedToggle = null;
-    panelHueRingWrap = null;
-    panelHueRing = null;
-    panelHueCore = null;
+    panelColor = null;
     panelOnPropsChange = null;
     panelLockedState = false;
     panelClaimable = false;
@@ -17447,19 +14838,24 @@ export function createHud(
   return {
     setStatus(s: string, opts?: { sticky?: boolean }) {
       const text = s.trim();
-      if (statusTimer) clearTimeout(statusTimer);
-      statusTimer = null;
-      statusSub.textContent = text;
-      statusSub.hidden = !text;
+      showStatus(text || standingStatus);
       if (!text || opts?.sticky) return;
-      statusTimer = setTimeout(() => {
-        statusTimer = null;
-        statusSub.hidden = true;
-        statusSub.textContent = "";
-      }, Math.min(STATUS_MAX_MS, STATUS_BASE_MS + text.length * STATUS_PER_CHAR_MS));
+      statusTimer = setTimeout(
+        () => showStatus(standingStatus),
+        Math.min(STATUS_MAX_MS, STATUS_BASE_MS + text.length * STATUS_PER_CHAR_MS)
+      );
     },
     getStatus(): string {
       return statusSub.textContent ?? "";
+    },
+    setStandingStatus(s: string) {
+      const text = s.trim();
+      if (text === standingStatus) return;
+      const passing = statusTimer !== null;
+      const free = statusSub.textContent === standingStatus;
+      standingStatus = text;
+      // A new one takes the place of a message that would go by itself anyway.
+      if (free || (text && passing)) showStatus(text);
     },
     setBuildRooms: (entry) => {
       buildRooms = entry;
@@ -17488,6 +14884,7 @@ export function createHud(
         skipSystemDedup?: boolean;
         cosmeticBubbleClass?: string | null;
         inSpace?: boolean;
+        own?: "sending" | "notSent";
       }
     ) {
       const isSystem = from.trim().toLowerCase() === "system";
@@ -17497,7 +14894,7 @@ export function createHud(
         const lastAt = lastSystemChatAtByText.get(key) ?? 0;
         // Suppress rapid duplicate system messages (e.g. claim retry spam).
         if (now - lastAt < 2500) {
-          return;
+          return null;
         }
         lastSystemChatAtByText.set(key, now);
       }
@@ -17518,6 +14915,7 @@ export function createHud(
       // stays plain text. The raw text is preserved in the dataset for translation.
       appendTextWithFlags(body, text);
       line.append(prefix, body);
+      markOwnLine(line, opts?.own);
       line.dataset.chatTranslateText = text;
       line.dataset.chatDisplayName = from;
       const addr = opts?.fromAddress
@@ -17546,13 +14944,14 @@ export function createHud(
       chatPanel.classList.remove("chat-panel--log-collapsed");
       clearChatLogCollapseTimers();
       armChatLogIdleCollapse();
+      return line;
     },
     appendWhisper(opts) {
-      const { direction, partnerAddress, partnerName, text } = opts;
+      const { direction, partnerAddress, partnerName, text, own } = opts;
       const compact = String(partnerAddress).replace(/\s+/g, "").trim();
       const name = partnerName.trim() || walletDisplayName(compact);
       // Remember this counterpart so the /w typeahead and /r fallback can reach them.
-      recordWhisperPartner(compact, name);
+      if (!own) recordWhisperPartner(compact, name);
       const line = document.createElement("div");
       line.className = "chat-line chat-line--whisper";
       line.classList.add(
@@ -17566,6 +14965,7 @@ export function createHud(
       body.className = "chat-line__body";
       appendTextWithFlags(body, text);
       line.append(prefix, body);
+      markOwnLine(line, own);
       line.dataset.chatTranslateText = text;
       line.dataset.chatDisplayName = name;
       if (compact) line.dataset.chatFromAddress = compact;
@@ -17577,7 +14977,8 @@ export function createHud(
       chatPanel.classList.remove("chat-panel--log-collapsed");
       clearChatLogCollapseTimers();
       armChatLogIdleCollapse();
-      if (direction === "in") notifyWhisperUnread();
+      if (direction === "in") notifyWhisperUnread(compact, name, text);
+      return line;
     },
     getWhisperTarget: () =>
       whisperTarget ? { ...whisperTarget } : null,
@@ -17634,14 +15035,6 @@ export function createHud(
     },
     onGameCallAction(fn: GameCallHandler | null) {
       gameCallCards.onAction(fn);
-    },
-    setTeleporterSetVisible(visible: boolean) {
-      // Called every frame, see setPortalEnterLabel.
-      if (teleporterSetBtn.hidden === visible) teleporterSetBtn.hidden = !visible;
-    },
-    setTeleporterSetScreenPosition(x: number, y: number) {
-      teleporterSetBtn.style.left = `${x}px`;
-      teleporterSetBtn.style.top = `${y}px`;
     },
     onTeleporterSetClick(fn: (() => void) | null) {
       teleporterSetClickHandler = fn;
@@ -17782,6 +15175,7 @@ export function createHud(
         onJoinMosquitoTag?: () => void;
         games?: readonly { id: string; icon: string; title: string }[];
         onPlayGame?: (gameId: string, address: string) => void;
+        onWave?: (address: string) => void;
         onFreeze?: (address: string, freeze: boolean) => void;
       }
     ) {
@@ -17793,6 +15187,7 @@ export function createHud(
       otherPlayerJoinTagHandler = menuOpts?.onJoinMosquitoTag ?? null;
       otherPlayerGames = menuOpts?.games ?? [];
       otherPlayerPlayGameHandler = menuOpts?.onPlayGame ?? null;
+      otherPlayerWaveHandler = menuOpts?.onWave ?? null;
       otherPlayerFreezeHandler = menuOpts?.onFreeze ?? null;
       const emoteBlock =
         menuOpts?.emoteRowFirst && typeof menuOpts.onEmote === "function"
@@ -17825,6 +15220,7 @@ export function createHud(
         ariaLabel,
         element: otherPlayerCtx,
         onOwnedClose: resetOtherPlayerContextMenuVisual,
+        onBack: otherPlayerCtxBack,
       });
     },
     hideOtherPlayerContextMenu() {
@@ -17888,7 +15284,6 @@ export function createHud(
     showBriefToast,
     showDailyEarnRemainingPulse,
     showTutorialCinematic,
-    showDailyEarnLimitCinematic,
     setTutorialStepCoach(state: TutorialCoachState | null) {
       if (!state?.visible) {
         tutorialStepCoach.hidden = true;
@@ -17991,6 +15386,8 @@ export function createHud(
     setMembershipVisible(visible) {
       playerMenu.setMembershipVisible(visible);
     },
+    setRoomLikes: forumPanel.setRoomLikes,
+    onRoomLikes: forumPanel.onRoomLikes,
     onGetWalletOpen(fn: () => void) {
       getWalletOpenHandler = fn;
     },
@@ -18013,10 +15410,11 @@ export function createHud(
       playModeHandler = fn;
     },
     setRoomBuildPerms(perms) {
-      roomPermCourses = perms.courses;
       bhbExperienceBtn.hidden = !perms.courses;
       bhbExperienceLabel.textContent = t("courses.edit.menu");
+      bhbExperienceBtn.setAttribute("aria-label", t("courses.edit.menu"));
       bhbExperienceBtn.title = t("courses.edit.menuAbout");
+      fitBuildBar();
       const changed =
         roomPermNoWalk !== perms.noWalk ||
         roomPermJoinSpawn !== perms.joinSpawn ||
@@ -18110,11 +15508,9 @@ export function createHud(
         streamFollowBarFill.style.transform = `scaleX(${p})`;
       }
     },
-    setRoomBackgroundHuePanelVisible(visible: boolean) {
+    setRoomColorVisible(visible: boolean) {
       roomBgSettingsAllowed = visible;
-      roomBgHuePanel.hidden = false;
       syncBuildDockRoomCategoryChrome();
-      syncModeSidebarBodyInteractive();
       syncHueDockVisibility();
     },
     setRoomEntrySpawnPanelVisible(visible: boolean) {
@@ -18129,7 +15525,6 @@ export function createHud(
       if (buildDockRoomEditActive() && buildDockRoomCategory === "floor") {
         syncBuildDockToolStrip();
       }
-      syncModeSidebarBodyInteractive();
       syncHueDockVisibility();
     },
     onRoomEntrySpawnPickState(fn: ((armed: boolean) => void) | null) {
@@ -18164,50 +15559,14 @@ export function createHud(
     clearDeployableArm(): void {
       deployableArmSku = null;
     },
-    syncRoomBackgroundHueRing(
-      hueDeg: number | null,
-      neutral: RoomBackgroundNeutral | null
-    ) {
-      if (roomBgHueDragging) return;
-      roomBgActiveNeutral = neutral;
-      const ringDeg =
-        hueDeg !== null && Number.isFinite(hueDeg)
-          ? Math.round(((hueDeg % 360) + 360) % 360)
-          : ROOM_BG_HUE_DEFAULT_RING;
-      roomBgLastHueDeg = ringDeg;
-      roomBgHueRing.setAttribute("aria-valuenow", String(ringDeg));
-      const coreBg =
-        neutral === "black"
-          ? "#070a0f"
-          : neutral === "white"
-            ? "#d4dce8"
-            : neutral === "gray"
-              ? "#2a313c"
-              : `hsl(${ringDeg} 42% 11%)`;
-      roomBgHueCore.style.background = coreBg;
-      syncRoomBgDockSwatchFill();
-    },
-    onRoomBackgroundHueAdjust(handlers: {
-      onHueDeg: (deg: number) => void;
-      onPointerUp: () => void;
-    }) {
-      roomBgHueInputHandler = handlers.onHueDeg;
-      roomBgHueUpHandler = handlers.onPointerUp;
-    },
-    onRoomBackgroundNeutralPick(fn: (neutral: RoomBackgroundNeutral) => void) {
-      roomBgNeutralPickHandler = fn;
-    },
-    onRoomBackgroundNeutralPreview(fn: (neutral: RoomBackgroundNeutral) => void) {
-      roomBgNeutralPreviewHandler = fn;
+    showRoomColor: (rgb) => roomColor.set(rgb),
+    onRoomColor(preview, commit) {
+      roomColorPreviewHandler = preview;
+      roomColorHandler = commit;
     },
     setPlayModeState(mode: "walk" | "build" | "floor") {
       hudPlayMode = mode;
-      const editOn = mode === "build" || mode === "floor";
-      buildToggleBtn.classList.toggle(
-        "hud-mode-sidebar__tab--active-build",
-        editOn
-      );
-      buildToggleBtn.setAttribute("aria-pressed", editOn ? "true" : "false");
+      const editOn = buildModeOn();
       buildQuickBtn.setAttribute("aria-pressed", editOn ? "true" : "false");
       buildQuickBtn.classList.toggle("build-quick-control--active", editOn);
       if (mode === "walk") {
@@ -18222,7 +15581,6 @@ export function createHud(
       const showKindPicker =
         editOn && roomAllowPlaceBlocks && roomAllowExtraFloor;
       buildEditKindWrap.hidden = !showKindPicker;
-      buildModeStrip.setAttribute("aria-labelledby", "hud-mode-tab-build");
       syncHueDockVisibility();
     },
     showObjectEditPanel(opts) {
@@ -18336,6 +15694,7 @@ export function createHud(
           teleporterOpenDestinationPicker = null;
         };
 
+        selectionMoveHandler = opts.onMove;
         teleporterSelectionDockActive = true;
         syncTeleporterDockSectionVisibility();
         syncTeleporterCommittedFromDraft();
@@ -18378,7 +15737,7 @@ export function createHud(
         const bs = opts.billboardSelection;
         panelOnPropsChange = null;
         billboardSelectionEditHandler = (bs.canModify && bs.onEdit) || null;
-        billboardSelectionMoveHandler = bs.canModify ? bs.onMove : null;
+        selectionMoveHandler = bs.canModify ? bs.onMove : null;
         billboardSelectionRotateHandler = (bs.canModify && bs.onRotate) || null;
         objectPanel = document.createElement("div");
         objectPanel.className =
@@ -18535,7 +15894,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         const am = opts.attentionMarkerSelection;
         panelOnPropsChange = null;
         billboardSelectionEditHandler = null;
-        billboardSelectionMoveHandler = null;
+        selectionMoveHandler = null;
         billboardSelectionRotateHandler = null;
         panelObjectEditAttentionMarker = true;
         attentionMarkerHoverHeight = Math.max(
@@ -18609,7 +15968,8 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         return;
       }
       billboardSelectionEditHandler = null;
-      billboardSelectionMoveHandler = null;
+      // Locked: only an admin may move it (the server says so too).
+      selectionMoveHandler = opts.locked && !opts.isAdmin ? null : opts.onMove;
       billboardSelectionRotateHandler = null;
       objectPanelContextPopover.classList.remove(
         "build-object-panel-context--billboard"
@@ -18766,20 +16126,15 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         panelShapeColorRow.remove();
         panelShapeColorRow = null;
       }
-      panelDockHueWrap = null;
-      panelShapeColorRow = document.createElement("div");
+        panelShapeColorRow = document.createElement("div");
       panelShapeColorRow.className =
         "hud-mode-sidebar__shape-color-row hud-mode-sidebar__shape-color-row--selection hud-mode-sidebar__shape-color-row--hue-only";
-      const panelHueRingParts = createPaletteHueRing({
-        ariaLabel: "Block color",
-        title: gateEdit
-          ? "Gate color. Drag the ring for hue. Click the center for a custom hex code."
-          : unlockPadEdit
-            ? "Unlock Pad color. Drag the ring for hue. Click the center for a custom hex code."
-            : "Drag the ring for hue. Click the center for a custom hex code.",
+      panelColor = createColorField({
+        label: "Color",
+        onInput: previewActiveBlockColorRgb,
+        onCommit: commitActiveBlockColorRgb,
       });
-      panelDockHueWrap = panelHueRingParts.wrap;
-      panelShapeColorRow.appendChild(panelDockHueWrap);
+      panelShapeColorRow.appendChild(panelColor.root);
       hueDock.insertBefore(panelShapeColorRow, hueDockPanelShapeInsertRef());
       syncBlockPreviewDockSlots();
       inspectorPreviewGameRef?.bindInspectorTilePreviewCanvas(
@@ -18911,13 +16266,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       panelAdvancedToggle = objectPanelContextPopover.querySelector(
         ".build-object-panel__advanced-toggle"
       ) as HTMLButtonElement;
-      panelHueRingWrap = panelDockHueWrap;
-      panelHueRing = panelDockHueWrap.querySelector(
-        `.${PALETTE_HUE_RING_BAND}`
-      ) as HTMLElement;
-      panelHueCore = panelDockHueWrap.querySelector(
-        `.${PALETTE_HUE_RING_CORE}`
-      ) as HTMLElement;
       panelTileInspectorHeightInput = null;
       panelTileInspectorHeightVal = null;
       panelTileInspectorResetBtn = objectPanel.querySelector(
@@ -18968,29 +16316,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         const live = buildLivePanelObstacleProps();
         if (live) inspectorPreviewGameRef?.syncInspectorSelectionTilePreview(live);
       }
-
-      attachPaletteHueRingPointerHandlers(
-        panelHueRingWrap!,
-        panelHueRing!,
-        (hue) => {
-          applyPanelHueDegrees(hue);
-        }
-      );
-      attachPaletteHueRingArrowKeys(
-        panelHueRing!,
-        () => panelLastHueDeg,
-        applyPanelHueDegrees
-      );
-      attachPaletteHueRingHexPopover({
-        wrap: panelHueRingWrap!,
-        core: panelHueCore!,
-        getRgb: getActiveBlockColorRgb,
-        onRgbPreview: previewActiveBlockColorRgb,
-        onRgbCommit: commitActiveBlockColorRgb,
-        guard: () => panelHueRingWrap !== null && !panelHueRingWrap.hidden,
-        triggerTitle: "Custom hex color",
-        triggerAriaLabel: "Custom hex color",
-      });
 
       panelCollisionToggle!.addEventListener("click", () => {
         syncPanelCollisionToggle(!getPanelPassable());
@@ -19061,10 +16386,10 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       objectSelectionDeleteHandler = fn;
     },
     showGateAclEditor(opts) {
-      showGateAclEditor(opts);
+      gateWindow.open(opts);
     },
     hideGateAclEditor() {
-      hideGateAclEditor();
+      gateWindow.close();
     },
     setTeleporterEditFields(p: {
       destRoomId: string;
@@ -19173,6 +16498,38 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       }
       if (!bhbPill.hidden) placeBhbPill();
     },
+    onBuildOnTop(fn: () => void) {
+      buildOnTopHandler = fn;
+    },
+    onBuildUndo(fn: () => void) {
+      buildUndoHandler = fn;
+    },
+    setBuildUndo(on: boolean, possible: boolean) {
+      if (buildUndo.on === on && buildUndo.possible === possible) return;
+      buildUndo.on = on;
+      buildUndo.possible = possible;
+      bhbUndoBtn.classList.toggle("bhb-undo--idle", !possible);
+      syncBhbColor();
+    },
+    setBuildOnTopEnabled(enabled: boolean) {
+      if (buildDockOnTopBtn.disabled === enabled) buildDockOnTopBtn.disabled = !enabled;
+    },
+    isBuildOnTopShown() {
+      return !buildDockOnTopBtn.hidden;
+    },
+    setPrefabReplaceNote(note) {
+      if (prefabReplaceNote.hidden !== !note) prefabReplaceNote.hidden = !note;
+      if (!note) return;
+      if (prefabReplaceNote.dataset.count !== String(note.count)) {
+        prefabReplaceNote.dataset.count = String(note.count);
+        prefabReplaceNote.textContent = t("buildDock.prefabReplaces", { count: note.count });
+      }
+      const r = ui.getBoundingClientRect();
+      const half = prefabReplaceNote.offsetWidth / 2 + 8;
+      const left = Math.max(half, Math.min(note.x - r.left, r.width - half));
+      const top = Math.max(prefabReplaceNote.offsetHeight + 8, note.y - r.top);
+      prefabReplaceNote.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px) translate(-50%, -100%)`;
+    },
     refreshPrefabAuthoringChrome() {
       syncPrefabDockChrome();
       syncBuildDockRotateChrome();
@@ -19196,7 +16553,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       if (buildBlockBar.hidden) {
         setBarPopoverOpen(false);
       }
-      syncModeSidebarBodyInteractive();
       syncHueDockVisibility();
       if (state.placementAdmin !== undefined) {
         placementIsAdmin = state.placementAdmin === true;
@@ -19499,13 +16855,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       activateBuildTool("block");
     },
     promptSignpostMessage(x: number, z: number): void {
-      signpostPendingTile = { x, z };
-      signpostOverlay.hidden = false;
-      signpostTextarea.value = "";
-      signpostCharCount.textContent = `0 / ${SIGNPOST_MESSAGE_MAX}`;
-      signpostCreateBtn.disabled = true;
-      // Focus the textarea after a brief delay to ensure the overlay is visible
-      setTimeout(() => signpostTextarea.focus(), 100);
+      signWindow.write(x, z);
     },
     onSignpostPlace(fn: (x: number, z: number, message: string) => void) {
       signpostPlaceHandler = fn;
@@ -19531,10 +16881,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     ): void {
       billboardEditTargetId = null;
       billboardPendingTile = { x, z };
-      if (billboardModalTitleEl) {
-        billboardModalTitleEl.textContent = "Place billboard";
-      }
-      if (billboardCreateBtn) billboardCreateBtn.textContent = "Place";
       const orient = draft?.orientation ?? "horizontal";
       setBillboardSizeUi(orient);
       resetBillboardRotationFromDraft(draft);
@@ -19576,8 +16922,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       if (billboardSourceTab === "campaign") void ensureBillboardRotationSetsLoaded();
       if (billboardSourceTab === "other") void refreshBillboardChartPreview();
       emitBillboardDraftFromForm();
-      billboardOverlay.hidden = false;
-      syncBillboardPreviewFromRotation();
+      openBillboardWindow("Place billboard", "Place");
     },
     promptBillboardEdit(
       id: string,
@@ -19588,11 +16933,8 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     ): void {
       billboardEditTargetId = id;
       billboardPendingTile = null;
-      if (billboardModalTitleEl) {
-        billboardModalTitleEl.textContent = "Edit billboard";
-      }
-      if (billboardCreateBtn) billboardCreateBtn.textContent = "Save";
       setBillboardSizeUi(spec.orientation);
+      if (billboardTabCampaignBtn) billboardTabCampaignBtn.hidden = true;
       if (
         spec.liveChart?.range === "24h" ||
         spec.liveChart?.range === "7d"
@@ -19632,8 +16974,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         });
       }
       emitBillboardDraftFromForm();
-      billboardOverlay.hidden = false;
-      syncBillboardPreviewFromRotation();
+      openBillboardWindow("Edit billboard", "Save");
     },
     applyBillboardModalDraft(draft: {
       orientation: "horizontal" | "vertical";
@@ -19948,6 +17289,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       if (loadingReturnHubBtn) loadingReturnHubBtn.hidden = !visible;
     },
     setPlayerCount(count: number, roomCount?: number) {
+      onlineCount = count;
       const countEl = playerCount.querySelector(".hud-player-count__number");
       const room = Number.isFinite(roomCount as number)
         ? Math.max(0, Math.floor(roomCount as number))
@@ -19966,7 +17308,6 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
         }
       }
       if (changed) playerCount.setAttribute("aria-label", label);
-      repositionOpenHudStatTips();
     },
     showPresenceEvent(
       kind: "enter" | "left",
@@ -19991,17 +17332,17 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       if (newPlayer) return markUpdateSeen(latest.version);
       if (!shouldShowSplash(latest.version)) return;
       if ((await loadFirstCard(latest)) && stillWanted()) {
-        openUpdate(latest, { parent: frame, overlayBack: opts?.overlayBack, splash: true, feedback: forumPanel.feedback });
+        openUpdate(latest, { parent: frame, splash: true, feedback: forumPanel.feedback });
       }
     },
     onForumActivity(activity: { newThread: boolean }) {
       forumPanel.onActivity(activity);
     },
     setFeedbackHandlers(handlers: FeedbackHandlers) {
-      feedbackHandlers = handlers;
+      feedbackWindow.setHandlers(handlers);
       if (feedbackUnreadPoll) clearInterval(feedbackUnreadPoll);
-      void refreshFeedbackUnreadBadge();
-      feedbackUnreadPoll = setInterval(() => void refreshFeedbackUnreadBadge(), 45_000);
+      void feedbackWindow.refreshUnread();
+      feedbackUnreadPoll = setInterval(() => void feedbackWindow.refreshUnread(), 45_000);
     },
     setFeedbackReportRoomId(roomId: string) {
       feedbackReportRoomId = String(roomId || "").trim();
@@ -20014,20 +17355,18 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     setBrandLinksPlayerAddress(address: string) {
       brandLinksPlayerAddress = address.replace(/\s+/g, "").trim();
       prefabDockPicker.setWallet(brandLinksPlayerAddress);
-      syncBrandLinksWalletAddressDisplay();
       syncTopBarPlayerIdentity();
-      if (!brandLinksOverlay.hidden) {
-        syncBrandLinksWalletIdenticon();
-      }
     },
     setBrandLinksPlayerDisplayName(displayName: string) {
       playerBarDisplayName = String(displayName ?? "").trim();
       syncTopBarPlayerIdentity();
     },
-    setReconnectOffer(visible: boolean, opts?: { label?: string }) {
+    setReconnectOffer(visible: boolean, opts?: { label?: string; retrying?: boolean }) {
       if (visible) {
         const label = formatDisconnectLabel(opts?.label ?? "Disconnected");
         if (disconnectLabel) disconnectLabel.textContent = label;
+        disconnectRetrying.textContent = opts?.retrying ? t("connection.retrying") : "";
+        disconnectRetrying.hidden = !opts?.retrying;
         disconnectModal.hidden = false;
         disconnectModal.setAttribute("aria-hidden", "false");
       } else {
@@ -20240,7 +17579,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
     },
     showSignReadModal,
     reportSignReadSaveError,
-    syncSignReadFromSignboards,
+    syncSignReadFromSignboards: signWindow.sync,
     syncSignboardTooltipFromSignboards,
     isPerfHudEnabled() {
       return perfHudEnabled;
@@ -20288,26 +17627,19 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       disposeHeaderMarquee();
       clearLoadingOverlayTimers();
       finishLoadingOverlayDismiss();
-      if (brandLinksTitleEl) {
-        brandLinksTitleEl.removeEventListener("click", onBrandLinksTitleSecretClick);
-      }
       setPerfHudEnabled(false);
       bindTileInspectorPreviewGame(null);
       closeActionWheel();
       closeOtherPlayerProfile();
       worldCtx.close();
       chatHoverZone.removeEventListener("contextmenu", onChatHoverZoneContextMenu);
-      hideBrandLinksOverlay();
-      hideFeedbackOverlay();
       if (statusTimer) clearTimeout(statusTimer);
       offWindowsChanged();
       closeWindows();
       forumPanel.destroy();
-      hideSignReadModal();
-      if (translateClipboardHintTimer) {
-        clearTimeout(translateClipboardHintTimer);
-        translateClipboardHintTimer = null;
-      }
+      signWindow.close();
+      hideBriefToast();
+      hideWhisperToast();
       clearPresenceFeedNow();
       clearChatLogCollapseTimers();
       chatHoverZone.removeEventListener("pointerenter", onChatPointerEnter);
@@ -20317,8 +17649,7 @@ ${bs.onEdit ? `            <div class="build-object-panel-context__advanced buil
       document.removeEventListener("click", closeHudTooltips);
       document.removeEventListener("pointerdown", closeHudAdvancedPopoversOnOutside);
       hideObjectEditPanel();
-      teleporterSetBtn.remove();
-      hideLobbyConfirm();
+      dropQuestion();
       if (nimClaimFadeTimer !== null) {
         clearTimeout(nimClaimFadeTimer);
         nimClaimFadeTimer = null;

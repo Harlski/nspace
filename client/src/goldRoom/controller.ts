@@ -3,7 +3,7 @@ import { t } from "@nspace/i18n";
 import type { Group } from "three";
 import type { Game } from "../game/Game.js";
 import { rectHas, type LandRect } from "../land/rules.js";
-import { onWindowsChanged, topWindow } from "../ui/oneWindow.js";
+import { notes } from "../ui/notes.js";
 import { isPaymentIntentUserCancel, sendPaymentIntentCheckout } from "../pay/sendPaymentIntent.js";
 import { GoldBar } from "./bar.js";
 import { dropGlow, goldGlow } from "./glow.js";
@@ -20,9 +20,8 @@ export type GoldRoomOpts = {
   toast(text: string): void;
   /** The stream shows the banner, and nothing to press. */
   watchOnly: boolean;
-  /** Tell the browser's back button that the window is open, and closed. */
-  opened(close: () => void): void;
-  closed(): void;
+  /** Where the window goes. */
+  windows: HTMLElement;
   /** Whether gifts are possible changed. */
   changed(): void;
   /** For the stream camera: where the gold is, or null. Called twice a second once that is known. */
@@ -49,9 +48,7 @@ export class GoldRoomController {
     addGoldStyle();
     this.bar = new GoldBar(() => this.go());
     this.sign = new GoldSign(o.game, o.watchOnly);
-    (o.game.renderer.domElement.closest<HTMLElement>(".game-frame") ?? document.body).append(this.bar.root);
-    // The banner is above the HUD, so it would cover an open window.
-    onWindowsChanged(() => this.bar.root.classList.toggle("behind", topWindow() !== null));
+    notes(document.body).append(this.bar.root);
     // Beside the canvas, so that it is measured from the same corner and cut off at the same edge.
     o.game.renderer.domElement.parentElement?.append(this.sign.root);
     window.setInterval(() => this.tick(), 500);
@@ -131,9 +128,8 @@ export class GoldRoomController {
   /** `want`: a Space already chosen. */
   openWindow(want: { roomId: string; zoneId: number } | null = null): void {
     if (!this.enabled || this.window) return;
-    const host = this.o.game.renderer.domElement.closest<HTMLElement>(".game-frame") ?? document.body;
     this.window = new GiftWindow(
-      host,
+      this.o.windows,
       {
         me: () => compact(this.o.selfAddress()),
         gift: (what) => {
@@ -149,7 +145,6 @@ export class GoldRoomController {
       },
       want
     );
-    this.o.opened(() => this.closeWindow());
     // A Space was asked for: a gift already on its way is not what they came to see.
     if (this.gift && !(want && this.gift.state !== "open")) this.window.setGift(this.gift);
     this.send({ type: "goldPlaces" });
@@ -174,7 +169,6 @@ export class GoldRoomController {
       this.gift = null;
       this.send({ type: "goldCancel" });
     }
-    this.o.closed();
   }
 
   /** The server watches the chain; here we only open the wallet. */
@@ -213,7 +207,6 @@ export class GoldRoomController {
     // One tile round it counts too: a walled-in Space is mined from the path.
     const near = (r: LandRect): LandRect => ({ minX: r.minX - 1, minZ: r.minZ - 1, maxX: r.maxX + 1, maxZ: r.maxZ + 1 });
     const inside = here && p !== null && n.parts.some((r) => rectHas(near(r), Math.round(p.x), Math.round(p.z)));
-    this.place();
     this.bar.render({
       phase: n.phase,
       inside: inside || (this.o.watchOnly && here),
@@ -236,15 +229,5 @@ export class GoldRoomController {
     this.glow = n && { group: goldGlow(n.parts), key };
     if (this.glow) this.o.game.scene.add(this.glow.group);
     this.o.game.requestRenderFor(200);
-  }
-
-  /** Under the game's top bar, and on phones under the land buttons. */
-  private place(): void {
-    const frame = this.bar.root.parentElement!.getBoundingClientRect();
-    const top = document.querySelector(".hud-top-wrap")?.getBoundingClientRect();
-    const land = document.querySelector(".land-acts:not([hidden])")?.getBoundingClientRect();
-    const st = this.bar.root.style;
-    st.setProperty("--gold-top", `${Math.round((top && top.height > 0 ? top.bottom - frame.top : 56) + 8)}px`);
-    st.setProperty("--gold-under", `${land && land.height > 0 ? Math.round(land.height + 8) : 0}px`);
   }
 }

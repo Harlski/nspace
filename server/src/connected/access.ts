@@ -1,5 +1,5 @@
 /**
- * Who friends, homes and experiences are open to. Each has its own switch in `/admin/settings`.
+ * Who friends, homes, experiences and the World map are open to. Each has its own switch in `/admin/settings`.
  *
  * Closing one stops everything new about it. It never undoes what somebody chose to protect: a
  * player who hides stays hidden, and a private home still does not open by its code.
@@ -7,12 +7,13 @@
 import { getConnectedModeSetting, type ConnectedModeKey } from "../adminRuntimeSettingsStore.js";
 import { isAdmin } from "../config.js";
 
-export type ConnectedFeature = "friends" | "homes" | "courses";
+export type ConnectedFeature = "friends" | "homes" | "courses" | "atlas";
 
 const KEYS: Record<ConnectedFeature, ConnectedModeKey> = {
   friends: "friendsMode",
   homes: "homesMode",
   courses: "coursesMode",
+  atlas: "atlasMode",
 };
 
 export function featureOpen(feature: ConnectedFeature, address: string): boolean {
@@ -29,5 +30,6 @@ export function featuresFor(address: string): ConnectedFeaturesMessage {
     friends: featureOpen("friends", address),
     homes: featureOpen("homes", address),
     courses: featureOpen("courses", address),
+    atlas: featureOpen("atlas", address),
   };
 }

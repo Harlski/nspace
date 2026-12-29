@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Game } from "../game/Game.js";
 import { closeWindows, topWindow } from "../ui/oneWindow.js";
+import { fakeHistory } from "../ui/fakeHistory.js";
 import { createOverlayBackStack } from "../ui/overlayBackStack.js";
+import { useBackStack } from "../ui/window.js";
 import { mountConnectedWorld } from "./index.js";
 
 vi.mock("../game/identiconDataUrl.js", () => ({ identiconDataUrl: async () => "data:," }));
@@ -12,8 +14,14 @@ const other = "NQ07 0000 0000 0000 0000 0000 0000 0000 0002";
 function session() {
   const parent = document.createElement("div");
   document.body.append(parent);
+  fakeHistory();
   const back = createOverlayBackStack();
-  const uninstall = back.install();
+  const stopBack = back.install();
+  useBackStack(back);
+  const uninstall = () => {
+    useBackStack(null);
+    stopBack();
+  };
   const pending = vi.fn(() => false);
   const self = vi.fn(() => me);
   const send = vi.fn((_msg: object) => true);
@@ -24,16 +32,20 @@ function session() {
   } as unknown as Game;
   const world = mountConnectedWorld({
     parent, self, send, game, toast, token: () => "", join: vi.fn(), follow: vi.fn(),
-  }, back);
-  world.receive({ type: "connectedFeatures", friends: true, homes: true, courses: true });
+  });
+  world.receive({ type: "connectedFeatures", friends: true, homes: true, atlas: true, courses: true });
   return { parent, back, pending, self, send, toast, world, uninstall };
 }
 afterEach(() => {
   closeWindows();
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
 });
 
-it("replaces windows, preserves the previous history entry on Back and cleans up on logout", () => {
+/** The frame notices a moment later that a window opened or closed. */
+const settled = () => new Promise((done) => setTimeout(done, 80));
+
+it("replaces windows, preserves the previous history entry on Back and cleans up on logout", async () => {
   const { parent, back, world, send, uninstall } = session();
   try {
     back.push("underneath", () => {});
@@ -49,18 +61,22 @@ it("replaces windows, preserves the previous history entry on Back and cleans up
     parent.querySelector<HTMLButtonElement>(`[data-k="more:${other}"]`)!.click();
     parent.querySelector<HTMLButtonElement>(`[data-k="home:${other}"]`)!.click();
     expect(send).toHaveBeenCalledWith({ type: "homes", a: "card", address: other });
-    expect(back.isOpen("friends")).toBe(false);
+    await settled();
+    expect(back.top()).toMatch(/^homes/);
     expect(topWindow()).toBe("homes");
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    history.back();
+    await settled();
     expect(topWindow()).toBeNull();
-    expect(back.isOpen("homes")).toBe(false);
-    expect(back.isOpen("underneath")).toBe(true);
+    expect(back.top()).toBe("underneath");
     world.open("courses");
+    await settled();
     expect(topWindow()).toBe("courses");
+    expect(world.takesKeys()).toBe(true);
     const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    expect(world.handleKey(escape)).toBe(true);
+    window.dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
-    expect(world.handleKey(escape)).toBe(false);
+    expect(topWindow()).toBeNull();
+    expect(world.takesKeys()).toBe(false);
     world.open("friends");
   } finally {
     world.dispose();
@@ -88,9 +104,34 @@ it("keeps guest and mid-transition sessions out of world windows", () => {
   }
 });
 
+it("tells the server once when the world map closes, whichever way", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const { world, back, send, uninstall } = session();
+  const said = () => send.mock.calls.map(([m]) => (m as { type: string }).type).filter((type) => type.startsWith("atlas"));
+  try {
+    back.push("underneath", () => {});
+    world.open("atlas");
+    await settled();
+    expect(topWindow()).toBe("atlas");
+    history.back();
+    await settled();
+    expect(topWindow()).toBeNull();
+    expect(back.top()).toBe("underneath");
+    world.open("atlas");
+    world.receive({ type: "connectedFeatures", friends: true, homes: true, atlas: false, courses: true });
+    expect(topWindow()).toBeNull();
+    world.open("atlas");
+    expect(topWindow()).toBeNull();
+    expect(said()).toEqual(["atlasOpen", "atlasClose", "atlasOpen", "atlasClose"]);
+  } finally {
+    world.dispose();
+    uninstall();
+  }
+});
+
 it("shows nothing until the server opens it, and puts it away when the switch goes off", () => {
   const { parent, world, send, uninstall } = session();
-  const only = (on: object) => world.receive({ type: "connectedFeatures", friends: false, homes: false, courses: false, ...on });
+  const only = (on: object) => world.receive({ type: "connectedFeatures", friends: false, homes: false, atlas: false, courses: false, ...on });
   try {
     world.open("friends");
     world.receive({ type: "friendsRequest", from: { address: other, name: "Visitor" } });
@@ -114,7 +155,7 @@ it("shows nothing until the server opens it, and puts it away when the switch go
     only({});
     expect(topWindow()).toBeNull();
     send.mockClear();
-    for (const id of ["friends", "homes", "courses"] as const) world.open(id, other);
+    for (const id of ["friends", "homes", "atlas", "courses"] as const) world.open(id, other);
     expect(topWindow()).toBeNull();
     expect(send).not.toHaveBeenCalled();
   } finally {

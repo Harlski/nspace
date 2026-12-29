@@ -4,15 +4,14 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { getCatalogEntry } from "./cosmeticStore.js";
 import {
   getCosmeticPreset,
   type CosmeticSlot,
 } from "./cosmeticPresets.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_DATA_PATH = path.join(__dirname, "..", "data", "sale-displays.json");
+const DEFAULT_DATA_PATH = path.join(DATA_FOLDER, "sale-displays.json");
 
 export type SaleDisplay = {
   id: string;

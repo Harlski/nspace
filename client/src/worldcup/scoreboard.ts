@@ -9,6 +9,8 @@
 import { countryName } from "./countries.js";
 import { showCountryPickerModal } from "./countryPickerModal.js";
 import { createFlagImg } from "../ui/flags.js";
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameWindow, type GameWindow } from "../ui/window.js";
 import { t } from "@nspace/i18n";
 import {
   leadingCountryChip,
@@ -20,21 +22,15 @@ import {
 
 export type { CountryGoals };
 
-/** Duck-typed overlay-back stack so Android back closes the Leaderboard Modal. */
-export type ScoreboardOverlayBack = {
-  push(id: string, onPop: () => boolean | void): void;
-  dismiss(id: string): void;
-};
-
 export type WorldcupScoreboardOptions = {
   /** Injected in tests; production uses the chip media query. */
   usesChip?: () => boolean;
-  overlayBack?: ScoreboardOverlayBack;
+  /** Where windows go; the panel itself is somewhere else. */
+  windows?: HTMLElement;
 };
 
 /** localStorage key remembering the player's last collapse choice across rooms/sessions. */
 const COLLAPSE_KEY = "wc_scoreboard_collapsed";
-const LEADERBOARD_OVERLAY_ID = "worldcup-leaderboard";
 
 export class WorldcupScoreboard {
   private readonly root: HTMLDivElement;
@@ -47,7 +43,7 @@ export class WorldcupScoreboard {
   private readonly titleEl: HTMLDivElement;
   private readonly chevronEl: HTMLSpanElement;
   private readonly usesChipFn: () => boolean;
-  private readonly overlayBack?: ScoreboardOverlayBack;
+  private readonly windows: HTMLElement;
   private readonly media: MediaQueryList | null;
   private topCountries: CountryGoals[] = [];
   private selfCountry: string | null = null;
@@ -55,28 +51,21 @@ export class WorldcupScoreboard {
   private visible = false;
   private collapsed = false;
   private chipLayout = false;
-  private modal: HTMLDivElement | null = null;
-  private modalList: HTMLDivElement | null = null;
-  private modalChampion: HTMLDivElement | null = null;
+  private modal: GameWindow | null = null;
   /** Set by the host to send the chosen country to the server. */
   onChangeCountry: (code: string) => void = () => {};
 
   /**
-   * @param parent where to mount (the `.letterbox` game area, so the panel is bounded to the
-   *   rendered game and never spills into the black letterbox bars). Falls back to body.
+   * @param parent where to mount: the stack at the top right of the game. Falls back to body.
    */
   constructor(parent?: HTMLElement, opts?: WorldcupScoreboardOptions) {
     this.usesChipFn = opts?.usesChip ?? scoreboardChipMediaMatches;
-    this.overlayBack = opts?.overlayBack;
+    this.windows = opts?.windows ?? parent ?? document.body;
 
     const root = document.createElement("div");
-    // Absolute (not fixed) so it anchors to the letterbox game area, not the viewport. Width is
-    // responsive so it never crowds the top toolbar on narrow screens. `top` is anchored to the
-    // measured top-chrome height (brand row + login-streak marquee) plus room for the
-    // top-right "Return Home" button below it, so the panel never covers the header menu or
-    // the Return Home control (which lives in the same top-right corner).
+    // One of the things that stack up at the top right, below the map.
     root.style.cssText =
-      "position:absolute;top:calc(var(--hud-below-top-wrap, 52px) + 48px);right:12px;z-index:60;width:min(220px,46vw);max-width:220px;box-sizing:border-box;background:rgba(18,20,25,0.86);color:#f4f5f7;border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:0.6rem 0.7rem;box-shadow:0 10px 30px rgba(0,0,0,0.4);font-family:inherit;backdrop-filter:blur(6px);display:none;user-select:none;-webkit-user-select:none;";
+      "width:min(220px,46vw);max-width:220px;box-sizing:border-box;background:rgba(18,20,25,0.86);color:#f4f5f7;border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:0.6rem 0.7rem;box-shadow:0 10px 30px rgba(0,0,0,0.4);font-family:inherit;display:none;user-select:none;-webkit-user-select:none;";
 
     const header = document.createElement("div");
     header.style.cssText =
@@ -258,11 +247,11 @@ export class WorldcupScoreboard {
     }
   }
 
-  openPicker(opts?: { prompt?: string; dismissable?: boolean }): void {
+  openPicker(opts?: { prompt?: string }): void {
     showCountryPickerModal({
+      parent: this.windows,
       currentCode: this.selfCountry,
       prompt: opts?.prompt,
-      dismissable: opts?.dismissable,
       onPick: (code) => {
         this.selfCountry = code;
         this.renderFlagButton();
@@ -374,86 +363,42 @@ export class WorldcupScoreboard {
       return;
     }
 
-    const wrap = document.createElement("div");
-    wrap.setAttribute("role", "dialog");
-    wrap.setAttribute("aria-modal", "true");
-    wrap.setAttribute("aria-label", t("worldcup.leaderboardTitle"));
-    wrap.style.cssText =
-      "position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:2147483645;display:flex;align-items:center;justify-content:center;padding:max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));box-sizing:border-box;font-family:inherit;backdrop-filter:blur(6px);user-select:none;-webkit-user-select:none;";
-
-    const card = document.createElement("div");
-    card.style.cssText =
-      "background:rgba(16,18,22,0.96);color:#f4f5f7;border:1px solid rgba(255,255,255,0.12);border-radius:14px;width:min(420px,94vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 18px 60px rgba(0,0,0,0.5);overflow:hidden;";
-
-    const header = document.createElement("div");
-    header.style.cssText =
-      "display:flex;align-items:flex-start;justify-content:space-between;gap:0.75rem;padding:1rem 1rem 0.35rem;";
-    const heading = document.createElement("div");
-    const title = document.createElement("h2");
-    title.textContent = t("worldcup.leaderboardTitle");
-    title.style.cssText = "margin:0;font-size:1.05rem;font-weight:700;";
-    const subtitle = document.createElement("p");
-    subtitle.textContent = "Today · resets 00:00 UTC";
-    subtitle.style.cssText =
-      "margin:0.3rem 0 0;font-size:0.75rem;opacity:0.55;";
-    heading.append(title, subtitle);
-    header.appendChild(heading);
-
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.setAttribute("aria-label", t("worldcup.leaderboardClose"));
-    closeBtn.textContent = "✕";
-    closeBtn.style.cssText =
-      "border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.06);color:#fff;border-radius:8px;width:44px;height:44px;font-size:1.05rem;cursor:pointer;flex:0 0 auto;line-height:1;";
-    closeBtn.addEventListener("click", () => this.closeLeaderboardModal());
-    header.appendChild(closeBtn);
-    card.appendChild(header);
-
-    const list = document.createElement("div");
-    list.style.cssText =
-      "overflow-y:auto;flex:1 1 auto;padding:0.25rem 1rem 0.75rem;display:flex;flex-direction:column;gap:0.35rem;min-height:80px;";
-    card.appendChild(list);
-    this.modalList = list;
-
-    const champion = document.createElement("div");
-    champion.style.cssText =
-      "margin:0 1rem 1rem;padding-top:0.55rem;border-top:1px solid rgba(255,255,255,0.12);font-size:0.82rem;opacity:0.85;display:none;";
-    card.appendChild(champion);
-    this.modalChampion = champion;
-
-    wrap.addEventListener("click", (ev) => {
-      if (ev.target === wrap) this.closeLeaderboardModal();
+    const w = gameWindow({
+      parent: this.windows,
+      id: "leaderboard",
+      className: "leaderboard-window",
+      onClose: () => this.closeLeaderboardModal(),
     });
-    wrap.appendChild(card);
-    document.body.appendChild(wrap);
-    this.modal = wrap;
+    w.head.title.textContent = t("worldcup.leaderboardTitle");
+    this.modal = w;
     this.renderModalBody();
-    window.addEventListener("keydown", this.onModalKeydown);
-    this.overlayBack?.push(LEADERBOARD_OVERLAY_ID, () => {
-      this.closeLeaderboardModal({ fromHistory: true });
-    });
-    closeBtn.focus();
+    windowOpened("leaderboard", () => this.closeLeaderboardModal());
+    w.root.hidden = false;
   }
 
   private renderModalBody(): void {
-    if (this.modalList) this.fillRankedList(this.modalList);
-    if (this.modalChampion) this.fillChampion(this.modalChampion);
+    const w = this.modal;
+    if (!w) return;
+    const list = document.createElement("div");
+    list.className = "leaderboard-window__list";
+    this.fillRankedList(list);
+    const resets = document.createElement("p");
+    resets.className = "gw__text";
+    resets.textContent = "Today · resets 00:00 UTC";
+    const champion = document.createElement("p");
+    champion.className = "gw__text";
+    this.fillChampion(champion);
+    w.body.replaceChildren(resets, list, champion);
   }
 
-  private readonly onModalKeydown = (e: KeyboardEvent): void => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    this.closeLeaderboardModal();
-  };
-
-  closeLeaderboardModal(opts?: { fromHistory?: boolean }): void {
-    if (!this.modal) return;
-    this.modal.remove();
+  closeLeaderboardModal(): void {
+    const w = this.modal;
+    if (!w) return;
     this.modal = null;
-    this.modalList = null;
-    this.modalChampion = null;
-    window.removeEventListener("keydown", this.onModalKeydown);
-    if (!opts?.fromHistory) this.overlayBack?.dismiss(LEADERBOARD_OVERLAY_ID);
+    w.root.hidden = true;
+    windowClosed("leaderboard");
+    w.pages.destroy();
+    w.root.remove();
   }
 
   /** Brief centered celebration banner. */

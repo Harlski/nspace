@@ -4,6 +4,7 @@ import {
   compactWhisperAddress,
   cycleWhisperDestination,
   findExactWhisperCandidate,
+  isLastWhisperDestination,
   type WhisperCandidate,
 } from "./whisperRecipients.js";
 
@@ -162,5 +163,21 @@ describe("findExactWhisperCandidate", () => {
 
   it("returns null for an empty name", () => {
     expect(findExactWhisperCandidate("  ", cands)).toBeNull();
+  });
+});
+
+describe("isLastWhisperDestination", () => {
+  const partners = [room("amy", "NQ00 AMY"), room("bob", "NQ00 BOB")];
+  const amy = { address: "NQ00AMY", name: "amy" };
+  const bob = { address: "NQ00BOB", name: "bob" };
+
+  it("lets Tab leave at once when there is nobody to whisper to", () => {
+    expect(isLastWhisperDestination(null, [], 1)).toBe(true);
+    expect(isLastWhisperDestination(null, [], -1)).toBe(true);
+  });
+
+  it("is reached after the last partner, and before Say on the way back", () => {
+    expect([null, amy, bob].map((d) => isLastWhisperDestination(d, partners, 1))).toEqual([false, false, true]);
+    expect([null, amy, bob].map((d) => isLastWhisperDestination(d, partners, -1))).toEqual([true, false, false]);
   });
 });

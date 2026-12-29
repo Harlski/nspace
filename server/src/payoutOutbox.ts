@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { appendLine } from "./appendLine.js";
 import { appendAdminSystemLog } from "./adminSystemMonitor.js";
 import { shouldHoldMiningPayoutForBannedWallet } from "./payoutMiningGate.js";
@@ -10,13 +9,12 @@ import {
   type PayIntentDeliverer,
   type PayIntentPayload,
 } from "./payoutServiceClient.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 export function outboxDir(): string {
   return process.env.PAYOUT_OUTBOX_DIR
     ? path.resolve(process.env.PAYOUT_OUTBOX_DIR)
-    : path.join(__dirname, "..", "data", "payout-outbox");
+    : path.join(DATA_FOLDER, "payout-outbox");
 }
 
 function outboxFile(): string {
@@ -264,7 +262,8 @@ export async function drainOutboxOnce(
       if (
         shouldHoldMiningPayoutForBannedWallet(
           record.recipientAddress,
-          record.tileKey
+          record.tileKey,
+          record.priority
         )
       ) {
         continue;

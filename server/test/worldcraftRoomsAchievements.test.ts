@@ -9,6 +9,10 @@ import {
   publicRoomVisitorSeenKey,
   PUBLIC_ROOM_VISITOR_SEEN_PREFIX,
 } from "../src/worldcraftRoomsAchievementEvaluator.js";
+import { patchAdminRuntimeSettings } from "../src/adminRuntimeSettingsStore.js";
+
+// The gallery is only a special room while it is switched on.
+patchAdminRuntimeSettings({ shaperMode: "on" });
 
 const OWNER = "NQ07 ALICE00000000000000000000000001";
 const OTHER = "NQ07 BOB0000000000000000000000000001";

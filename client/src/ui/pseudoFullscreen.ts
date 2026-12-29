@@ -227,20 +227,35 @@ function bindMobilePlayLayoutLifecycle(): void {
 }
 
 /**
+ * A layout pass now, in the next two frames and after some delays, for hosts that report their
+ * size late. Asking again starts the round over: a keyboard sliding in is one round, not one per step.
+ */
+export function createLayoutRound(delaysMs: readonly number[]): (pass: () => void) => void {
+  let round = 0;
+  return (pass) => {
+    const mine = ++round;
+    const run = (): void => {
+      if (mine === round) pass();
+    };
+    run();
+    requestAnimationFrame(run);
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    for (const ms of delaysMs) window.setTimeout(run, ms);
+  };
+}
+
+const layoutResyncRound = createLayoutRound([100, 400]);
+
+/**
  * Re-sync orientation after cross-mini-app navigation when the WebView
  * reports layout vs visual viewport sizes out of step briefly.
  */
 export function scheduleMobilePlayLayoutResync(): void {
   if (!isMobilePlayHostDocument()) return;
-  const tick = (): void => {
+  layoutResyncRound(() => {
     syncMobileOrientationClasses();
     document.dispatchEvent(new Event("nspace-pseudo-fullscreen-change"));
-  };
-  tick();
-  requestAnimationFrame(tick);
-  requestAnimationFrame(() => requestAnimationFrame(tick));
-  window.setTimeout(tick, 100);
-  window.setTimeout(tick, 400);
+  });
 }
 
 /** @deprecated Use `scheduleMobilePlayLayoutResync`. */
@@ -277,8 +292,6 @@ function clearVisualViewportCssVars(): void {
 }
 
 function startVisualViewportSync(): void {
-  visualViewportCleanup?.();
-  visualViewportCleanup = null;
   const vv = window.visualViewport;
   if (!vv) return;
   syncVisualViewportCssVars();
@@ -329,15 +342,17 @@ export function isVisualFullscreenActive(): boolean {
 
 export function setPseudoFullscreen(on: boolean): void {
   if (typeof document === "undefined") return;
-  visualViewportCleanup?.();
-  visualViewportCleanup = null;
   if (on) {
     document.documentElement.classList.add(PSEUDO_FS_CLASS);
     if (isNimiqPayWebViewHost()) {
       requestMiniAppImmersiveLayout();
     }
-    startVisualViewportSync();
+    // Already on: taking the variables away and back would restyle the whole page.
+    if (visualViewportCleanup) syncVisualViewportCssVars();
+    else startVisualViewportSync();
   } else {
+    visualViewportCleanup?.();
+    visualViewportCleanup = null;
     document.documentElement.classList.remove(PSEUDO_FS_CLASS);
     clearVisualViewportCssVars();
   }
@@ -345,14 +360,14 @@ export function setPseudoFullscreen(on: boolean): void {
 }
 
 /**
- * Tries the Fullscreen API on `preferred`, then `<html>`, then `<body>`.
- * Returns whether the document actually entered fullscreen.
+ * Fullscreen for the whole page, never for a part of it: the browser shows nothing of what is
+ * outside the element that is fullscreen, and dialogs, notices and the emote wheel are next to the
+ * game in the page. Returns whether the document actually entered fullscreen.
  */
-export async function tryRequestFullscreen(preferred: HTMLElement): Promise<boolean> {
-  const order: Element[] = [preferred, document.documentElement, document.body];
-  for (const el of order) {
+export async function tryRequestFullscreen(): Promise<boolean> {
+  for (const el of [document.documentElement, document.body]) {
     try {
-      await (el as HTMLElement).requestFullscreen();
+      await el.requestFullscreen();
     } catch {
       continue;
     }

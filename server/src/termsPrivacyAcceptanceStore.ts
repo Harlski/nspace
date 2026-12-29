@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { cachedFileRead } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "./termsPrivacyVersion.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const DEFAULT_STORE_PATH = path.join(DATA_DIR, "terms-privacy-acceptance.json");
 /** Legacy filename on existing deployments - merged read until operators migrate solely to the primary file. */
 const LEGACY_STORE_PATH = path.join(DATA_DIR, "legal-consent.json");

@@ -1,25 +1,24 @@
 import { t } from "@nspace/i18n";
 import type { ServerMessage } from "../net/ws.js";
+import { notes as noteColumn } from "../ui/notes.js";
 import { topWindow, windowClosed, windowOpened } from "../ui/oneWindow.js";
-import type { OverlayBackStack } from "../ui/overlayBackStack.js";
 import type { WorldController, WorldFeatures, WorldHost, WorldPanel } from "./shared.js";
 import "./shared.css";
+import { createAtlas } from "./atlas.js";
 import { createFriends } from "./friends.js";
 import { createHomes } from "./homes.js";
 import { createCourses } from "./courses.js";
 
-/** One game session owns these windows, including their back-button entries. */
+/** One game session owns these windows. Their frame looks after Escape and the back button. */
 export function mountConnectedWorld(
   host: Omit<WorldHost, "opened" | "closed" | "visitHome" | "friendsOpen">,
-  back: OverlayBackStack,
   featuresChanged: (features: WorldFeatures) => void = () => {}
 ) {
   const notices = document.createElement("div");
   notices.className = "cw-notices";
-  host.parent.append(notices);
+  noteColumn(host.parent).append(notices);
   let active: WorldPanel | null = null;
-  let popping: WorldPanel | null = null;
-  let features: WorldFeatures = { friends: false, homes: false, courses: false };
+  let features: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false };
   const forWindow = (id: WorldPanel): WorldHost => ({
     ...host,
     notices,
@@ -30,21 +29,16 @@ export function mountConnectedWorld(
     opened(close) {
       windowOpened(id, close);
       active = id;
-      back.push(id, () => {
-        // The history handler removes its own entry after the callback.
-        popping = id;
-        try { close(); } finally { popping = null; }
-      });
     },
     closed() {
       if (active === id) active = null;
       windowClosed(id);
-      if (popping !== id) back.dismiss(id);
     },
   });
   const panels: Record<WorldPanel, WorldController> = {
     friends: createFriends(forWindow("friends")),
     homes: createHomes(forWindow("homes")),
+    atlas: createAtlas(forWindow("atlas")),
     courses: createCourses(forWindow("courses")),
   };
   const all = Object.values(panels);
@@ -66,23 +60,19 @@ export function mountConnectedWorld(
       if (player && panel.openPlayer) panel.openPlayer(player);
       else panel.open();
     },
-    handleKey(event: KeyboardEvent): boolean {
-      if (!active || topWindow() !== active) return false;
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        panels[active].close();
-      }
-      return true;
-    },
+    /** Whether one of these windows is in front: then no key is for the game. */
+    takesKeys: (): boolean => !!active && topWindow() === active,
     receive(msg: ServerMessage) {
       if (msg.type === "welcome") {
         if (allowed()) for (const panel of all) panel.receive(msg);
       } else if (msg.type === "connectedFeatures") {
-        setFeatures({ friends: msg.friends, homes: msg.homes, courses: msg.courses });
+        setFeatures({ friends: msg.friends, homes: msg.homes, atlas: msg.atlas, courses: msg.courses });
       } else if (msg.type === "homes" || msg.type === "courses") {
         panels[msg.type].receive(msg);
       } else if (msg.type.startsWith("friends")) {
         panels.friends.receive(msg);
+      } else if (msg.type.startsWith("atlas")) {
+        panels.atlas.receive(msg);
       }
     },
     frame(now: number) {

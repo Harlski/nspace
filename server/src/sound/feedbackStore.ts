@@ -1,11 +1,9 @@
 /** What players think of the music and effects (SQLite, `server/data/sound-feedback.sqlite`). */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { SOUND_REASONS, soundInfo, type SoundRating, type SoundReason } from "./catalog.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 /** `used`: shaped a sound, so this player is owed credit. `skipped`: left out of counts and the brief. */
 export type SoundReview = "new" | "used" | "skipped";
@@ -74,7 +72,7 @@ export class SoundFeedbackStore {
   static defaultPath(): string {
     const raw = process.env.SOUND_FEEDBACK_SQLITE_PATH?.trim();
     if (raw === ":memory:") return raw;
-    return raw ? path.resolve(raw) : path.join(__dirname, "..", "..", "data", "sound-feedback.sqlite");
+    return raw ? path.resolve(raw) : path.join(DATA_FOLDER, "sound-feedback.sqlite");
   }
 
   constructor(file = SoundFeedbackStore.defaultPath()) {

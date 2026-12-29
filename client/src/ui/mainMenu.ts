@@ -11,6 +11,7 @@ import {
   completeWalletPayloadAuthWithTermsPrivacyRetry,
 } from "../auth/authTermsPrivacyVerify.js";
 import { runQrPayLoginDesktop } from "../auth/qrPayLoginDesktop.js";
+import { isTokenExpired } from "../auth/session.js";
 import { hasTermsPrivacyAckCachedLocally } from "../auth/termsPrivacyAckLocal.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
 import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
@@ -49,6 +50,8 @@ export type MainMenuOptions = {
   devBypass: boolean;
   /** Why the player is back here, when it was not their own doing. */
   notice?: string;
+  /** An account with a live session was picked. */
+  onPicked: (token: string) => void;
   onReconnect: (address: string) => void | Promise<void>;
   onLoggedIn: (
     token: string,
@@ -68,6 +71,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     app,
     cachedSessions,
     devBypass,
+    onPicked,
     onReconnect,
     onLoggedIn,
     onLogout,
@@ -100,10 +104,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
           <div class="main-menu__actions" id="main-menu-actions">
             <div class="main-menu__actions-swap">
             <div class="main-menu__actions-default" id="main-menu-actions-default">
-              <p class="main-menu__wallet-hint" id="main-menu-wallet-hint">Sign in with your Nimiq wallet</p>
-              <div class="main-menu__wallet-signin-hex-wrap" id="main-menu-wallet-signin-wrap">
-                <button type="button" class="main-menu__cached-add-hex main-menu__wallet-signin-hex" id="main-menu-wallet-signin" aria-label="Sign in with your Nimiq wallet"></button>
-              </div>
+              <button type="button" class="nq-button light-blue main-menu__nq-btn main-menu__nq-btn--pill main-menu__wallet-signin" id="main-menu-wallet-signin">${nimiqLogosHexOutlineMonoPlusMarkup()}<span></span></button>
               <button type="button" class="nq-button-s light-blue main-menu__nq-btn main-menu__nq-btn--pill main-menu__qr-pay-login" id="main-menu-qr-pay-login" hidden></button>
               <div class="main-menu__terms-privacy-host" id="main-menu-terms-privacy-host-default"></div>
               ${
@@ -174,7 +175,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
 
   /** Logged-out-only control; omit entirely when the account picker row is shown. */
   if (cachedSessions.length > 0) {
-    root.querySelector("#main-menu-wallet-signin-wrap")?.remove();
+    root.querySelector("#main-menu-wallet-signin")?.remove();
   }
 
   const errEl = root.querySelector("#main-menu-err") as HTMLElement;
@@ -194,11 +195,11 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   const welcomeEl = root.querySelector("#main-menu-welcome") as HTMLElement;
   const cachedWrap = root.querySelector("#main-menu-cached") as HTMLElement;
   const cachedList = root.querySelector("#main-menu-cached-list") as HTMLElement;
-  const walletSigninHexBtn = root.querySelector(
+  const walletSigninBtn = root.querySelector(
     "#main-menu-wallet-signin"
   ) as HTMLButtonElement | null;
-  if (walletSigninHexBtn) {
-    walletSigninHexBtn.innerHTML = nimiqLogosHexOutlineMonoPlusMarkup();
+  if (walletSigninBtn) {
+    walletSigninBtn.querySelector("span")!.textContent = t("mainMenu.signInWallet");
   }
   const qrPayLoginBtn = root.querySelector(
     "#main-menu-qr-pay-login"
@@ -206,10 +207,9 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   if (qrPayLoginBtn) {
     qrPayLoginBtn.textContent = t("qrPayLogin.menuButton");
     qrPayLoginBtn.setAttribute("aria-label", t("qrPayLogin.menuButton"));
-    /** Desktop cafe flow only - inside Pay use the normal wallet hex sign-in. */
+    /** Desktop cafe flow only - inside Pay use the normal wallet sign-in. */
     qrPayLoginBtn.hidden = isNimiqPayMiniApp();
   }
-  const walletHintEl = root.querySelector("#main-menu-wallet-hint") as HTMLElement;
 
   const accountTermsHost = root.querySelector(
     "#main-menu-terms-privacy-host-account"
@@ -304,7 +304,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
 
   welcomeEl.hidden = cachedSessions.length === 0;
   cachedWrap.hidden = cachedSessions.length === 0;
-  walletHintEl.hidden = cachedSessions.length > 0;
 
   /** Present when cached sessions exist - Nimiq-sign-in (+ hex) beside identicons only. */
   let cachedAddWalletBtn: HTMLButtonElement | null = null;
@@ -367,6 +366,10 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
 
   const syncCachedSelectionUi = (): void => {
     if (!root.isConnected) return;
+    // The card can stay open for hours: a login that was good when it opened may have run out.
+    if (selectedCachedSession && isTokenExpired(selectedCachedSession.token)) {
+      selectedCachedSession.isExpired = true;
+    }
     for (const el of cachedList.querySelectorAll(
       ".main-menu__cached-item:not(.main-menu__cached-item--add)"
     )) {
@@ -494,6 +497,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
         expiredReloginTermsPrompt = false;
         selectedCachedSession = entry;
         syncCachedSelectionUi();
+        if (!entry.isExpired) onPicked(entry.token);
       });
 
       item.appendChild(avatarBtn);
@@ -539,6 +543,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   actionsEnterBtn.addEventListener("click", async () => {
     if (!selectedCachedSession) return;
     showErr("");
+    syncCachedSelectionUi();
     if (!selectedCachedSession.isExpired) {
       setBusy(true);
       try {
@@ -608,7 +613,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   };
 
   const setBusy = (busy: boolean): void => {
-    if (walletSigninHexBtn) walletSigninHexBtn.disabled = busy;
+    if (walletSigninBtn) walletSigninBtn.disabled = busy;
     if (qrPayLoginBtn) qrPayLoginBtn.disabled = busy;
     perAccountButtons.forEach((b) => {
       b.disabled = busy;
@@ -652,8 +657,8 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     }
   };
 
-  if (walletSigninHexBtn) {
-    walletSigninHexBtn.addEventListener("click", () => {
+  if (walletSigninBtn) {
+    walletSigninBtn.addEventListener("click", () => {
       primeTermsConsentUiForWalletAttempt();
       if (!requireTermsChecked()) return;
       void invokePrimaryWalletLogin();

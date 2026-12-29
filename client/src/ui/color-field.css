@@ -1,0 +1,117 @@
+/* Choosing a color (`colorField.ts`): a square, a bar with the hues, the color and its code. */
+.color-field {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) 24px 92px;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--color-field-height, 120px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.color-field[hidden] {
+  display: none;
+}
+
+.color-field__square,
+.color-field__hue {
+  position: relative;
+  box-sizing: border-box;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.color-field__square {
+  background:
+    linear-gradient(to top, #000, transparent),
+    linear-gradient(to right, #fff, transparent),
+    hsl(var(--color-hue, 0), 100%, 50%);
+}
+
+.color-field__hue {
+  background: linear-gradient(
+    to bottom,
+    hsl(0, 100%, 50%),
+    hsl(60, 100%, 50%),
+    hsl(120, 100%, 50%),
+    hsl(180, 100%, 50%),
+    hsl(240, 100%, 50%),
+    hsl(300, 100%, 50%),
+    hsl(360, 100%, 50%)
+  );
+}
+
+.color-field :is(.color-field__square, .color-field__hue, .color-field__code):focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.color-field__dot,
+.color-field__mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.color-field__dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-now);
+  transform: translate(-50%, -50%);
+}
+
+.color-field__mark {
+  right: -3px;
+  left: -3px;
+  height: 10px;
+  border-radius: 4px;
+  background: hsl(var(--color-hue, 0), 100%, 50%);
+  transform: translateY(-50%);
+}
+
+.color-field__side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The color itself. */
+.color-field__side::before {
+  flex: 1 1 0;
+  min-height: 20px;
+  border-radius: 8px;
+  background: var(--color-now);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  content: "";
+}
+
+.color-field__code {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  background: rgba(2, 6, 16, 0.6);
+  color: #e9f1ff;
+  font: 14px/1 ui-monospace, monospace;
+  text-align: center;
+}
+
+/* 16px: below that, iPhones zoom in on the field. */
+@media (pointer: coarse) {
+  .color-field__code {
+    height: 40px;
+    padding: 0 2px;
+    font-size: 16px;
+  }
+}

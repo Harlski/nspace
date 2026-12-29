@@ -132,28 +132,6 @@ function appendSpritePreview(
 
 const COSMETIC_LOCKED_SLOT_ICON = "/assets/cosmetics/locked-slot.png";
 
-/** Padlock - slot has no unlockable cosmetics yet. */
-export function createUnavailableIcon(): HTMLSpanElement {
-  const icon = document.createElement("span");
-  icon.className = "wardrobe-slot__unavailable-icon";
-  icon.setAttribute("aria-hidden", "true");
-  const img = document.createElement("img");
-  img.className = "wardrobe-slot__unavailable-icon-img";
-  img.src = COSMETIC_LOCKED_SLOT_ICON;
-  img.alt = "";
-  img.decoding = "async";
-  icon.appendChild(img);
-  return icon;
-}
-
-export function createUnavailableSwatch(): HTMLSpanElement {
-  const el = document.createElement("span");
-  el.className = "wardrobe-swatch wardrobe-swatch--unavailable";
-  el.setAttribute("aria-hidden", "true");
-  el.appendChild(createUnavailableIcon());
-  return el;
-}
-
 /** Padlock overlay for locked Style Variants in the Variant Picker grid. */
 export function appendLockedVariantOverlay(host: HTMLElement): void {
   const overlay = document.createElement("span");

@@ -60,10 +60,12 @@ import type {
   ObstacleProps,
   RoomBackgroundNeutral,
 } from "../net/ws.js";
+import { t } from "@nspace/i18n";
 import { remotePlayerIsNpc } from "../remotePlayerNpc.js";
 import { walletDisplayName } from "../walletDisplayName.js";
 import {
-  ACHIEVEMENT_CELEBRATION_DURATION_MS,
+  ACHIEVEMENT_CELEBRATION_OTHERS_MS,
+  ACHIEVEMENT_CELEBRATION_OWN_MS,
   ACHIEVEMENT_CELEBRATION_ICON_SCREEN_HEIGHT_PX,
 } from "../achievements/celebrationPolicy.js";
 import {
@@ -103,6 +105,7 @@ import {
   NO_WALK_FLOOR_CUE_Y,
   type NoWalkFloorCueResources,
 } from "./noWalkFloorCue.js";
+import { createBadTileMaterial } from "./badTileMaterial.js";
 import { FogOfWarPass } from "./fogOfWar.js";
 import { forEachPaddedTileOnSegment } from "./signpostHintOcclusion.js";
 import { OverviewBatches } from "./overviewBatches.js";
@@ -209,6 +212,7 @@ import {
   type DesignBbox,
   type DesignSnapshotV1,
 } from "./designFootprint.js";
+import { PrefabReplaceMarks, blocksOnTiles } from "./prefabReplaceMarks.js";
 import { prefabPlaceSnapshotMatchesDesign, prefabPlaceMeshTemplateSignature, shouldApplyPrefabPlaceSnapshot } from "./prefabPlacePreview.js";
 import {
   buildWardrobePreviewFloorPatch,
@@ -226,6 +230,7 @@ import { pickBillboardVisitOnFootprintTile } from "./billboardVisitProximity.js"
 import { billboardSlideshowPhaseIndex } from "./billboardSlideshowPhase.js";
 import {
   BILLBOARD_ADVERTS_CATALOG,
+  billboardPictureUrl,
   DEFAULT_BILLBOARD_CHART_FALLBACK_ADVERT_ID,
   getBillboardAdvertById,
   getFirstSlideUrlForAdvertId,
@@ -262,11 +267,11 @@ import {
   waypointWorldY,
   isOrthogonallyAdjacentToFloorTile,
 } from "./grid.js";
-import { PATH_ARRIVE_EPS } from "./pathPosition.js";
+import { PATH_ARRIVE_EPS, type PathWaypoint } from "./pathPosition.js";
 import {
   moveOrderPlaybackActive,
   moveOrderPlaybackFinished,
-  playbackNowMs,
+  PlaybackClock,
   playbackSameWalk,
   poseIsBehindAlongPath,
   remotePoseFromMoveOrder,
@@ -287,6 +292,7 @@ import {
   type CamJitDump,
 } from "./cameraJitterCapture.js";
 import { shouldAdoptServerVelocityOnSelfSync } from "./selfServerVelocity.js";
+import { SKIP_MAX_MS, WalkAhead, type MoveAckWire, type ServerSelf } from "./walkAhead.js";
 import {
   applyRemoteMoveAbort,
   type RemoteMoveAbortWire,
@@ -318,6 +324,7 @@ import {
 } from "./roomLayouts.js";
 import { bakeRoomModel } from "../land/roomModel.js";
 import { LAND_MAX_ZOOM_FRUSTUM, isLandRoomId } from "../land/types.js";
+import { isOverspaceRoomId } from "../wilds/overspace/layout.js";
 import { isWildsRoomId } from "../wilds/types.js";
 import type { MinimapTile, MinimapTiles } from "../ui/roomMinimap.js";
 import {
@@ -327,10 +334,10 @@ import {
   telescopeHoldWouldWiden,
   type ZoomLimitContext,
 } from "./zoomLimits.js";
+import { notes } from "../ui/notes.js";
 import { isMobilePortraitDocument } from "../ui/pseudoFullscreen.js";
 import { TELESCOPE_HOLD_ZOOM_MS } from "../telescope/constants.js";
 import {
-  DEFAULT_INTEREST_HALF_TILES,
   INTEREST_CHUNK_TILES,
   interestChunksForTileKeys,
   interestChunksFromRect,
@@ -363,7 +370,7 @@ import {
 import { PlacedObjectMap } from "./placedObjectMap.js";
 import {
   type BlockStyleProps,
-  blockColorRgbToHueDeg,
+  roomBackgroundFixedRgb,
   clampColorRgb,
   applyPlainCubeMeshRotation,
   cubeRotationForPlainCube,
@@ -374,7 +381,6 @@ import {
   normalizeCubeRotation,
   type CubeRotation,
   DEFAULT_BLOCK_COLOR_RGB,
-  hueDegToBlockColorRgb,
   normalizeBlockPrismParts,
   resolveBlockColorRgb,
   resolveTeleporterPillarColorRgb,
@@ -397,6 +403,14 @@ const SERVER_PLAYER_MOVE_SPEED = 5;
 const SELF_EXTRAP_MAX_AGE_SEC = 0.35;
 /** Exponential smoothing toward extrapolated goal (local self only; others use {@link LERP}). */
 const LERP_SELF = 20;
+/** A walk that was held up on the way catches up at this speed (tiles/s): a quick run, not a jump. */
+const CATCH_UP_SPEED = 20;
+
+function glideTo(pos: THREE.Vector3, goal: THREE.Vector3, rate: number, dt: number): void {
+  const share = 1 - Math.exp(-rate * dt);
+  const fastest = (CATCH_UP_SPEED * dt) / Math.max(pos.distanceTo(goal), 1e-6);
+  pos.lerp(goal, Math.min(share, fastest));
+}
 /** Do not extrapolate past the walk goal along server velocity (world units, ~last tile). */
 const SELF_EXTRAP_GOAL_ALONG_BUFFER = 0.12;
 /**
@@ -417,7 +431,7 @@ const DEFAULT_BLOCK_VISUAL_SCALE = 1;
 /** Walkable floor tile thickness in world Y; top stays near y≈0, volume extends downward. */
 const WALKABLE_FLOOR_TILE_THICKNESS = 0.16;
 /** Highest block stack level; every obstacle write clamps `y` into 0..this. */
-const MAX_BLOCK_STACK_LEVEL = 2;
+export const MAX_BLOCK_STACK_LEVEL = 2;
 
 /** Instanced floor batches are split by chunk so frustum culling skips off-screen regions. */
 const WALKABLE_FLOOR_VISUAL_CHUNK_TILES = 32;
@@ -572,6 +586,10 @@ const TERRAIN_TILE_DOOR_MARKER_SIZE = 1;
 const TERRAIN_TILE_DOOR_MARKER_HEIGHT = 2.72;
 const TERRAIN_TILE_DOOR_MARKER_ALPHA_BOTTOM = 0.9;
 const TERRAIN_TILE_DOOR_MARKER_ALPHA_TOP = 0;
+/** The light fades out towards the top. Above this it is too faint to be what somebody taps. */
+const TERRAIN_TILE_DOOR_MARKER_TAP_HEIGHT = 2;
+/** Height of the middle of a drawn signpost. */
+const SIGNPOST_MIDDLE_Y = 0.3;
 const TAG_PARTICIPANT_MARKER_COLOR = 0x4ade80;
 const TAG_PARTICIPANT_MARKER_SCALE = 0.78;
 const TAG_BOOST_PAD_COLOR = 0x22c55e;
@@ -720,12 +738,14 @@ const CHAT_MAX_PX = 260;
 const CHAT_MAX_WIDTH_SCREEN_PX = 450; // Maximum screen width when zoomed in (more generous)
 const CHAT_LINE_HEIGHT_PX = 22;
 /** Emoji-only bubbles scale this much larger on screen than normal chat (HUD log unchanged). */
-const CHAT_BUBBLE_EMOJI_SCREEN_SCALE = 2;
+const CHAT_BUBBLE_EMOJI_SCREEN_SCALE = 1.3;
 /** Canvas supersampling: sharper sprites when scaled. */
 const CHAT_BUBBLE_RASTER_NORMAL = 2;
 const CHAT_BUBBLE_RASTER_EMOJI = 2;
 const CHAT_VISIBLE_MS = 5000;
 const CHAT_FADE_MS = 600;
+/** Our own words dim over our head, as in the log, when the server takes longer than this. */
+const CHAT_SENDING_DIM_MS = 400;
 /** Gap between identicon bottom (y=0) and name label (screen px → world in Game). */
 const NAME_GAP_BELOW_IDENTICON_PX = 2;
 /** "Typing…" indicator above the name tag (world scales with zoom). */
@@ -743,6 +763,8 @@ type ChatBubbleEntry = {
   texHeight: number;
   /** Larger on-screen bubble for emoji-only messages (quick reactions). */
   emojiOnly: boolean;
+  /** Our own words, which the server has not repeated yet. */
+  sending: boolean;
   /** Texture version last asked to be drawn. */
   shownVersion?: number;
 };
@@ -1354,6 +1376,12 @@ const MINEABLE_SPARKLE_BREATHE = 0.065;
 const HIDDEN_AMBIENT_REDRAW_MS = 100;
 
 /**
+ * Snow, clouds, sign glows and sparkles are slow. While nothing else moves they share about 30
+ * pictures a second. Just under two frames of a 60 or 75 Hz screen, so an early frame counts.
+ */
+const AMBIENT_FRAME_MS = 26;
+
+/**
  * Decorative children inside an authoritative `THREE.Group` (placed block, avatar) carrying this
  * flag are **purely visual**: omitted from build-mode selection `Box3`, and they should not
  * participate in any raycast (block picks, avatar picks, etc.). Originally introduced for placed-
@@ -1495,7 +1523,7 @@ type GalleryPriceTag = {
   h: number;
 };
 const FLOATING_REWARD_PLAIN_EMPHASIS_FONT = "bold 38px 'Muli', sans-serif";
-const FLOATING_REWARD_MINING_SCREEN_HEIGHT_PX = 36;
+const FLOATING_REWARD_MINING_SCREEN_HEIGHT_PX = 40;
 const FLOATING_REWARD_TEXT_SHADOW_BLUR = 10;
 const FLOATING_REWARD_TEXT_SHADOW_OFFSET_X = 4;
 const FLOATING_REWARD_TEXT_SHADOW_OFFSET_Y = 5;
@@ -1591,9 +1619,7 @@ function miningRewardTextHeightPx(ctx: CanvasRenderingContext2D, label: string):
 
 function rasterMiningRewardFloatingCanvas(
   amount: string,
-  color: string,
-  /** Line above the amount, e.g. "JACKPOT". */
-  title?: string
+  color: string
 ): { canvas: HTMLCanvasElement; screenHeightPx: number } {
   const label = formatMiningRewardLabel(amount);
   const font = FLOATING_REWARD_MINING_FONT;
@@ -1611,15 +1637,8 @@ function rasterMiningRewardFloatingCanvas(
     FLOATING_REWARD_TEXT_OUTLINE_PX * 2 +
     FLOATING_REWARD_TEXT_SHADOW_PAD * 2;
   const innerW = logoW + gap + tw;
-  const titleFont = font.replace("40px", "34px");
-  let titleW = 0;
-  if (title) {
-    ctx.font = titleFont;
-    titleW = ctx.measureText(title).width;
-  }
-  const titleH = title ? 44 : 0;
-  const w = Math.ceil(Math.max(innerW, titleW) + padX);
-  const h = FLOATING_REWARD_MINING_CANVAS_H + titleH;
+  const w = Math.ceil(innerW + padX);
+  const h = FLOATING_REWARD_MINING_CANVAS_H;
   canvas.width = w;
   canvas.height = h;
 
@@ -1627,7 +1646,7 @@ function rasterMiningRewardFloatingCanvas(
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const cx = (w - innerW) / 2;
-  const midY = titleH + FLOATING_REWARD_MINING_CANVAS_H / 2;
+  const midY = h / 2;
   const lx = cx;
   const ly = midY - logoH / 2;
 
@@ -1643,13 +1662,7 @@ function rasterMiningRewardFloatingCanvas(
 
   fillTextWithWhiteOutline(ctx, label, cx + logoW + gap, midY, color);
 
-  if (title) {
-    ctx.font = titleFont;
-    ctx.textAlign = "center";
-    fillTextWithWhiteOutline(ctx, title, w / 2, titleH / 2 + 14, "#ffffff");
-  }
-
-  return { canvas, screenHeightPx: (screenHeightPx * h) / FLOATING_REWARD_MINING_CANVAS_H };
+  return { canvas, screenHeightPx };
 }
 
 type FloatingTextEntry = {
@@ -1743,6 +1756,8 @@ export type GameOverlayView = {
   block: (key: string) => Readonly<BlockStyleProps> | undefined;
   /** Draw one more frame. */
   requestFrame: () => void;
+  /** Something slow is moving. Ask again every frame; it is drawn about 30 times a second. */
+  requestAmbientFrame: () => void;
 };
 
 /** A room's own rule for where building is allowed. */
@@ -1755,9 +1770,25 @@ export type BuildTileRule = {
 /** Teleporter picker in a big room: tiles shown each way: all of build reach. */
 const LAYOUT_PREVIEW_FOCUS_TILES = 18;
 
+/** Wheel events from here on (px) are notches of a mouse wheel; a trackpad sends many small ones. */
+const WHEEL_NOTCH_MIN = 40;
+/** Share of the way left per second: e^-18. One notch takes about a quarter of a second. */
+const WHEEL_GLIDE_RATE = 18;
+
 export function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 }
+
+/** A place the finger was at while building, and the tile it showed. */
+type BuildAim = {
+  atMs: number;
+  clientX: number;
+  clientY: number;
+  /** Null where nothing can go. */
+  tile: { x: number; z: number } | null;
+  /** The stack level the ghost had. */
+  level: number | null;
+};
 
 /** Camera target and orbit, and how far the view reaches from it (world units). */
 export type SceneView = {
@@ -1781,6 +1812,8 @@ export class Game {
   private renderDirty = true;
   private continuousRenderUntilMono = 0;
   private lastRenderMono = 0;
+  /** Ambience has moved since the last picture. */
+  private ambientFrameWanted = false;
   private readonly viewCull = new ViewCull();
   private lastSceneMutation: { reason: string; atMono: number } | null = null;
   private readonly raycaster = new THREE.Raycaster();
@@ -1961,9 +1994,22 @@ export class Game {
   private selfMoveOrder: (MoveOrderWire & { startY: number; recvLocalMs: number }) | null =
     null;
   private lastSelfPlayback: PlaybackHold | null = null;
-  /** Latest serverNowMs offset for Path Playback (refreshed on stamped messages). */
-  private playbackServerNowMs: number | undefined;
-  private playbackRecvLocalMs: number | undefined;
+  /** Our avatar walks on the click. `selfTargetPos` and `selfMoveOrder` stay what the server says. */
+  private readonly walkAhead = new WalkAhead(() => ({
+    bounds: this.pathMoveBoundsForPlayback(),
+    placed: this.placedObjects,
+  }));
+  /** The server says whether a click started a walk (`welcome.moveAck`). */
+  private serverAnswersClicks = false;
+  private clickSeq = 0;
+  /** The last click started no walk, so the next one waits for the answer. */
+  private lastClickRefused = false;
+  /** The last walk, kept through a new `welcome` in the same room (`resumeWalk`). */
+  private walkToResume: { goal: PathWaypoint; from: THREE.Vector3; heard: boolean } | null = null;
+  /** The last click, when there was no connection to send it on. */
+  private unsentClick: PathWaypoint | null = null;
+  /** Server time for Path Playback (refreshed on stamped messages). */
+  private readonly playbackClock = new PlaybackClock();
   /** Admin Movement Watch overlay (Click Markers + Watch Paths). */
   private movementWatchView: MovementWatchView | null = null;
   // worldcup: seasonal soccer ball meshes + interpolation targets + goal frames
@@ -2057,7 +2103,7 @@ export class Game {
   private readonly defaultTileHoverOutline: THREE.Mesh;
   private readonly defaultTileHoverOutlineMat: THREE.MeshBasicMaterial;
   private tileClickHandler:
-    | ((x: number, z: number, layer?: 0 | 1) => void)
+    | ((x: number, z: number, layer?: 0 | 1, seq?: number) => boolean | void)
     | null = null;
   /** Room features (e.g. Wilds) may consume a primary tap before it becomes a walk. */
   private worldContextInterceptor: ((clientX: number, clientY: number) => boolean) | null = null;
@@ -2202,6 +2248,8 @@ export class Game {
   /** One record per live walkable tile (core grid + extra); void shows scene background only. */
   private readonly walkableFloorTiles = new Map<string, WalkableFloorTile>();
   private walkableFloorVisualMeshes: THREE.InstancedMesh[] = [];
+  /** A room change waits for its floor data: floor built before that would be built again. */
+  private floorDataPending = false;
   /** Side walls under the floor's rim, so the ground looks thick. */
   private readonly groundEdges: GroundEdges<WalkableFloorTile>;
   /** Tile key → instance index in the unified solid floor InstancedMesh (stream / large rooms). */
@@ -2222,8 +2270,6 @@ export class Game {
   private readonly doorMarkerMeshes = new Map<string, THREE.Mesh>();
   /** Same pillar effect on player-placed teleporters once a destination is set. */
   private readonly teleporterMarkerMeshes = new Map<string, THREE.Mesh>();
-  /** Sorted `tileKey` list for active teleporter tiles; `null` = not yet synced. */
-  private teleporterPortalFloorSig: string | null = null;
   /** Voxel texts of the current room. */
   readonly voxelTexts = new VoxelTextLayer();
   private canvasPointerTool: CanvasPointerTool | null = null;
@@ -2292,6 +2338,11 @@ export class Game {
   /** Off-main-scene 1×1 tile + block mesh for build bar / object panel. */
   private inspectorPlacementPort: InspectorTilePreviewPort | null = null;
   private inspectorSelectionPort: InspectorTilePreviewPort | null = null;
+  /** Preview slots whose canvas is still hidden: they get their WebGL context once it has a size. */
+  private readonly inspectorPreviewWaiting = new Map<
+    "placement" | "selection",
+    ResizeObserver
+  >();
   private wardrobeAvatarPreviewPort: WardrobeAvatarPreviewPort | null = null;
   private inspectorPlacementPreviewKind:
     | "block"
@@ -2601,9 +2652,11 @@ export class Game {
   private touchTwoFingerMode: "pinch" | "rotate" | null = null;
   private touchTwistPrevAngleRad = 0;
   private touchTwistPrevAngleValid = false;
+  /** Fingers as they landed. Judged by all they moved since: a slow finger moves too little per event. */
+  private touchTwoFingerStart: { dist: number; angleRad: number } | null = null;
   private static readonly TOUCH_TWIST_MIN_SEP_PX = 24;
-  private static readonly TOUCH_TWIST_COMMIT_RAD = 0.014;
-  private static readonly TOUCH_PINCH_COMMIT_REL = 0.014;
+  /** Finger travel (px) that decides between pinch and twist. */
+  private static readonly TOUCH_TWO_FINGER_COMMIT_PX = 6;
   private static readonly TOUCH_TWIST_VS_PINCH_RATIO = 2.2;
   /** Maps finger-line angle delta (rad) to camera yaw; 1 ≈ 1:1 with twist angle. */
   private static readonly TOUCH_TWIST_YAW_SCALE = 1;
@@ -2615,18 +2668,31 @@ export class Game {
     pointerId: number;
     startX: number;
     startY: number;
+    /** What a finger does here on release instead of walking, see `actOnTap`. */
+    act?: () => void;
   } | null = null;
+  /** How far from the middle of a sign or mining block a finger still reaches it. */
+  private static readonly FINGER_REACH_PX = 22;
   /** Cancel deferred walk if the pointer moves farther than this before release (px). */
   private static readonly PENDING_WALK_CANCEL_DRAG_PX = 32;
+  /** A finger rolls as it lifts: what it showed this long before is what it meant. */
+  private static readonly LIFT_ROLL_MS = 60;
   /**
-   * Touch build: show placement ghost on pointerdown; commit on pointerup only if the
-   * finger is still over the same floor tile as the initial touch.
+   * Touch build: the placement ghost shows on pointerdown and follows the finger, and the block
+   * goes where the ghost stood when the finger lifted (`buildAimAtLift`). The same for a block
+   * that is being moved. A second finger, or lifting off the floor, takes it back.
    */
   private pendingBuildPlace: {
     pointerId: number;
     startTileX: number;
     startTileZ: number;
+    /** Nothing can go here: say so on release (a second finger makes it a zoom instead). */
+    refused?: boolean;
+    /** Where the finger has been, oldest first. */
+    aims: BuildAim[];
   } | null = null;
+  /** Words over the own avatar, while they float (see {@link showSelfRefusal}). */
+  private selfActionText = "";
   /** Last pointer (px) over billboard place/reposition hover; used to refresh preview after R. */
   private lastBillboardPointerClientX = 0;
   private lastBillboardPointerClientY = 0;
@@ -2781,6 +2847,8 @@ export class Game {
   private signboardHoverActiveId: string | null = null;
 
   private billboardSyncGen = 0;
+  /** What the last welcome said, empty after a later change. */
+  private billboardsWire = "";
   private readonly billboardRoots = new Map<string, THREE.Group>();
   private readonly billboardSpecs = new Map<string, BillboardState>();
   /**
@@ -2908,6 +2976,11 @@ export class Game {
    */
   private readonly prefabPlaceSuppressFloorKeys = new Set<string>();
   private prefabPlaceSuppressFootprintSig = "";
+  /** The ghost's blocks, `dx,dz,level` from the anchor to their look. */
+  private readonly prefabPlaceCells = new Map<string, string>();
+  private prefabReplaceMarks: PrefabReplaceMarks | null = null;
+  /** How many blocks the ghost at its current spot would take away, and where to say so. */
+  private prefabReplace: { count: number; x: number; y: number; z: number } | null = null;
   private billboardInteractGhost: THREE.Group | null = null;
   private billboardInteractGhostSig = "";
   private readonly billboardPreviewPlaceholderTex: THREE.CanvasTexture;
@@ -3099,12 +3172,7 @@ export class Game {
       opacity: 0.26,
       depthWrite: false,
     });
-    this.gateNeighborBadMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-    });
+    this.gateNeighborBadMat = createBadTileMaterial(0xef4444, 0.3);
     this.attentionMarkerPickCueGeom = new THREE.PlaneGeometry(0.92, 0.92);
     this.attentionMarkerPickCueMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -3127,12 +3195,7 @@ export class Game {
       opacity: 0.28,
       depthWrite: false,
     });
-    this.billboardFootprintPreviewInvalidMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0.32,
-      depthWrite: false,
-    });
+    this.billboardFootprintPreviewInvalidMat = createBadTileMaterial(0xef4444, 0.32);
     this.floorBrushPreviewGeom = new THREE.PlaneGeometry(0.92, 0.92);
     this.floorBrushPreviewValidMat = new THREE.MeshBasicMaterial({
       color: TERRAIN_TILE_EXTRA_COLOR,
@@ -3352,6 +3415,7 @@ export class Game {
     // the canvas (or missed canvas events) cannot leave stale entries in touchPointers.
     window.addEventListener("pointerup", this.onWindowTouchPointerEnd, true);
     window.addEventListener("pointercancel", this.onWindowTouchPointerEnd, true);
+    window.addEventListener("pointerdown", this.onWindowTouchPointerDown, true);
     document.addEventListener("visibilitychange", this.onDocumentVisibilityChange);
     window.addEventListener("pagehide", this.onWindowPageHide);
 
@@ -3386,7 +3450,7 @@ export class Game {
     miniappTargetUrl?: string;
   } | null {
     if (!this.selfMesh) return null;
-    const t = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const t = this.selfTile();
     const hit = pickBillboardVisitOnFootprintTile(
       t.x,
       t.y,
@@ -3433,6 +3497,9 @@ export class Game {
       blockKeysInChunk: (ck) => this.placedObjects.keysInChunk(ck),
       block: (key) => this.placedObjects.get(key),
       requestFrame: () => this.requestRender(),
+      requestAmbientFrame: () => {
+        this.ambientFrameWanted = true;
+      },
     };
   }
 
@@ -3443,16 +3510,16 @@ export class Game {
     this.requestRender(80);
   }
 
+  /** Tiles with something on them that the viewer's prefab can't replace. The server has the last word. */
+  setPrefabReplaceRule(rule: BuildTileRule | null): void {
+    this.prefabReplaceRule = rule;
+  }
+
   /** Session Replay: other players whose name tag stays off, by address. */
   setPlayersWithoutNameTag(addresses: ReadonlySet<string>): void {
     this.playersWithoutNameTag = addresses;
     this.refreshAllNameLabelScales();
     this.requestRender();
-  }
-
-  /** Tiles with something on them that the viewer's prefab can't replace. The server has the last word. */
-  setPrefabReplaceRule(rule: BuildTileRule | null): void {
-    this.prefabReplaceRule = rule;
   }
 
   /** Limits where this room can be built on (Land zones). Covers blocks, floor and stamps. */
@@ -3564,6 +3631,89 @@ export class Game {
       address && address === this.selfAddress ? this.selfMesh : this.others.get(address);
     if (!g) return null;
     return { x: g.position.x, y: g.position.y, z: g.position.z };
+  }
+
+  private readonly posedBlocks = new Map<string, { mesh: THREE.Object3D; index: number; rest: THREE.Matrix4 }>();
+
+  /**
+   * Lift, squash or widen one placed block for a moment, standing on its own bottom; null puts it
+   * back. Only drawn: walking and picking still use the block where it is.
+   */
+  poseBlock(key: string, pose: { lift?: number; tall?: number; wide?: number } | null): boolean {
+    let at = this.posedBlocks.get(key);
+    // Every change near a block builds its batch anew.
+    if (at && at.mesh.parent !== this.scene) {
+      this.posedBlocks.delete(key);
+      at = undefined;
+    }
+    if (!at) {
+      if (!pose) return true;
+      const own = this.blockMeshes.get(key);
+      if (own) {
+        own.updateMatrix();
+        at = { mesh: own, index: -1, rest: own.matrix.clone() };
+      } else {
+        for (const batch of this.instancedBlockMeshes) {
+          const index = (batch.userData["instancedBlockTileKeys"] as string[] | undefined)?.indexOf(key) ?? -1;
+          if (index < 0) continue;
+          at = { mesh: batch, index, rest: new THREE.Matrix4() };
+          batch.getMatrixAt(index, at.rest);
+          break;
+        }
+      }
+      if (!at) return false;
+      this.posedBlocks.set(key, at);
+    }
+    const meta = this.placedObjects.get(key);
+    const e = at.rest.elements;
+    const half = ((meta ? placedBlockHeight(meta) : BLOCK_SIZE) * this.blockVisualScale) / 2;
+    const { lift = 0, tall = 1, wide = 1 } = pose ?? {};
+    const [x, y, z] = [e[12]!, e[13]!, e[14]!];
+    // In world directions, so a turned or tipped block is squashed downwards too.
+    const m = new THREE.Matrix4()
+      .makeTranslation(x, y - half + lift, z)
+      .multiply(new THREE.Matrix4().makeScale(wide, tall, wide))
+      .multiply(new THREE.Matrix4().makeTranslation(-x, -(y - half), -z))
+      .multiply(at.rest);
+    if (at.index >= 0) {
+      const batch = at.mesh as THREE.InstancedMesh;
+      batch.setMatrixAt(at.index, pose ? m : at.rest);
+      batch.instanceMatrix.needsUpdate = true;
+    } else {
+      (pose ? m : at.rest).decompose(at.mesh.position, at.mesh.quaternion, at.mesh.scale);
+    }
+    if (!pose) this.posedBlocks.delete(key);
+    return true;
+  }
+
+  /** A loose copy of a placed block where it stands, for a goodbye; the caller removes it with `drop`. */
+  copyOfBlock(key: string): { object: THREE.Group; drop: () => void } | null {
+    const meta = this.placedObjects.get(key);
+    if (!meta || meta.gate || meta.teleporter || meta.signboardId || meta.unlockPad || meta.saleDisplayId) return null;
+    const [x, z, y = 0] = key.split(",").map(Number) as [number, number, number?];
+    const object = this.makeBlockMesh(meta, { inspectorPreview: true, tileX: x, tileZ: z, floorLayer: y });
+    object.position.set(x, y * BLOCK_SIZE + (this.obstacleHeight(meta) * this.blockVisualScale) / 2, z);
+    object.traverse((o) => {
+      o.userData["skipBlockPickAndBounds"] = true;
+      o.raycast = () => {};
+    });
+    return {
+      object,
+      drop: () => {
+        object.removeFromParent();
+        disposePlacedBlockGroupContents(object);
+      },
+    };
+  }
+
+  /** The mesh of a block that has one of its own (gold blocks do). */
+  ownBlockMesh(key: string): THREE.Group | null {
+    return this.blockMeshes.get(key) ?? null;
+  }
+
+  /** There is a floor tile and nothing stands on it. */
+  isBareFloor(x: number, z: number): boolean {
+    return this.walkableFloorTiles.has(`${x},${z}`) && !this.placedObjects.has(blockKey(x, z, 0));
   }
 
   /** Keep rendering for `ms` (room feature animations, effects). */
@@ -3734,13 +3884,11 @@ export class Game {
     return tiles;
   }
 
+  /** Where the server has us (`selfPlace`). */
   getSelfPosition(): { x: number; y: number; z: number } | null {
     if (!this.selfMesh) return null;
-    return {
-      x: this.selfMesh.position.x,
-      y: this.selfMesh.position.y,
-      z: this.selfMesh.position.z,
-    };
+    const { x, y, z } = this.selfPlace();
+    return { x, y, z };
   }
 
   getSelfScreenPosition(
@@ -4032,8 +4180,11 @@ export class Game {
      * Leave out for an instant cut (previews).
      */
     warp?: "room" | "sky";
+    /** `applyWelcomeFloorPayload` follows before the next frame: leave the floor to it. */
+    floorFollows?: boolean;
   }): void {
     this.captureRoomWarp(msg.warp);
+    this.floorDataPending = msg.floorFollows === true;
     this.markMinimapRoomChanged();
     const prevRoomId = this.roomId;
     this.roomId = msg.roomId;
@@ -4097,12 +4248,12 @@ export class Game {
     this.syncWorldcupGoals(normalizeRoomId(msg.roomId));
 
     this.rebuildDoorKeys();
-    this.clearMapWalk();
-    this.pathGoal = null;
-    this.pathPreviewGoal = null;
-    this.pendingGateAdjacentInteract = null;
-    this.lastTerrainPath = null;
+    this.dropWalks(normalizeRoomId(prevRoomId) === normalizeRoomId(this.roomId));
     this.selectedBlockKey = null;
+    // Neither a move nor a finger still down belongs to the next room: the same
+    // tile there holds another block.
+    this.cancelReposition();
+    this.clearPendingBuildPlace();
     this.selectionOutline.visible = false;
     this.teleporterLinkHighlight.visible = false;
     this.teleporterDraftDestHighlight.visible = false;
@@ -4113,23 +4264,9 @@ export class Game {
     this.tutorialMineHighlightRing.visible = false;
     this.clearTutorialAttentionCue();
     this.roomEntrySpawnPickHandler = null;
-    this.hideTrailImmediate();
-    this.beginPathFadeOut();
     this.clearCosmeticGallery();
     this.clearSaleDisplays();
-    // Drop prior-room path playback so hub sync can re-snap the camera look-at.
-    this.selfMoveOrder = null;
-    this.lastSelfPlayback = null;
-    this.selfTargetPos = null;
-    this.pendingRoomWelcomeSnap = true;
-    this.selfServerVx = 0;
-    this.selfServerVz = 0;
-    this.selfLastServerRecvMs = performance.now();
-    this.remoteMoveOrders.clear();
-    this.lastRemotePlayback.clear();
-    this.playbackServerNowMs = undefined;
-    this.playbackRecvLocalMs = undefined;
-    if (!roomUsesSpatialInterest(msg.roomBounds)) {
+    if (!roomUsesSpatialInterest(msg.roomBounds) && !this.floorDataPending) {
       this.syncWalkableFloorMeshes();
     }
     this.voxelTexts.setAll([]);
@@ -4141,6 +4278,63 @@ export class Game {
     if (normalizeRoomId(prevRoomId) === CANVAS_ROOM_ID && normalizeRoomId(this.roomId) !== CANVAS_ROOM_ID) {
       this.clearAllCanvasClaims();
     }
+  }
+
+  /**
+   * Back after a lost connection: can the room on screen stay up? Then the welcome only puts
+   * right what changed. Rooms that are loaded in areas or run a game of their own start anew.
+   */
+  canStayInRoom(msg: { roomId: string; roomBounds: RoomBounds; doors: readonly object[] }): boolean {
+    const id = normalizeRoomId(msg.roomId);
+    return (
+      id === normalizeRoomId(this.roomId) &&
+      (id === HUB_ROOM_ID || id === CHAMBER_ROOM_ID || usesPlayerRoomZoomCap(id)) &&
+      !isWildsRoomId(id) &&
+      !isOverspaceRoomId(id) &&
+      !roomUsesSpatialInterest(msg.roomBounds) &&
+      JSON.stringify([msg.roomBounds, msg.doors]) === JSON.stringify([this.roomBounds, this.doors]) &&
+      !this.roomChangePending &&
+      !this.isRoomWarping() &&
+      !this.isRoomHeld() &&
+      !this.streamPresentationActive
+    );
+  }
+
+  /** Instead of {@link applyRoomFromWelcome} when the room stays: only the walks start anew. */
+  stayInRoom(): void {
+    this.dropWalks(true);
+    this.refreshPathLine();
+  }
+
+  /** Everybody's walks end here: the welcome says where they all are. */
+  private dropWalks(sameRoom: boolean): void {
+    this.clearMapWalk();
+    const walk = this.walkAhead.route ?? this.selfMoveOrder ?? this.lastSelfPlayback;
+    const goal = this.unsentClick ?? walk?.path.at(-1);
+    const heard = !this.unsentClick && !this.walkAhead.waiting;
+    this.unsentClick = null;
+    this.walkToResume =
+      goal && this.selfMesh && sameRoom
+        ? { goal, from: this.selfMesh.position.clone(), heard }
+        : null;
+    this.walkAhead.reset();
+    this.pathGoal = null;
+    this.pathPreviewGoal = null;
+    this.pendingGateAdjacentInteract = null;
+    this.lastTerrainPath = null;
+    this.hideTrailImmediate();
+    this.beginPathFadeOut();
+    // Drop prior-room path playback so hub sync can re-snap the camera look-at.
+    this.selfMoveOrder = null;
+    this.lastSelfPlayback = null;
+    this.selfTargetPos = null;
+    this.pendingRoomWelcomeSnap = true;
+    this.selfServerVx = 0;
+    this.selfServerVz = 0;
+    this.selfLastServerRecvMs = performance.now();
+    this.remoteMoveOrders.clear();
+    this.lastRemotePlayback.clear();
+    this.playbackClock.reset();
   }
 
   /**
@@ -5106,6 +5300,7 @@ export class Game {
   }
 
   animateZoomFrustumTo(target: number, durationMs: number): void {
+    this.wheelZoomTarget = null;
     const max = this.telescopeHoldActive
       ? Math.max(this.effectiveZoomMax(), target)
       : this.effectiveZoomMax();
@@ -5237,6 +5432,7 @@ export class Game {
   }
 
   setZoomFrustumSize(size: number, persist = true): void {
+    this.wheelZoomTarget = null;
     if (this.zoomLocked && persist) return;
     const target =
       this.zoomLocked && this.zoomLockedFrustum !== null
@@ -6424,11 +6620,36 @@ export class Game {
     if (this.catalogPreviewActive) return;
     e.preventDefault();
     if (this.zoomLocked || this.streamPresentationActive) return;
-    const scale = Math.exp(-e.deltaY * 0.0015);
-    const next = this.frustumSize / scale;
-    this.setZoomFrustumSize(next);
+    const small = Math.abs(e.deltaY) < WHEEL_NOTCH_MIN;
+    if (e.ctrlKey && small) {
+      // A trackpad pinch: `deltaY` is 100 for every factor e between the fingers. Follow them 1:1.
+      this.setZoomFrustumSize(this.frustumSize * Math.exp(e.deltaY * 0.01));
+    } else {
+      const to = (this.wheelZoomTarget ?? this.frustumSize) * Math.exp(e.deltaY * 0.0015);
+      if (prefersReducedMotion() || (small && this.wheelZoomTarget === null)) {
+        this.setZoomFrustumSize(to);
+      } else {
+        // One notch of a mouse wheel is a big step: glide there.
+        const { min, max } = this.getZoomBounds();
+        this.wheelZoomTarget = Math.max(min, Math.min(max, to));
+      }
+    }
     this.requestRender(250);
   };
+
+  /** Where the mouse wheel is gliding to; null when it is there. */
+  private wheelZoomTarget: number | null = null;
+
+  private stepWheelZoom(dt: number): void {
+    const to = this.wheelZoomTarget;
+    if (to === null) return;
+    const from = this.frustumSize;
+    const next = to + (from - to) * Math.exp(-WHEEL_GLIDE_RATE * dt);
+    const there = Math.abs(next - to) < 0.02;
+    this.setZoomFrustumSize(there ? to : next);
+    // It stops early when the zoom cannot go on: locked, or the limits changed on the way.
+    if (!there && this.frustumSize !== from) this.wheelZoomTarget = to;
+  }
 
   private readonly onPointerUp = (e: PointerEvent): void => {
     this.requestRender(250);
@@ -6483,6 +6704,9 @@ export class Game {
       clearTimeout(this.selfEmojiTouchSession.timer);
       this.selfEmojiTouchSession = null;
       if (!isCancel) {
+        if (this.buildMode && !this.resolveWalkNavigationGoalAt(e.clientX, e.clientY)) {
+          this.showSelfRefusal(t("refused.ownTile"));
+        }
         this.tryExecuteWalkNavigationAt(e.clientX, e.clientY);
       }
     }
@@ -6493,6 +6717,9 @@ export class Game {
       clearTimeout(this.otherProfileTouchSession.timer);
       this.otherProfileTouchSession = null;
       if (!isCancel) {
+        if (this.buildMode && !this.resolveWalkNavigationGoalAt(e.clientX, e.clientY)) {
+          this.showSelfRefusal(t("refused.player"));
+        }
         this.tryExecuteWalkNavigationAt(e.clientX, e.clientY);
       }
     }
@@ -6506,7 +6733,9 @@ export class Game {
           Game.PENDING_WALK_CANCEL_DRAG_PX;
         this.clearPendingPrimaryWalk(slop);
         if (slop) {
-          if (!this.tryGateDoubleOpenAt(e.clientX, e.clientY)) {
+          if (p.act) {
+            p.act();
+          } else if (!this.tryGateDoubleOpenAt(e.clientX, e.clientY)) {
             this.tryExecuteWalkNavigationAt(e.clientX, e.clientY);
           }
         } else {
@@ -6554,16 +6783,21 @@ export class Game {
         /* ignore */
       }
       this.clearPlacementPreview();
-      if (!isCancel && e.button === 0) {
-        const t = this.tryBuildPlacementFloorTile(e.clientX, e.clientY);
-        const placeFn = this.placeBlockHandler;
-        if (
-          placeFn &&
-          t &&
-          t.x === pb.startTileX &&
-          t.z === pb.startTileZ
-        ) {
-          placeFn(t.x, t.z);
+      const aim = isCancel || e.button !== 0 ? null : this.buildAimAtLift(pb.aims, e);
+      if (aim && this.repositionFrom) {
+        this.commitRepositionAt(aim.clientX, aim.clientY);
+      } else if (aim?.tile) {
+        const { x, z } = aim.tile;
+        // A billboard has no ghost on touch, so it only goes where the finger landed.
+        const seen = !this.billboardPlacementPreview || (x === pb.startTileX && z === pb.startTileZ);
+        // Someone may have built there, or we may have walked on, while the finger was still.
+        if (seen && this.canBuildOn({ x, y: z }) && this.nextOpenLevelAt(x, z) === aim.level) {
+          this.placeBlockHandler?.(x, z);
+        }
+      } else if (aim && pb.refused) {
+        const dest = this.pickFloor(e.clientX, e.clientY);
+        if (dest?.x === pb.startTileX && dest.y === pb.startTileZ) {
+          this.sayCannotBuildAt(dest.x, dest.y);
         }
       }
     }
@@ -6681,6 +6915,13 @@ export class Game {
     };
   }
 
+  /** A second finger takes a block back, also when it lands on a button and not on the world. */
+  private readonly onWindowTouchPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === "touch" && e.pointerId !== this.pendingBuildPlace?.pointerId) {
+      this.clearPendingBuildPlace();
+    }
+  };
+
   private readonly onWindowTouchPointerEnd = (e: PointerEvent): void => {
     if (e.pointerType !== "touch") return;
     const canvas = this.renderer.domElement;
@@ -6775,7 +7016,7 @@ export class Game {
   }
 
   setTileClickHandler(
-    handler: ((x: number, z: number, layer?: 0 | 1) => void) | null
+    handler: ((x: number, z: number, layer?: 0 | 1, seq?: number) => boolean | void) | null
   ): void {
     this.tileClickHandler = handler;
   }
@@ -7238,20 +7479,16 @@ export class Game {
       placeRadiusBlocks: Number.isFinite(snapshot.placeRadiusBlocks)
         ? Number(snapshot.placeRadiusBlocks)
         : 5,
+      floorFollows: true,
     });
     this.setRoomSceneBackground({
       hueDeg: snapshot.roomBackgroundHueDeg ?? null,
       neutral: snapshot.roomBackgroundNeutral ?? null,
     });
-    const b = snapshot.roomBounds;
-    const centerX = Math.round((b.minX + b.maxX) / 2);
-    const centerZ = Math.round((b.minZ + b.maxZ) / 2);
     this.applyWelcomeFloorPayload({
       extraFloorTiles: snapshot.extraFloorTiles ?? [],
       baseFloorColorTiles: snapshot.baseFloorColorTiles ?? [],
       removedBaseFloorTiles: snapshot.removedBaseFloorTiles ?? [],
-      spawnX: centerX,
-      spawnZ: centerZ,
     });
     this.setObstacles(snapshot.obstacles ?? []);
     this.setSignboards(snapshot.signboards ?? []);
@@ -7395,7 +7632,7 @@ export class Game {
   /** True when self stands on the Sale Display's buy pad (+Z of the fixture). */
   isSelfOnSaleDisplayBuyPad(wire: SaleDisplayWire): boolean {
     if (!this.selfMesh) return false;
-    const stand = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const stand = this.selfTile();
     return isStandingOnSaleDisplayBuyPad(stand.x, stand.y, wire.x, wire.z);
   }
 
@@ -7405,7 +7642,7 @@ export class Game {
    */
   getStandingSaleDisplayBuyOffer(): SaleDisplayWire | null {
     if (!this.selfMesh) return null;
-    const stand = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const stand = this.selfTile();
     for (const { wire } of this.saleDisplayEntries.values()) {
       if (!wire.cosmeticSku || wire.bindInactive || !wire.presetId) continue;
       if (isStandingOnSaleDisplayBuyPad(stand.x, stand.y, wire.x, wire.z)) {
@@ -7572,17 +7809,22 @@ export class Game {
     createdBy: string;
     createdAt: number;
   } | null {
-    const blockHit = this.pickBlockKey(clientX, clientY);
-    if (blockHit) {
-      const onBlock = this.signboards.get(blockHit);
-      if (onBlock) return onBlock;
-    }
+    return this.signboardUnder(this.pickBlockKey(clientX, clientY, true), clientX, clientY);
+  }
+
+  /** Signboard of what was picked, or of the floor tile when nothing stands in front of it. */
+  private signboardUnder(blockHit: string | null, clientX: number, clientY: number) {
+    if (blockHit) return this.signboardOfBlock(blockHit);
     const floor = this.pickFloor(clientX, clientY);
-    if (floor) {
-      const onFloor = this.signboards.get(tileKey(floor.x, floor.y));
-      if (onFloor) return onFloor;
-    }
-    return null;
+    return (floor && this.signboards.get(tileKey(floor.x, floor.y))) ?? null;
+  }
+
+  /** Signboard a block is drawn as. Signs are kept by floor tile, picks name the block on it. */
+  private signboardOfBlock(key: string) {
+    const meta = this.placedObjects.get(key);
+    if (!meta?.signboardId || meta.claimable || meta.gate) return null;
+    const [x, z] = key.split(",").map(Number);
+    return this.signboards.get(tileKey(x!, z!)) ?? null;
   }
 
   /** Same as choosing "Mine" on the world tile context menu (NIM claim UI + server flow). */
@@ -7732,7 +7974,7 @@ export class Game {
     targetRoomDisplayName?: string;
   } | null {
     if (!this.selfMesh) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const here = this.selfTile();
     const m = this.topBlockAtTile(here.x, here.y)?.meta ?? null;
     const tp = m?.teleporter;
     if (!tp || ("pending" in tp && tp.pending) || !("targetRoomId" in tp)) {
@@ -7763,7 +8005,7 @@ export class Game {
     y: number;
   } | null {
     if (!this.selfMesh) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const here = this.selfTile();
     for (const [k, meta] of this.placedObjects) {
       const g = meta.gate;
       if (!g) continue;
@@ -7792,7 +8034,7 @@ export class Game {
     y: number;
   } | null {
     if (!this.selfMesh) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const here = this.selfTile();
     const neighbors: [number, number][] = [
       [here.x + 1, here.y],
       [here.x - 1, here.y],
@@ -8209,6 +8451,13 @@ export class Game {
     this.prefabPlaceHandler = handler;
   }
 
+  /** The tiles the chosen prefab covers when it is placed here. */
+  prefabTilesAt(anchorX: number, anchorZ: number): { x: number; z: number }[] {
+    const design = this.prefabPlaceDesign;
+    if (!design) return [];
+    return footprintTiles(anchorX, anchorZ, design.footprintW, design.footprintD, this.prefabPlaceYawSteps);
+  }
+
   isPrefabPlaceValidAt(anchorX: number, anchorZ: number): boolean {
     if (
       !this.prefabPlaceDesign ||
@@ -8220,14 +8469,7 @@ export class Game {
     ) {
       return false;
     }
-    const design = this.prefabPlaceDesign;
-    const tiles = footprintTiles(
-      anchorX,
-      anchorZ,
-      design.footprintW,
-      design.footprintD,
-      this.prefabPlaceYawSteps
-    );
+    const tiles = this.prefabTilesAt(anchorX, anchorZ);
     const b = this.walkBounds;
     const self = this.getSelfPosition();
     const radius = this.getPlaceRadiusBlocks();
@@ -8355,6 +8597,61 @@ export class Game {
 
   private clearPrefabPlaceSuppressFootprint(): void {
     this.syncPrefabPlaceSuppressFootprint(null);
+    this.syncPrefabReplaceMarks(null);
+  }
+
+  /** The prefab puts the same plain block back, so nothing is lost: also the case right after placing it. */
+  private prefabPutsBack(key: string, ax: number, az: number): boolean {
+    const meta = this.placedObjects.get(key)!;
+    if (
+      meta.locked || meta.claimable || meta.teleporter || meta.gate ||
+      meta.signboardId || meta.unlockPad || meta.saleDisplayId || meta.die
+    ) {
+      return false;
+    }
+    const [x, z, y] = key.split(",").map(Number) as [number, number, number];
+    const now = `${meta.passable}|${this.placementPreviewStyleSignature(meta)}`;
+    return this.prefabPlaceCells.get(`${x - ax},${z - az},${y}`) === now;
+  }
+
+  /** Marks each block that the ghost at this spot would take away, and counts them. */
+  private syncPrefabReplaceMarks(
+    tiles: readonly { x: number; z: number }[] | null
+  ): void {
+    const corner = tiles?.[0];
+    const keys =
+      tiles && corner
+        ? blocksOnTiles(this.placedObjects, tiles).filter((key) => !this.prefabPutsBack(key, corner.x, corner.z))
+        : [];
+    this.prefabReplace = null;
+    if (!tiles || keys.length === 0) {
+      this.prefabReplaceMarks?.show([]);
+      return;
+    }
+    const vis = this.blockVisualScale;
+    let top = 0;
+    const marks = keys.map((key) => {
+      const [x, z, y] = key.split(",").map(Number) as [number, number, number];
+      const h = Math.max(0.1, this.obstacleHeight(this.placedObjects.get(key)!) * vis);
+      top = Math.max(top, y * BLOCK_SIZE + h);
+      return { x, z, y: y * BLOCK_SIZE + h / 2, w: BLOCK_SIZE * vis, h };
+    });
+    for (const obs of this.prefabPlaceSnapshot?.obstacles ?? []) {
+      top = Math.max(top, (Math.floor(obs.y) + 1) * BLOCK_SIZE);
+    }
+    this.prefabReplaceMarks ??= new PrefabReplaceMarks(this.scene);
+    this.prefabReplaceMarks.show(marks);
+    const mid = (axis: "x" | "z") => tiles.reduce((sum, t) => sum + t[axis], 0) / tiles.length;
+    this.prefabReplace = { count: keys.length, x: mid("x"), y: top + 0.3, z: mid("z") };
+  }
+
+  /** For the HUD: the number of blocks a prefab would replace, with the viewport point above its ghost. */
+  getPrefabReplaceNote(): { count: number; x: number; y: number } | null {
+    const r = this.prefabReplace;
+    const at = r && this.getWorldScreenPosition(r.x, r.y, r.z);
+    if (!r || !at) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { count: r.count, x: rect.left + at.x, y: rect.top + at.y };
   }
 
   /** Hide placed blocks in the stamp footprint while the place preview is visible. */
@@ -8401,6 +8698,7 @@ export class Game {
     }
     this.clearPrefabPlaceMeshGhost();
     this.prefabPlaceMeshTemplateSig = sig;
+    this.prefabPlaceCells.clear();
     if (!design || !snap || snap.obstacles.length === 0) return;
 
     const group = new THREE.Group();
@@ -8415,6 +8713,10 @@ export class Game {
       );
       const yLevel = Math.max(0, Math.min(2, Math.floor(obs.y)));
       const meta = rotateObstacleProps(obs.props as BlockStyleProps, this.prefabPlaceYawSteps);
+      this.prefabPlaceCells.set(
+        `${dx},${dz},${yLevel}`,
+        `${meta.passable}|${this.placementPreviewStyleSignature(meta)}`
+      );
       const h = this.obstacleHeight(meta);
       const mesh = this.makeBlockMesh(meta, {
         ghost: true,
@@ -8478,6 +8780,7 @@ export class Game {
     this.syncBillboardFootprintHighlightTiles(tiles, valid);
     this.syncPrefabPlaceSuppressFootprint(tiles);
     this.rebuildPrefabPlaceMeshTemplate();
+    this.syncPrefabReplaceMarks(valid ? tiles : null);
     this.syncPrefabPlaceMeshAt(ax, az);
   }
 
@@ -8919,8 +9222,7 @@ export class Game {
       yawSteps
     );
     if (!this.selfMesh) return false;
-    const px = this.selfMesh.position.x;
-    const pz = this.selfMesh.position.z;
+    const { x: px, z: pz } = this.selfPlace();
     const R = this.placeRadiusBlocks;
     const here = snapFloorTile(px, pz);
     for (const { x, z } of tiles) {
@@ -8988,8 +9290,7 @@ export class Game {
       yawSteps
     );
     if (!this.selfMesh) return false;
-    const px = this.selfMesh.position.x;
-    const pz = this.selfMesh.position.z;
+    const { x: px, z: pz } = this.selfPlace();
     const R = this.placeRadiusBlocks;
     const here = snapFloorTile(px, pz);
     for (const { x, z } of newTiles) {
@@ -9190,7 +9491,7 @@ export class Game {
 
   isStandingAtPatronsBoard(): boolean {
     if (!this.selfMesh) return false;
-    const at = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const at = this.selfTile();
     const id = this.billboardIdForFloorTile(at.x, at.y, 0);
     return id !== null && this.billboardSpecs.get(id)?.billboardKind === PATRONS_BOARD_KIND;
   }
@@ -9480,7 +9781,12 @@ export class Game {
     this.teleporterLinkHighlight.visible = true;
   }
 
-  beginReposition(x: number, z: number, yLevel = 0): void {
+  /** False (and says so) for a block the player can't reach: the server would refuse the move. */
+  beginReposition(x: number, z: number, yLevel = 0): boolean {
+    if (!this.withinBuildReach(x, z)) {
+      this.showSelfPlayerActionMessage(t("buildDock.moveTooFar"));
+      return false;
+    }
     this.clearPlacementPreview();
     this.clearRepositionBillboardVisualState();
     this.repositionAttentionMarker = false;
@@ -9519,6 +9825,7 @@ export class Game {
       queueMicrotask(() => this.applyBillboardRepositionVisualDim(true, bb));
     }
     this.syncHighlightColor();
+    return true;
   }
 
   cancelReposition(): void {
@@ -9533,6 +9840,11 @@ export class Game {
 
   isRepositioning(): boolean {
     return this.repositionFrom !== null;
+  }
+
+  /** Stack level of the block being moved. */
+  getRepositionSourceLevel(): number {
+    return this.repositionSourceYLevel;
   }
 
   /**
@@ -9723,8 +10035,7 @@ export class Game {
     if (!this.moveBlockHandler) return false;
     const t = this.getSelectedBlockTile();
     if (!t) return false;
-    this.beginReposition(t.x, t.z, t.y);
-    return true;
+    return this.beginReposition(t.x, t.z, t.y);
   }
 
   setBuildMode(on: boolean): void {
@@ -9786,8 +10097,7 @@ export class Game {
 
   private tileWithinPlaceRadius(tx: number, tz: number): boolean {
     if (!this.selfMesh || this.placeRadiusBlocks <= 0) return false;
-    const px = this.selfMesh.position.x;
-    const pz = this.selfMesh.position.z;
+    const { x: px, z: pz } = this.selfPlace();
     const stand = snapFloorTile(px, pz);
     return (
       Math.abs(tx - stand.x) <= this.placeRadiusBlocks &&
@@ -9956,12 +10266,10 @@ export class Game {
     this.floorEyedropperHoverHandler?.(rgb);
   }
 
-  private tryFloorEyedropperSampleAt(clientX: number, clientY: number): boolean {
+  private tryFloorEyedropperSampleOn(dest: FloorTile): boolean {
     if (!this.floorEyedropperActive || this.roomEntrySpawnPickHandler) {
       return false;
     }
-    const dest = this.pickFloor(clientX, clientY);
-    if (!dest) return true;
     const rgb = this.getLogicalFloorPaintColorAt(dest.x, dest.y);
     if (rgb === null) return true;
     this.setFloorPlacementColorRgb(rgb);
@@ -9970,20 +10278,16 @@ export class Game {
   }
 
   /**
-   * Dynamic-room sky: neutral solid, hue tint, or default water when neither applies.
+   * Dynamic-room sky: a fixed color, a hue tint, or default water when neither applies.
    */
   setRoomSceneBackground(opts: {
     hueDeg?: number | null;
     neutral?: RoomBackgroundNeutral | null;
   }): void {
-    const n = opts.neutral;
+    const fixed = roomBackgroundFixedRgb(opts.neutral);
     const hueDeg = opts.hueDeg;
-    if (n === "black") {
-      this.roomSkyColor.setHex(0x070a0f);
-    } else if (n === "white") {
-      this.roomSkyColor.setHex(0xd4dce8);
-    } else if (n === "gray") {
-      this.roomSkyColor.setHex(0x2a313c);
+    if (fixed !== null) {
+      this.roomSkyColor.setHex(fixed);
     } else if (hueDeg == null || !Number.isFinite(Number(hueDeg))) {
       this.roomSkyColor.setHex(TERRAIN_WATER_COLOR);
     } else {
@@ -10008,22 +10312,17 @@ export class Game {
     this.scene.background = this.phaseInSkyColor;
   }
 
-  /**
-   * Dynamic-room sky tint from hue (degrees), or default water tone when null/undefined.
-   * Clears neutral tint (use {@link setRoomSceneBackground} to set neutrals).
-   */
-  setRoomSceneBackgroundHueDeg(hueDeg: number | null | undefined): void {
-    this.setRoomSceneBackground({ hueDeg, neutral: null });
+  /** The room color as it looks now, whichever way it is stored. */
+  getRoomSceneBackgroundRgb(): number {
+    return this.roomSkyColor.getHex();
   }
 
-  /** Welcome batch - one floor mesh pass for large spatial rooms (e.g. Pixel). */
+  /** Welcome batch - one floor mesh pass for everything in view. */
   applyWelcomeFloorPayload(opts: {
     extraFloorTiles?: readonly { x: number; z: number; colorRgb?: number }[];
     baseFloorColorTiles?: readonly { x: number; z: number; colorRgb?: number }[];
     removedBaseFloorTiles?: readonly { x: number; z: number }[];
     noWalkFloorTiles?: readonly { x: number; z: number }[];
-    spawnX: number;
-    spawnZ: number;
   }): void {
     this.markMinimapRoomChanged();
     this.extraFloorKeys.clear();
@@ -10055,17 +10354,12 @@ export class Game {
     for (const t of opts.noWalkFloorTiles ?? []) {
       this.noWalkFloorKeys.add(tileKey(t.x, t.z));
     }
-    if (roomUsesSpatialInterest(this.roomBounds)) {
-      const chunkKeys = interestChunksFromRect({
-        centerX: opts.spawnX,
-        centerZ: opts.spawnZ,
-        halfW: DEFAULT_INTEREST_HALF_TILES,
-        halfH: DEFAULT_INTEREST_HALF_TILES,
-      });
-      this.syncWalkableFloorChunkKeys(chunkKeys);
-    } else {
-      this.syncWalkableFloorMeshes();
+    // Tiles that went while the connection was lost.
+    for (const k of [...this.walkableFloorTiles.keys()]) {
+      if (!this.shouldShowWalkableFloorAtKey(k)) this.removeWalkableFloorMeshAtKey(k);
     }
+    this.syncWalkableFloorMeshes();
+    this.floorDataPending = false;
     this.refreshPathLine();
     this.syncPlacementRangeHints();
     this.syncNoWalkFloorCues();
@@ -10701,9 +10995,13 @@ export class Game {
 
   setBillboards(
     billboards: readonly BillboardState[],
-    opts?: { refreshRotationContent?: boolean }
+    opts?: { refreshRotationContent?: boolean; keepIfSame?: boolean }
   ): void {
     const refreshRotation = opts?.refreshRotationContent !== false;
+    // Building one again blanks it until its picture is there.
+    const wire = refreshRotation ? JSON.stringify(billboards) : "";
+    if (opts?.keepIfSame && wire === this.billboardsWire) return;
+    this.billboardsWire = wire;
     this.billboardSyncGen++;
     const gen = this.billboardSyncGen;
     const prevSelectedBb = this.selectedBillboardId;
@@ -10852,7 +11150,7 @@ export class Game {
     return new Promise((resolve, reject) => {
       const loader = new THREE.TextureLoader();
       loader.load(
-        this.resolveBillboardTextureUrl(url),
+        this.resolveBillboardTextureUrl(billboardPictureUrl(url)),
         (tex: THREE.Texture) => {
           tex.colorSpace = THREE.SRGBColorSpace;
           tex.needsUpdate = true;
@@ -11386,6 +11684,8 @@ export class Game {
     }[]
   ): void {
     this.markMinimapRoomChanged();
+    // Empty on the way into a room.
+    const before = [...this.placedObjects];
     this.placedObjects.clear();
     this.blockingTileKeys.clear();
     for (const t of tiles) {
@@ -11458,10 +11758,15 @@ export class Game {
         this.blockingTileKeys.add(tileKey(t.x, t.z));
       }
     }
+    const changed = before.filter(
+      ([k, was]) => JSON.stringify(was) !== JSON.stringify(this.placedObjects.get(k))
+    );
+    if (changed.length > 0) this.syncBlockMeshesForKeys(new Set(changed.map(([k]) => k)));
     this.syncBlockMeshes();
     this.refreshPathLine();
     this.refreshSelectionOutline();
     this.syncPlacementRangeHints();
+    this.refreshPrefabPlaceGhostPreview();
     this.markSceneMutation(`setObstacles:${tiles.length}`);
   }
 
@@ -11505,12 +11810,7 @@ export class Game {
             targetRoomDisplayName?: string;
             pairedPeerKey?: string;
           };
-      gate?: {
-        adminAddress: string;
-        authorizedAddresses: string[];
-        exitX: number;
-        exitZ: number;
-      };
+      gate?: BlockStyleProps["gate"];
       gateOpen?: { openedBy: string; untilMs: number };
       unlockPad?: {
         amountLuna: string;
@@ -11635,6 +11935,7 @@ export class Game {
       this.refreshPathLine();
       this.syncPlacementRangeHints();
     }
+    this.refreshPrefabPlaceGhostPreview();
     this.markSceneMutation(`applyObstaclesDelta:add${add.length}:remove${remove.length}`);
   }
 
@@ -11939,8 +12240,7 @@ export class Game {
       return;
     }
     const R = this.placeRadiusBlocks;
-    const px = this.selfMesh.position.x;
-    const pz = this.selfMesh.position.z;
+    const { x: px, z: pz } = this.selfPlace();
     const here = snapFloorTile(px, pz);
     const minX = Math.floor(px - R) - 1;
     const maxX = Math.ceil(px + R) + 1;
@@ -12080,6 +12380,14 @@ export class Game {
     return true;
   }
 
+  /** A build tap on a tile where nothing can go. */
+  private sayCannotBuildAt(x: number, z: number): void {
+    if (!this.selfMesh || !this.placeBlockHandler) return;
+    const here = this.selfTile();
+    const onOwnTile = here.x === x && here.y === z && !this.noBuildTile(x, z);
+    this.showSelfRefusal(t(onOwnTile ? "refused.ownTile" : "refused.here"));
+  }
+
   /**
    * Blocks stack at levels 0..{@link MAX_BLOCK_STACK_LEVEL} only (every write
    * clamps `y`), so per-tile questions are a few direct lookups instead of a
@@ -12133,19 +12441,7 @@ export class Game {
     clientX: number,
     clientY: number
   ): { x: number; z: number; y: number } | null {
-    if (!this.buildMode || !this.selfMesh || !this.placeBlockHandler) return null;
-    if (
-      this.teleporterDestPickHandler ||
-      this.buildFloorPickHandler ||
-      this.repositionFrom ||
-      this.billboardPlacementPreview ||
-      this.attentionMarkerToolActive ||
-      this.objectPrefabPlaceActive ||
-      this.objectPrefabSaveActive ||
-      this.selectedBillboardId
-    ) {
-      return null;
-    }
+    if (!this.stackingToolReady()) return null;
     if (!this.updateNdc(clientX, clientY)) return null;
     this.camera.updateMatrixWorld();
     this.camera.updateProjectionMatrix();
@@ -12171,14 +12467,11 @@ export class Game {
     }
     if (!key || !hit?.face) return null;
     const meta = this.placedObjects.get(key);
-    if (!meta || meta.ramp) return null;
+    if (!meta) return null;
     const [bx, bz, byRaw] = key.split(",").map(Number);
     if (!Number.isFinite(bx) || !Number.isFinite(bz)) return null;
     const by = Number.isFinite(byRaw) ? Math.floor(byRaw ?? 0) : 0;
-    if (this.billboardIdForFloorTile(bx!, bz!, by)) return null;
-    if (this.getTeleporterBlockKeyAtTile(bx!, bz!)) return null;
-    const top = this.topBlockAtTile(bx!, bz!);
-    if (!top || top.y !== by) return null;
+    if (this.topBlockAtTile(bx!, bz!)?.y !== by) return null;
     // Top face: world-space normal points up, or the hit sits at the block's top surface
     // (covers pyramid / sphere apexes whose faces slope).
     const m = new THREE.Matrix4();
@@ -12193,20 +12486,57 @@ export class Game {
       by * BLOCK_SIZE + this.obstacleHeight(meta) * this.blockVisualScale;
     const onTop = n.y > 0.6 || hit.point.y >= topY - 0.04 * BLOCK_SIZE;
     if (!onTop) return null;
-    const yOpen = this.nextOpenLevelAt(bx!, bz!);
+    const yOpen = this.openLevelOnTopOf(bx!, bz!);
+    return yOpen === null ? null : { x: bx!, z: bz!, y: yOpen };
+  }
+
+  /** False in the tool states that disable building on top of a block. */
+  private stackingToolReady(): boolean {
+    return (
+      this.buildMode &&
+      this.placeBlockHandler !== null &&
+      !this.teleporterDestPickHandler &&
+      !this.buildFloorPickHandler &&
+      !this.repositionFrom &&
+      !this.billboardPlacementPreview &&
+      !this.attentionMarkerToolActive &&
+      !this.objectPrefabPlaceActive &&
+      !this.objectPrefabSaveActive &&
+      !this.selectedBillboardId
+    );
+  }
+
+  /** The level a new block would take on top of the blocks on this tile, or null when none can go there. */
+  openLevelOnTopOf(x: number, z: number): number | null {
+    if (!this.stackingToolReady()) return null;
+    const top = this.topBlockAtTile(x, z);
+    if (!top || top.meta.ramp || !this.selfMesh) return null;
+    if (this.billboardIdForFloorTile(x, z, top.y)) return null;
+    if (this.getTeleporterBlockKeyAtTile(x, z)) return null;
+    const yOpen = this.nextOpenLevelAt(x, z);
     if (yOpen === null) return null;
-    if (this.noBuildTile(bx!, bz!)) return null;
+    if (this.noBuildTile(x, z)) return null;
     if (
       this.teleporterPlacementPreviewActive &&
-      !this.canPlaceTeleporterAtTile(bx!, bz!, yOpen)
+      !this.canPlaceTeleporterAtTile(x, z, yOpen)
     ) {
       return null;
     }
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    if (Math.hypot(here.x - bx!, here.y - bz!) > this.placeRadiusBlocks + 1e-6) {
+    const here = this.selfTile();
+    if (Math.hypot(here.x - x, here.y - z) > this.placeRadiusBlocks + 1e-6) {
       return null;
     }
-    return { x: bx!, z: bz!, y: yOpen };
+    return yOpen;
+  }
+
+  /**
+   * Touch: a tap on a block selects it, so building on top has a button in the selection
+   * toolbar. Same rules as a mouse click on the top face. Returns the level asked for.
+   */
+  buildOnTopOf(x: number, z: number): number | null {
+    const y = this.openLevelOnTopOf(x, z);
+    if (y !== null) this.placeBlockHandler?.(x, z);
+    return y;
   }
 
   /** Walkable floor tile (exists and not painted no-walk). Placed blocks are not considered. */
@@ -12307,22 +12637,26 @@ export class Game {
     if (this.billboardPlacementPreview) return null;
     if (this.pickBlockKey(clientX, clientY)) return null;
     const dest = this.pickFloor(clientX, clientY);
-    if (!dest || !this.tileWalkable(dest)) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    const dx = here.x - dest.x;
-    const dz = here.y - dest.y;
-    if (Math.hypot(dx, dz) > this.placeRadiusBlocks + 1e-6) return null;
-    const yOpen = this.nextOpenLevelAt(dest.x, dest.y);
-    if (yOpen === null) return null;
-    if (
-      this.teleporterPlacementPreviewActive &&
-      !this.canPlaceTeleporterAtTile(dest.x, dest.y, yOpen)
-    ) {
-      return null;
+    return dest && this.canBuildOn(dest) ? { x: dest.x, z: dest.y } : null;
+  }
+
+  /** Whether the tile takes a new block, or the billboard of the active tool. */
+  private canBuildOn(dest: FloorTile): boolean {
+    if (!this.tileWalkable(dest)) return false;
+    if (!this.withinBuildReach(dest.x, dest.y)) return false;
+    if (this.noBuildTile(dest.x, dest.y)) return false;
+    const here = this.selfTile();
+    if (here.x === dest.x && here.y === dest.y) return false;
+    if (this.billboardPlacementPreview) {
+      const orient = this.billboardPlacementKind ? "horizontal" : this.billboardPlacementDraft.orientation;
+      return this.isBillboardFootprintFreeForPlace(dest.x, dest.y, orient, 0);
     }
-    if (this.noBuildTile(dest.x, dest.y)) return null;
-    if (here.x === dest.x && here.y === dest.y) return null;
-    return { x: dest.x, z: dest.y };
+    const yOpen = this.nextOpenLevelAt(dest.x, dest.y);
+    if (yOpen === null) return false;
+    return (
+      !this.teleporterPlacementPreviewActive ||
+      this.canPlaceTeleporterAtTile(dest.x, dest.y, yOpen)
+    );
   }
 
   /**
@@ -12343,19 +12677,7 @@ export class Game {
       return null;
     if (this.pickBlockKey(clientX, clientY)) return null;
     const dest = this.pickFloor(clientX, clientY);
-    if (!dest || !this.tileWalkable(dest)) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    const dx = here.x - dest.x;
-    const dz = here.y - dest.y;
-    if (Math.hypot(dx, dz) > this.placeRadiusBlocks + 1e-6) return null;
-    if (this.noBuildTile(dest.x, dest.y)) return null;
-    if (here.x === dest.x && here.y === dest.y) return null;
-    const orient = this.billboardPlacementKind ? "horizontal" : this.billboardPlacementDraft.orientation;
-    const yaw = 0;
-    if (!this.isBillboardFootprintFreeForPlace(dest.x, dest.y, orient, yaw)) {
-      return null;
-    }
-    return { x: dest.x, z: dest.y };
+    return dest && this.canBuildOn(dest) ? { x: dest.x, z: dest.y } : null;
   }
 
   private tryBuildPlacementFloorTile(
@@ -12366,6 +12688,26 @@ export class Game {
       return this.tryBillboardAnchorPlacementTile(clientX, clientY);
     }
     return this.tryFloorBlockPlacementTile(clientX, clientY);
+  }
+
+  private buildAim(e: PointerEvent, tile: BuildAim["tile"]): BuildAim {
+    const level = tile && this.nextOpenLevelAt(tile.x, tile.z);
+    return { atMs: e.timeStamp, clientX: e.clientX, clientY: e.clientY, tile, level };
+  }
+
+  /** What the finger showed just before it lifted. Null when it slid off the floor or onto a button. */
+  private buildAimAtLift(aims: BuildAim[], e: PointerEvent): BuildAim | null {
+    const aim = aims.filter((a) => a.atMs <= e.timeStamp - Game.LIFT_ROLL_MS).at(-1) ?? aims[0]!;
+    const rolled = Math.hypot(e.clientX - aim.clientX, e.clientY - aim.clientY) <= Game.FINGER_REACH_PX;
+    return this.overOpenFloor(aim) && (rolled || this.overOpenFloor(e)) ? aim : null;
+  }
+
+  /** Whether a point on the screen is on the floor of the room, with no button or panel over it. */
+  private overOpenFloor({ clientX, clientY }: { clientX: number; clientY: number }): boolean {
+    const over = document.elementFromPoint?.(clientX, clientY);
+    if (over && over !== this.renderer.domElement) return false;
+    const floor = this.pickFloor(clientX, clientY);
+    return !!floor && this.tileWalkable(floor);
   }
 
   private clearPendingBuildPlace(): void {
@@ -12577,9 +12919,9 @@ export class Game {
     this.gateNeighborFrontHint = mk();
   }
 
-  private playerOccupiesFloorTile(tx: number, tz: number): boolean {
+  playerOccupiesFloorTile(tx: number, tz: number): boolean {
     if (this.selfMesh) {
-      const t = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+      const t = this.selfTile();
       if (t.x === tx && t.y === tz) return true;
     }
     for (const g of this.others.values()) {
@@ -12642,53 +12984,85 @@ export class Game {
     frontM.visible = true;
   }
 
-  /** Same validity as a generic obstacle move click (empty destination column, radius, hub). */
-  private tryGenericObstacleMoveHoverTile(
+  private withinBuildReach(x: number, z: number): boolean {
+    if (!this.selfMesh) return false;
+    const here = this.selfTile();
+    return Math.hypot(here.x - x, here.y - z) <= this.placeRadiusBlocks + 1e-6;
+  }
+
+  /** The tile a moved block may go to: the ghost and the click ask the same question. */
+  private tryObstacleMoveTile(
     clientX: number,
     clientY: number
   ): { x: number; z: number } | null {
-    if (
-      !this.selfMesh ||
-      !this.repositionFrom ||
-      this.repositionBillboardId ||
-      this.repositionGateHint
-    ) {
+    if (!this.selfMesh || !this.repositionFrom || this.repositionBillboardId) {
       return null;
     }
     const dest = this.pickFloor(clientX, clientY);
     if (!dest || !this.tileWalkable(dest)) return null;
     if (this.noBuildTile(dest.x, dest.y)) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    if (Math.hypot(here.x - dest.x, here.y - dest.y) > this.placeRadiusBlocks + 1e-6) {
-      return null;
-    }
-    if (here.x === dest.x && here.y === dest.y) return null;
+    if (!this.withinBuildReach(dest.x, dest.y)) return null;
+    if (this.playerOccupiesFloorTile(dest.x, dest.y)) return null;
     if (this.hasAnyBlockAtTile(dest.x, dest.y)) return null;
     return { x: dest.x, z: dest.y };
   }
 
-  private tryGateMoveHoverTile(
-    clientX: number,
-    clientY: number
-  ): { x: number; z: number } | null {
-    if (
-      !this.selfMesh ||
-      !this.repositionFrom ||
-      this.repositionBillboardId ||
-      !this.repositionGateHint
-    ) {
-      return null;
+  private previewRepositionAt(clientX: number, clientY: number): void {
+    if (this.repositionBillboardId) {
+      this.syncBillboardRepositionPreviews(clientX, clientY);
+    } else {
+      this.refreshGateNeighborTileHints(clientX, clientY, null);
     }
+  }
+
+  /** Sends the move when the tile can take it. Otherwise the move stays open for another try. */
+  private commitRepositionAt(clientX: number, clientY: number): void {
+    const from = this.repositionFrom;
+    if (!from || !this.selfMesh) return;
     const dest = this.pickFloor(clientX, clientY);
-    if (!dest || !this.tileWalkable(dest)) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    if (Math.hypot(here.x - dest.x, here.y - dest.y) > this.placeRadiusBlocks + 1e-6) {
-      return null;
+    if (!dest) return;
+    if (!this.tileWalkable(dest)) return;
+    if (this.buildTapRefused(dest.x, dest.y)) return;
+    if (this.noBuildTile(dest.x, dest.y)) return;
+    const here = this.selfTile();
+    if (here.x === dest.x && here.y === dest.y) return;
+    const bbId = this.repositionBillboardId;
+    if (bbId) {
+      const spec = this.billboardSpecs.get(bbId);
+      if (!spec) return;
+      const nAx = spec.anchorX + (dest.x - from.x);
+      const nAz = spec.anchorZ + (dest.y - from.y);
+      if (
+        !this.isBillboardFootprintValidForMove(
+          nAx,
+          nAz,
+          spec.orientation,
+          this.repositionDraftYaw,
+          bbId
+        )
+      ) {
+        return;
+      }
+      const sameCell = dest.x === from.x && dest.y === from.y;
+      if (!sameCell) {
+        const destTiles = billboardFootprintTilesXZ(
+          nAx,
+          nAz,
+          spec.orientation,
+          this.repositionDraftYaw
+        );
+        for (const t of destTiles) {
+          if (here.x === t.x && here.y === t.z) return;
+        }
+      }
+    } else if (
+      !this.repositionAttentionMarker &&
+      !this.tryObstacleMoveTile(clientX, clientY)
+    ) {
+      return;
     }
-    if (this.noBuildTile(dest.x, dest.y)) return null;
-    if (here.x === dest.x && here.y === dest.y) return null;
-    if (this.hasAnyBlockAtTile(dest.x, dest.y)) return null;
-    return { x: dest.x, z: dest.y };
+    this.moveBlockHandler?.(from.x, from.y, dest.x, dest.y);
+    this.cancelReposition();
   }
 
   private refreshGateNeighborTileHints(
@@ -12719,7 +13093,7 @@ export class Game {
     }
     if (this.repositionGateHint && this.repositionFrom && !this.repositionBillboardId) {
       this.clearRepositionObstacleGhost();
-      const hover = this.tryGateMoveHoverTile(clientX, clientY);
+      const hover = this.tryObstacleMoveTile(clientX, clientY);
       if (hover) {
         const preview = this.resolveGateRepositionPreviewAtHover(hover);
         if (preview) {
@@ -12739,7 +13113,7 @@ export class Game {
       this.selfMesh
     ) {
       this.clearRepositionGateGhost();
-      const hover = this.tryGenericObstacleMoveHoverTile(clientX, clientY);
+      const hover = this.tryObstacleMoveTile(clientX, clientY);
       const from = this.repositionFrom;
       const meta = this.placedObjects.get(
         blockKey(from.x, from.y, this.repositionSourceYLevel)
@@ -12972,7 +13346,7 @@ export class Game {
     if (this.buildMode) {
       const dest = this.pickFloor(clientX, clientY);
       if (!dest || !this.tileWalkable(dest)) return null;
-      const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+      const here = this.selfTile();
       const dx = here.x - dest.x;
       const dz = here.y - dest.y;
       const distance = Math.hypot(dx, dz);
@@ -12987,8 +13361,10 @@ export class Game {
       return { ft: dest, layer: 0 };
     }
 
-    const blockForWalk = this.pickBlockKey(clientX, clientY);
+    const blockForWalk = this.pickBlockKey(clientX, clientY, true);
     if (blockForWalk) {
+      const onto = this.walkOntoTileOf(blockForWalk);
+      if (onto) return { ft: onto, layer: 0 };
       const bm = this.placedObjects.get(blockForWalk);
       if (bm) {
         if (bm.claimable && bm.active && !bm.passable) {
@@ -13007,26 +13383,32 @@ export class Game {
             }
             return null;
           }
-          return { ft: { x: bx, y: bz }, layer: 1 };
+          return this.walkGoalAtBlock({ x: bx, y: bz });
         }
       }
     }
-    let dest = this.pickWalkableTile(clientX, clientY);
-    if (!dest) {
-      // Click-toward-tap: an off-tile / non-walkable click still walks to the nearest walkable
-      // tile under the cursor, so the player heads in the tapped direction.
-      const raw = this.pickFloorRaw(clientX, clientY);
-      if (raw) dest = this.nearestWalkableTileToWorld(raw.x, raw.z);
-      if (!dest) return null;
-    }
-    const k = tileKey(dest.x, dest.y);
-    if (
-      this.blockingTileKeys.has(k) &&
-      !this.selfPassableBlockingFloorTile(dest.x, dest.y)
-    ) {
-      return null;
-    }
-    return { ft: dest, layer: 0 };
+    const floor = this.pickFloor(clientX, clientY);
+    if (floor && this.floorTileNavigableForWalk(floor)) return { ft: floor, layer: 0 };
+    // The floor around a closed gate or a locked Unlock Pad answers like the thing itself.
+    const standing = floor && this.placedObjects.get(blockKey(floor.x, floor.y, 0));
+    if (standing?.gate || standing?.unlockPad) return null;
+    // Click-toward-tap: an off-tile / non-walkable click still walks to the nearest walkable
+    // tile under the cursor, so the player heads in the tapped direction.
+    const raw = this.pickFloorRaw(clientX, clientY);
+    const dest = raw && this.nearestWalkableTileToWorld(raw.x, raw.z);
+    return dest && { ft: dest, layer: 0 };
+  }
+
+  /**
+   * The tile a picked thing stands on, when it is something to walk onto or into: the light of a
+   * door or teleporter, a ramp, a block without collision. Not the floor seen behind it.
+   */
+  private walkOntoTileOf(key: string): FloorTile | null {
+    const meta = this.placedObjects.get(key);
+    if (meta ? !meta.passable && !meta.ramp : !this.doorMarkerMeshes.has(key)) return null;
+    const [x, z] = key.split(",").map(Number);
+    const tile: FloorTile = { x: x!, y: z! };
+    return this.floorTileNavigableForWalk(tile) ? tile : null;
   }
 
   /** Nearest walkable (non-blocked) tile to a world ground point, searched in expanding rings. */
@@ -13103,6 +13485,25 @@ export class Game {
   }
 
   /**
+   * Where a tap on a solid block walks to: onto it when a ramp leads there, else beside it. When
+   * there is no way at all, or nowhere closer to go, its top, so that the walk is refused.
+   */
+  private walkGoalAtBlock(block: FloorTile): { ft: FloorTile; layer: 0 | 1 } {
+    const top = { ft: block, layer: 1 as const };
+    const { x, y, z } = this.selfMesh!.position;
+    const here = snapFloorTile(x, z);
+    const moverCtx = this.pathfindMover();
+    const layer = inferStartLayerClient(x, z, y, this.placedObjects, moverCtx, this.roomId);
+    if (this.remainingTerrainPathForLine(here, layer, top, moverCtx)) return top;
+    if (Math.abs(here.x - block.x) + Math.abs(here.y - block.y) === 1) {
+      // Beside it already. On the way past it, the tap means "stop here".
+      return this.walkAhead.route || this.selfMoveOrder ? { ft: here, layer } : top;
+    }
+    const side = this.remainingTerrainPathForLine(here, layer, top, moverCtx, true)?.at(-1);
+    return side ? { ft: { x: side.x, y: side.z }, layer: side.layer } : top;
+  }
+
+  /**
    * Cardinal floor neighbor of a block with a valid path from the current pose; prefers shorter routes.
    */
   private findBestAdjacentStandForBlockClaim(
@@ -13117,13 +13518,7 @@ export class Game {
       { x: blockX, y: blockZ - 1 },
     ];
     const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    const moverCtx: PathfindMoverContext | null = this.selfAddress
-      ? {
-          address: this.selfAddress.replace(/\s+/g, "").toUpperCase(),
-          nowMs: Date.now(),
-          unlockedPadInstanceIds: this.unlockedPadInstanceIds,
-        }
-      : null;
+    const moverCtx = this.pathfindMover();
     const startLayer = inferStartLayerClient(
       this.selfMesh.position.x,
       this.selfMesh.position.z,
@@ -13235,6 +13630,7 @@ export class Game {
       this.pendingGateAdjacentInteract = null;
     }
     this.clearMapWalk();
+    this.unsentClick = null;
     this.pathGoal = goal;
     const outcome = this.refreshPathLine();
     if (outcome === "no_path") {
@@ -13259,14 +13655,107 @@ export class Game {
     if (outcome === "at_goal") {
       this.pathGoal = null;
       this.refreshPathLine();
-      return "at_goal";
+      // Walking on from here, a click on the tile being crossed means "stop here".
+      const end = (this.walkAhead.route ?? this.selfMoveOrder)?.path.at(-1);
+      if (!end || (end.x === goal.ft.x && end.z === goal.ft.y)) return "at_goal";
     }
-    if (goal.layer === 1) {
-      this.tileClickHandler(goal.ft.x, goal.ft.y, 1);
-    } else {
-      this.tileClickHandler(goal.ft.x, goal.ft.y, 0);
+    // Two routes can be equally short: take the one from this tile, as the server will.
+    if (this.pathLineCache?.idx) {
+      this.pathLineCache = null;
+      this.refreshPathLine();
+    }
+    const seq = this.serverAnswersClicks ? ++this.clickSeq : undefined;
+    const sent = this.tileClickHandler(goal.ft.x, goal.ft.y, goal.layer, seq);
+    if (sent === false) this.unsentClick = { x: goal.ft.x, z: goal.ft.y, layer: goal.layer };
+    if (sent && seq !== undefined && this.canWalkAhead()) {
+      const end = { x: goal.ft.x, z: goal.ft.y, layer: goal.layer };
+      const path = this.lastTerrainPath?.slice(1) ?? [end];
+      const walk = { address: this.selfAddress, path, speed: SERVER_PLAYER_MOVE_SPEED };
+      this.walkAhead.start(walk, this.selfMesh.position, seq, performance.now());
+      this.requestRender(400);
     }
     return "sent";
+  }
+
+  /** Whether the server will answer a click with the walk we expect. */
+  private canWalkAhead(): boolean {
+    const tag = this.mosquitoTagSnap?.phase ?? "idle";
+    return (
+      this.serverAnswersClicks &&
+      !this.lastClickRefused &&
+      !this.isWorldcupFreeMoveRoom() &&
+      normalizeRoomId(this.roomId) !== CANVAS_ROOM_ID &&
+      !isWildsRoomId(normalizeRoomId(this.roomId)) &&
+      !roomUsesSpatialInterest(this.roomBounds) &&
+      !this.roomChangePending &&
+      !this.selfPlayerSnapshot?.frozen &&
+      (tag === "idle" || tag === "calling") &&
+      // The avatar trails a walk that it did not start itself, so the server is further along.
+      (this.walkAhead.route !== null || !this.selfMoveOrder)
+    );
+  }
+
+  setServerAnswersClicks(on: boolean): void {
+    this.serverAnswersClicks = on;
+  }
+
+  applyMoveAck(msg: MoveAckWire): void {
+    this.lastClickRefused = msg.walkId === undefined;
+    if (!this.selfTargetPos) return;
+    if (!this.walkAhead.answer(msg, this.serverSelf(this.selfTargetPos), performance.now())) {
+      this.pathGoal = null;
+    }
+    this.requestRender(400);
+  }
+
+  private serverSelf(pose: THREE.Vector3): ServerSelf {
+    return {
+      pose,
+      walking: this.selfMoveOrder !== null,
+      walk: this.selfMoveOrder ?? this.lastSelfPlayback,
+    };
+  }
+
+  /**
+   * Where the server has us. The avatar can be ahead of it (`WalkAhead`), so everything the server
+   * checks by our place goes by this one.
+   */
+  private selfPlace(): THREE.Vector3 {
+    return this.walkAhead.active && this.selfTargetPos
+      ? this.selfTargetPos
+      : this.selfMesh!.position;
+  }
+
+  /** Put the avatar where the server has us. One that walks ahead slides there by itself. */
+  private placeSelfMesh(x: number, y: number, z: number): void {
+    if (!this.walkAhead.active) this.selfMesh?.position.set(x, y, z);
+  }
+
+  private selfTile(): FloorTile {
+    const { x, z } = this.selfPlace();
+    return snapFloorTile(x, z);
+  }
+
+  /**
+   * After a reconnect: the server ended our walk when the connection was lost, or never heard of
+   * it. Ask for the rest of it and go on from where the avatar is, instead of jumping back. From
+   * too far away it does jump, and then only a click that the server never heard of still counts.
+   */
+  resumeWalk(): void {
+    const r = this.walkToResume;
+    this.walkToResume = null;
+    if (!r || !this.selfMesh || !this.selfTargetPos || !this.canWalkAhead()) return;
+    const { x, z } = this.selfTargetPos;
+    const reach = (SKIP_MAX_MS / 1000) * SERVER_PLAYER_MOVE_SPEED;
+    if (Math.hypot(r.goal.x - x, r.goal.z - z) < 0.5) return;
+    const far = Math.hypot(r.from.x - x, r.from.z - z) > reach;
+    if (far && r.heard) return;
+    const ft = { x: r.goal.x, y: r.goal.z };
+    const goal = { ft, layer: r.goal.layer, suppressCantMoveMessage: true };
+    if (this.commitResolvedWalkGoal(goal) !== "sent" || !this.walkAhead.active || far) return;
+    this.walkAhead.goOnFrom(r.from, performance.now());
+    this.selfMesh.position.copy(r.from);
+    this.snapCameraToSelf(r.from.x, r.from.y, r.from.z);
   }
 
   private tryRemoveFloorTileAt(x: number, z: number): boolean {
@@ -13431,6 +13920,23 @@ export class Game {
     this.syncFloorHoverVisuals(tiles);
   }
 
+  private useFloorToolOn(dest: FloorTile): void {
+    if (!this.floorExpandMode) return;
+    if (this.roomEntrySpawnPickHandler) {
+      if (!this.tileWalkable(dest)) return;
+      const fn = this.roomEntrySpawnPickHandler;
+      this.roomEntrySpawnPickHandler = null;
+      fn(dest.x, dest.y);
+      return;
+    }
+    if (this.tryFloorEyedropperSampleOn(dest)) return;
+    if (Game.isDesktopFinePointer()) {
+      this.tryPlaceFloorTileAt(dest.x, dest.y);
+    } else {
+      this.tryFloorExpandToggleAt(dest.x, dest.y);
+    }
+  }
+
   /** Touch / coarse pointer: same tile toggles place vs remove. */
   private tryFloorExpandToggleAt(x: number, z: number): void {
     if (this.noWalkFloorBrushActive) {
@@ -13454,8 +13960,8 @@ export class Game {
 
   /**
    * Run walk / path request from a screen point (typically pointerup client coords).
-   * Active claimable-block mining is started on pointerdown (primary click on the block or
-   * context menu Mine), not from this deferred walk path.
+   * Active claimable-block mining is started by `mineTappedBlock` (primary click on the block) or
+   * the context menu Mine, not from this deferred walk path.
    */
   private tryExecuteWalkNavigationAt(clientX: number, clientY: number): void {
     if (this.streamObserverMode) return;
@@ -13846,8 +14352,7 @@ export class Game {
   /** Orthogonal to the gate column and within build / interact radius (matches prior double-open). */
   private selfWithinGateInteractRange(bx: number, bz: number): boolean {
     if (!this.selfMesh) return false;
-    const px = this.selfMesh.position.x;
-    const pz = this.selfMesh.position.z;
+    const { x: px, z: pz } = this.selfPlace();
     if (!isOrthogonallyAdjacentToFloorTile(px, pz, bx, bz)) return false;
     const dx = px - bx;
     const dz = pz - bz;
@@ -14055,16 +14560,22 @@ export class Game {
     return out;
   }
 
-  private pickBlockKey(clientX: number, clientY: number): string | null {
+  /**
+   * @param asSeen For taps in the world, not for building: the light of a door counts too (it
+   * answers with the door's `tileKey`), and the faint top of any light does not.
+   */
+  private pickBlockKey(clientX: number, clientY: number, asSeen = false): string | null {
     if (!this.updateNdc(clientX, clientY)) return null;
     this.camera.updateMatrixWorld();
     this.camera.updateProjectionMatrix();
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const roots = this.collectPlacedBlockPickRoots();
+    if (asSeen) roots.push(...this.doorMarkerMeshes.values());
     const hits = this.raycaster.intersectObjects(roots, true);
     for (const h of hits) {
       const instanced = tileKeyFromInstancedPick(h.object, h.instanceId);
       if (instanced) return instanced;
+      if (asSeen && h.object.userData["portalLight"] && h.point.y > TERRAIN_TILE_DOOR_MARKER_TAP_HEIGHT) continue;
       let o: THREE.Object3D | null = h.object;
       while (o) {
         const k = o.userData["tileKey"] as string | undefined;
@@ -14073,6 +14584,52 @@ export class Game {
       }
     }
     return null;
+  }
+
+  /**
+   * Signs and active mining blocks are small under a finger. A touch also reaches one within
+   * 22 px of its middle (a 44 px target) when that is nearer than the middle of the floor tile or
+   * plain block the finger is on. Never one whose middle is hidden, and never away from something
+   * that has its own answer to a tap.
+   */
+  private pickBlockKeyForFinger(clientX: number, clientY: number): string | null {
+    const hit = this.pickBlockKey(clientX, clientY, true);
+    const on = hit ? this.placedObjects.get(hit) : null;
+    if (hit && (!on || on.signboardId || on.claimable || on.teleporter || on.gate || on.unlockPad)) return hit;
+    const floor = this.pickFloor(clientX, clientY);
+    if (!floor) return hit;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const screenAt = (x: number, y: number, z: number): { x: number; y: number; dist: number } => {
+      const p = this.getWorldScreenPosition(x, y, z)!;
+      const at = { x: p.x + rect.left, y: p.y + rect.top };
+      return { ...at, dist: Math.hypot(at.x - clientX, at.y - clientY) };
+    };
+    const middleOf = (key: string, meta: BlockStyleProps): ReturnType<typeof screenAt> => {
+      const [x, z, level] = key.split(",").map(Number);
+      const h = meta.signboardId ? SIGNPOST_MIDDLE_Y : this.obstacleHeight(meta) / 2;
+      return screenAt(x!, level! * BLOCK_SIZE + h, z!);
+    };
+    let best = hit;
+    let bestDist = Game.FINGER_REACH_PX;
+    if (hit && on) bestDist = Math.min(bestDist, middleOf(hit, on).dist);
+    else if (this.floorTileNavigableForWalk(floor)) bestDist = Math.min(bestDist, screenAt(floor.x, 0, floor.y).dist);
+    // The top of a stack is drawn up to two tiles away from the floor it stands on.
+    for (let x = floor.x - 3; x <= floor.x + 3; x++) {
+      for (let z = floor.y - 3; z <= floor.y + 3; z++) {
+        for (let level = 0; level <= MAX_BLOCK_STACK_LEVEL; level++) {
+          const key = blockKey(x, z, level);
+          const meta = this.placedObjects.get(key);
+          if (!meta || !(meta.signboardId || (meta.claimable && meta.active && !meta.passable))) continue;
+          const mid = middleOf(key, meta);
+          if (mid.dist >= bestDist) continue;
+          const seen = this.pickBlockKey(mid.x, mid.y, true);
+          if (seen && seen !== key) continue;
+          bestDist = mid.dist;
+          best = key;
+        }
+      }
+    }
+    return best;
   }
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -14178,9 +14735,17 @@ export class Game {
     }
     if (
       this.pendingBuildPlace &&
+      this.repositionFrom &&
+      e.pointerId === this.pendingBuildPlace.pointerId
+    ) {
+      this.previewRepositionAt(e.clientX, e.clientY);
+      this.pendingBuildPlace.aims.push(this.buildAim(e, null));
+    } else if (
+      this.pendingBuildPlace &&
       e.pointerId === this.pendingBuildPlace.pointerId
     ) {
       const t = this.tryBuildPlacementFloorTile(e.clientX, e.clientY);
+      this.pendingBuildPlace.aims.push(this.buildAim(e, t));
       let placeForHints: { x: number; z: number } | null = null;
       if (t && !this.billboardPlacementPreview) {
         if (this.attentionMarkerToolActive) {
@@ -14221,24 +14786,18 @@ export class Game {
       const dPrev = this.pinchLastDistancePx;
       const anglePrev = this.touchTwistPrevAngleRad;
       const angleValid = this.touchTwistPrevAngleValid;
+      if (!angleValid) this.touchTwoFingerStart = geom;
+      const start = this.touchTwoFingerStart ?? geom;
 
       if (dPrev > 1e-3 && angleValid) {
         const angleDelta = Game.touchAngleDeltaRad(anglePrev, angle);
-        const dRel = Math.abs(d - dPrev) / Math.max(d, dPrev, 48);
-        const aAbs = Math.abs(angleDelta);
 
         if (this.touchTwoFingerMode === null) {
-          if (
-            aAbs > Game.TOUCH_TWIST_COMMIT_RAD &&
-            aAbs > dRel * Game.TOUCH_TWIST_VS_PINCH_RATIO
-          ) {
-            this.touchTwoFingerMode = "rotate";
-            this.cameraOrbitEase = null;
-          } else if (
-            dRel > Game.TOUCH_PINCH_COMMIT_REL &&
-            dRel > aAbs / Game.TOUCH_TWIST_VS_PINCH_RATIO
-          ) {
-            this.touchTwoFingerMode = "pinch";
+          const apart = Math.abs(d - start.dist);
+          const around = Math.abs(Game.touchAngleDeltaRad(start.angleRad, angle)) * d;
+          if (Math.max(apart, around) > Game.TOUCH_TWO_FINGER_COMMIT_PX) {
+            this.touchTwoFingerMode =
+              around > apart * Game.TOUCH_TWIST_VS_PINCH_RATIO ? "rotate" : "pinch";
             this.cameraOrbitEase = null;
           }
         }
@@ -14415,7 +14974,9 @@ export class Game {
       return;
     }
 
-    const blockHit = this.pickBlockKey(e.clientX, e.clientY);
+    const blockHit = this.pickBlockKey(e.clientX, e.clientY, true);
+    const signboard = this.signboardUnder(blockHit, e.clientX, e.clientY);
+    this.signboardHoverHandler?.(signboard);
     if (blockHit) {
       const meta = this.placedObjects.get(blockHit);
       if (meta && !meta.passable && !meta.ramp) {
@@ -14429,36 +14990,65 @@ export class Game {
           bz!
         );
         this.blockTopHighlight.visible = true;
-
-        const signboard = this.signboards.get(blockHit);
-        if (signboard) {
-          this.signboardHoverHandler?.(signboard);
-        } else {
-          this.signboardHoverHandler?.(null);
-        }
         return;
       }
     }
     this.blockTopHighlight.visible = false;
-    const p = this.pickWalkableTile(e.clientX, e.clientY);
+    const p =
+      (blockHit && this.walkOntoTileOf(blockHit)) || this.pickWalkableTile(e.clientX, e.clientY);
     if (!p) {
       this.tileHighlight.visible = false;
       this.hideDefaultTileHoverOutline();
-      this.signboardHoverHandler?.(null);
       return;
     }
-    
-    // Check if hovering over a signboard floor tile
-    const k = tileKey(p.x, p.y);
-    const signboard = this.signboards.get(k);
-    if (signboard) {
-      this.signboardHoverHandler?.(signboard);
-    } else {
-      this.signboardHoverHandler?.(null);
-    }
-    
     this.showDefaultTileHoverOutline(p.x, p.y);
   };
+
+  /**
+   * Runs `act` now for a mouse. For a finger it waits for the lift like a walk does, so what
+   * cancels a walk (a drag, a second finger, a menu that opens) cancels this too.
+   */
+  private actOnTap(e: PointerEvent, act: () => void): void {
+    if (e.pointerType !== "touch") return act();
+    this.pendingPrimaryWalk = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, act };
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Starts mining the block, after walking there if needed, or says that it is empty. */
+  private mineTappedBlock(key: string): void {
+    const bm = this.placedObjects.get(key);
+    if (!bm?.claimable) return;
+    const [bx, bz, byRaw] = key.split(",").map(Number);
+    if (!bm.active) {
+      this.showSelfPlayerActionMessage("There's no NIM left here :(");
+      this.mineCooldownAttemptHandler?.();
+      if (Number.isFinite(bx) && Number.isFinite(bz)) {
+        this.reportMovementWatchIntent({
+          x: bx!,
+          z: bz!,
+          layer: 0,
+          reason: "mine_empty",
+        });
+      }
+      return;
+    }
+    if (!this.claimBlockHandler) return;
+    const by = Number.isFinite(byRaw)
+      ? Math.max(0, Math.min(2, Math.floor(byRaw!)))
+      : 0;
+    const pos = this.getSelfPosition();
+    const adjacent = !!(
+      pos && isOrthogonallyAdjacentToFloorTile(pos.x, pos.z, bx!, bz!)
+    );
+    const claimIntent = adjacent
+      ? "direct_adjacent_click"
+      : "world_ctx_auto_walk";
+    this.performClaimBlockAtWorld(bx!, bz!, by, { claimIntent });
+  }
 
   private onPointerDown = (e: PointerEvent): void => {
     if (this.catalogPreviewActive || this.roomChangePending) return;
@@ -14648,39 +15238,19 @@ export class Game {
     }
 
     // Check for signboard interaction first (especially important for mobile)
+    let tappedKey: string | null = null;
     if (!this.buildMode && !this.floorExpandMode) {
-      let signboardClicked = false;
-      
-      // Check if clicking on a signboard block
-      const blockHit = this.pickBlockKey(e.clientX, e.clientY);
-      if (blockHit) {
-        const signboard = this.signboards.get(blockHit);
-        if (signboard) {
-          // Show signboard message
-          this.signboardHoverHandler?.(signboard);
-          signboardClicked = true;
-        }
-      }
-      
-      // Check if clicking on a signboard floor tile
-      if (!signboardClicked) {
-        const floorTile = this.pickFloor(e.clientX, e.clientY);
-        if (floorTile) {
-          const k = tileKey(floorTile.x, floorTile.y);
-          const signboard = this.signboards.get(k);
-          if (signboard) {
-            // Show signboard message
-            this.signboardHoverHandler?.(signboard);
-            signboardClicked = true;
-          }
-        }
-      }
-      
+      tappedKey =
+        e.pointerType === "touch"
+          ? this.pickBlockKeyForFinger(e.clientX, e.clientY)
+          : this.pickBlockKey(e.clientX, e.clientY, true);
+      const signboard = this.signboardUnder(tappedKey, e.clientX, e.clientY);
       // If a signboard was clicked, don't proceed with movement
-      if (signboardClicked) {
+      if (signboard) {
+        this.signboardHoverHandler?.(signboard);
         return;
       }
-      
+
       // If tapping elsewhere and not on a signboard, dismiss any open tooltip
       if (e.pointerType === "touch") {
         this.signboardHoverHandler?.(null);
@@ -14689,22 +15259,7 @@ export class Game {
 
     if (this.floorExpandMode) {
       const dest = this.pickFloor(e.clientX, e.clientY);
-      if (!dest) return;
-      if (this.roomEntrySpawnPickHandler) {
-        if (!this.tileWalkable(dest)) return;
-        const fn = this.roomEntrySpawnPickHandler;
-        this.roomEntrySpawnPickHandler = null;
-        fn(dest.x, dest.y);
-        return;
-      }
-      if (this.tryFloorEyedropperSampleAt(e.clientX, e.clientY)) {
-        return;
-      }
-      if (Game.isDesktopFinePointer()) {
-        this.tryPlaceFloorTileAt(dest.x, dest.y);
-      } else {
-        this.tryFloorExpandToggleAt(dest.x, dest.y);
-      }
+      if (dest) this.actOnTap(e, () => this.useFloorToolOn(dest));
       return;
     }
 
@@ -14802,50 +15357,24 @@ export class Game {
             }
             return;
           }
-          const dest = this.pickFloor(e.clientX, e.clientY);
-          if (!dest) return;
-          if (!this.tileWalkable(dest)) return;
-          if (this.noBuildTile(dest.x, dest.y)) return;
-          const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-          if (here.x === dest.x && here.y === dest.y) return;
-          const from = this.repositionFrom;
-          const bbId = this.repositionBillboardId;
-          if (bbId) {
-            const spec = this.billboardSpecs.get(bbId);
-            if (!spec) return;
-            const nAx = spec.anchorX + (dest.x - from.x);
-            const nAz = spec.anchorZ + (dest.y - from.y);
-            if (
-              !this.isBillboardFootprintValidForMove(
-                nAx,
-                nAz,
-                spec.orientation,
-                this.repositionDraftYaw,
-                bbId
-              )
-            ) {
-              return;
+          if (e.pointerType === "touch") {
+            // As with placing: a ghost while the finger is down, and a second finger (zoom) takes it back.
+            this.clearPendingBuildPlace();
+            this.pendingBuildPlace = {
+              pointerId: e.pointerId,
+              startTileX: 0,
+              startTileZ: 0,
+              aims: [this.buildAim(e, null)],
+            };
+            try {
+              this.renderer.domElement.setPointerCapture(e.pointerId);
+            } catch {
+              /* ignore */
             }
-            const sameCell = dest.x === from.x && dest.y === from.y;
-            if (!sameCell) {
-              const destTiles = billboardFootprintTilesXZ(
-                nAx,
-                nAz,
-                spec.orientation,
-                this.repositionDraftYaw
-              );
-              for (const t of destTiles) {
-                if (here.x === t.x && here.y === t.z) return;
-              }
-            }
-          } else if (
-            !this.repositionAttentionMarker &&
-            this.hasAnyBlockAtTile(dest.x, dest.y)
-          ) {
+            this.previewRepositionAt(e.clientX, e.clientY);
             return;
           }
-          this.moveBlockHandler(from.x, from.y, dest.x, dest.y);
-          this.cancelReposition();
+          this.commitRepositionAt(e.clientX, e.clientY);
           return;
         }
       }
@@ -14878,7 +15407,7 @@ export class Game {
           return;
         }
         // Tool active: do not select co-occupant blocks; place (or walk) instead.
-        const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+        const here = this.selfTile();
         const dest = this.pickFloor(e.clientX, e.clientY);
         if (dest) {
           const dx = here.x - dest.x;
@@ -14961,7 +15490,7 @@ export class Game {
       if (!this.tileWalkable(dest)) return;
       
       // Check if click is within build radius - if not, trigger movement instead
-      const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+      const here = this.selfTile();
       const dx = here.x - dest.x;
       const dz = here.y - dest.y;
       const distance = Math.hypot(dx, dz);
@@ -14991,7 +15520,21 @@ export class Game {
       if (this.buildTapRefused(dest.x, dest.y)) return;
       
       const placeT = this.tryBuildPlacementFloorTile(e.clientX, e.clientY);
-      if (!placeT) return;
+      if (!placeT) {
+        if (e.pointerType !== "touch") {
+          this.sayCannotBuildAt(dest.x, dest.y);
+          return;
+        }
+        this.clearPendingBuildPlace();
+        this.pendingBuildPlace = {
+          pointerId: e.pointerId,
+          startTileX: dest.x,
+          startTileZ: dest.y,
+          refused: true,
+          aims: [this.buildAim(e, null)],
+        };
+        return;
+      }
       const teleporterKey = this.getTeleporterBlockKeyAtTile(
         placeT.x,
         placeT.z
@@ -15011,6 +15554,7 @@ export class Game {
           pointerId: e.pointerId,
           startTileX: placeT.x,
           startTileZ: placeT.z,
+          aims: [this.buildAim(e, placeT)],
         };
         try {
           this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -15073,41 +15617,12 @@ export class Game {
       return;
     }
 
-    const blockForWalk = this.pickBlockKey(e.clientX, e.clientY);
-    if (blockForWalk) {
-      const bm = this.placedObjects.get(blockForWalk);
+    if (tappedKey) {
+      const bm = this.placedObjects.get(tappedKey);
       if (bm) {
         if (bm.claimable && !bm.passable) {
-          if (!bm.active) {
-            this.showSelfPlayerActionMessage("There's no NIM left here :(");
-            this.mineCooldownAttemptHandler?.();
-            const [ex, ez] = blockForWalk.split(",").map(Number);
-            if (Number.isFinite(ex) && Number.isFinite(ez)) {
-              this.reportMovementWatchIntent({
-                x: ex!,
-                z: ez!,
-                layer: 0,
-                reason: "mine_empty",
-              });
-            }
-            return;
-          }
-          if (this.claimBlockHandler) {
-            const [bx, bz, byRaw] = blockForWalk.split(",").map(Number);
-            const by = Number.isFinite(byRaw)
-              ? Math.max(0, Math.min(2, Math.floor(byRaw!)))
-              : 0;
-            const pos = this.getSelfPosition();
-            const adjacent = !!(
-              pos &&
-              isOrthogonallyAdjacentToFloorTile(pos.x, pos.z, bx!, bz!)
-            );
-            const claimIntent = adjacent
-              ? "direct_adjacent_click"
-              : "world_ctx_auto_walk";
-            this.performClaimBlockAtWorld(bx!, bz!, by, { claimIntent });
-            return;
-          }
+          const key = tappedKey;
+          this.actOnTap(e, () => this.mineTappedBlock(key));
           return;
         }
         // Normal block walking logic (on pointerup)
@@ -15128,16 +15643,7 @@ export class Game {
         }
       }
     }
-    const dest = this.pickWalkableTile(e.clientX, e.clientY);
-    if (!dest) return;
     if (!this.tileClickHandler) return;
-    const k = tileKey(dest.x, dest.y);
-    if (
-      this.blockingTileKeys.has(k) &&
-      !this.selfPassableBlockingFloorTile(dest.x, dest.y)
-    ) {
-      return;
-    }
     this.pendingPrimaryWalk = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -15161,6 +15667,7 @@ export class Game {
     this.selfTargetPos = null;
     this.selfMoveOrder = null;
     this.lastSelfPlayback = null;
+    this.walkAhead.reset();
     this.selfServerVx = 0;
     this.selfServerVz = 0;
     this.selfLastServerRecvMs = performance.now();
@@ -15191,10 +15698,14 @@ export class Game {
   }
 
   setUnlockedPadInstanceIds(ids: readonly string[]): void {
+    const before = new Set(this.unlockedPadInstanceIds);
     this.unlockedPadInstanceIds.clear();
     for (const raw of ids) {
       const id = String(raw ?? "").trim();
       if (id) this.unlockedPadInstanceIds.add(id);
+    }
+    for (const id of new Set([...before, ...this.unlockedPadInstanceIds])) {
+      if (before.has(id) !== this.unlockedPadInstanceIds.has(id)) this.syncUnlockPadMeshesForInstance(id);
     }
     this.syncBlockMeshes();
   }
@@ -15227,7 +15738,7 @@ export class Game {
     proofMode: "optimistic" | "payment_intent";
   } | null {
     if (!this.selfMesh) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const here = this.selfTile();
     const neighbors: [number, number][] = [
       [here.x + 1, here.y],
       [here.x - 1, here.y],
@@ -15303,6 +15814,7 @@ export class Game {
       this.onWindowTouchPointerEnd,
       true
     );
+    window.removeEventListener("pointerdown", this.onWindowTouchPointerDown, true);
     document.removeEventListener(
       "visibilitychange",
       this.onDocumentVisibilityChange
@@ -15441,6 +15953,7 @@ export class Game {
     this.prefabSaveFootprintValidMat.dispose();
     this.prefabSaveFootprintInvalidMat.dispose();
     this.prefabSaveOutlineMat.dispose();
+    this.prefabReplaceMarks?.dispose();
     this.clearPrefabSaveMeshGhost();
     this.removeBillboardInteractGhost();
     this.billboardPreviewPlaceholderTex.dispose();
@@ -15610,13 +16123,7 @@ export class Game {
       return this.refreshFieldStraightPathLine(goal);
     }
     const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
-    const moverCtx: PathfindMoverContext | null = this.selfAddress
-      ? {
-          address: this.selfAddress.replace(/\s+/g, "").toUpperCase(),
-          nowMs: Date.now(),
-          unlockedPadInstanceIds: this.unlockedPadInstanceIds,
-        }
-      : null;
+    const moverCtx = this.pathfindMover();
     if (here.x === goal.ft.x && here.y === goal.ft.y) {
       const curLayer = inferStartLayerClient(
         this.selfMesh.position.x,
@@ -15667,12 +16174,17 @@ export class Game {
     return "ok";
   }
 
-  /** Remaining route for the path line: trims the cached route, re-pathfinds only when stale. */
+  /**
+   * Remaining route for the path line: trims the cached route, re-pathfinds only when stale.
+   * With `beside` it leads to the nearest tile next to the goal, and is not kept: of two equally
+   * short routes to that tile the server may take the other one.
+   */
   private remainingTerrainPathForLine(
     here: FloorTile,
     startLayer: 0 | 1,
     goal: { ft: FloorTile; layer: 0 | 1 },
-    moverCtx: PathfindMoverContext | null
+    moverCtx: PathfindMoverContext | null,
+    beside = false
   ): { x: number; z: number; layer: 0 | 1 }[] | null {
     const now = performance.now();
     const c = this.pathLineCache;
@@ -15705,10 +16217,11 @@ export class Game {
       this.roomId,
       this.removedBaseFloorKeys.size > 0 ? this.removedBaseFloorKeys : undefined,
       moverCtx ?? undefined,
-      this.noWalkFloorArg()
+      this.noWalkFloorArg(),
+      beside
     );
     this.pathLineCache =
-      path && path.length >= 2
+      path && path.length >= 2 && !beside
         ? {
             goalX: goal.ft.x,
             goalZ: goal.ft.y,
@@ -15720,6 +16233,16 @@ export class Game {
           }
         : null;
     return path;
+  }
+
+  /** The local player as `pathfindTerrain` wants it: whose gates and Unlock Pads are open. */
+  private pathfindMover(): PathfindMoverContext | null {
+    if (!this.selfAddress) return null;
+    return {
+      address: this.selfAddress.replace(/\s+/g, "").toUpperCase(),
+      nowMs: Date.now(),
+      unlockedPadInstanceIds: this.unlockedPadInstanceIds,
+    };
   }
 
   /**
@@ -15764,7 +16287,7 @@ export class Game {
     spawnZ: number;
   } | null {
     if (!this.selfMesh) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const here = this.selfTile();
     for (const d of this.doors) {
       if (d.x === here.x && d.z === here.y) return d;
     }
@@ -15842,6 +16365,7 @@ export class Game {
       `,
     });
     const doorMarker = new THREE.Mesh(markerGeom, markerMat);
+    doorMarker.userData["portalLight"] = true;
     doorMarker.position.set(
       wx,
       0.01 + TERRAIN_TILE_DOOR_MARKER_HEIGHT / 2,
@@ -15858,7 +16382,6 @@ export class Game {
       (marker.material as THREE.Material).dispose();
     }
     this.teleporterMarkerMeshes.clear();
-    this.teleporterPortalFloorSig = null;
   }
 
   private disposeDirectoryNameSprite(marker: THREE.Object3D): void {
@@ -16118,6 +16641,7 @@ export class Game {
         want.set(k, { dim: true, colorRgb });
       }
     }
+    const changedTiles: string[] = [];
     for (const [k, spec] of want) {
       const parts = k.split(",").map(Number);
       const wx = parts[0]!;
@@ -16148,6 +16672,7 @@ export class Game {
       m.userData["tileKey"] = k;
       this.scene.add(m);
       this.teleporterMarkerMeshes.set(k, m);
+      changedTiles.push(tileKey(wx, wz));
     }
     for (const [k, marker] of [...this.teleporterMarkerMeshes]) {
       if (!want.has(k)) {
@@ -16156,17 +16681,12 @@ export class Game {
         marker.geometry.dispose();
         (marker.material as THREE.Material).dispose();
         this.teleporterMarkerMeshes.delete(k);
+        const [wx, wz] = k.split(",").map(Number);
+        changedTiles.push(tileKey(wx!, wz!));
       }
     }
     this.syncDirectoryTeleporterLabels();
-    const sig = [...want.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, spec]) => `${k}:${spec.dim ? "p" : "a"}:${spec.colorRgb}`)
-      .join("|");
-    if (sig !== this.teleporterPortalFloorSig) {
-      this.teleporterPortalFloorSig = sig;
-      this.syncWalkableFloorMeshes();
-    }
+    this.syncWalkableFloorTiles(changedTiles);
   }
 
   /** Visual floor only where avatars can walk (core + extra); gaps show scene background only. */
@@ -16254,6 +16774,7 @@ export class Game {
           sign.position.set(0, 1.9, 0);
           doorMarker.add(sign);
         }
+        doorMarker.userData["tileKey"] = k;
         this.scene.add(doorMarker);
         this.doorMarkerMeshes.set(k, doorMarker);
       }
@@ -17256,7 +17777,9 @@ export class Game {
       this.enqueueMissingResidentBlockMeshesForChunks(entered);
     }
     if (entered.size > 0 || left.size > 0) {
-      this.syncResidentWalkableFloorsIncremental(entered, left);
+      if (!this.floorDataPending) {
+        this.syncResidentWalkableFloorsIncremental(entered, left);
+      }
       this.signpostOcclForce = true;
     }
   }
@@ -17994,7 +18517,7 @@ export class Game {
         if (this.selfTargetPos) {
           this.selfTargetPos.set(msg.x, py, msg.z);
         }
-        this.selfMesh?.position.set(msg.x, py, msg.z);
+        this.placeSelfMesh(msg.x, py, msg.z);
         this.selfServerVx = msg.vx;
         this.selfServerVz = msg.vz;
         this.selfLastServerRecvMs = performance.now();
@@ -18052,7 +18575,7 @@ export class Game {
         }
         if (this.selfTargetPos) this.selfTargetPos.set(p.x, py, p.z);
         else this.selfTargetPos = new THREE.Vector3(p.x, py, p.z);
-        this.selfMesh?.position.set(p.x, py, p.z);
+        this.placeSelfMesh(p.x, py, p.z);
         this.selfServerVx = p.vx;
         this.selfServerVz = p.vz;
         this.selfLastServerRecvMs = performance.now();
@@ -18156,16 +18679,11 @@ export class Game {
 
   private notePlaybackServerNow(serverNowMs: number | undefined, recvLocalMs = Date.now()): void {
     if (serverNowMs == null || !Number.isFinite(serverNowMs)) return;
-    this.playbackServerNowMs = serverNowMs;
-    this.playbackRecvLocalMs = recvLocalMs;
+    this.playbackClock.note(serverNowMs, recvLocalMs);
   }
 
   private playbackClockNow(localNowMs = Date.now()): number {
-    return playbackNowMs({
-      localNowMs,
-      serverNowMs: this.playbackServerNowMs,
-      recvLocalMs: this.playbackRecvLocalMs,
-    });
+    return this.playbackClock.now(localNowMs);
   }
 
   /** Grid Path Playback owns self pose until the walk reaches its final waypoint. */
@@ -18287,6 +18805,8 @@ export class Game {
 
   syncState(players: PlayerState[]): void {
     let visualChanged = false;
+    /** The first state after a welcome. */
+    const justIn = this.pendingRoomWelcomeSnap;
     const seen = new Set<string>();
     for (const p of players) {
       seen.add(p.address);
@@ -18297,9 +18817,7 @@ export class Game {
           const establishingSelfTarget = !this.selfTargetPos;
           let jumped = false;
           const posePresent = Number.isFinite(p.x) && Number.isFinite(p.z);
-          const ox = this.selfMesh.position.x;
-          const oy = this.selfMesh.position.y;
-          const oz = this.selfMesh.position.z;
+          const { x: ox, y: oy, z: oz } = this.selfPlace();
           const rawJump =
             posePresent &&
             (Math.hypot(p.x - ox, p.z - oz) > 6 || Math.abs(py - oy) > 1.5);
@@ -18325,7 +18843,7 @@ export class Game {
             });
           if (hardSnap) {
             this.selfTargetPos = new THREE.Vector3(p.x, py, p.z);
-            this.selfMesh.position.set(p.x, py, p.z);
+            this.placeSelfMesh(p.x, py, p.z);
             this.lastSelfPlayback = null;
             this.pendingRoomWelcomeSnap = false;
             jumped = true;
@@ -18348,7 +18866,7 @@ export class Game {
               this.selfTargetPos!.set(p.x, py, p.z);
               jumped = rawJump;
               if (jumped) {
-                this.selfMesh.position.set(p.x, py, p.z);
+                this.placeSelfMesh(p.x, py, p.z);
                 this.lastSelfPlayback = null;
                 visualChanged = true;
               }
@@ -18455,7 +18973,11 @@ export class Game {
             Math.hypot(t.x - p.x, t.z - p.z) > 0.001 ||
             Math.abs(t.y - py) > 0.001;
           t.set(p.x, py, p.z);
-          if (rawJump) this.lastRemotePlayback.delete(p.address);
+          if (rawJump) {
+            this.lastRemotePlayback.delete(p.address);
+            // Gone far while nothing arrived: stand there, instead of sliding through the walls.
+            if (justIn) g.position.copy(t);
+          }
         }
       }
       this.syncAvatarNameLabelFromState(g, p);
@@ -18541,6 +19063,27 @@ export class Game {
       this.worldcupBallTargets.delete(id);
     }
     this.requestRender(400);
+  }
+
+  ballPosition(id: string): { x: number; z: number } | null {
+    return this.worldcupBalls.get(id)?.position ?? null;
+  }
+
+  /** Flattens a ball along one direction, `flat` of its size, however it has rolled. Null: round. */
+  poseBall(id: string, pose: { dirX: number; dirZ: number; flat: number } | null): void {
+    const mesh = this.worldcupBalls.get(id);
+    if (!mesh) return;
+    mesh.matrixAutoUpdate = !pose;
+    if (!pose) return;
+    const turn = new THREE.Matrix4().makeRotationY(-Math.atan2(pose.dirZ, pose.dirX));
+    mesh.updateMatrix();
+    mesh.matrix
+      .setPosition(0, 0, 0)
+      .premultiply(turn.clone().invert())
+      .premultiply(new THREE.Matrix4().makeScale(1 - pose.flat, 1 + pose.flat / 2, 1 + pose.flat / 2))
+      .premultiply(turn)
+      .setPosition(mesh.position);
+    mesh.matrixWorldNeedsUpdate = true;
   }
 
   clearWorldcupBalls(): void {
@@ -18892,7 +19435,7 @@ export class Game {
   getStandingSpectatePortal(): { matchId: string; full: boolean } | null {
     if (!WORLDCUP_ENABLED_CLIENT || !this.selfMesh) return null;
     if (this.worldcupPortals.size === 0) return null;
-    const here = snapFloorTile(this.selfMesh.position.x, this.selfMesh.position.z);
+    const here = this.selfTile();
     for (const [matchId, e] of this.worldcupPortals) {
       if (e.tileX === here.x && e.tileZ === here.y) return { matchId, full: e.full };
     }
@@ -19199,6 +19742,7 @@ export class Game {
 
     /* Signpost models: board glow + foot ring instead of the floating note icon. */
     const ringsVisible = !this.overviewBatchesOn;
+    const still = prefersReducedMotion();
     for (const g of hintGroups) {
       const glowMat = g.userData.signpostGlowMat as
         | THREE.MeshStandardMaterial
@@ -19211,7 +19755,7 @@ export class Game {
         hoverFloor !== null && floorK !== null && floorK === hoverFloor;
       const dist = Math.hypot(g.position.x - px, g.position.z - pz);
       const near = Math.max(0, Math.min(1, (12 - dist) / 8));
-      const wave = 0.5 + 0.5 * Math.sin(t * 2.2 + g.position.x * 0.7);
+      const wave = still ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2.2 + g.position.x * 0.7);
       if (build) {
         glowMat.emissiveIntensity = hovered ? 0.3 : 0;
         if (ring) ring.visible = false;
@@ -19336,7 +19880,8 @@ export class Game {
     let visualActive = false;
 
     this.doorPulseTime += dt;
-    this.mineableSparkleAnimTime += dt;
+    // Reduced motion: the sparkles on blocks with NIM stay where they are.
+    if (!prefersReducedMotion()) this.mineableSparkleAnimTime += dt;
     this.updateAttentionMarkerMotion();
     this.pulseMosquitoBoostPads();
     this.pulseMosquitoStungHalo();
@@ -19357,15 +19902,21 @@ export class Game {
       const mz = this.selfMesh.position.z;
       const jumped =
         Math.hypot(t.x - mx, t.z - mz) > 6 || Math.abs(t.y - my) > 1.5;
-      if (jumped) {
+      if (this.walkAhead.active) {
+        const at = this.walkAhead.step(this.serverSelf(t), performance.now());
+        this.selfMesh.position.set(at.x, at.y, at.z);
+        visualActive = true;
+      } else if (jumped) {
         this.selfMesh.position.copy(t);
         visualActive = true;
       } else {
         const h =
           this.selfServerVx * this.selfServerVx +
           this.selfServerVz * this.selfServerVz;
-        // Server reports full stop: lock to snapshot (avoids rubber-band after extrap overshoot).
-        if (h < 1e-10) {
+        // Full stop: lock to snapshot (avoids rubber-band after extrap overshoot). The mesh trails a
+        // played walk a little, so at the end of one it walks the last bit first.
+        const left = Math.hypot(t.x - mx, t.z - mz);
+        if (h < 1e-10 && (left < 0.01 || !this.lastSelfPlayback)) {
           this.selfMesh.position.set(t.x, t.y, t.z);
         } else {
           const { ex, ez } = this.selfExtrapOffset(t, performance.now());
@@ -19376,7 +19927,7 @@ export class Game {
           const beforeX = this.selfMesh.position.x;
           const beforeY = this.selfMesh.position.y;
           const beforeZ = this.selfMesh.position.z;
-          this.selfMesh.position.lerp(this.selfExtrapGoal, 1 - Math.exp(-LERP_SELF * dt));
+          glideTo(this.selfMesh.position, this.selfExtrapGoal, LERP_SELF, dt);
           visualActive =
             visualActive ||
             Math.hypot(
@@ -19400,7 +19951,7 @@ export class Game {
       const beforeX = g.position.x;
       const beforeY = g.position.y;
       const beforeZ = g.position.z;
-      g.position.lerp(t, 1 - Math.exp(-LERP * dt));
+      glideTo(g.position, t, LERP, dt);
       // worldcup: lift Spectators out of the seating geometry onto the stand's front row.
       this.worldcupSeatSpectator(g, addr);
       visualActive =
@@ -19435,6 +19986,7 @@ export class Game {
 
     const orbitWasActive = this.cameraOrbitEase !== null;
     this.updateCameraOrbitEase();
+    this.stepWheelZoom(dt);
     visualActive = visualActive || orbitWasActive || this.cameraOrbitEase !== null;
     this.updateStreamCameraAnims();
     this.updateStreamCameraFollow(dt);
@@ -19512,17 +20064,21 @@ export class Game {
     }
     // Too small to see at whole-room scale, and each would redraw the room every frame.
     const hasSparklesOrSigns = !this.catalogPreviewActive && (sparkles.any || hasSigns);
-    const hasAmbientMotion =
+    if (
       !this.catalogPreviewActive &&
-      (hasDirectoryPortalHover ||
-        sparkles.seen ||
-        (hasSigns && this.signpostHintGroupsBuf.some((g) => this.viewCull.sees(g))) ||
-        this.seesUnrequestedMotion());
+      (sparkles.seen ||
+        (hasSigns && this.signpostHintGroupsBuf.some((g) => this.viewCull.sees(g))))
+    ) {
+      this.ambientFrameWanted = true;
+    }
+    const hasOtherMotion =
+      !this.catalogPreviewActive &&
+      (hasDirectoryPortalHover || this.seesUnrequestedMotion());
     this.requestRepaintedBubbles();
     if (
       blockPhaseInActive ||
       visualActive ||
-      hasAmbientMotion ||
+      hasOtherMotion ||
       hasTutorialMineHighlight ||
       hasBlockClaimBar ||
       hasTutorialAttentionCue ||
@@ -19530,7 +20086,10 @@ export class Game {
       meshBuildPending
     ) {
       this.requestRender(250);
-    } else if (hasSparklesOrSigns && renderNow - this.lastRenderMono >= HIDDEN_AMBIENT_REDRAW_MS) {
+    } else if (
+      (this.ambientFrameWanted && renderNow - this.lastRenderMono >= AMBIENT_FRAME_MS) ||
+      (hasSparklesOrSigns && renderNow - this.lastRenderMono >= HIDDEN_AMBIENT_REDRAW_MS)
+    ) {
       this.requestRender();
     }
     if (hasTutorialAttentionCue) {
@@ -19563,6 +20122,7 @@ export class Game {
       this.blockPhaseIn.restoreGuests();
       this.roomWarp.unmask();
       this.renderDirty = false;
+      this.ambientFrameWanted = false;
       this.lastRenderMono = renderNow;
       this.viewCull.noteDrawn();
     }
@@ -19940,9 +20500,10 @@ export class Game {
   showChatBubble(
     fromAddress: string,
     text: string,
-    displayNameFallback?: string
-  ): void {
-    if (this.streamBubblesHidden) return;
+    displayNameFallback?: string,
+    sending = false
+  ): string | null {
+    if (this.streamBubblesHidden) return null;
     let g: THREE.Group | null = null;
     if (fromAddress && this.selfAddress === fromAddress) {
       g = this.selfMesh;
@@ -19963,7 +20524,7 @@ export class Game {
         g = this.selfMesh;
       }
     }
-    if (!g) return;
+    if (!g) return null;
     const addr = (g.userData.address as string) || fromAddress;
     this.removeChatBubbleEntry(addr);
     // A sole country flag (the Flag Emote) gets the larger emoji-bubble treatment and renders
@@ -19989,6 +20550,7 @@ export class Game {
       texWidth: width,
       texHeight: height,
       emojiOnly,
+      sending,
     };
     
     // Set initial scale and position
@@ -19996,6 +20558,7 @@ export class Game {
     
     g.add(sprite);
     this.chatBubbleByAddress.set(addr, entry);
+    return emojiOnly ? addr : null;
   }
 
   /**
@@ -20126,6 +20689,7 @@ export class Game {
     if (this.floatingTexts.has(SELF_PLAYER_ACTION_FLOAT_KEY)) {
       this.removeFloatingTextEntry(SELF_PLAYER_ACTION_FLOAT_KEY);
     }
+    this.selfActionText = trimmed;
     const { x, z } = this.selfMesh.position;
     this.spawnPlainFloatingTextAt(
       SELF_PLAYER_ACTION_FLOAT_KEY,
@@ -20171,6 +20735,22 @@ export class Game {
     for (const address of [...this.chatBubbleByAddress.keys()]) if (!kept.has(address)) this.removeChatBubbleEntry(address);
   }
 
+  /** Why something did not work. The same words are not started again while they still float. */
+  showSelfRefusal(text: string): void {
+    if (
+      text === this.selfActionText &&
+      this.floatingTexts.has(SELF_PLAYER_ACTION_FLOAT_KEY)
+    ) {
+      return;
+    }
+    this.showSelfPlayerActionMessage(text);
+  }
+
+  /** The words over our head were not said after all. */
+  removeOwnChatBubble(): void {
+    this.removeChatBubbleEntry(this.selfAddress);
+  }
+
   private removeChatBubbleEntry(addr: string): void {
     const entry = this.chatBubbleByAddress.get(addr);
     if (!entry) return;
@@ -20193,7 +20773,7 @@ export class Game {
         const t = (elapsed - CHAT_VISIBLE_MS) / CHAT_FADE_MS;
         entry.material.opacity = Math.max(0, 1 - t);
       } else {
-        entry.material.opacity = 1;
+        entry.material.opacity = entry.sending && elapsed > CHAT_SENDING_DIM_MS ? 0.55 : 1;
       }
     }
   }
@@ -20283,26 +20863,20 @@ export class Game {
   showSelfPlayerMiningReward(
     amount: string,
     color = MINING_REWARD_FLOAT_COLOR,
-    /** Bigger, longer and with a line above it, for big payouts. */
-    opts?: { scale?: number; durationMs?: number; title?: string }
   ): void {
     if (!this.selfMesh) return;
     const trimmed = amount.trim();
     if (!/^\d+\.\d+$/.test(trimmed)) return;
     const key = `__self_mining_reward__${Date.now()},${++this.floatingTextSeq}`;
-    const { canvas, screenHeightPx } = rasterMiningRewardFloatingCanvas(
-      trimmed,
-      color,
-      opts?.title
-    );
+    const { canvas, screenHeightPx } = rasterMiningRewardFloatingCanvas(trimmed, color);
     this.addFloatingTextFromCanvas(
       key,
       0,
       0,
       canvas,
-      opts?.durationMs ?? FLOATING_REWARD_MINING_DURATION_MS,
+      FLOATING_REWARD_MINING_DURATION_MS,
       "classic",
-      screenHeightPx * (opts?.scale ?? 1),
+      screenHeightPx,
       { amount: trimmed, color },
       this.selfMesh
     );
@@ -20481,17 +21055,19 @@ export class Game {
     this.achievementCelebrationTexture = tex;
     const layout = this.achievementCelebrationLayout();
     const now = performance.now();
+    const durationMs = g === this.selfMesh ? ACHIEVEMENT_CELEBRATION_OWN_MS : ACHIEVEMENT_CELEBRATION_OTHERS_MS;
     const entry = spawnAchievementCelebrationSprite(
       tex,
       layout,
       addressKey,
       ++this.achievementCelebrationNextId,
-      now
+      now,
+      durationMs
     );
     g.add(entry.sprite);
     this.achievementCelebrationSprites.push(entry);
     updateAchievementCelebrationSprite(entry, now, layout);
-    this.requestRender(ACHIEVEMENT_CELEBRATION_DURATION_MS + 100);
+    this.requestRender(durationMs + 100);
   }
 
   private updateAchievementCelebrations(now: number): void {
@@ -22008,13 +22584,13 @@ export class Game {
       | "attention-marker"
   ): void {
     if (this.inspectorPlacementPreviewKind === kind) {
-      if (kind === "attention-marker" && this.inspectorPlacementPort) {
+      if (kind === "attention-marker") {
         this.inspectorAttentionMarkerPreview = {
           hoverHeight: this.inspectorAttentionMarkerPreview?.hoverHeight ?? 1,
           sizePercent: this.inspectorAttentionMarkerPreview?.sizePercent ?? 100,
           colorRgb: this.placementColorRgb,
         };
-        this.inspectorPlacementPort.lastSig = "";
+        if (this.inspectorPlacementPort) this.inspectorPlacementPort.lastSig = "";
         this.renderInspectorTilePreview("placement");
       }
       return;
@@ -22280,6 +22856,8 @@ export class Game {
     slot: "placement" | "selection",
     canvas: HTMLCanvasElement | null
   ): void {
+    this.inspectorPreviewWaiting.get(slot)?.disconnect();
+    this.inspectorPreviewWaiting.delete(slot);
     const prev =
       slot === "placement"
         ? this.inspectorPlacementPort
@@ -22290,6 +22868,14 @@ export class Game {
       else this.inspectorSelectionPort = null;
     }
     if (!canvas) return;
+    if (canvas.clientWidth < 2) {
+      const waiting = new ResizeObserver(() => {
+        if (canvas.clientWidth >= 2) this.bindInspectorTilePreviewCanvas(slot, canvas);
+      });
+      waiting.observe(canvas);
+      this.inspectorPreviewWaiting.set(slot, waiting);
+      return;
+    }
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -22350,11 +22936,6 @@ export class Game {
     if (slot === "placement") this.inspectorPlacementPort = port;
     else this.inspectorSelectionPort = port;
     this.renderInspectorTilePreview(slot);
-    if (canvas.getBoundingClientRect().width < 2) {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => this.renderInspectorTilePreview(slot));
-      });
-    }
   }
 
   /** Re-measure and redraw after the dock preview slot becomes visible. */
@@ -23694,7 +24275,7 @@ export class Game {
     if (this.galleryTryOnUi) return;
     const host = this.canvasHost.parentElement ?? this.canvasHost;
     const wrap = document.createElement("div");
-    wrap.className = "cosmetic-gallery-tryon shaper-tryon";
+    wrap.className = "shaper-tryon";
     wrap.hidden = true;
     const panel = document.createElement("div");
     panel.className = "shaper-tryon__panel";
@@ -23711,7 +24292,7 @@ export class Game {
     actions.className = "shaper-tryon__actions";
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "cosmetic-gallery-tryon__btn shaper-tryon__try";
+    btn.className = "gw__btn shaper-tryon__try";
     btn.addEventListener("click", () => {
       if (this.galleryNearestShowcase) {
         this.tryOnGalleryShowcase(this.galleryNearestShowcase);
@@ -23721,7 +24302,7 @@ export class Game {
     });
     const shopBtn = document.createElement("button");
     shopBtn.type = "button";
-    shopBtn.className = "cosmetic-gallery-tryon__btn cosmetic-gallery-tryon__btn--shop";
+    shopBtn.className = "gw__btn gw__btn--primary shaper-tryon__shop";
     shopBtn.textContent = "Details & buy";
     shopBtn.hidden = true;
     shopBtn.addEventListener("click", () => {
@@ -23734,7 +24315,7 @@ export class Game {
     panel.append(thumb, info, actions);
     wrap.append(panel);
     wrap.addEventListener("pointerdown", (e) => e.stopPropagation());
-    host.appendChild(wrap);
+    notes(host).appendChild(wrap);
     this.galleryTryOnUi = wrap;
   }
 
@@ -23860,7 +24441,7 @@ export class Game {
     const name = q<HTMLDivElement>(".shaper-tryon__name");
     const sub = q<HTMLDivElement>(".shaper-tryon__sub");
     const btn = q<HTMLButtonElement>(".shaper-tryon__try");
-    const shopBtn = q<HTMLButtonElement>(".cosmetic-gallery-tryon__btn--shop");
+    const shopBtn = q<HTMLButtonElement>(".shaper-tryon__shop");
     thumb.replaceChildren();
     if (showcase) {
       const accent =
@@ -23878,7 +24459,7 @@ export class Game {
       name.textContent = showcase.label;
       sub.textContent = Game.TRY_ON_SLOT_NOUN[showcase.slot];
       btn.textContent = worn ? "Wearing ✓" : "Try on";
-      btn.classList.toggle("cosmetic-gallery-tryon__btn--active", worn);
+      btn.classList.toggle("shaper-tryon__try--worn", worn);
       shopBtn.hidden = !this.atelierInteractHandler;
     } else if (it) {
       ui.style.setProperty("--shaper-accent", it.kind === "vendor" ? "#f6ae2d" : "#dbe8ff");
@@ -23893,7 +24474,7 @@ export class Game {
       name.textContent = it.kind === "vendor" ? (this.atelierWire?.npc.name ?? "Hexley") : "Fitting Mirror";
       sub.textContent = it.kind === "vendor" ? "The Shaper" : "Try on anything";
       btn.textContent = it.kind === "vendor" ? "Talk" : "Look";
-      btn.classList.remove("cosmetic-gallery-tryon__btn--active");
+      btn.classList.remove("shaper-tryon__try--worn");
       shopBtn.hidden = true;
     }
     ui.hidden = false;

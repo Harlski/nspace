@@ -1,15 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { appendLine } from "./appendLine.js";
 import { DEFAULT_PIXEL_CANVAS_COLOR_RGB } from "./blockColors.js";
 import { compactWalletKey, formatWalletAddressGrouped } from "./walletAddresses.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const LOG_FILE = process.env.PIXEL_PAINT_LOG_FILE
   ? path.resolve(process.env.PIXEL_PAINT_LOG_FILE)
-  : path.join(__dirname, "..", "data", "pixel", "paint-log.jsonl");
+  : path.join(DATA_FOLDER, "pixel", "paint-log.jsonl");
 
 const BASELINE_FLAG = path.join(path.dirname(LOG_FILE), ".baseline-v1");
 

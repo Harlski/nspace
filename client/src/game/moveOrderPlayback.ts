@@ -234,21 +234,60 @@ export function moveOrderPlaybackFinished(args: {
   return true;
 }
 
-/** Map a local sample onto server time using the last stamped `serverNowMs`. */
-export function playbackNowMs(args: {
-  localNowMs: number;
-  serverNowMs?: number;
-  recvLocalMs?: number;
-}): number {
-  if (
-    args.serverNowMs == null ||
-    !Number.isFinite(args.serverNowMs) ||
-    args.recvLocalMs == null ||
-    !Number.isFinite(args.recvLocalMs)
-  ) {
-    return args.localNowMs;
+/** The clock goes by the fastest message of this long. */
+const CLOCK_MEMORY_MS = 5_000;
+/** A change of the clock is spread over time: it runs this much faster or slower at most. */
+const CLOCK_DRIFT = 0.1;
+/** Further off than this it is another clock, not a slow message. */
+const CLOCK_JUMP_MS = 1500;
+/** The first messages of a room wait behind its download: a faster one counts at once. */
+const CLOCK_SETTLE_MS = 3000;
+
+/**
+ * Server time for Path Playback, from the `serverNowMs` stamps on messages.
+ *
+ * A message that was held up on the way makes the server's time look earlier than it is. When every
+ * stamp sets the clock, all walks stop for as long as that message was late, and then rush. The
+ * message that travelled fastest is closest to the truth, so only that one counts.
+ */
+export class PlaybackClock {
+  /** `serverNow - localNow` of recent messages, falling: the first one is the fastest message. */
+  private samples: { at: number; offset: number }[] = [];
+  private offset: number | null = null;
+  private startedAt = 0;
+  private movedAt = 0;
+
+  reset(): void {
+    this.samples = [];
+    this.offset = null;
   }
-  return args.localNowMs + (args.serverNowMs - args.recvLocalMs);
+
+  note(serverNowMs: number, localNowMs: number): void {
+    const offset = serverNowMs - localNowMs;
+    while (this.samples.length > 0 && this.samples.at(-1)!.offset <= offset) this.samples.pop();
+    this.samples.push({ at: localNowMs, offset });
+    while (this.samples[0]!.at < localNowMs - CLOCK_MEMORY_MS) this.samples.shift();
+    const target = this.samples[0]!.offset;
+    if (this.offset === null) this.startedAt = localNowMs;
+    if (
+      this.offset === null ||
+      localNowMs - this.startedAt < CLOCK_SETTLE_MS ||
+      Math.abs(target - this.offset) > CLOCK_JUMP_MS
+    ) {
+      this.offset = target;
+      this.movedAt = localNowMs;
+    }
+  }
+
+  /** Server time now; the local time before the first stamp. */
+  now(localNowMs: number): number {
+    if (this.offset === null) return localNowMs;
+    const most = Math.max(0, localNowMs - this.movedAt) * CLOCK_DRIFT;
+    const left = this.samples[0]!.offset - this.offset;
+    this.offset += Math.max(-most, Math.min(most, left));
+    this.movedAt = Math.max(this.movedAt, localNowMs);
+    return localNowMs + this.offset;
+  }
 }
 
 /** Lengths along one path, plus the last answer (each frame asks again about the last one). */

@@ -18,7 +18,28 @@ export type WindowId =
   | "sound"
   | "language"
   | "privacy"
-  | "private-messages";
+  | "blocked"
+  | "private-messages"
+  | "links"
+  | "gate"
+  | "prefabs"
+  | "prefab-save"
+  | "sale-display"
+  | "billboard"
+  | "unlock-pad"
+  | "teleporter"
+  | "play-space"
+  | "play-space-template"
+  | "wallet"
+  | "country"
+  | "leaderboard"
+  | "shaper"
+  | "checkout"
+  | "gold"
+  | "land"
+  | "wilds"
+  | "admin"
+  | "sign";
 
 type OpenWindow = { id: WindowId; close: () => void };
 

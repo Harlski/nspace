@@ -21,6 +21,8 @@ let clock = 0;
 let online: Map<string, FriendsPresence>;
 let sent: Array<{ to: string; msg: FriendsMessage }>;
 let closed: Set<string>;
+/** `by|who`, from Block a person. */
+let blocks = new Set<string>();
 let service: ReturnType<typeof createFriendsService>;
 
 function enter(address: string, roomId = "hub"): void {
@@ -65,12 +67,14 @@ beforeEach(() => {
   online = new Map();
   sent = [];
   closed = new Set();
+  blocks = new Set();
   service = createFriendsService({
     open: (w) => !closed.has(w),
     online: () => [...online.values()],
     nameOf: (w) => w.slice(-4),
     publicRoomName: (roomId) => (roomId === SECRET ? null : `The ${roomId}`),
     connected: (w) => [...online.keys()].some((a) => compact(a) === w),
+    blocked: (by, who) => blocks.has(`${by}|${who}`),
     send: (w, msg) => void sent.push({ to: w, msg }),
     now: () => clock,
   });
@@ -318,6 +322,7 @@ test("an admin who hides is gone for friends, but still gets their own list", ()
     nameOf: (w) => w.slice(-4),
     publicRoomName: () => null,
     connected: () => true,
+    blocked: (by, who) => blocks.has(`${by}|${who}`),
     send: (w, msg) => void sent.push({ to: w, msg }),
     now: () => clock,
   });
@@ -355,4 +360,32 @@ test("whoever loses friends leaves their party, and what they chose stays", () =
   service.accessChanged();
   service.refresh(BEN);
   assert.deepEqual(to(BEN, "friendsState").at(-1)!.friends.map((f) => f.address), [ANNA]);
+});
+
+test("somebody blocked gets no answer they could not get from others, and nothing of theirs arrives", () => {
+  befriend(ANNA, BEN);
+  blocks.add(`${compact(BEN)}|${compact(ANNA)}`);
+  blocks.add(`${compact(CLEO)}|${compact(ANNA)}`);
+  sent = [];
+  say(ANNA, "friendsAdd", { address: CLEO });
+  assert.equal(lastNotice(ANNA), "friends.notice.cannotAsk");
+  say(ANNA, "friendsInvite", { address: BEN });
+  assert.equal(lastNotice(ANNA), "friends.notice.busy");
+  assert.deepEqual([...to(BEN, "friendsState"), ...to(CLEO, "friendsState"), ...to(CLEO, "friendsRequest")], []);
+  go(BEN, "garden");
+  const { status, place, canGo } = state(ANNA).friends[0]!;
+  assert.deepEqual({ status, place, canGo }, { status: "online", place: null, canGo: false }, "like in a private room");
+  say(CLEO, "friendsAdd", { address: ANNA });
+  assert.equal(lastNotice(CLEO), "friends.notice.cannotAsk", "whoever blocks cannot ask them either");
+  blocks.clear();
+  assert.equal(state(ANNA).friends[0]!.canGo, true);
+});
+
+test("a request that was open before the block is gone for whoever blocked", () => {
+  say(ANNA, "friendsAdd", { address: BEN });
+  blocks.add(`${compact(BEN)}|${compact(ANNA)}`);
+  assert.deepEqual(state(BEN).incoming, []);
+  say(BEN, "friendsAccept", { address: ANNA });
+  assert.equal(areFriends(ANNA, BEN), false);
+  assert.equal(state(ANNA).outgoing.length, 1, "Anna sees it open, as with everybody who does not answer");
 });

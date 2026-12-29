@@ -1,0 +1,143 @@
+/* Windows before the game: they are over a page, not over the picture of the game. */
+html .gw.gw--page {
+  --gw-foot: 0px;
+  z-index: 13000;
+}
+
+.gw.gw--page .gw__shade {
+  position: fixed;
+  background: rgba(5, 8, 16, 0.6);
+}
+
+.gw.gw--page .gw__panel {
+  max-width: 100%;
+}
+
+.gw__body a {
+  color: #7dd3fc;
+}
+
+@media (pointer: coarse) {
+  .gw--page .gw__text a {
+    display: inline-block;
+    margin-block: -10px;
+    padding-block: 10px;
+  }
+}
+
+/* --- Terms and privacy --- */
+.terms-ack__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-top: 8px;
+  color: #eef2fa;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.terms-ack__row input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+/* --- A name for the player --- */
+.name-prompt__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.name-prompt__face {
+  flex: none;
+  width: 52px;
+  height: 52px;
+}
+
+.name-prompt__skips {
+  margin-top: 8px;
+}
+
+/* --- Sign in with the phone --- */
+.gw.qr-login-window {
+  --gw-panel: 460px;
+}
+
+.qr-login {
+  --qr: 176px;
+  display: flex;
+  gap: 16px;
+}
+
+.qr-login[hidden] {
+  display: none;
+}
+
+.qr-login__code {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--qr);
+  height: var(--qr);
+  padding: 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #fff;
+  color: #111;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.qr-login__code canvas {
+  display: block;
+  width: calc(var(--qr) - 16px);
+  height: calc(var(--qr) - 16px);
+}
+
+.qr-login__side {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qr-login__place {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.qr-login__place b {
+  display: block;
+  color: #fde68a;
+  font-size: 20px;
+  letter-spacing: 0.06em;
+}
+
+.qr-login__place[hidden] {
+  display: none;
+}
+
+.qr-login__status {
+  margin-top: auto;
+}
+
+/* Phones: the code gets smaller before the words beside it have no room. */
+@media (max-width: 700px), (max-height: 340px) {
+  .qr-login {
+    --qr: 148px;
+    gap: 12px;
+  }
+}
+
+.qr-login-window .gw__foot .gw__btn {
+  line-height: 1.15;
+  white-space: normal;
+}

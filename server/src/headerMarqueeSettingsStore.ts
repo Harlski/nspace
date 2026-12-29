@@ -1,13 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { checkStoreFile } from "./storeGuard.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const STORE_FILE = process.env.HEADER_MARQUEE_SETTINGS_FILE
   ? path.resolve(process.env.HEADER_MARQUEE_SETTINGS_FILE)
-  : path.join(__dirname, "..", "data", "header-marquee-settings.json");
+  : path.join(DATA_FOLDER, "header-marquee-settings.json");
 
 /** Legacy single field; lines in `newsMessages` are capped to this length each. */
 export const HEADER_MARQUEE_NEWS_MAX_LEN = 500;

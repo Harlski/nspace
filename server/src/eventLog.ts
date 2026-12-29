@@ -3,14 +3,13 @@ import { appendLine } from "./appendLine.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function getLogDir(): string {
   return process.env.EVENT_LOG_DIR
     ? path.resolve(process.env.EVENT_LOG_DIR)
-    : path.join(__dirname, "..", "data", "events");
+    : path.join(DATA_FOLDER, "events");
 }
 
 export type EventRecord = {

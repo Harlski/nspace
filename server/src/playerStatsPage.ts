@@ -79,9 +79,10 @@ export function playerStatsCss(): string {
     .ps-hero__name { margin: 0; font-size: 1.45rem; font-weight: 800; color: var(--ms-text);
       overflow-wrap: anywhere; }
     .ps-hero__meta { margin: 4px 0 10px; color: var(--ms-muted-bright); font-size: 0.88rem; }
-    .ps-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px;
+    .ps-chip { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0; padding: 2px 9px; border-radius: 999px;
       background: var(--ms-accent-tint); color: var(--ms-link-hover); font-size: 0.78rem; font-weight: 700;
       margin-right: 6px; }
+    .ps-chip--days { background: rgba(233, 178, 19, 0.16); color: #f3cf62; }
     .ps-chip--streak { background: rgba(251, 146, 60, 0.14); color: #fdba74; }
     .ps-xp { display: flex; align-items: center; gap: 10px; font-size: 0.8rem; color: var(--ms-muted-bright); }
     .ps-bar { position: relative; flex: 1; height: 8px; border-radius: 999px; background: var(--ms-border);
@@ -266,6 +267,10 @@ export function playerStatsSharedScript(): string {
 
     /* ---------- Sections (shared by /stats and the admin player page) ---------- */
     /** opts: { admin: bool, heroActionHtml: string, heroMetaExtraHtml: string, base: lastVisit|null } */
+    /** Only grows: a missed day takes nothing away. */
+    function daysHereText(s) {
+      return s.daysHere + (s.daysHere === 1 ? " day here" : " days here");
+    }
     function psHeroHtml(s, opts) {
       var lv = s.level;
       return (
@@ -275,7 +280,9 @@ export function playerStatsSharedScript(): string {
         "<p class='ps-hero__name'>" + esc(s.displayName || "Player") + "</p>" +
         "<p class='ps-hero__meta'>" +
         "<span class='ps-chip'>Level " + lv.level + "</span>" +
-        (s.streakDays > 0 ? "<span class='ps-chip ps-chip--streak'>\\ud83d\\udd25 " + s.streakDays + "-day streak</span>" : "") +
+        (s.daysHere > 0 ? "<span class='ps-chip ps-chip--days'>" + daysHereText(s) + "</span>" : "") +
+        (s.streakDays > 1 ? "<span class='ps-chip ps-chip--streak'>\\ud83d\\udd25 " + s.streakDays + " days in a row</span>" : "") +
+        (s.bestStreakDays > 1 && s.bestStreakDays > s.streakDays ? "<span class='ps-chip'>Longest " + s.bestStreakDays + " in a row</span>" : "") +
         (opts.heroMetaExtraHtml || "") +
         (s.memberSince ? "Playing since " + esc(fmtDate(s.memberSince)) : "") +
         "</p>" +
@@ -557,7 +564,7 @@ export function playerShareCardScript(): string {
       ctx.fillText(name, 230, 196);
       ctx.font = "700 28px " + font;
       ctx.fillStyle = "#9fb0c7";
-      var sub = "Level " + s.level.level + (s.streakDays > 1 ? "  \\u00b7  " + s.streakDays + "-day streak" : "");
+      var sub = "Level " + s.level.level + (s.daysHere > 0 ? "  \\u00b7  " + daysHereText(s) : "") + (s.streakDays > 1 ? "  \\u00b7  " + s.streakDays + " in a row" : "");
       ctx.fillText(sub, 232, 244);
 
       // Headline stat

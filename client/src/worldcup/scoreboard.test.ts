@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTranslator, setSharedTranslator, t } from "@nspace/i18n";
 
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
 import { WorldcupScoreboard } from "./scoreboard.js";
 
 const COUNTRIES = [
@@ -22,7 +23,7 @@ function chip(): HTMLElement | null {
 }
 
 function modal(): HTMLElement | null {
-  return byAria(t("worldcup.leaderboardTitle"));
+  return document.querySelector<HTMLElement>(".leaderboard-window .gw__panel");
 }
 
 describe("WorldcupScoreboard chip layout", () => {
@@ -38,18 +39,11 @@ describe("WorldcupScoreboard chip layout", () => {
     document.body.replaceChildren();
   });
 
-  function mountChip(opts?: {
-    usesChip?: () => boolean;
-    overlayBack?: {
-      push: (id: string, onPop: () => boolean | void) => void;
-      dismiss: (id: string) => void;
-    };
-  }): WorldcupScoreboard {
+  function mountChip(opts?: { usesChip?: () => boolean }): WorldcupScoreboard {
     const parent = document.createElement("div");
     document.body.appendChild(parent);
     board = new WorldcupScoreboard(parent, {
       usesChip: opts?.usesChip ?? (() => true),
-      overlayBack: opts?.overlayBack,
     });
     board.setVisible(true);
     return board;
@@ -95,42 +89,37 @@ describe("WorldcupScoreboard chip layout", () => {
     sb.setLeaderboard(COUNTRIES);
     chip()?.click();
 
-    const close = byAria(t("worldcup.leaderboardClose"));
+    const close = byAria(t("common.close"));
     expect(close).toBeInstanceOf(HTMLElement);
     close?.click();
 
     expect(modal()).toBeNull();
   });
 
-  it("closes the leaderboard modal on Escape and backdrop press", () => {
+  it("closes the leaderboard modal on Escape and a tap beside it", async () => {
     const sb = mountChip();
     sb.setLeaderboard(COUNTRIES);
     chip()?.click();
     expect(modal()).toBeInstanceOf(HTMLElement);
+    // The frame hears of an opened window a moment later.
+    await new Promise((done) => setTimeout(done));
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(modal()).toBeNull();
 
     chip()?.click();
-    modal()?.click();
+    document.querySelector<HTMLElement>(".leaderboard-window .gw__shade")?.click();
     expect(modal()).toBeNull();
   });
 
-  it("asks overlay back to close the leaderboard modal", () => {
-    const overlayBack = {
-      push: vi.fn(),
-      dismiss: vi.fn(),
-    };
-    const sb = mountChip({ overlayBack });
+  it("closes the leaderboard modal when another window opens", () => {
+    const sb = mountChip();
     sb.setLeaderboard(COUNTRIES);
     chip()?.click();
 
-    expect(overlayBack.push).toHaveBeenCalledWith(
-      "worldcup-leaderboard",
-      expect.any(Function)
-    );
-    byAria(t("worldcup.leaderboardClose"))?.click();
-    expect(overlayBack.dismiss).toHaveBeenCalledWith("worldcup-leaderboard");
+    windowOpened("sound", () => {});
+    expect(modal()).toBeNull();
+    windowClosed("sound");
   });
 
   it("closes the leaderboard modal when the layout switches to the desktop panel", () => {

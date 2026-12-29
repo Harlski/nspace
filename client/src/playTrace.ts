@@ -50,7 +50,7 @@ const baseName = (cssClass: string): string => cssClass.split(/__|--/)[0]!.toLow
 /** What a window is called in the code; never anything a player wrote. */
 export function windowName(el: Element): string | null {
   const own = baseName(el.classList[0] ?? "");
-  // Small windows share one look and carry their own name beside it: `external-visit-confirm sound-modal`.
+  // Small windows share one look and carry their own name beside it: `gw sound-modal`.
   const around = [...(el.parentElement?.classList ?? [])].map(baseName);
   const special = own && around.includes(own) ? around.find((n) => n !== own) : undefined;
   const name = (special ?? own).slice(0, 24).replace(/-+$/, "");
@@ -123,6 +123,12 @@ export class PlayTrace {
     this.undo.push(() => clearInterval(timer));
     this.lastSentAt = this.now();
     this.deps.ping();
+  }
+
+  /** After a lost connection the server starts a new visit: say again what is on screen. */
+  newVisit(): void {
+    this.lastView = null;
+    this.open.clear();
   }
 
   noteRtt(ms: number): void {

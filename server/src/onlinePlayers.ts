@@ -37,12 +37,16 @@ export function isEarnedEntryRoom(roomIdRaw: string): boolean {
   );
 }
 
-/** Everyone counted as online, for `viewer`: themselves, who they can visit, their room, the rest. */
+/**
+ * Everyone counted as online, for `viewer`: themselves, who they can visit, their room, the rest.
+ * `keptApart`: one of the two blocked the other. In another room they look as if theirs was private.
+ */
 export function listOnlinePlayersFor(
   viewer: string,
   viewerRoomId: string,
   online: readonly OnlineRealPlayer[],
-  accessFor: (roomId: string) => OnlineRoomAccess
+  accessFor: (roomId: string) => OnlineRoomAccess,
+  keptApart: (address: string) => boolean = () => false
 ): OnlinePlayerWire[] {
   const access = new Map<string, OnlineRoomAccess>();
   const me = compactWalletKey(viewer);
@@ -51,6 +55,7 @@ export function listOnlinePlayersFor(
     if (!room) access.set(p.roomId, (room = accessFor(p.roomId)));
     const self = compactWalletKey(p.address) === me;
     const here = normalizeRoomId(p.roomId) === normalizeRoomId(viewerRoomId);
+    if (!here && keptApart(p.address)) room = { roomName: null, canJoin: false };
     const guest = p.address.startsWith("guest:");
     return {
       address: guest ? "" : p.address,

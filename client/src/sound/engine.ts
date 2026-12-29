@@ -1,12 +1,14 @@
 /** Plays the files: one music track at a time on a shared clock, and one-shot effects. */
 import type { SoundSample } from "./feedbackCatalog.js";
 import { DEFAULT_SOUND_SETTINGS, channelGain, type SoundChannel, type SoundSettings } from "./settings.js";
-import { TRACK_SECONDS, type TrackId } from "./rules.js";
+import { MUSIC_PLAY_MS, MUSIC_REST_MS, TRACK_SECONDS, type TrackId } from "./rules.js";
 
 export type ClipId =
   | "room-warp"
   | "nim-received"
   | "block-place"
+  | "block-remove"
+  | "gold-knock"
   | "whisper"
   | "goal"
   | "achievement"
@@ -45,11 +47,20 @@ const fadeCurve = (up: boolean): Float32Array<ArrayBuffer> =>
     return up ? Math.sin(a) : Math.cos(a);
   });
 
+/** How much of the music is there, and how fast it gets there. "thin" = quieter and without its low end. */
+const HELD = {
+  full: { gain: 1, lowCut: 10, sec: 0.8 },
+  thin: { gain: 0.5, lowCut: 220, sec: 0.9 },
+  silent: { gain: 0, lowCut: 220, sec: 0.03 },
+} as const;
+export type HeldMusic = keyof typeof HELD;
+
 type Playing = { id: TrackId; source: AudioBufferSourceNode; out: GainNode };
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private musicGain: GainNode | null = null;
+  private lowCut: BiquadFilterNode | null = null;
   private effectsGain: GainNode | null = null;
   private readonly clips = new Map<ClipId, Promise<{ buffer: AudioBuffer; from: number }>>();
   private readonly tracks = new Map<TrackId, Promise<AudioBuffer>>();
@@ -61,6 +72,11 @@ export class SoundEngine {
   private limiter: AudioNode | null = null;
   /** Another track plays for the player to judge: the music of the room waits. */
   private sampling = false;
+  /** Between two spells of music. The track goes on unheard, so it comes back in step. */
+  private resting = false;
+  private restTimer: ReturnType<typeof setTimeout> | undefined;
+  private arriving = false;
+  private held: HeldMusic = "full";
   private disposed = false;
 
   constructor(private settings: SoundSettings) {}
@@ -89,7 +105,10 @@ export class SoundEngine {
     this.effectsGain = ctx.createGain();
     this.musicGain.gain.value = 0;
     this.effectsGain.gain.value = 0;
-    this.musicGain.connect(limiter);
+    this.lowCut = ctx.createBiquadFilter();
+    this.lowCut.type = "highpass";
+    this.lowCut.frequency.value = HELD.full.lowCut;
+    this.musicGain.connect(this.lowCut).connect(limiter);
     this.effectsGain.connect(limiter);
     void ctx.resume().catch(() => {});
     this.applyGains();
@@ -98,7 +117,11 @@ export class SoundEngine {
   }
 
   applySettings(settings: SoundSettings): void {
+    const { on, volume } = this.settings.music;
+    const touched = settings.music.on !== on || settings.music.volume !== volume;
     this.settings = settings;
+    // Somebody who sets the music wants to hear it.
+    if (touched && this.playing) this.playAndRest(false);
     this.applyGains();
     this.preloadClips();
     void this.followWanted(0.8);
@@ -111,11 +134,22 @@ export class SoundEngine {
     if (!hidden && this.ctx) this.unlock();
   }
 
-  /** The track to play from now on. The old one keeps going until this one is ready. */
-  setTrack(id: TrackId, fadeSec: number): void {
+  /**
+   * The track to play from now on. The old one keeps going until this one is ready. `arriving`: the
+   * player comes to another place, and its music greets them even while it was resting.
+   */
+  setTrack(id: TrackId, fadeSec: number, arriving = false): void {
     if (this.wanted === id) return;
     this.wanted = id;
+    this.arriving ||= arriving;
     void this.followWanted(fadeSec);
+  }
+
+  /** Holds the music back for a moment that is about something else. It goes on underneath, in step. */
+  hold(held: HeldMusic): void {
+    if (this.held === held) return;
+    this.held = held;
+    this.applyGains(HELD[held].sec);
   }
 
   /** Get a track ready while the player is on the way to its room. */
@@ -124,7 +158,14 @@ export class SoundEngine {
     void this.track(id).catch(() => {});
   }
 
-  async play(id: ClipId, opts: { gain?: number; rate?: number } = {}): Promise<void> {
+  /** Seconds on the clock all tracks share, or null while no music can be heard. */
+  musicAt(): number | null {
+    if (!this.ctx || !this.playing || !this.musicAudible() || this.resting) return null;
+    return this.ctx.currentTime - this.clockZero;
+  }
+
+  /** `delayMs`: for something that touches down a moment later. */
+  async play(id: ClipId, opts: { gain?: number; rate?: number; delayMs?: number } = {}): Promise<void> {
     const { ctx, effectsGain } = this;
     if (!ctx || !effectsGain || ctx.state !== "running" || !this.effectsAudible()) return;
     const askedAt = performance.now();
@@ -138,7 +179,8 @@ export class SoundEngine {
       const gain = ctx.createGain();
       gain.gain.value = opts.gain ?? 1;
       source.connect(gain).connect(effectsGain);
-      source.start(0, from);
+      const late = performance.now() - askedAt;
+      source.start(ctx.currentTime + Math.max(0, (opts.delayMs ?? 0) - late) / 1000, from);
     } catch {
       /* not downloaded: the game goes on without it */
     }
@@ -218,6 +260,7 @@ export class SoundEngine {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.restTimer);
     this.wanted = null;
     this.playing = null;
     this.tracks.clear();
@@ -234,9 +277,20 @@ export class SoundEngine {
     return channelGain(this.settings.music) > 0;
   }
 
-  private applyGains(): void {
+  /** From now on the music plays for a while and rests for a while, by turns. */
+  private playAndRest(resting: boolean): void {
+    clearTimeout(this.restTimer);
+    this.resting = resting;
+    this.applyGains(resting ? 2.4 : 1.2);
+    this.restTimer = setTimeout(() => this.playAndRest(!resting), resting ? MUSIC_REST_MS : MUSIC_PLAY_MS);
+  }
+
+  private applyGains(musicSec = 0.08): void {
     const now = this.ctx?.currentTime ?? 0;
-    this.musicGain?.gain.setTargetAtTime(this.hidden || this.sampling ? 0 : channelGain(this.settings.music), now, 0.08);
+    const silent = this.hidden || this.sampling || this.resting;
+    const held = HELD[this.held];
+    this.musicGain?.gain.setTargetAtTime(silent ? 0 : channelGain(this.settings.music) * held.gain, now, musicSec);
+    this.lowCut?.frequency.setTargetAtTime(held.lowCut, now, musicSec);
     this.effectsGain?.gain.setTargetAtTime(channelGain(this.settings.effects), now, 0.03);
   }
 
@@ -277,8 +331,12 @@ export class SoundEngine {
     fadeIn.gain.setValueCurveAtTime(fadeCurve(true), at, fadeSec);
     source.connect(fadeIn).connect(out).connect(this.musicGain!);
     source.start(at, PAD_SECONDS + this.positionOf(id, at));
-    this.fadeOutPlaying(at, fadeSec);
+    const starts = !this.playing || this.arriving;
+    this.arriving = false;
+    // A resting track must not be heard for the length of the change.
+    this.fadeOutPlaying(at, this.resting ? 0.02 : fadeSec);
     this.playing = { id, source, out };
+    if (starts) this.playAndRest(false);
   }
 
   private fadeOutPlaying(at: number, fadeSec: number): void {

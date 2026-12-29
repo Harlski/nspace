@@ -8,7 +8,6 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test, { mock } from "node:test";
-import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 
 import { ChunkIndexedMap } from "../src/chunkIndexedMap.js";
@@ -20,6 +19,7 @@ import {
   refreshTutorialRuntimeLayoutFromTemplate,
   startRoomTick,
 } from "../src/rooms.js";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
 const ADMIN = [...ADMIN_ADDRESSES][0]!;
 const VISITOR = "NQ07 TESTWELCOMETILESCACHE0000000001";
@@ -36,8 +36,13 @@ type WireMsg = { type: string; [k: string]: any };
 class FakeSocket extends EventEmitter {
   readyState = 1;
   sent: WireMsg[] = [];
+  private announced: number | null = null;
   send(data: string): void {
-    this.sent.push(JSON.parse(data) as WireMsg);
+    const msg = JSON.parse(data) as WireMsg;
+    // A browser shows no progress of a message, so the client is told what is coming.
+    if (msg.type === "welcome") assert.equal(this.announced, data.length, "announced with its length");
+    this.announced = msg.type === "bigMessageNext" ? msg.chars : null;
+    this.sent.push(msg);
   }
   close(): void {
     this.readyState = 3;
@@ -60,7 +65,7 @@ ChunkIndexedMap.prototype.set = function (k, v) {
   return originalSet.call(this, k, v);
 };
 
-const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const touched = ["rooms.json", "rooms/tutorial.json"]
   .map((f) => path.join(DATA_DIR, f))
   .map((f) => ({ f, was: fs.existsSync(f) ? fs.readFileSync(f) : null }));

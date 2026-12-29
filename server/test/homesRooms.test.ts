@@ -5,16 +5,16 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 
 import { CHAMBER_ROOM_ID } from "../src/roomLayouts.js";
 import { addClient, getRoomLayoutSnapshot, getWalletCurrentRoomId } from "../src/rooms.js";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
 const ADA = "NQ07 TEST HOME 0000 0000 0000 0000 0000 0001";
 const BOB = "NQ07 TEST HOME 0000 0000 0000 0000 0000 0002";
 const compact = (a: string) => a.replace(/\s+/g, "");
-const ROOMS_JSON = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "rooms.json");
+const ROOMS_JSON = path.join(DATA_FOLDER, "rooms.json");
 
 type Wire = { type: string; op?: string; [k: string]: unknown };
 

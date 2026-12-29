@@ -25,11 +25,6 @@ export const VOXEL_TEXT_LOOKS = [
   { id: "rainbow", style: look("rainbow", 0xffffff, 0xffffff, 0.35) },
 ] as const satisfies readonly { id: string; style: VoxelTextStyle }[];
 
-export const VOXEL_TEXT_SWATCHES = [
-  0xffffff, 0x94a3b8, 0x1f2937, 0xef4444, 0xf97316, 0xfbbf24, 0x84cc16, 0x22c55e, 0x14b8a6,
-  0x38bdf8, 0x3b82f6, 0x8b5cf6, 0xec4899, 0x8b5a2b, 0xf5deb3,
-] as const;
-
 export const cssHex = (rgb: number): string => `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
 
 /** CSS background that stands for a style (chips, list rows). */

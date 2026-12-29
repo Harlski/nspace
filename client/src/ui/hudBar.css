@@ -136,9 +136,9 @@ html.nspace-mobile-landscape {
   visibility: hidden;
 }
 
-/* Rooms leaves the bar free, so that its button there also closes it. */
-.letterbox:not(.letterbox--bar-compact):not(:has(.hud--build-bottom-dock-visible)) .rooms-modal {
-  bottom: var(--hud-bar-height);
+/* Held sideways a window lies over half of the chat field: hide it, instead of leaving a stump. */
+html.nspace-mobile-landscape.nspace-window-open .chat-row > :not(.hud-return-home) {
+  visibility: hidden;
 }
 
 /* --- Player Menu -------------------------------------------------------------------------- */
@@ -330,6 +330,24 @@ html.nspace-mobile-landscape .player-menu__trigger {
   height: 38px;
 }
 
+.player-menu__trigger-close {
+  display: none;
+}
+
+.player-menu--compact.player-menu--open .player-menu__trigger {
+  background: #1c2436;
+  color: #e8eaef;
+}
+
+.player-menu--compact.player-menu--open .player-menu__trigger-close {
+  display: inline-flex;
+}
+
+.player-menu--compact.player-menu--open .player-menu__trigger-row::after,
+.player-menu--compact.player-menu--open .player-menu__identicon {
+  display: none;
+}
+
 .player-menu__identicon {
   width: 100%;
   height: 100%;
@@ -382,7 +400,7 @@ html.nspace-mobile-landscape .player-menu__trigger {
   max-width: 260px;
   max-height: calc(var(--hud-frame-height, 100vh) - var(--hud-bar-height) - 24px);
   padding: 6px;
-  overflow-y: auto;
+  overflow: hidden;
   border: 1px solid rgba(61, 70, 90, 0.9);
   border-radius: 12px;
   background: rgba(15, 17, 23, 0.97);
@@ -399,6 +417,15 @@ html.nspace-mobile-landscape .player-menu__trigger {
 
 .player-menu__panel[hidden] {
   display: none;
+}
+
+.player-menu__panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.player-menu__list {
+  min-height: 0;
 }
 
 .player-menu__list {
@@ -460,9 +487,19 @@ html.nspace-mobile-landscape .player-menu__trigger {
   bottom: 100%;
   width: var(--hud-frame-width, 100vw);
   max-width: none;
+  max-height: calc(var(--hud-frame-height, 100vh) * 0.5);
   padding: 12px;
   border-width: 1px 0 0;
   border-radius: 16px 16px 0 0;
+}
+
+/* Held sideways: at the right half, next to the button that opens and closes it. */
+html.nspace-mobile-landscape .player-menu--compact .player-menu__panel {
+  width: calc(var(--hud-frame-width, 100vw) * 0.56);
+  max-height: calc(var(--hud-frame-height, 100vh) - var(--hud-bar-height));
+  padding: 8px;
+  border-left-width: 1px;
+  border-radius: 16px 0 0;
 }
 
 .player-menu--compact .player-menu__list:not([hidden]) {
@@ -483,6 +520,17 @@ html.nspace-mobile-landscape .player-menu__trigger {
   line-height: 1.2;
   text-align: center;
   touch-action: manipulation;
+}
+
+html.nspace-mobile-landscape .player-menu--compact .player-menu__list:not([hidden]) {
+  gap: 6px;
+}
+
+html.nspace-mobile-landscape .player-menu--compact .player-menu__item {
+  gap: 4px;
+  min-height: 56px;
+  padding: 4px 0;
+  font-size: 11px;
 }
 
 .player-menu--compact .player-menu__item > .hud-bar-icon {
@@ -570,9 +618,6 @@ html.nspace-player-drawer-open :is(.wilds-hud, .land-hud) * {
 
 /* --- Above the player's own profile ------------------------------------------------------- */
 /* The profile is a sheet down to the bottom edge here: only the identicon stays on top of it. */
-.player-menu--elevated.player-menu--compact :is(.player-menu__bar, .player-menu__tools) {
-  display: none;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .player-menu__panel {
@@ -595,6 +640,11 @@ html.nspace-player-drawer-open :is(.wilds-hud, .land-hud) * {
   right: 56px;
 }
 
-.player-menu--compact.player-menu--open .fm-nudge {
+/* Up to the tabs of the chat on the left, also with a long title or in a longer language. */
+html.nspace-mobile-portrait .player-menu--compact .fm-nudge {
+  max-width: min(260px, calc(100vw - 196px));
+}
+
+.player-menu--open .fm-nudge {
   display: none;
 }

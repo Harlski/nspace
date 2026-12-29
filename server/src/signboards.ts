@@ -4,10 +4,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const SIGNBOARDS_FILE = path.join(DATA_DIR, "signboards.json");
 
 /** Max UTF-16 code units for signboard message text (client UI matches). */
@@ -175,7 +174,7 @@ export function getAllSignboards(): Signboard[] {
   return [...signboards];
 }
 
-// Auto-save every 10 seconds if dirty
+// Auto-save every 10 seconds if dirty. unref: a test that loads this file must be able to end.
 setInterval(() => {
   if (dirty) saveSignboards();
-}, 10_000);
+}, 10_000).unref();

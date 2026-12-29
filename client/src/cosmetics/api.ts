@@ -1,4 +1,6 @@
 import { apiUrl } from "../net/apiBase.js";
+import { answerLimit } from "../net/answerLimit.js";
+import { createAccountMemory } from "../auth/accountMemory.js";
 import { loadCachedSession } from "../auth/session.js";
 
 export type WardrobeEntitlement = {
@@ -55,15 +57,40 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 const WARDROBE_SESSION_CACHE_MS = 60_000;
+/** Prices, owned and equipped items come from an answer not older than this. */
+const WARDROBE_FRESH_MS = 5_000;
 
-let wardrobeFetchInflight: Promise<WardrobeResponse> | null = null;
-let wardrobeSessionCache: WardrobeResponse | null = null;
-let wardrobeSessionCachedAt = 0;
+/** An answer that stops halfway comes out of `apiJson` empty. */
+function whole<T extends { loadout: WardrobeLoadout }>(answer: T): T {
+  if (!answer.loadout) throw new Error("no_answer");
+  return answer;
+}
 
-/** Clears the in-memory wardrobe snapshot (call after loadout or entitlement changes). */
+const wardrobeMemory = createAccountMemory(async (token) =>
+  whole(
+    await apiJson<WardrobeResponse>("/api/cosmetics/wardrobe", {
+      headers: { authorization: `Bearer ${token}` },
+      signal: answerLimit(),
+    })
+  )
+);
+
+/** What we have of the wardrobe is out of date (call after loadout or entitlement changes). */
 export function invalidateWardrobeCache(): void {
-  wardrobeSessionCache = null;
-  wardrobeSessionCachedAt = 0;
+  wardrobeMemory.changed();
+}
+
+const utcDay = (ms: number): number => Math.floor(ms / 86_400_000);
+
+/**
+ * The wardrobe as this account last got it, to show at once. Unless it is `fresh`, prices, owned
+ * and equipped items may have changed. The shop's shelf changes every UTC day.
+ */
+export function lastKnownWardrobe(): { data: WardrobeResponse; fresh: boolean } | null {
+  const token = sessionToken();
+  const known = wardrobeMemory.known(token);
+  if (!known || utcDay(known.at) !== utcDay(Date.now())) return null;
+  return { data: known.data, fresh: wardrobeMemory.isFresh(token, WARDROBE_FRESH_MS) };
 }
 
 /** Published shop Catalog Entries (bind picker + public shop list). No JWT. */
@@ -80,49 +107,54 @@ export async function fetchPublishedShop(): Promise<ShopEntry[]> {
 
 export async function fetchWardrobe(opts?: {
   force?: boolean;
+  /** Not older than {@link lastKnownWardrobe} calls fresh. */
+  fresh?: boolean;
 }): Promise<WardrobeResponse> {
   const token = sessionToken();
   if (!token) throw new Error("not_signed_in");
-  const force = opts?.force === true;
-  const now = Date.now();
-  if (
-    !force &&
-    wardrobeSessionCache &&
-    now - wardrobeSessionCachedAt < WARDROBE_SESSION_CACHE_MS
-  ) {
-    return wardrobeSessionCache;
-  }
-  if (wardrobeFetchInflight) return wardrobeFetchInflight;
-  wardrobeFetchInflight = apiJson<WardrobeResponse>("/api/cosmetics/wardrobe", {
-    headers: { authorization: `Bearer ${token}` },
-  })
-    .then((data) => {
-      wardrobeSessionCache = data;
-      wardrobeSessionCachedAt = Date.now();
-      return data;
-    })
-    .finally(() => {
-      wardrobeFetchInflight = null;
-    });
-  return wardrobeFetchInflight;
+  return wardrobeMemory.get(
+    token,
+    opts?.force ? 0 : opts?.fresh ? WARDROBE_FRESH_MS : WARDROBE_SESSION_CACHE_MS
+  );
 }
 
+let lastChoice: Promise<unknown> = Promise.resolve();
+
+/** Choices go out one after the other, so that the last one stays. */
 export async function updateLoadoutSlot(
   slot: string,
   cosmeticSku: string | null
 ): Promise<{ loadout: WardrobeLoadout }> {
+  // Read now, not when it goes out: this choice belongs to who made it.
   const token = sessionToken();
   if (!token) throw new Error("not_signed_in");
-  const result = await apiJson<{ loadout: WardrobeLoadout }>("/api/cosmetics/loadout", {
-    method: "PUT",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ slot, cosmeticSku }),
-  });
+  // Until the answer, nobody can say what is equipped.
   invalidateWardrobeCache();
-  return result;
+  const answer = lastChoice.then(() =>
+    apiJson<{ loadout: WardrobeLoadout }>("/api/cosmetics/loadout", {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ slot, cosmeticSku }),
+      signal: answerLimit(),
+    })
+  );
+  lastChoice = answer.catch(() => {});
+  try {
+    const result = await answer;
+    const { loadout } = whole(result);
+    // What is known by now can be of another account.
+    if (sessionToken() === token) {
+      wardrobeMemory.changed((known) => ({ ...known, loadout }));
+    }
+    return result;
+  } catch (e) {
+    // It may have been done all the same, with the answer lost on the way back.
+    invalidateWardrobeCache();
+    throw e;
+  }
 }
 
 export type UnlockIntentWire = {

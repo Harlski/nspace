@@ -6,6 +6,8 @@ import { t } from "@nspace/i18n";
 import type { ServerMessage } from "../net/ws.js";
 import type { WorldController, WorldHost } from "./shared.js";
 import { button, el, icon, redraw, type Child } from "./coursesDom.js";
+import { notes } from "../ui/notes.js";
+import { CLOSE_ICON, gameWindow, layerOpened } from "../ui/window.js";
 import { CourseEditor } from "./coursesEditor.js";
 import { CourseScene, type CourseLook } from "./coursesScene.js";
 import {
@@ -58,10 +60,11 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
   let goUntil = 0;
   /** Said for a moment in the place of what to do next. */
   let said = { text: "", until: 0 };
+  /** While the results are there: Escape and the back button leave them. */
+  let resultsClosed: (() => void) | null = null;
   let buildWas = false;
   let wasHere = false;
   let reconnecting = false;
-  let returnFocus: HTMLElement | null = null;
   /** Room to go on building in once we are there. */
   let buildIn = "";
   /** Other rooms with something to play. */
@@ -74,19 +77,15 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
   const count = el("div", "cwc-count-in");
   const way = el("div", "cwc-way");
   way.setAttribute("aria-hidden", "true");
-  const modal = el("div", "external-visit-confirm cwc-modal");
-  const backdrop = el("div", "external-visit-confirm__backdrop");
-  const info = el("div", "cw-dialog cwc-info");
-  info.setAttribute("role", "dialog");
-  info.setAttribute("aria-modal", "true");
-  info.tabIndex = -1;
   hud.setAttribute("role", "status");
-  chip.hidden = hud.hidden = count.hidden = way.hidden = modal.hidden = true;
-  modal.append(backdrop, info);
-  backdrop.addEventListener("click", () => close());
+  chip.hidden = hud.hidden = count.hidden = way.hidden = true;
+  const win = gameWindow({ parent: host.parent, id: "courses", className: "cwc-win cwc-info", onClose: () => close() });
+  const info = win.body;
+  const infoButtons = el("div", "cwc-buttons");
+  win.foot.append(infoButtons);
 
   const editor: CourseEditor = new CourseEditor({
-    game, scene, close: () => close(), share: () => void share(),
+    parent: host.parent, game, scene, close: () => close(), share: () => void share(),
     send: (msg) => !!room && host.send({ ...msg, roomId: room.roomId }),
     isPublic: () => !!room && !!host.publicRoom?.(room.roomId),
     publicNeeds: () => (room && host.publicNeeds?.(room.roomId)) ?? null,
@@ -100,8 +99,10 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
       send("join");
     },
   });
-  root.append(way, chip, hud, count, editor.root, modal);
+  root.append(way, count);
   host.parent.append(root);
+  const top = el("div", "cwc cwc-notes", chip, hud);
+  notes(host.parent).append(top);
 
   const tell = (text: string): void => (editor.isOpen ? editor.say(text) : host.toast(text));
   const send = (op: string): void => {
@@ -128,26 +129,23 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
 
   function openInfo(): void {
     if (infoOpen || editor.isOpen) return;
-    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     infoOpen = true;
     host.opened(close);
     send("look");
-    modal.hidden = false;
+    win.root.hidden = false;
+    win.pages.first();
     renderInfo();
-    info.focus({ preventScroll: true });
   }
 
   function close(): void {
     if (!infoOpen && !editor.isOpen) return;
     infoOpen = false;
-    modal.hidden = true;
+    win.root.hidden = true;
     editor.hide();
     backToEditor = false;
     host.closed();
     show();
     renderChip();
-    returnFocus?.focus({ preventScroll: true });
-    returnFocus = null;
   }
 
   async function share(): Promise<void> {
@@ -359,11 +357,12 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
     label.type = "button";
     label.dataset.id = "info";
     label.addEventListener("click", openInfo);
-    const x = button("hide", "cwc-chip__x", "×", () => {
+    const x = button("hide", "cwc-chip__x", null, () => {
       chipHidden = room!.roomId;
       renderChip();
     });
     x.setAttribute("aria-label", t("courses.hide"));
+    x.innerHTML = CLOSE_ICON;
     redraw(chip, icon("finish"), label, ...lobbyButtons(true), !l && x);
   }
 
@@ -393,16 +392,16 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
   function renderInfo(): void {
     if (!infoOpen) return;
     const c = here() ? room!.course : null;
-    const title = el("h2", "cwc-title", c?.name ?? t("courses.title"));
-    title.id = "cwc-title";
-    info.setAttribute("aria-labelledby", title.id);
-    const x = button("close", "cw-btn cwc-square", "×", close);
-    x.setAttribute("aria-label", t("courses.close"));
-    const head = el("div", "cwc-info__head", title, x);
+    win.head.title.textContent = c?.name ?? t("courses.title");
     const editButton = here() && room!.canEdit && button("edit", "cw-btn", t(c ? "courses.editIt" : "courses.build"), edit);
+    const buttons = (...all: Child[]): void => {
+      redraw(infoButtons, ...all);
+      infoButtons.hidden = !infoButtons.childElementCount;
+    };
     if (!c) {
-      redraw(info, head, el("p", "", t("courses.what")), here() && el("p", "cw-muted", t("courses.none")),
-        ...elsewhere(), el("h3", "", t("courses.ownTitle")), editButton ? el("div", "cwc-actions", editButton) : ownRooms());
+      buttons(editButton);
+      redraw(info, el("p", "", t("courses.what")), here() && el("p", "cw-muted", t("courses.none")),
+        ...elsewhere(), !editButton && el("h3", "", t("courses.ownTitle")), !editButton && ownRooms());
       return;
     }
     const kinds = PART_KINDS.filter((k) => k !== "spawn" && c.parts.some((p) => p.kind === k));
@@ -412,15 +411,15 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
       clock(c.seconds * 1000),
     ];
     const l = lobby?.lobby;
+    buttons(...lobbyButtons(), host.publicRoom?.(room!.roomId) && button("share", "cw-btn", t("courses.share"), () => void share()), editButton);
     redraw(
-      info, head,
+      info,
       el("p", "cw-muted cwc-tight", t("courses.by", { name: room!.by }), room!.plays > 0 && ` · ${t("courses.plays", { n: room!.plays })}`),
       c.hint && el("p", "cwc-hint-text", c.hint),
       el("p", "cwc-facts", ...facts.map((f) => el("span", "", f))),
       el("p", "", goal(c)),
       l && el("p", "cwc-waiting", t("courses.lobby.names", { names: l.names.join(", ") }), " ",
         l.names.length < l.need ? t("courses.lobby.waiting", { n: l.need - l.names.length }) : t("courses.lobby.starts", { n: lobbyLeft(performance.now()) })),
-      el("div", "cwc-actions", ...lobbyButtons(), host.publicRoom?.(room!.roomId) && button("share", "cw-btn", t("courses.share"), () => void share()), editButton),
       el("h3", "", t("courses.how")),
       el("ul", "cwc-legend", ...kinds.map((k) => el("li", "", icon(k), el("div", "", el("strong", "", t(`courses.part.${k}`)), el("span", "cw-muted", t(`courses.play.${k}`)))))),
       el("h3", "", t("courses.best")),
@@ -489,14 +488,24 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
 
   function renderHud(): void {
     hud.hidden = !run;
-    hud.classList.toggle("cwc-hud--over", run?.state.phase === "over");
+    const over = run?.state.phase === "over";
+    hud.classList.toggle("cwc-hud--over", over);
+    if (over) {
+      resultsClosed ??= layerOpened("course-results", () => {
+        send("leave");
+        return true;
+      });
+    } else {
+      resultsClosed?.();
+      resultsClosed = null;
+    }
     if (!run) {
       said.text = "";
       count.hidden = way.hidden = true;
       return;
     }
     const { state: s, course: c } = run;
-    if (s.phase === "over") return renderResults(run);
+    if (over) return renderResults(run);
     const steps = lastStep(c);
     const total = points(c);
     const counts = c.win === "score" || total > 0;
@@ -538,20 +547,23 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
       ? t(won ? "courses.over.coopWon" : "courses.over.timeUp")
       : won ? t(rows.length > 1 ? "courses.over.won" : "courses.over.made") : t(mine?.ms === null ? "courses.over.timeUp" : "courses.over.place", { n: mine?.place ?? 0 });
     const alone = s.players.length === 1 && (s.test || c.minPlayers === 1);
+    const again = button("again", "cw-btn cw-btn--primary", t("courses.again"), () => {
+      if (alone) return send("restart");
+      send("leave");
+      send("join");
+    });
+    const leave = button("leave", s.test ? "cw-btn" : "cwc-chip__x", s.test && t("courses.backToEditing"), () => send("leave"));
+    if (!s.test) {
+      leave.setAttribute("aria-label", t("courses.close"));
+      leave.innerHTML = CLOSE_ICON;
+    }
     redraw(hud,
-      el("strong", "cwc-hud__head", head),
+      el("div", "cwc-hud__row", el("strong", "cwc-hud__head", head), el("div", "cwc-hud__buttons", again, leave)),
       el("ol", "cwc-best", ...rows.slice(0, 8).map((r) => {
         const names = el("span", "", r.names.join(", "));
         if (r.team) names.prepend(teamDot(r.team), " ");
         return el("li", r.me ? "is-me" : "", names, el("strong", "", c.win === "score" ? `★ ${r.score}` : r.ms === null ? "–" : clock(r.ms, true)));
-      })),
-      el("div", "cwc-actions",
-        button("again", "cw-btn cw-btn--primary", t("courses.again"), () => {
-          if (alone) return send("restart");
-          send("leave");
-          send("join");
-        }),
-        button("leave", "cw-btn", t(s.test ? "courses.backToEditing" : "courses.close"), () => send("leave"))));
+      })));
   }
 
   /** Where to go next, for the arrow at the edge of the screen. */
@@ -641,9 +653,13 @@ export function createCourses(host: WorldHost): Required<Pick<WorldController, "
     dispose() {
       close();
       editor.forget();
+      editor.dispose();
+      win.pages.destroy();
       game.setRunWalls(null);
       scene.dispose();
+      win.root.remove();
       root.remove();
+      top.remove();
     },
   };
 }

@@ -1,7 +1,7 @@
 import type { Game } from "../game/Game.js";
 import type { ServerMessage } from "../net/ws.js";
 
-export type WorldPanel = "friends" | "homes" | "courses";
+export type WorldPanel = "friends" | "homes" | "atlas" | "courses";
 
 /** Which of them are open to this player. The server says so on arrival and when a switch changes. */
 export type WorldFeatures = Record<WorldPanel, boolean>;

@@ -1,0 +1,191 @@
+/*
+ * The world map, in the frame of the game (`ui/window.css`). On a phone it shows one thing at a time:
+ * the map, the list or a room. `.atlas--wide`: the map on the left, the list or the room beside it.
+ */
+.gw.atlas {
+  --gw-panel: 480px;
+  --edge: rgba(148, 163, 184, .3);
+  font-variant-numeric: tabular-nums;
+}
+.atlas [hidden] { display: none !important; }
+.atlas :is(p, ul, .atlas__name) { margin: 0; padding: 0; }
+.atlas ul { list-style: none; }
+.atlas :is(.atlas__row, .atlas__way, .atlas__about, .atlas__icon, .atlas__filtered) { font-family: inherit; cursor: pointer; touch-action: manipulation; }
+.atlas :is(.atlas__row, .atlas__way, .atlas__about, .atlas__icon, .atlas__filtered, .atlas__map):focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
+
+/* The map has no height of its own, and the window keeps its size in every step. */
+.gw.atlas .gw__panel { height: min(100%, 560px); }
+html.nspace-mobile-portrait:not(.nspace-keyboard) .gw.atlas .gw__panel { height: calc(var(--gw-height) * .5); }
+html:is(.nspace-mobile-landscape, .nspace-keyboard) .gw.atlas .gw__panel { height: auto; }
+
+.gw.atlas--wide { --gw-panel: 780px; }
+.gw.atlas--wide .gw__panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) 300px; }
+.atlas--wide .gw__head { grid-column: 1 / -1; }
+.atlas--wide .atlas__stage { grid-area: 2 / 1 / -1 / 2; }
+.atlas--wide .atlas__find { grid-area: 2 / 2; flex-direction: column; padding-top: 0; }
+.atlas--wide .gw__body { grid-area: 3 / 2; }
+.atlas--wide .gw__foot { grid-area: 4 / 2; }
+
+/* Map */
+.atlas__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 58% 42%, #1c4164 0, #132c4d 42%, #0b1730 100%);
+}
+.atlas__map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.atlas__map.is-over { cursor: pointer; }
+.atlas__map.is-dragging { cursor: grabbing; }
+.atlas__tools { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+.atlas__icon {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  color: #e8eaef;
+  background: rgba(15, 17, 23, .86);
+}
+.atlas__icon:hover:enabled { background: #2a3347; }
+.atlas__icon:disabled { opacity: .4; cursor: default; }
+.atlas__filtered {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  min-height: 40px;
+  padding: 0 10px 0 14px;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  color: #ffd46b;
+  background: rgba(15, 17, 23, .86);
+  font-size: 13px;
+  font-weight: 700;
+}
+/* Its controls are next to the map there. */
+.atlas--wide .atlas__filtered { display: none; }
+.atlas__filtered svg { flex: none; width: 16px; height: 16px; color: #c3cde0; }
+.atlas__status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  color: #c3cde0;
+  font-size: 14px;
+}
+.atlas__spinner { width: 30px; height: 30px; border: 3px solid rgba(255, 255, 255, .2); border-top-color: #ffcf57; border-radius: 50%; animation: atlas-turn .9s linear infinite; }
+@keyframes atlas-turn { to { transform: rotate(1turn); } }
+.atlas__spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* List */
+.atlas__find { display: flex; flex: none; gap: 8px; padding: 0 16px 8px; }
+.atlas__search { flex: 1 1 55%; text-overflow: ellipsis; }
+.atlas__filter { flex: 1 1 45%; }
+.atlas--wide .atlas__find > * { flex: none; }
+.atlas__stats { color: #94a3b8; font-size: 13px; }
+.atlas__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 4px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #e8eaef;
+  background: rgba(148, 163, 184, .1);
+  font-size: 14px;
+  text-align: left;
+}
+.atlas__row:hover { background: rgba(148, 163, 184, .2); }
+.atlas__row[aria-current] { border-color: rgba(59, 130, 246, .7); background: rgba(59, 130, 246, .2); }
+/* A small island in the color of the room; paler while you have not been there. */
+.atlas__mark { flex: none; width: 24px; height: 16px; background: var(--room); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.atlas__mark--new { opacity: .45; }
+.atlas__row-text { display: grid; flex: 1; min-width: 0; line-height: 1.25; }
+.atlas__row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atlas__row-name { font-weight: 600; }
+.atlas__row-about { color: #94a3b8; font-size: 12px; }
+.atlas__row-live { color: #ffd46b; font-size: 12px; font-weight: 700; }
+.atlas__star { color: #ffcf57; }
+.atlas__people { display: inline-flex; align-items: center; gap: 5px; color: #c9ffe6; font-weight: 700; }
+.atlas__people::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #4ce0a0; }
+.atlas p.atlas__none { padding: 12px 0; }
+
+/* Below the map on a phone: the chosen island. */
+.gw.atlas:not(.atlas--wide) .gw__foot { flex-wrap: nowrap; }
+.atlas__about {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0 auto 0 -8px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 9px;
+  color: #e8eaef;
+  background: none;
+  font-size: 14px;
+  text-align: left;
+}
+.atlas__about:hover { background: rgba(148, 163, 184, .16); }
+
+/* Chosen room */
+.atlas__frame {
+  position: relative;
+  height: 110px;
+  border-radius: 10px;
+  background: radial-gradient(90% 90% at 50% 45%, var(--room), #0d1729);
+}
+.atlas--wide .atlas__frame { height: 170px; }
+.atlas__frame--empty { opacity: .6; }
+.atlas__picture { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); object-fit: contain; }
+.atlas__words { display: grid; gap: 4px; padding-top: 10px; }
+.atlas__name { overflow-wrap: anywhere; color: #f1f5ff; font-size: 16px; font-weight: 700; line-height: 1.25; }
+/* As a step of its own the name is in the head already. */
+.atlas:not(.atlas--wide) .atlas__name { display: none; }
+.atlas__by { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: #94a3b8; font-size: 13px; overflow-wrap: anywhere; }
+.atlas__face { width: 22px; height: 22px; }
+.atlas__facts { display: grid; gap: 3px; color: #c3cde0; font-size: 13px; }
+.atlas__facts .is-live { color: #ffd46b; font-weight: 700; }
+.atlas__facts :is(.is-people, .is-here) { color: #7cebbb; font-weight: 700; }
+.atlas__facts .is-fresh { color: #a9d8ff; }
+.atlas__ways { display: flex; flex-wrap: wrap; gap: 6px; }
+.atlas__way {
+  max-width: 100%;
+  min-height: 40px;
+  padding: 2px 12px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  color: #cfe6ff;
+  background: rgba(148, 163, 184, .1);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas__way:hover { background: rgba(148, 163, 184, .2); }
+
+/* Two fingers do it there. */
+@media (pointer: coarse) {
+  .atlas__zoom { display: none; }
+}
+
+@media (max-height: 480px) {
+  .atlas__find { padding-inline: 12px; }
+}

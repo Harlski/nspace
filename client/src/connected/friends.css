@@ -1,83 +1,23 @@
 /* Friends window and the cards that ask about invites (`friends.ts`). */
-.cwf__dialog {
-  display: flex;
-  flex-direction: column;
-  height: min(620px, 100%);
-  overflow: hidden;
-  padding: 12px 0 0;
-}
-.cwf__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px 8px 16px;
-}
-.cwf__title {
-  flex: 1;
-  margin: 0;
-  font-size: 18px;
-}
-.cwf__icon {
+.cwf .cw-btn.cwf__icon {
   flex: none;
-  width: 36px;
+  width: 40px;
   padding: 0;
   font-size: 18px;
   line-height: 1;
 }
-.cwf__star { color: #ffd367; }
-.cwf__tabs {
-  display: flex;
-  padding: 0 12px;
-  border-bottom: 1px solid rgba(112, 135, 171, .3);
-}
-.cwf__tab {
-  flex: 1;
-  min-height: 44px;
-  padding: 6px 4px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: #aabbd2;
-  font: 600 14px/1.2 system-ui, sans-serif;
-  cursor: pointer;
-}
-.cwf__tab[aria-selected="true"] {
-  border-color: #ffd367;
-  color: #f1f5ff;
-}
-.cwf__tab:focus-visible { outline-offset: -3px; }
-.cwf__panel {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  color-scheme: dark;
-  scrollbar-width: thin;
-  padding: 12px 16px 16px;
-}
-.cwf__form { margin-bottom: 16px; }
+.cwf .cw-btn.cwf__star { color: #ffd367; }
+.cwf__form { margin-bottom: 12px; }
 .cwf__form[hidden] { display: none; }
 .cwf__form-row { display: flex; gap: 8px; }
-.cwf__input {
-  flex: 1;
-  min-width: 0;
-  min-height: 36px;
-  box-sizing: border-box;
-  padding: 6px 12px;
-  border: 1px solid #40506b;
-  border-radius: 10px;
-  background: #0c121f;
-  color: #f1f5ff;
-  font: 14px/1.4 system-ui, sans-serif;
-  user-select: text;
-  -webkit-user-select: text;
-}
-.cwf__section { margin: 0 0 16px; }
+.cwf__form-row .gw__input { flex: 1; user-select: text; -webkit-user-select: text; }
+.cwf__form-row .cw-btn { flex: none; }
+.cwf__section { margin: 0 0 12px; }
+.cwf__content > :last-child { margin-bottom: 0; }
 .cwf__party {
-  padding: 12px;
-  border: 1px solid rgba(255, 211, 103, .35);
-  border-radius: 12px;
-  background: rgba(255, 211, 103, .06);
+  padding: 8px 12px 10px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, .1);
 }
 .cwf__heading {
   display: block;
@@ -102,16 +42,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  padding: 6px 0;
+  padding: 4px 0;
 }
 .cwf__face {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
 }
 .cwf__row--away .cwf__face { opacity: .5; }
 .cwf__text {
-  flex: 1 1 90px;
+  flex: 1 1 64px;
   min-width: 0;
 }
 .cwf__name, .cwf__sub { display: block; }
@@ -129,38 +69,26 @@
 }
 .cwf__buttons { margin-left: auto; }
 .cwf__buttons:empty { display: none; }
-.cwf__actions { flex-wrap: wrap; margin-top: 10px; }
+.cwf__actions { flex-wrap: wrap; margin-top: 8px; }
 .cwf__extras {
   flex-basis: 100%;
   flex-wrap: wrap;
-  padding: 2px 0 6px 46px;
+  padding: 2px 0 4px;
 }
 .cwf__ask { flex-basis: 100%; }
 .cwf__tag { padding: 0 8px; font-size: 13px; }
-.cwf__hint { margin: 6px 0 0; font-size: 13px; }
+.cwf__hint { margin: 6px 0 0; font-size: 13px; line-height: 1.35; }
 .cwf__empty { padding: 20px 0; text-align: center; }
-.cwf__choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 7px 0;
-  cursor: pointer;
-}
-.cwf__choice input {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 1px 0 0;
-  accent-color: #ffd367;
-}
+.cwf__check { display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 600; cursor: pointer; }
+.cwf__check input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: #3b82f6; }
 
 /* Over the game, under every window. Only the cards themselves take clicks. */
 
 .cwf-prompt {
   padding: 12px;
-  border: 1px solid rgba(255, 211, 103, .45);
+  border: 1px solid rgba(125, 211, 252, .45);
   border-radius: 12px;
-  background: rgba(16, 24, 40, .96);
+  background: rgba(15, 17, 23, .97);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .4);
   color: #f1f5ff;
   font: 14px/1.4 system-ui, sans-serif;

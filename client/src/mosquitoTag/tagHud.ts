@@ -1,13 +1,16 @@
 import { t } from "@nspace/i18n";
 import type { MosquitoTagWire } from "../net/ws.js";
 import { identiconDataUrl } from "../game/identiconTexture.js";
+import { notes } from "../ui/notes.js";
+import { ROUND_BREATH_MS } from "../sound/rules.js";
 import { listHasTagAddress, sameTagAddress } from "./ids.js";
 import { tagHudResultView, tagHudStungCaption } from "./tagHudResult.js";
 
 /**
- * Participant HUD for Mosquito Tag: Tag Countdown with rules, round timer,
- * Stung identicon / last-remaining result, and screen flash when the Mosquito
- * lands on you or when you Pass it.
+ * Participant HUD for Mosquito Tag, one panel: Tag Countdown with rules, round
+ * timer (green edge while the Mosquito is on you), and after a breath the Stung
+ * identicon / last-remaining result. Plus a screen flash when the Mosquito lands
+ * on you or when you Pass it.
  * Bystanders do not see the timer overlay.
  */
 export class MosquitoTagHud {
@@ -20,15 +23,14 @@ export class MosquitoTagHud {
   private readonly stungCaptionEl: HTMLDivElement;
   private readonly rulesEl: HTMLDivElement;
   private readonly flashEl: HTMLDivElement;
-  private readonly holderPopup: HTMLDivElement;
   private timer: number | null = null;
   private snap: MosquitoTagWire | null = null;
   private recvAt = 0;
   private selfAddress = "";
   private displayNameFor: ((address: string) => string) | null = null;
-  private holderPopupUntil = 0;
+  /** When the result may be said: the world shows it first. */
+  private resultFrom = 0;
   private flashClear: number | null = null;
-  private popupClear: number | null = null;
   private identiconFor = "";
 
   constructor() {
@@ -54,17 +56,10 @@ export class MosquitoTagHud {
     rules.className = "hud-tag-timer__rules";
     root.append(title, count, stungRow, rules);
 
-    const popup = document.createElement("div");
-    popup.className = "hud-tag-holder-popup";
-    popup.hidden = true;
-    popup.setAttribute("role", "status");
-    stack.append(popup, root);
+    title.setAttribute("role", "status");
+    stack.append(root);
 
-    const host =
-      document.querySelector(".hud") ??
-      document.querySelector(".letterbox") ??
-      document.body;
-    host.appendChild(stack);
+    notes(document.body).append(stack);
     this.stack = stack;
     this.root = root;
     this.titleEl = title;
@@ -73,7 +68,6 @@ export class MosquitoTagHud {
     this.identiconEl = ident;
     this.stungCaptionEl = caption;
     this.rulesEl = rules;
-    this.holderPopup = popup;
 
     const flash = document.createElement("div");
     flash.className = "hud-tag-holder-flash";
@@ -87,6 +81,10 @@ export class MosquitoTagHud {
     selfAddress: string,
     displayNameFor?: (address: string) => string
   ): void {
+    if (snap?.phase === "result" && this.snap?.phase === "playing") {
+      this.resultFrom = performance.now() + ROUND_BREATH_MS;
+      if (this.remainingMs(this.snap.roundRemainingMs) < 1000) this.countEl.textContent = "0s";
+    }
     this.snap = snap;
     this.selfAddress = selfAddress;
     this.displayNameFor = displayNameFor ?? null;
@@ -97,19 +95,9 @@ export class MosquitoTagHud {
     }
   }
 
-  /** Screen flash + copy when this client becomes the Holder. */
+  /** Screen flash when this client becomes the Holder. The panel says it for as long as it is so. */
   announceYouAreHolder(): void {
     this.playFlash("obtain");
-    this.holderPopup.textContent = t("mosquitoTag.holderPopup");
-    this.holderPopup.hidden = false;
-    this.syncStackVisibility();
-    this.holderPopupUntil = performance.now() + 3_200;
-    if (this.popupClear != null) window.clearTimeout(this.popupClear);
-    this.popupClear = window.setTimeout(() => {
-      this.holderPopup.hidden = true;
-      this.popupClear = null;
-      this.syncStackVisibility();
-    }, 3_200);
   }
 
   /** Green flash when this client Passes the Mosquito. */
@@ -165,10 +153,13 @@ export class MosquitoTagHud {
     });
   }
 
+  /** Read out by a screen reader, so only when it changes. */
+  private setTitle(text: string): void {
+    if (this.titleEl.textContent !== text) this.titleEl.textContent = text;
+  }
+
   private syncStackVisibility(): void {
-    const timerOn = this.root.style.display === "flex";
-    const popupOn = !this.holderPopup.hidden;
-    this.stack.hidden = !timerOn && !popupOn;
+    this.stack.hidden = this.root.style.display !== "flex";
   }
 
   private shouldShow(): boolean {
@@ -187,19 +178,20 @@ export class MosquitoTagHud {
   }
 
   private render(): void {
-    if (this.holderPopupUntil > 0 && performance.now() >= this.holderPopupUntil) {
-      this.holderPopup.hidden = true;
-    }
     if (!this.shouldShow() || !this.snap) {
       this.hide();
       return;
     }
     const snap = this.snap;
+    if (snap.phase === "result" && performance.now() < this.resultFrom) return;
+    const holding =
+      snap.phase === "playing" && snap.holder != null && sameTagAddress(snap.holder, this.selfAddress);
+    this.root.classList.toggle("hud-tag-timer--holder", holding);
     this.root.style.display = "flex";
     this.syncStackVisibility();
     if (snap.phase === "countdown") {
       this.hideIdenticon();
-      this.titleEl.textContent = t("mosquitoTag.countdownTitle");
+      this.setTitle(t("mosquitoTag.countdownTitle"));
       const n = Math.max(1, Math.ceil(this.remainingMs(snap.countdownRemainingMs) / 1000));
       this.countEl.hidden = false;
       this.countEl.textContent = String(n);
@@ -211,17 +203,13 @@ export class MosquitoTagHud {
     this.rulesEl.textContent = "";
     if (snap.phase === "playing") {
       this.hideIdenticon();
-      const holding =
-        snap.holder != null && sameTagAddress(snap.holder, this.selfAddress);
-      this.titleEl.textContent = holding
-        ? t("mosquitoTag.roundTitleHolder")
-        : t("mosquitoTag.roundTitleRunner");
+      this.setTitle(t(holding ? "mosquitoTag.roundTitleHolder" : "mosquitoTag.roundTitleRunner"));
       const s = Math.max(0, Math.ceil(this.remainingMs(snap.roundRemainingMs) / 1000));
       this.countEl.hidden = false;
       this.countEl.textContent = `${s}s`;
       return;
     }
-    this.titleEl.textContent = t("mosquitoTag.resultTitle");
+    this.setTitle(t("mosquitoTag.resultTitle"));
     const result = tagHudResultView(snap.outcome);
     if (result.kind === "stung_identicon") {
       this.countEl.hidden = true;

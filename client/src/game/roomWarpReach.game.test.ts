@@ -37,7 +37,7 @@ function mount(width: number, height: number, around: number): Internals {
   });
   const extraFloorTiles = [];
   for (const x of [-around, around]) for (const z of [-around, around]) extraFloorTiles.push({ x, z });
-  game.applyWelcomeFloorPayload({ extraFloorTiles, spawnX: 0, spawnZ: 0 });
+  game.applyWelcomeFloorPayload({ extraFloorTiles });
   game.tick(1 / 60);
   const g = game as unknown as Internals;
   g.frustumSize = 30;

@@ -1,6 +1,7 @@
 import { t } from "@nspace/i18n";
 import { holdReloadWhile } from "../clientRefresh/safety.js";
-import { nimiqIconUseMarkup } from "../ui/nimiqIcons.js";
+import { gameWindow } from "../ui/window.js";
+import "../ui/login-windows.css";
 import { bindCopyToClipboardControl } from "../util/copyText.js";
 import type { UsernamePromptStatus } from "./nimiq.js";
 import {
@@ -22,12 +23,6 @@ export type QrLoginClientMode = "pay" | "wallet";
 
 const POLL_MS = 1500;
 
-const COPY_ICON = nimiqIconUseMarkup("nq-copy", {
-  width: 16,
-  height: 16,
-  class: "qr-pay-login-dialog__copy-icon",
-});
-
 /**
  * Desktop Main Menu: QR login with Pay vs Wallet mode, poll until phone fulfills.
  * Pay QR uses an unencoded `nimiqpay://miniapp?url=…` deeplink. Wallet QR is the
@@ -43,57 +38,15 @@ async function showQrPayLogin(): Promise<QrPayLoginDesktopResult> {
     let settled = false;
     let pollTimer: number | null = null;
     let cancelled = false;
-    let helpOpen = false;
     let mode: QrLoginClientMode = "pay";
     let copyReset: number | null = null;
 
-    const overlay = document.createElement("div");
-    overlay.className = "qr-pay-login-overlay";
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
-    overlay.setAttribute("aria-labelledby", "qr-pay-login-title");
-
-    overlay.innerHTML = `
-      <div class="qr-pay-login-dialog">
-        <div class="qr-pay-login-dialog__header">
-          <h2 class="qr-pay-login-dialog__title" id="qr-pay-login-title"></h2>
-          <button type="button" class="qr-pay-login-dialog__help-btn" id="qr-pay-login-help-btn" aria-expanded="false" aria-controls="qr-pay-login-help"></button>
-        </div>
-        <p class="qr-pay-login-dialog__subtitle" id="qr-pay-login-subtitle"></p>
-        <div class="qr-pay-login-dialog__help" id="qr-pay-login-help" hidden></div>
-        <div class="qr-pay-login-dialog__mode" id="qr-pay-login-mode" role="tablist" aria-label=""></div>
-        <p class="qr-pay-login-dialog__place" id="qr-pay-login-place" hidden>
-          <span class="qr-pay-login-dialog__place-label" id="qr-pay-login-place-label"></span>
-          <span class="qr-pay-login-dialog__place-code" id="qr-pay-login-place-code"></span>
-        </p>
-        <div class="qr-pay-login-dialog__qr" id="qr-pay-login-qr" aria-hidden="true"></div>
-        <div class="qr-pay-login-dialog__url-row">
-          <p class="qr-pay-login-dialog__url" id="qr-pay-login-url"></p>
-          <button type="button" class="qr-pay-login-dialog__copy" id="qr-pay-login-copy"></button>
-        </div>
-        <p class="qr-pay-login-dialog__status" id="qr-pay-login-status"></p>
-        <p class="qr-pay-login-dialog__err" id="qr-pay-login-err" hidden></p>
-        <button type="button" class="qr-pay-login-dialog__cancel" id="qr-pay-login-cancel"></button>
-      </div>
-    `;
-
-    const titleEl = overlay.querySelector("#qr-pay-login-title") as HTMLElement;
-    const subtitleEl = overlay.querySelector(
-      "#qr-pay-login-subtitle"
-    ) as HTMLElement;
-    const helpBtn = overlay.querySelector(
-      "#qr-pay-login-help-btn"
-    ) as HTMLButtonElement;
-    const helpEl = overlay.querySelector("#qr-pay-login-help") as HTMLElement;
-    const modeEl = overlay.querySelector("#qr-pay-login-mode") as HTMLElement;
-    const urlEl = overlay.querySelector("#qr-pay-login-url") as HTMLElement;
-    const copyBtn = overlay.querySelector("#qr-pay-login-copy") as HTMLButtonElement;
-    const statusEl = overlay.querySelector("#qr-pay-login-status") as HTMLElement;
-    const errEl = overlay.querySelector("#qr-pay-login-err") as HTMLElement;
-    const qrHost = overlay.querySelector("#qr-pay-login-qr") as HTMLElement;
-    const cancelBtn = overlay.querySelector(
-      "#qr-pay-login-cancel"
-    ) as HTMLButtonElement;
+    const element = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      el.textContent = text;
+      return el;
+    };
 
     const spaBase = {
       ticketId: created.ticketId,
@@ -101,108 +54,95 @@ async function showQrPayLogin(): Promise<QrPayLoginDesktopResult> {
       spaUrl: created.spaUrl,
     };
 
-    modeEl.setAttribute("aria-label", t("qrPayLogin.modeAria"));
-    modeEl.innerHTML = `
-      <button type="button" class="qr-pay-login-dialog__mode-btn" role="tab" id="qr-pay-mode-pay" data-mode="pay" aria-selected="true"></button>
-      <button type="button" class="qr-pay-login-dialog__mode-btn" role="tab" id="qr-pay-mode-wallet" data-mode="wallet" aria-selected="false"></button>
-    `;
-    const payTab = modeEl.querySelector("#qr-pay-mode-pay") as HTMLButtonElement;
-    const walletTab = modeEl.querySelector(
-      "#qr-pay-mode-wallet"
-    ) as HTMLButtonElement;
-    payTab.textContent = t("qrPayLogin.modePay");
-    walletTab.textContent = t("qrPayLogin.modeWallet");
-
-    const applyModeUi = (): void => {
-      const qrText = buildQrLoginPayload(mode, spaBase);
-      payTab.setAttribute("aria-selected", mode === "pay" ? "true" : "false");
-      walletTab.setAttribute(
-        "aria-selected",
-        mode === "wallet" ? "true" : "false"
-      );
-      payTab.classList.toggle("qr-pay-login-dialog__mode-btn--active", mode === "pay");
-      walletTab.classList.toggle(
-        "qr-pay-login-dialog__mode-btn--active",
-        mode === "wallet"
-      );
-      subtitleEl.textContent =
-        mode === "pay"
-          ? t("qrPayLogin.desktopSubtitlePay")
-          : t("qrPayLogin.desktopSubtitleWallet");
-      helpEl.textContent =
-        mode === "pay"
-          ? t("qrPayLogin.desktopHelpPay")
-          : t("qrPayLogin.desktopHelpWallet");
-      urlEl.textContent = buildQrSpaUrlPayload(spaBase);
-      void renderQr(qrHost, qrText);
-    };
-
-    titleEl.textContent = t("qrPayLogin.title");
-    const placeEl = overlay.querySelector("#qr-pay-login-place") as HTMLElement;
-    const placeCode = created.placeCode?.trim() || "";
-    if (placeCode) {
-      placeEl.hidden = false;
-      (overlay.querySelector("#qr-pay-login-place-label") as HTMLElement).textContent =
-        t("qrPayLogin.desktopPlace");
-      (overlay.querySelector("#qr-pay-login-place-code") as HTMLElement).textContent =
-        placeCode;
-    }
-    helpBtn.textContent = "?";
-    helpBtn.setAttribute("aria-label", t("qrPayLogin.helpAria"));
-    helpBtn.title = t("qrPayLogin.helpAria");
-    statusEl.textContent = t("qrPayLogin.waiting");
-    cancelBtn.textContent = t("common.cancel");
-    copyBtn.innerHTML = COPY_ICON;
-    copyBtn.setAttribute("aria-label", t("qrPayLogin.copyUrlAria"));
-    copyBtn.title = t("qrPayLogin.copyUrlAria");
-    bindCopyToClipboardControl(copyBtn, () => buildQrSpaUrlPayload(spaBase), {
-      onCopied: () => {
-        copyBtn.classList.add("qr-pay-login-dialog__copy--done");
-        copyBtn.setAttribute("aria-label", t("qrPayLogin.copied"));
-        copyBtn.title = t("qrPayLogin.copied");
-        if (copyReset != null) window.clearTimeout(copyReset);
-        copyReset = window.setTimeout(() => {
-          copyReset = null;
-          if (!copyBtn.isConnected) return;
-          copyBtn.classList.remove("qr-pay-login-dialog__copy--done");
-          copyBtn.innerHTML = COPY_ICON;
-          copyBtn.setAttribute("aria-label", t("qrPayLogin.copyUrlAria"));
-          copyBtn.title = t("qrPayLogin.copyUrlAria");
-        }, 1600);
-        copyBtn.innerHTML = `<span class="qr-pay-login-dialog__copy-check" aria-hidden="true">✓</span>`;
+    const w = gameWindow({
+      parent: document.body,
+      id: "qr-login",
+      className: "qr-login-window gw--page",
+      onClose: () => fail(new Error("qr_login_cancelled")),
+      onBack: () => {
+        if (help.hidden) return false;
+        showHelp(false);
+        return true;
       },
     });
-    applyModeUi();
 
-    document.body.appendChild(overlay);
-
-    const setMode = (next: QrLoginClientMode): void => {
-      if (mode === next) return;
-      mode = next;
-      applyModeUi();
-    };
-
-    payTab.addEventListener("click", () => setMode("pay"));
-    walletTab.addEventListener("click", () => setMode("wallet"));
-
-    const setHelpOpen = (open: boolean): void => {
-      helpOpen = open;
-      helpEl.hidden = !open;
-      helpBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      helpBtn.classList.toggle("qr-pay-login-dialog__help-btn--open", open);
-    };
-
-    helpBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      setHelpOpen(!helpOpen);
+    const tabs = element("div", "gw__tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", t("qrPayLogin.modeAria"));
+    const modeTabs = (["pay", "wallet"] as const).map((id) => {
+      const tab = element("button", "gw__tab", t(id === "pay" ? "qrPayLogin.modePay" : "qrPayLogin.modeWallet"));
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.addEventListener("click", () => {
+        mode = id;
+        applyMode();
+      });
+      tabs.append(tab);
+      return { id, tab };
     });
+    w.head.root.after(tabs);
+
+    const main = element("div", "qr-login");
+    main.dataset.pageKeep = "";
+    const code = element("div", "qr-login__code");
+    code.setAttribute("aria-hidden", "true");
+    const side = element("div", "qr-login__side");
+    const say = element("p", "gw__text");
+    const place = element("p", "qr-login__place", t("qrPayLogin.desktopPlace"));
+    const placeCode = created.placeCode?.trim() || "";
+    place.hidden = !placeCode;
+    place.append(element("b", "", placeCode));
+    const status = element("p", "gw__text qr-login__status", t("qrPayLogin.waiting"));
+    status.setAttribute("role", "status");
+    const error = element("p", "gw__note gw__note--error");
+    error.hidden = true;
+    side.append(say, place, status, error);
+    main.append(code, side);
+    const help = element("p", "gw__text");
+    help.hidden = true;
+    w.body.append(main, help);
+
+    const helpBtn = element("button", "gw__btn", t("qrPayLogin.helpAria"));
+    helpBtn.type = "button";
+    helpBtn.addEventListener("click", () => showHelp(true));
+    const copyBtn = element("button", "gw__btn", t("qrPayLogin.copyUrlAria"));
+    copyBtn.type = "button";
+    bindCopyToClipboardControl(copyBtn, () => buildQrSpaUrlPayload(spaBase), {
+      onCopied: () => {
+        copyBtn.textContent = t("qrPayLogin.copied");
+        if (copyReset != null) window.clearTimeout(copyReset);
+        copyReset = window.setTimeout(() => {
+          copyBtn.textContent = t("qrPayLogin.copyUrlAria");
+        }, 1600);
+      },
+    });
+    w.foot.append(helpBtn, copyBtn);
+
+    const showHelp = (on: boolean): void => {
+      help.hidden = !on;
+      main.hidden = tabs.hidden = helpBtn.hidden = on;
+      w.head.back.hidden = !on;
+      w.head.title.textContent = t(on ? "qrPayLogin.helpAria" : "qrPayLogin.title");
+      w.pages.first();
+    };
+    const applyMode = (): void => {
+      for (const { id, tab } of modeTabs) tab.setAttribute("aria-selected", String(id === mode));
+      const pay = mode === "pay";
+      say.textContent = t(pay ? "qrPayLogin.desktopSubtitlePay" : "qrPayLogin.desktopSubtitleWallet");
+      help.textContent = t(pay ? "qrPayLogin.desktopHelpPay" : "qrPayLogin.desktopHelpWallet");
+      void renderQr(code, buildQrLoginPayload(mode, spaBase));
+    };
+    applyMode();
+    showHelp(false);
+    w.root.hidden = false;
 
     const cleanup = (): void => {
       cancelled = true;
       if (pollTimer != null) window.clearTimeout(pollTimer);
       if (copyReset != null) window.clearTimeout(copyReset);
-      overlay.remove();
-      document.removeEventListener("keydown", onKeyDown, true);
+      w.root.hidden = true;
+      w.pages.destroy();
+      w.root.remove();
     };
 
     const fail = (err: unknown): void => {
@@ -218,24 +158,6 @@ async function showQrPayLogin(): Promise<QrPayLoginDesktopResult> {
       cleanup();
       resolve(result);
     };
-
-    const showErr = (msg: string): void => {
-      errEl.hidden = !msg;
-      errEl.textContent = msg;
-    };
-
-    const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        if (helpOpen) {
-          setHelpOpen(false);
-          return;
-        }
-        fail(new Error("qr_login_cancelled"));
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    cancelBtn.addEventListener("click", () => fail(new Error("qr_login_cancelled")));
 
     const schedulePoll = (): void => {
       if (cancelled) return;
@@ -256,7 +178,7 @@ async function showQrPayLogin(): Promise<QrPayLoginDesktopResult> {
             fail(new Error("qr_login_expired"));
             return;
           }
-          statusEl.textContent = t("qrPayLogin.waiting");
+          error.hidden = true;
           schedulePoll();
           return;
         }
@@ -272,10 +194,9 @@ async function showQrPayLogin(): Promise<QrPayLoginDesktopResult> {
           needsTutorial: result.tutorial?.needsTutorial,
         });
       } catch (e) {
-        const code = e instanceof Error ? e.message : "";
-        showErr(
-          code === "qr_login_expired" ? t("qrPayLogin.expired") : t("qrPayLogin.signFailed")
-        );
+        const expired = e instanceof Error && e.message === "qr_login_expired";
+        error.textContent = t(expired ? "qrPayLogin.expired" : "qrPayLogin.signFailed");
+        error.hidden = false;
         schedulePoll();
       }
     };
@@ -398,15 +319,12 @@ async function renderQr(host: HTMLElement, url: string): Promise<void> {
         ecLevel: "M",
         fill: "#111",
         background: "#fff",
-        size: 200,
+        size: 320,
       },
       host
     );
   } catch {
-    const fallback = document.createElement("p");
-    fallback.className = "qr-pay-login-dialog__qr-fallback";
-    fallback.textContent = url;
-    host.appendChild(fallback);
+    host.textContent = url;
   }
 }
 

@@ -8,10 +8,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { getAnalyticsServiceBaseUrl } from "./analyticsServiceClient.js";
 import { getPaymentIntentServiceBaseUrl } from "./paymentIntentProbe.js";
 import { getPayoutServiceBaseUrl } from "./payoutServiceClient.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -179,7 +179,7 @@ export class ServiceHistory {
 const file = (): string =>
   process.env.SERVICE_HEALTH_FILE
     ? path.resolve(process.env.SERVICE_HEALTH_FILE)
-    : path.join(path.dirname(fileURLToPath(import.meta.url)), "../data/service-health.json");
+    : path.join(DATA_FOLDER, "service-health.json");
 
 let history: ServiceHistory | null = null;
 let last: { at: number; probes: Partial<Record<ServiceId, ServiceProbe>> } | null = null;

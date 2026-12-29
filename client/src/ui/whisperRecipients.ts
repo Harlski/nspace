@@ -87,6 +87,24 @@ export function rankWhisperCandidates(
 /** A chat destination: `null` is the public "Say" channel; otherwise a whisper target. */
 export type WhisperDestination = WhisperCandidate | null;
 
+/** The ring `[Say, ...recentPartners]` and where `current` is in it. */
+function destinationRing(
+  current: WhisperDestination,
+  recentPartners: readonly WhisperCandidate[]
+): { ring: WhisperDestination[]; idx: number } {
+  const ring: WhisperDestination[] = [null];
+  const seen = new Set<string>();
+  for (const c of recentPartners) {
+    const key = compactWhisperAddress(c.address);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    ring.push({ address: key, name: c.name });
+  }
+  const at = current ? compactWhisperAddress(current.address) : null;
+  const pos = ring.findIndex((d) => d !== null && compactWhisperAddress(d.address) === at);
+  return { ring, idx: Math.max(0, pos) };
+}
+
 /**
  * Tab-cycle the chat destination around the ring `[Say, ...recentPartners]` (most-recent
  * first). `delta` of +1 moves forward (Say -> first partner -> ... -> wrap to Say), -1 back.
@@ -98,27 +116,20 @@ export function cycleWhisperDestination(
   recentPartners: readonly WhisperCandidate[],
   delta: number
 ): WhisperDestination {
-  const ring: WhisperDestination[] = [null];
-  const seen = new Set<string>();
-  for (const c of recentPartners) {
-    const key = compactWhisperAddress(c.address);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    ring.push({ address: key, name: c.name });
-  }
-  if (ring.length <= 1) return null;
-
-  let idx = 0;
-  if (current) {
-    const key = compactWhisperAddress(current.address);
-    const pos = ring.findIndex(
-      (d) => d !== null && compactWhisperAddress(d.address) === key
-    );
-    idx = pos >= 0 ? pos : 0;
-  }
+  const { ring, idx } = destinationRing(current, recentPartners);
   const n = ring.length;
   const next = (((idx + delta) % n) + n) % n;
   return ring[next] ?? null;
+}
+
+/** True when the next step in this direction would start the ring over. */
+export function isLastWhisperDestination(
+  current: WhisperDestination,
+  recentPartners: readonly WhisperCandidate[],
+  delta: number
+): boolean {
+  const { ring, idx } = destinationRing(current, recentPartners);
+  return idx + delta < 0 || idx + delta >= ring.length;
 }
 
 /**

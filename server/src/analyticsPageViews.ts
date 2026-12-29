@@ -1,13 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { appendLine } from "./appendLine.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const VIEWS_FILE = process.env.ANALYTICS_PAGE_VIEWS_FILE
   ? path.resolve(process.env.ANALYTICS_PAGE_VIEWS_FILE)
-  : path.join(__dirname, "..", "data", "analytics-page-views.jsonl");
+  : path.join(DATA_FOLDER, "analytics-page-views.jsonl");
 
 function ensureDataDir(): void {
   const dir = path.dirname(VIEWS_FILE);

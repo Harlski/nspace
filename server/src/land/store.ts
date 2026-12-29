@@ -1,13 +1,11 @@
 /** Land zones, their chat, and orders (SQLite, `server/data/land.sqlite`). Blocks and floor live in the room save. */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { LAND_ROOM_ID } from "./config.js";
 import { DEFAULT_LAND_PRICING, type LandPricing } from "./pricing.js";
 import type { LandRect } from "./rules.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 export type LandZone = {
   id: number;
@@ -158,7 +156,7 @@ export class LandStore {
   static defaultPath(): string {
     const raw = process.env.LAND_SQLITE_PATH?.trim();
     if (raw === ":memory:") return raw;
-    return raw ? path.resolve(raw) : path.join(__dirname, "..", "..", "data", "land.sqlite");
+    return raw ? path.resolve(raw) : path.join(DATA_FOLDER, "land.sqlite");
   }
 
   zones(): LandZone[] {

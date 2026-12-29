@@ -57,6 +57,7 @@ function prepareServerFolder(): void {
     throw new Error("server/dist is missing: run `npm run build -w server` first");
   }
   fs.mkdirSync(path.join(root, "server/data/rooms"), { recursive: true });
+  fs.cpSync(path.join(checkout, "addons"), path.join(root, "addons"), { recursive: true });
   fs.cpSync(path.join(checkout, "server/dist"), path.join(root, "server/dist"), { recursive: true });
   fs.copyFileSync(path.join(checkout, "server/package.json"), path.join(root, "server/package.json"));
   for (const modules of ["node_modules", "server/node_modules"]) {
@@ -101,7 +102,10 @@ function join(i: number): Promise<{ ws: WebSocket; joinMs: number }> {
   return new Promise((resolve, reject) => {
     const started = performance.now();
     const at = `sx=${randomInt(-12, 12)}&sz=${randomInt(-12, 12)}`;
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token(wallet(i))}&room=hub&${at}&win=bench${i}`);
+    const login = token(wallet(i));
+    // In the address as well, for an older `--checkout`.
+    const url = `ws://127.0.0.1:${port}/ws?token=${login}&room=hub&${at}&win=bench${i}`;
+    const ws = new WebSocket(url, [`login.${login}`, "nspace"]);
     ws.on("message", (data) => {
       if (String(data).startsWith('{"type":"welcome"')) resolve({ ws, joinMs: performance.now() - started });
     });

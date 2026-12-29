@@ -58,6 +58,7 @@ const games = new CommunityGames(
     busyElsewhere: () => false,
     send: (a, msg) => later(() => receive(viewOf(a), structuredClone(msg))),
     broadcast: () => {},
+    blocked: () => false,
     allowed: () => true,
     log: () => {},
   },

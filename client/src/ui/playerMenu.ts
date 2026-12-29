@@ -8,9 +8,14 @@ import type { WorldFeatures, WorldPanel } from "../connected/shared.js";
 import { createFlagImg } from "./flags.js";
 import { hudBarIcon } from "./hudBarIcons.js";
 import { createLanguageModal } from "./languageModal.js";
+import { closeWindows } from "./oneWindow.js";
+import { paged } from "./pages.js";
 import { createPrivacyModal } from "./privacyModal.js";
+import { createBlockedModal } from "./blockedModal.js";
+import { blockedPeople, onBlockedPeople } from "./blockedPeople.js";
 import { onFeedbackHint, showFeedbackHint } from "../sound/feedbackApi.js";
 import { createSoundModal } from "../sound/soundModal.js";
+import { CLOSE_ICON, layerOpened } from "./window.js";
 
 export type PlayerMenuItemId =
   | WorldPanel
@@ -31,7 +36,8 @@ export type PlayerMenuItemId =
   | "leave"
   | "sound"
   | "language"
-  | "privacy";
+  | "privacy"
+  | "blocked";
 
 export type PlayerMenuConfirmKind = "logout" | "leave";
 
@@ -72,6 +78,8 @@ type ItemDef = {
   membership?: boolean;
   /** Hidden while it is closed to this player. */
   world?: WorldPanel;
+  /** Only there while somebody is blocked. */
+  blocked?: boolean;
 };
 
 const FULL_PLAYER_ITEMS: ItemDef[] = [
@@ -85,12 +93,14 @@ const FULL_PLAYER_ITEMS: ItemDef[] = [
   { id: "rooms", labelKey: "playerMenu.rooms", roomNav: true },
   { id: "friends", labelKey: "world.friends", world: "friends" },
   { id: "homes", labelKey: "world.myHome", roomNav: true, world: "homes" },
+  { id: "atlas", labelKey: "world.map", roomNav: true, world: "atlas" },
   { id: "courses", labelKey: "world.experiences", roomNav: true, world: "courses" },
   { id: "membership", labelKey: "playerMenu.membership", membership: true },
   { id: "forum", labelKey: "forum.title" },
   { id: "sound", labelKey: "sound.title" },
   { id: "language", labelKey: "playerMenu.language" },
   { id: "privacy", labelKey: "privacy.title" },
+  { id: "blocked", labelKey: "block.title", blocked: true },
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "logout", labelKey: "playerMenu.logout", destructive: true },
 ];
@@ -100,6 +110,7 @@ const GUEST_ITEMS: ItemDef[] = [
   { id: "get-wallet", labelKey: "playerMenu.getWallet", guestOnly: true },
   { id: "sound", labelKey: "sound.title" },
   { id: "language", labelKey: "playerMenu.language" },
+  { id: "blocked", labelKey: "block.title", blocked: true },
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "leave", labelKey: "playerMenu.leave", destructive: true, guestOnly: true },
 ];
@@ -183,6 +194,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   confirmActions.append(confirmCancel, confirmOk);
   confirm.append(confirmMsg, confirmActions);
   panel.append(list, confirm);
+  const pages = paged(list);
 
   /** Dims the room behind the phone drawer and catches the tap that closes it. */
   const scrim = document.createElement("div");
@@ -244,7 +256,12 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   triggerIdent.decoding = "async";
   triggerIdent.hidden = true;
 
-  trigger.appendChild(triggerIdent);
+  // While the menu is open its button closes it, and says so.
+  const triggerClose = document.createElement("span");
+  triggerClose.className = "player-menu__trigger-close";
+  triggerClose.innerHTML = CLOSE_ICON;
+
+  trigger.append(triggerIdent, triggerClose);
   triggerRow.append(trigger, namePill);
   root.append(scrim, panel, tools, bar, triggerRow);
   parent.appendChild(root);
@@ -252,6 +269,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   const languageModal = createLanguageModal(parent);
   const soundModal = createSoundModal(parent);
   const privacyModal = createPrivacyModal(parent);
+  const blockedModal = createBlockedModal(parent);
+  onBlockedPeople(() => {
+    if (open && !confirmKind) renderList();
+  });
 
   let density: PlayerMenuDensity = "compact";
   let guestMode = false;
@@ -262,7 +283,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   let finishTutorialVisible = false;
   let resetTutorialVisible = false;
   let membershipVisible = false;
-  let world: WorldFeatures = { friends: false, homes: false, courses: false };
+  let world: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false };
   let forumUnread = false;
   let friendRequests = 0;
   let open = false;
@@ -293,6 +314,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       if (item.resetTutorial && !resetTutorialVisible) return false;
       if (item.membership && !membershipVisible) return false;
       if (item.world && !world[item.world]) return false;
+      if (item.blocked && !blockedPeople()?.length) return false;
       return true;
     });
   }
@@ -332,7 +354,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
   }
 
   function applyChromeCopy(): void {
-    trigger.setAttribute("aria-label", t("playerMenu.ariaLabel"));
+    trigger.setAttribute("aria-label", t(open ? "common.close" : "playerMenu.ariaLabel"));
     confirmCancel.textContent = t("common.cancel");
   }
 
@@ -359,6 +381,8 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     const soundHint = !guestMode && showFeedbackHint();
     root.classList.toggle("player-menu--sound-hint", soundHint);
     root.classList.toggle("player-menu--requests", !guestMode && friendRequests > 0);
+    // Opening builds the list: a room change alone changes it about ten times.
+    if (!open) return;
     list.replaceChildren();
     for (const item of menuItems()) {
       const btn = document.createElement("button");
@@ -413,6 +437,10 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
           privacyModal.open();
           return;
         }
+        if (item.id === "blocked") {
+          blockedModal.open();
+          return;
+        }
         actionHandler(item.id);
       });
       list.appendChild(btn);
@@ -439,8 +467,23 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     list.hidden = false;
   }
 
+  let layerClosed: (() => void) | null = null;
+
   function setOpen(next: boolean): void {
+    if (next && !open) {
+      closeWindows();
+      layerClosed = layerOpened("player-menu", () => {
+        const asking = confirmKind !== null;
+        if (asking) hideConfirm();
+        else closeMenu();
+        return asking;
+      });
+    } else if (!next) {
+      layerClosed?.();
+      layerClosed = null;
+    }
     open = next;
+    applyChromeCopy();
     trigger.setAttribute("aria-expanded", next ? "true" : "false");
     namePill.setAttribute("aria-expanded", next ? "true" : "false");
     panel.hidden = !next;
@@ -450,6 +493,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       hideConfirm();
     }
     if (next) {
+      pages.first();
       bindOutside();
     } else {
       unbindOutside();
@@ -468,24 +512,12 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     closeMenu();
   }
 
-  function onEscape(e: KeyboardEvent): void {
-    if (e.key !== "Escape") return;
-    if (!open) return;
-    e.preventDefault();
-    if (confirmKind) {
-      hideConfirm();
-      return;
-    }
-    closeMenu();
-  }
-
   function bindOutside(): void {
     if (outsideBound) return;
     outsideBound = true;
     window.addEventListener("pointerdown", onOutsidePointerDown, {
       capture: true,
     });
-    window.addEventListener("keydown", onEscape);
   }
 
   function unbindOutside(): void {
@@ -494,7 +526,6 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     window.removeEventListener("pointerdown", onOutsidePointerDown, {
       capture: true,
     });
-    window.removeEventListener("keydown", onEscape);
   }
 
   function toggleFromTrigger(e: Event): void {
@@ -503,10 +534,14 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       closeMenu();
       return;
     }
+    openMenu();
+  }
+
+  function openMenu(): void {
     hideConfirm();
-    applyChromeCopy();
     renderList();
     setOpen(true);
+    renderList();
   }
 
   let windowLongPressListenersBound = false;
@@ -674,12 +709,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
       applyDensity(next);
       renderList();
     },
-    open: () => {
-      hideConfirm();
-      applyChromeCopy();
-      renderList();
-      setOpen(true);
-    },
+    open: openMenu,
     close: closeMenu,
     /** Drop an in-flight long-press gesture (e.g. before opening the Action Wheel). */
     abortLongPressGesture: finishLongPressSession,
@@ -779,7 +809,7 @@ export function playerMenuItemLabelsForMode(
       if (item.shaperOnly && !inShaper) return false;
       if (item.finishTutorial && !finishTutorialVisible) return false;
       if (item.resetTutorial && !resetTutorialVisible) return false;
-      if (item.membership || item.world) return false;
+      if (item.membership || item.world || item.blocked) return false;
       return true;
     })
     .map((item) =>

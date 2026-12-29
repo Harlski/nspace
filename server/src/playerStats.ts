@@ -15,7 +15,7 @@ import {
   totalPointsForWallet,
 } from "./achievementStore.js";
 import { peekDailyEarnRemaining } from "./dailyEarnAllowance.js";
-import { getLoginStreakDaysForWallet } from "./loginStreakStore.js";
+import { getVisitDaysForWallet } from "./loginStreakStore.js";
 import { getMazeBestMsForWallet } from "./mazeRecords.js";
 import { nimiqIdenticonDataUrl } from "./nimiqIdenticonServer.js";
 import {
@@ -48,6 +48,9 @@ export type PlayerStatsPayload = {
     allowanceLuna: string | null;
   };
   streakDays: number;
+  bestStreakDays: number;
+  /** All days with a visit, in a row or not. */
+  daysHere: number;
   achievements: {
     completed: number;
     total: number;
@@ -122,7 +125,7 @@ async function buildPlayerStats(wallet: string): Promise<PlayerStatsPayload> {
       earnedLuna: allowance.spentLuna.toString(),
       allowanceLuna: allowance.ceilingLuna === null ? null : allowance.ceilingLuna.toString(),
     },
-    streakDays: getLoginStreakDaysForWallet(normalize(wallet)),
+    ...getVisitDaysForWallet(wallet),
     achievements: {
       completed: activity.completedCount,
       total: activity.totalAchievements,

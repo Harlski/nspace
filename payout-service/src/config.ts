@@ -39,6 +39,18 @@ function req(name: string, v: string | undefined): string {
   return t;
 }
 
+/**
+ * A number from the environment, never below `min`. An empty line or a typo counts as not set: as 0 or
+ * NaN it would stop payouts, or give them up after one attempt, without a word.
+ */
+export function numberSetting(name: string, fallback: number, min: number): number {
+  const raw = String(process.env[name] ?? "").trim();
+  const value = raw === "" ? fallback : Number(raw);
+  if (Number.isFinite(value)) return Math.max(min, value);
+  console.warn(`[payout-service] ${name} is not a number, using ${fallback}`);
+  return fallback;
+}
+
 export function loadConfig(): AppConfig {
   const port = Number(process.env.PORT ?? "3091");
   if (!Number.isFinite(port) || port < 1) throw new Error("Invalid PORT");
@@ -65,37 +77,13 @@ export function loadConfig(): AppConfig {
     defaultTxMessage: String(
       process.env.NIM_PAYOUT_TX_MESSAGE ?? "You mined NIM on Nimiq.Space!"
     ).trim(),
-    processIntervalMs: Math.max(
-      500,
-      Number(process.env.NIM_PAYOUT_PROCESS_INTERVAL_MS ?? 2000)
-    ),
-    balanceCacheMs: Math.max(
-      0,
-      Number(process.env.NIM_BALANCE_CACHE_MS ?? 20_000)
-    ),
-    maxBackoffMs: Math.max(
-      1000,
-      Number(process.env.NIM_PAYOUT_MAX_BACKOFF_MS ?? 3_600_000)
-    ),
-    deadLetterAfterAttempts: Math.max(
-      1,
-      Number(process.env.NIM_PAYOUT_DEAD_LETTER_ATTEMPTS ?? 80)
-    ),
-    autoBulkAfterMs: Math.max(
-      0,
-      Number(process.env.NIM_PAYOUT_AUTO_BULK_AFTER_MS ?? 28_800_000)
-    ),
-    autoBulkCheckIntervalMs: Math.max(
-      60_000,
-      Number(process.env.NIM_PAYOUT_AUTO_BULK_CHECK_MS ?? 300_000)
-    ),
-    reconcileIntervalMs: Math.max(
-      0,
-      Number(process.env.NIM_PAYOUT_RECONCILE_INTERVAL_MS ?? 60_000)
-    ),
-    unconfirmedReviewMs: Math.max(
-      600_000,
-      Number(process.env.NIM_PAYOUT_UNCONFIRMED_REVIEW_MS ?? 10_800_000)
-    ),
+    processIntervalMs: numberSetting("NIM_PAYOUT_PROCESS_INTERVAL_MS", 2000, 500),
+    balanceCacheMs: numberSetting("NIM_BALANCE_CACHE_MS", 20_000, 0),
+    maxBackoffMs: numberSetting("NIM_PAYOUT_MAX_BACKOFF_MS", 3_600_000, 1000),
+    deadLetterAfterAttempts: numberSetting("NIM_PAYOUT_DEAD_LETTER_ATTEMPTS", 80, 1),
+    autoBulkAfterMs: numberSetting("NIM_PAYOUT_AUTO_BULK_AFTER_MS", 28_800_000, 0),
+    autoBulkCheckIntervalMs: numberSetting("NIM_PAYOUT_AUTO_BULK_CHECK_MS", 300_000, 60_000),
+    reconcileIntervalMs: numberSetting("NIM_PAYOUT_RECONCILE_INTERVAL_MS", 60_000, 0),
+    unconfirmedReviewMs: numberSetting("NIM_PAYOUT_UNCONFIRMED_REVIEW_MS", 10_800_000, 600_000),
   };
 }

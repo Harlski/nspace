@@ -13,6 +13,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 | [friends.md](friends.md) | Friends, availability, requests, parties and travel |
 | [homes.md](homes.md) | Personal rooms, door permissions, displays and guestbook |
 | [experiences.md](experiences.md) | Building and playing an experience in a player room |
+| [world-map.md](world-map.md) | World map, previews, live activities and bookmarks |
 | [build.md](build.md) | Stack, world model, authority, rendering, high-level message flow |
 | [build_menu.md](build_menu.md) | **Build bottom dock** — component names, selection vs placement, how to reference UI in feedback |
 | [process.md](process.md) | How to extend synced features, tick loop, env vars, local dev, rate limits |

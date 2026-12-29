@@ -3,15 +3,15 @@ import { getSharedTranslator, t } from "@nspace/i18n";
 import { isNimiqPayMiniApp } from "../auth/nimiq.js";
 import { memberBadgeElement } from "../game/memberBadge.js";
 import { isCoarsePointerDevice } from "../ui/mobileBrowserPlay.js";
+import { gameWindow } from "../ui/window.js";
 import { isPaymentIntentUserCancel } from "../pay/sendPaymentIntent.js";
 import type { MembershipInfo, MembershipLevel, MembershipLevelInfo, MembershipOrder } from "./api.js";
+import "./membership.css";
 import { PayStage } from "./payStage.js";
 import { realPayments, type MembershipPayments } from "./payments.js";
 import { amountSteps, levelFor, nearestStep, parseDollars } from "./rules.js";
 
 const POLL_MS = 3_000;
-/** On a small screen the window shrinks instead of scrolling, down to where the text is still readable. */
-const MIN_ZOOM = 0.7;
 /** The badge is built for at least this long, also when the payment is there at once. */
 const BUILD_MS = 1_800;
 
@@ -86,17 +86,27 @@ export function openMembershipDialog(
   let closed = false;
   /** Goes up whenever an attempt is dropped, so what it was waiting for is ignored. */
   let attempt = 0;
-  const back = document.activeElement as HTMLElement | null;
 
-  const root = el("div", "external-visit-confirm membership");
-  const backdrop = el("div", "external-visit-confirm__backdrop");
-  const dialog = el("div", "external-visit-confirm__dialog membership__dialog");
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-label", t("membership.title"));
-  dialog.tabIndex = -1;
-  root.append(backdrop, dialog);
-  parent.append(root);
+  const { root, panel: dialog, head, body, foot, pages } = gameWindow({
+    parent,
+    id: "membership",
+    className: "membership",
+    onClose: () => close(),
+    onBack: () => {
+      if (!canGoBack()) return false;
+      if (phase === "failed") reset();
+      else cancel();
+      return true;
+    },
+  });
+  head.title.textContent = t("membership.title");
+  /** Below the pages: what it costs, and the buttons. */
+  const sum = el("p", "membership__sum");
+  const actions = el("div", "membership__actions");
+  foot.prepend(sum);
+  foot.append(actions);
+  /** Back to choosing, unless the wallet or the network is at work. */
+  const canGoBack = (): boolean => phase === "qr" || phase === "app" || phase === "failed";
 
   // ---- parts -------------------------------------------------------------------------------
 
@@ -116,12 +126,10 @@ export function openMembershipDialog(
 
   /** Your own name with the badge the amount gives. */
   function preview(level: MembershipLevelInfo): HTMLElement {
-    const box = el("div", "membership__preview");
     const plate = el("span", "membership__plate");
     plate.append(memberBadgeElement(level.id, 38, info.you.playerLevel));
     plate.append(el("span", "", info.you.name));
-    box.append(plate);
-    return box;
+    return plate;
   }
 
   function tiles(level: MembershipLevelInfo): HTMLElement {
@@ -156,7 +164,7 @@ export function openMembershipDialog(
   /** The amount stays put while everything around it follows, so dragging and typing are not cut off. */
   function choose(): HTMLElement[] {
     const steps = amountSteps(info.cents);
-    const top = el("div");
+    const top = el("div", "membership__preview");
     const levelName = el("span", "membership__level");
     const rest = el("div", "membership__rest");
 
@@ -193,7 +201,6 @@ export function openMembershipDialog(
       top.replaceChildren(preview(shown));
       levelName.textContent = level ? t("membership.aMonth", { level: t(`membership.level.${level.id}`) }) : "";
       rest.replaceChildren(...summary(level, shown, show));
-      if (rest.isConnected) fit(false);
     };
     typed.addEventListener("input", () => {
       custom = typed.value;
@@ -213,27 +220,13 @@ export function openMembershipDialog(
     const row = el("div", "membership__amount");
     const money = el("label", "membership__money");
     money.append(el("span", "", "$"), typed);
-    // Touch and keyboard open it with a press, a mouse by pointing (style.css).
-    const tip = el("span", "membership__tip", t("membership.noRenewal"));
-    tip.id = "membership-tip";
-    const hint = button("membership__info", "!", () => {
-      hint.setAttribute("aria-expanded", String(tip.classList.toggle("is-open")));
-    });
-    hint.setAttribute("aria-label", t("membership.goodToKnow"));
-    hint.setAttribute("aria-describedby", tip.id);
-    hint.setAttribute("aria-expanded", "false");
-    hint.dataset.focus = "info";
-    hint.addEventListener("blur", () => {
-      tip.classList.remove("is-open");
-      hint.setAttribute("aria-expanded", "false");
-    });
-    row.append(money, levelName, hint, tip);
-    const ends = el("div", "membership__ends");
-    ends.append(el("span", "", dollars(info.cents.min)), el("span", "", dollars(info.cents.max)));
+    row.append(money, levelName);
+    const range = el("div", "membership__range");
+    range.append(el("span", "", dollars(info.cents.min)), slider, el("span", "", dollars(info.cents.max)));
     showTyped();
     showSlider();
     show();
-    return [top, row, slider, ends, rest];
+    return [top, row, range, rest];
   }
 
   /** Everything below the slider. */
@@ -257,33 +250,28 @@ export function openMembershipDialog(
     }
     const list = tiles(shown);
     list.classList.toggle("is-off", !level);
-    const out: HTMLElement[] = [list];
     const ready = level !== null && info.nimPerDollar !== null;
-    out.push(
-      lengths,
-      el(
-        "p",
-        "membership__sum",
-        !level
-          ? t("membership.badAmount", { min: dollars(info.cents.min), max: dollars(info.cents.max) })
-          : info.nimPerDollar === null
-            ? t("membership.error.noRate")
-            : t("membership.sum", {
-                usd: dollars(cents * months),
-                nim: about((cents * months * info.nimPerDollar) / 100),
-                days: months * 30,
-              })
-      )
-    );
-    const pay = button("membership__pay", t(info.level ? "membership.extend" : "membership.pay"), () => void begin(false));
+    sum.textContent = !level
+      ? t("membership.badAmount", { min: dollars(info.cents.min), max: dollars(info.cents.max) })
+      : info.nimPerDollar === null
+        ? t("membership.error.noRate")
+        : t("membership.sum", {
+            usd: dollars(cents * months),
+            nim: about((cents * months * info.nimPerDollar) / 100),
+            days: months * 30,
+          });
+    sum.hidden = false;
+    const pay = button("gw__btn gw__btn--primary", t(info.level ? "membership.extend" : "membership.pay"), () => void begin(false));
     pay.disabled = !ready;
-    out.push(pay);
-    if (!isNimiqPayMiniApp()) {
-      const phone = button("membership__link", t(onPhone ? "membership.app" : "membership.phone"), () => void begin(true));
-      phone.disabled = !ready;
-      out.push(phone);
-    }
-    return out;
+    const phone = button("gw__btn", t(onPhone ? "membership.app" : "membership.phone"), () => void begin(true));
+    phone.disabled = !ready;
+    setActions(...(isNimiqPayMiniApp() ? [] : [phone]), pay);
+    return [lengths, list, el("p", "membership__small", t("membership.noRenewal"))];
+  }
+
+  function setActions(...buttons: HTMLElement[]): void {
+    actions.replaceChildren(...buttons);
+    actions.hidden = !buttons.length;
   }
 
   const boughtLevel = (): MembershipLevelInfo =>
@@ -304,7 +292,6 @@ export function openMembershipDialog(
     if (!doneNotes || !counted || !info.level) return;
     doneNotes.replaceChildren(el("p", "", t("membership.until", { date: membershipDate(info.levelEndsAt!) })));
     if (info.freeItems) doneNotes.append(el("p", "", t("membership.freeItems", { count: info.freeItems })));
-    if (doneNotes.isConnected) fit(false);
   }
 
   function thanks(): HTMLElement[] {
@@ -325,7 +312,8 @@ export function openMembershipDialog(
     const words = el("div", "membership__done");
     words.setAttribute("role", "status");
     words.append(el("h3", "", title), doneNotes, perks);
-    return [staged("done"), words, button("membership__pay", t("membership.play"), close)];
+    setActions(button("gw__btn gw__btn--primary", t("membership.play"), close));
+    return [staged("done"), words];
   }
 
   function progress(): HTMLElement[] {
@@ -335,55 +323,33 @@ export function openMembershipDialog(
       if (qr) card.append(qr);
       return [
         card,
-        el("p", "membership__sum", order ? t("membership.scan", { nim: amount }) : t("membership.preparing")),
+        el("p", "membership__say", order ? t("membership.scan", { nim: amount }) : t("membership.preparing")),
         el("p", "membership__small", t("membership.scanNote")),
-        button("membership__link", t("common.cancel"), cancel),
       ];
     }
     if (phase === "app") {
-      const parts: HTMLElement[] = [
-        staged("ready"),
-        el("p", "membership__sum", t(order ? "membership.openAppNote" : "membership.preparing", { nim: amount })),
-      ];
       if (order?.payDeepLink) {
         // A real link: phones only open another app from a tap.
-        const open = el("a", "membership__pay", t("membership.openApp"));
+        const open = el("a", "gw__btn gw__btn--primary", t("membership.openApp"));
         open.href = order.payDeepLink;
-        parts.push(open);
+        setActions(open);
       }
       return [
-        ...parts,
+        staged("ready"),
+        el("p", "membership__say", t(order ? "membership.openAppNote" : "membership.preparing", { nim: amount })),
         el("p", "membership__small", t("membership.appCloseSafely")),
-        button("membership__link", t("common.cancel"), cancel),
       ];
     }
     if (phase === "failed") {
-      return [
-        el("p", "membership__sum", failure),
-        button("membership__pay", t("membership.retry"), reset),
-      ];
+      setActions(button("gw__btn gw__btn--primary", t("membership.retry"), reset));
+      return [el("p", "membership__say", failure)];
     }
     if (phase === "done") return thanks();
     return [
       staged(phase === "wallet" ? "ready" : "working"),
-      el("p", "membership__sum is-large", t(phase === "wallet" ? "membership.wallet" : "membership.confirming")),
+      el("p", "membership__say is-large", t(phase === "wallet" ? "membership.wallet" : "membership.confirming")),
       ...(phase === "confirming" ? [el("p", "membership__small", t("membership.closeSafely"))] : []),
     ];
-  }
-
-  /** `again` starts from full size; without it the window only gets smaller, so it does not jump while sliding. */
-  function fit(again: boolean): void {
-    if (again) dialog.style.zoom = "";
-    let zoom = Number(dialog.style.zoom) || 1;
-    // Text wraps differently at another size, so look again.
-    for (let i = 0; i < 4 && zoom > MIN_ZOOM && dialog.scrollHeight > dialog.clientHeight; i++) {
-      zoom = Math.max(MIN_ZOOM, zoom * Math.min(0.98, dialog.clientHeight / dialog.scrollHeight));
-      dialog.style.zoom = String(zoom);
-    }
-  }
-
-  function onResize(): void {
-    fit(true);
   }
 
   function render(): void {
@@ -391,36 +357,25 @@ export function openMembershipDialog(
     const active = document.activeElement as HTMLElement | null;
     const focus = active && dialog.contains(active) ? active.dataset.focus : undefined;
     const caret = active instanceof HTMLInputElement && active.type === "text" ? active.selectionStart : null;
-    const head = el("div", "membership__head");
-    const x = button("membership__close", "×", close);
-    x.setAttribute("aria-label", t("common.close"));
-    head.append(el("h2", "external-visit-confirm__title", t("membership.title")), x);
-    const parts: HTMLElement[] = [head];
+    sum.hidden = true;
+    setActions();
+    head.back.hidden = !canGoBack();
+    const parts: HTMLElement[] = [];
     if (opts.note && phase === "choose" && !info.level) parts.push(el("p", "membership__note", opts.note));
     if (payments.rehearsal) parts.push(el("p", "membership__note", "Rehearsal: nothing is paid."));
     const s = status();
     const building = phase === "wallet" || phase === "app" || phase === "confirming" || phase === "done";
     if (!building) dropStage();
-    // On a low screen the two halves stand side by side (style.css).
-    const left = el("div", "membership__half");
-    const right = el("div", "membership__half");
-    if (s && !building) left.append(s);
-    if (phase !== "choose") right.append(...progress());
-    else if (info.open) {
-      const all = choose();
-      right.append(all.pop()!);
-      left.append(...all);
-    } else if (!info.level) right.append(el("p", "membership__sum", t("membership.error.closed")));
-    if (stage) left.append(stage.element);
-    dialog.classList.toggle("has-halves", left.childElementCount > 0 && right.childElementCount > 0);
-    parts.push(left, right);
-    dialog.replaceChildren(...parts);
-    fit(true);
+    if (s && !building) parts.push(s);
+    if (phase !== "choose") parts.push(...progress());
+    else if (info.open) parts.push(...choose());
+    else if (!info.level) parts.push(el("p", "membership__say", t("membership.error.closed")));
+    body.replaceChildren(...parts);
     if (focus) {
       const again = dialog.querySelector<HTMLElement>(`[data-focus="${focus}"]`);
       again?.focus();
       if (again instanceof HTMLInputElement && again.type === "text" && caret !== null) again.setSelectionRange(caret, caret);
-    } else dialog.focus({ preventScroll: true });
+    }
   }
 
   // ---- paying ------------------------------------------------------------------------------
@@ -431,6 +386,7 @@ export function openMembershipDialog(
     order = null;
     qr = null;
     render();
+    pages.first();
   }
 
   function cancel(): void {
@@ -462,7 +418,7 @@ export function openMembershipDialog(
     if (closed) return;
     phase = "done";
     render();
-    dialog.querySelector<HTMLElement>(".membership__pay")?.focus({ preventScroll: true });
+    actions.querySelector<HTMLElement>(".gw__btn")?.focus({ preventScroll: true });
     opts.onDone();
   }
 
@@ -531,34 +487,17 @@ export function openMembershipDialog(
 
   // ---- window ------------------------------------------------------------------------------
 
-  function onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    } else if (e.key === "Tab") {
-      const stops = [...dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input, a[href]")];
-      const at = stops.indexOf(document.activeElement as HTMLElement);
-      e.preventDefault();
-      stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
-    }
-    // The game behind must not walk or open chat.
-    e.stopPropagation();
-  }
-
   function close(): void {
     if (closed) return;
     closed = true;
     dropStage();
-    window.removeEventListener("keydown", onKey, true);
-    window.removeEventListener("resize", onResize);
+    root.hidden = true;
+    pages.destroy();
     root.remove();
-    back?.focus({ preventScroll: true });
     opts.onClose();
   }
 
-  backdrop.addEventListener("click", close);
-  window.addEventListener("keydown", onKey, true);
-  window.addEventListener("resize", onResize);
+  root.hidden = false;
   if (opts.thanksFor) {
     before = opts.thanksFor.before;
     paidFor = true;

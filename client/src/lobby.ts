@@ -7,10 +7,15 @@ import {
   removeCachedSession,
   saveCachedSession,
 } from "./auth/session.js";
-import { runUsernamePromptGate } from "./auth/usernamePromptGate.js";
+import {
+  askUsernameStatusAhead,
+  runUsernamePromptGate,
+  usernameStatusAhead,
+} from "./auth/usernamePromptGate.js";
 import { reportMissingChunk, setRefreshPlace } from "./clientRefresh/index.js";
 import { consumeGameReturnResume, markGameReturnResume } from "./game/gameReturnResume.js";
 import { CHAMBER_ROOM_ID } from "./game/roomLayouts.js";
+import { closeEntrySocket, openEntrySocket } from "./net/entrySocket.js";
 import type { LoginScene } from "./ui/loginScene.js";
 import { mountMainMenu } from "./ui/mainMenu.js";
 import { enableMobileBrowserPlayLayout } from "./ui/mobileBrowserPlay.js";
@@ -108,14 +113,26 @@ export function openMainMenu(notice?: string): void {
     })),
     devBypass: import.meta.env.VITE_DEV_AUTH_BYPASS === "1",
     notice,
+    // Enter comes next. What it needs from the server is then already here.
+    onPicked: (token) => {
+      openEntrySocket(token);
+      askUsernameStatusAhead(token);
+    },
     onReconnect: async (address) => {
       const c = listCachedSessions().find((e) => e.address === address);
-      if (!c || isTokenExpired(c.token)) return;
+      if (!c || isTokenExpired(c.token)) {
+        // Signed out in another tab, or run out a moment ago: show the card as it is now.
+        closeEntrySocket();
+        openMainMenu();
+        return;
+      }
       const np = c.nimiqPay === true;
       saveCachedSession(c.token, c.address, np);
-      const gate = await runUsernamePromptGate(c.token, c.address);
-      if (gate === "blocked") return;
-      await enterGame(c.token, c.address, np);
+      openEntrySocket(c.token);
+      const asked = await usernameStatusAhead(c.token);
+      const gate = await runUsernamePromptGate(c.token, c.address, asked);
+      if (gate === "blocked") return closeEntrySocket();
+      await enterGame(c.token, c.address, np, { newPlayer: gate === "saved" });
     },
     onLoggedIn: async (token, address, nimiqPay, usernamePrompt, needsTutorial) => {
       saveCachedSession(token, address, nimiqPay);
@@ -124,9 +141,11 @@ export function openMainMenu(notice?: string): void {
       await enterGame(token, address, nimiqPay, {
         freshSignIn: true,
         needsTutorial: needsTutorial === true,
+        newPlayer: gate === "saved",
       });
     },
     onLogout: (address) => {
+      closeEntrySocket();
       if (address) removeCachedSession(address);
       else clearCachedSession();
       openMainMenu();
@@ -187,6 +206,7 @@ async function waitForGame(address: string): Promise<GameModule> {
     consumeGameReturnResume();
     return loaded;
   } catch {
+    closeEntrySocket();
     // After a release the old files are gone, and the page is about to move to the new ones.
     const newer = await reportMissingChunk();
     throw new Error(t(newer ? "clientRefresh.soon" : "mainMenu.loadFailed"));
@@ -200,6 +220,8 @@ export type EnterGameOptions = {
   inviteLinkSlug?: string;
   freshSignIn?: boolean;
   needsTutorial?: boolean;
+  /** This wallet has only just picked its first name. */
+  newPlayer?: boolean;
 };
 
 /** Rejects, with a text for the player, when the game cannot be loaded. */
@@ -209,7 +231,10 @@ export async function enterGame(
   nimiqPay?: boolean,
   opts?: EnterGameOptions
 ): Promise<void> {
+  openEntrySocket(token);
   const { mountLoginScene, raiseEnterCurtain, startGame } = game ?? (await waitForGame(address));
+  // A long download may have outlasted it.
+  openEntrySocket(token);
   setRefreshPlace("entering");
   const unmount = unmountMainMenu;
   unmountMainMenu = null;

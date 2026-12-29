@@ -47,6 +47,13 @@ You are working on **Nimiq Space**, an open multiplayer isometric social space f
 - **Analytics sidecar:** [analytics-service/src/index.ts](analytics-service/src/index.ts) — compose service `analytics` ([docker-compose.yml](docker-compose.yml)); game is a thin HTTP proxy ([server/src/analyticsServiceClient.ts](server/src/analyticsServiceClient.ts))
 - **Payment intents (optional sidecar):** [payment-intent-service/src/index.ts](payment-intent-service/src/index.ts) — quotes, SQLite ledger, Nimiq `getTransaction` verification; compose profile `payment` ([docker-compose.yml](docker-compose.yml)).
 
+## Running commands as an agent
+
+- **New worktree:** run `bash scripts/worktree-ready.sh` once. It links the dependencies, so tests, typechecks and builds work without an install.
+- **Isolated worktree:** send one plain command per call, from the worktree root. A guard refuses calls that mix git or file changes with `cd`, loops, shell variables, functions, heredocs or long `;` chains. Change files with the Edit and Write tools, not with scripts inside a shell command.
+- **Tests:** while you work, run only the test files you need: `npx tsx --test server/test/<name>.test.ts`, or in `client/` `npx vitest run src/<name>.test.ts`. Run the full suite once, at the end.
+- **Waiting:** start long commands in the background and carry on, or wait for the notice that they ended. Do not check them in a `sleep` loop.
+
 ## Maintenance expectations
 
 When you change **any** of the following, update the matching **`docs/*.md`** (and [docs/features-checklist.md](docs/features-checklist.md) when behavior is user-visible):

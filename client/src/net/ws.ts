@@ -1,7 +1,6 @@
 import type { AddonCall, GamesMsg, GamesWelcome } from "../communityGames/types.js";
 import type { DayNightState } from "../dayNight/sky.js";
 import type { DieWire } from "../dice/die.js";
-import type { MineTier } from "../miningFx/tiers.js";
 import type { HolidayState } from "../holiday/theme.js";
 import type { LandServerMsg } from "../land/types.js";
 import type { GoldServerMsg } from "../goldRoom/types.js";
@@ -21,7 +20,9 @@ import {
   DEFAULT_GATE_BLOCK_COLOR_RGB,
   resolveBlockColorRgb,
 } from "../game/blockStyle.js";
-import { resolveWebSocketOrigin } from "./apiBase.js";
+import { diedWaiting } from "./connectionWatch.js";
+import { enterThrough, neverEntered, takeEntrySocket } from "./entrySocket.js";
+import { loginNotRead, openGameSocket } from "./gameSocket.js";
 import type {
   VoxelTextErrorCode,
   VoxelTextFields,
@@ -223,7 +224,8 @@ export type RoomDoor = {
 };
 
 /** Dynamic room solid background (overrides hue when set on server). */
-export type RoomBackgroundNeutral = "black" | "white" | "gray";
+/** A fixed background: a color (`#rrggbb`), or one of the three there were before. */
+export type RoomBackgroundNeutral = "black" | "white" | "gray" | `#${string}`;
 
 export type RoomCatalogEntry = {
   id: string;
@@ -250,6 +252,8 @@ export type RoomCatalogEntry = {
   buildScore: number;
   thumbsUpCount: number;
   viewerThumbedUp: boolean;
+  /** Your own public rooms, while the server tells about new likes: how many you know about. */
+  likesSeen?: { count: number; agoMs?: number };
 };
 
 /** Mosquito Tag room snapshot (Tag Call / Tag Round). */
@@ -273,6 +277,7 @@ export type MosquitoTagWire = {
 };
 
 export type ServerMessage =
+  | import("../connected/atlas.js").AtlasMessage
   | ({ type: "connectedFeatures" } & import("../connected/shared.js").WorldFeatures)
   | import("../connected/friends.js").FriendsMessage
   | import("../connected/homes.js").HomesMessage
@@ -291,6 +296,8 @@ export type ServerMessage =
       playTrace?: true;
       self: PlayerState;
       others: PlayerState[];
+      /** A `moveTo` with a `seq` gets a `moveAck`. */
+      moveAck?: boolean;
       moveOrders?: Array<{
         type: "moveOrder";
         address: string;
@@ -379,6 +386,8 @@ export type ServerMessage =
         text: string;
         at: number;
       }>;
+      /** The server answers a numbered line with `chatDone`; the last one it took from us, or 0. */
+      lastChatSeq?: number;
       /** worldcup: balls currently in this room (seasonal soccer). */
       balls?: BallWire[];
       /** worldcup: this player's chosen country (null until picked). */
@@ -422,6 +431,10 @@ export type ServerMessage =
       shopOpen?: boolean;
       /** The Shaper joinable (Shop open and SHAPER_ENABLED=1). */
       shaperReachable?: boolean;
+      /** The server answers a numbered edit (`editSeq`) with `editDone`. */
+      answersEdits?: boolean;
+      /** Undo is on for us: the steps we can still take back here, oldest first. */
+      undoSteps?: number[];
     }
   | {
       type: "roomBackgroundHue";
@@ -472,6 +485,7 @@ export type ServerMessage =
       serverNowMs?: number;
       walkId?: number;
     }
+  | { type: "moveAck"; seq: number; walkId?: number }
   | {
       type: "moveAbort";
       address: string;
@@ -533,8 +547,28 @@ export type ServerMessage =
   | { type: "onlineCount"; count: number }
   /** `visitsLeft`: trips left today without a membership; omitted when there is no limit. */
   | { type: "onlinePlayers"; players: OnlinePlayerWire[]; visitsLeft?: number }
+  /** Everybody you blocked, newest first. Null: nobody can block any more. Not sent while switched off. */
+  | { type: "blockedPeople"; people: { address: string; name: string }[] | null }
   | { type: "membershipChanged"; level: "supporter" | "member" | "patron" | null; paid: boolean }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
+  /** Our edit with this number is done or refused. `tooSoon`: send it again, a little later. */
+  | {
+      type: "editDone";
+      editSeq: number;
+      tooSoon?: boolean;
+      /** The step to take it back with. 0: that never comes back; null: nothing changed; omitted: not done. */
+      undoStep?: number | null;
+    }
+  /** What became of `undoBuild`, in tiles. `kept`: nothing happened, the step can be taken back later. */
+  | {
+      type: "undoResult";
+      ok: boolean;
+      step: number;
+      restored: number;
+      skipped: number;
+      kept?: boolean;
+      code?: string;
+    }
   | {
       type: "obstaclesDelta";
       roomId: string;
@@ -660,6 +694,8 @@ export type ServerMessage =
       text: string;
       at: number;
     }
+  /** Our line or whisper with this number was said or refused. `waitMs`: too soon, send it again. */
+  | { type: "chatDone"; chatSeq: number; said: boolean; waitMs?: number }
   | { type: "gateWalkBlocked"; x: number; z: number; y: number }
   | { type: "error"; code: string }
   | { type: "designPublished"; design: DesignWire }
@@ -725,11 +761,9 @@ export type ServerMessage =
       /** Stack level of the mined block. */
       y?: number;
       amountNim?: string;
-      /** How big a show the payout gets. */
-      mineTier?: MineTier;
       /** True when Daily Earn Allowance partial-filled or zeroed this claim. */
       dailyEarnAllowanceBound?: boolean;
-      /** True when claim refused because Daily Earn remaining is 0. */
+      /** Nothing remains today: the claim is refused, or this one was the last. */
       dailyEarnAllowanceExhausted?: boolean;
       /** After a successful capped earn: remaining NIM toward today's ceiling. */
       dailyEarnRemainingNim?: string;
@@ -739,6 +773,8 @@ export type ServerMessage =
       tutorialMineComplete?: boolean;
     }
   | { type: "clientPong"; id: number }
+  /** The next message is this long and may take a while on a slow line: see `connectionWatch.ts`. */
+  | { type: "bigMessageNext"; chars: number }
   // worldcup: dynamic ball positions (throttled) + goal celebration
   | { type: "ballState"; roomId: string; balls: BallWire[] }
   /** worldcup: server-controlled Goalie positions (one per goal), alongside the ball stream. */
@@ -905,12 +941,24 @@ export type ServerMessage =
       dayNight: DayNightState | null;
     }
   | {
-      /** Someone else in the room mined a big payout. */
+      /** Somebody waves. Without `toAddress`: at nobody who wants to know. */
+      type: "wave";
+      fromAddress: string;
+      toAddress?: string;
+      back: boolean;
+    }
+  | {
+      /** Somebody likes this room. It does not say who. */
+      type: "roomLiked";
+      x: number;
+      z: number;
+    }
+  | {
+      /** Someone else in the room mined a gold block. */
       type: "mineBurst";
       x: number;
       z: number;
       y: number;
-      tier: MineTier;
       minerAddress: string;
     }
   | {
@@ -948,13 +996,11 @@ export function connectGameWs(
   token: string,
   room: string,
   onMessage: (msg: ServerMessage) => void,
-  onClose: (ev: CloseEvent) => void,
+  /** `again`: this socket was no use, but connecting once more opens another kind. */
+  onClose: (ev: CloseEvent, again: boolean) => void,
   opts?: ConnectGameWsOptions
 ): WebSocket {
-  const q = new URLSearchParams({
-    token,
-    room,
-  });
+  const q = new URLSearchParams({ room });
   if (opts?.resume) {
     q.set("resume", "1");
   } else if (
@@ -979,16 +1025,11 @@ export function connectGameWs(
     q.set("try", String(opts.attempt));
     if (opts.autoReconnect) q.set("auto", "1");
   }
-  let originBase: string;
-  try {
-    originBase = resolveWebSocketOrigin();
-  } catch {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    originBase = `${proto}//${location.host}`;
-  }
-  const url = `${originBase}/ws?${q}`;
-  const ws = new WebSocket(url);
+  const entry = takeEntrySocket(token);
+  const ws = entry ?? openGameSocket("/ws", token, q);
+  let answered = false;
   ws.addEventListener("message", (ev) => {
+    answered = true;
     try {
       const data = JSON.parse(String(ev.data)) as ServerMessage;
       onMessage(data);
@@ -996,7 +1037,16 @@ export function connectGameWs(
       /* ignore */
     }
   });
-  ws.addEventListener("close", (ev) => onClose(ev));
+  ws.addEventListener("close", (ev) =>
+    onClose(ev, (!!entry && !answered && neverEntered(ev.code)) || loginNotRead(ws, ev.code))
+  );
+  if (entry) {
+    enterThrough(entry, q);
+    void diedWaiting(entry, () => answered).then((dead) => {
+      // On a dead connection the browser holds the close event back, so say it ourselves.
+      if (dead) entry.dispatchEvent(new CloseEvent("close", { code: 1006 }));
+    });
+  }
   return ws;
 }
 
@@ -1015,9 +1065,11 @@ export function sendMoveTo(
   ws: WebSocket,
   x: number,
   z: number,
-  layer: 0 | 1 = 0
-): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
+  layer: 0 | 1 = 0,
+  /** Asks for a `moveAck`. */
+  seq?: number
+): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
   if (movementDebugEnabled()) {
     console.log("[movement] client sendMoveTo", {
       x,
@@ -1026,7 +1078,8 @@ export function sendMoveTo(
       t: Date.now(),
     });
   }
-  ws.send(JSON.stringify({ type: "moveTo", x, z, layer }));
+  ws.send(JSON.stringify({ type: "moveTo", x, z, layer, seq }));
+  return true;
 }
 
 /** Walk to a spot picked on the minimap; the server stops at the closest tile it can reach. */
@@ -1424,6 +1477,13 @@ export function sendJoinPlayer(ws: WebSocket, address: string): void {
   ws.send(JSON.stringify({ type: "joinPlayer", address }));
 }
 
+/** Block a person, or unblock them. Answered with `blockedPeople`, or an `error` of `block_*`. */
+export function sendBlockPlayer(ws: WebSocket, address: string, on: boolean): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify({ type: "blockPlayer", address, on }));
+  return true;
+}
+
 export function sendJoinRoom(ws: WebSocket, roomId: string): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "joinRoom", roomId }));
@@ -1521,6 +1581,12 @@ export function sendThumbRoom(ws: WebSocket, roomId: string): void {
   ws.send(JSON.stringify({ type: "thumbRoom", roomId }));
 }
 
+/** Like counts of your own rooms that are on the screen. */
+export function sendRoomLikesSeen(ws: WebSocket, rooms: { roomId: string; count: number }[]): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "roomLikesSeen", rooms }));
+}
+
 export type DesignWire = {
   id: string;
   kind: "object" | "room";
@@ -1598,8 +1664,7 @@ export function sendPlaceDesignInRoom(
   );
 }
 
-export function sendPlaceBlock(
-  ws: WebSocket,
+export function placeBlockBody(
   x: number,
   z: number,
   style?: {
@@ -1621,8 +1686,7 @@ export function sendPlaceBlock(
     colorRgb?: number;
     claimable?: boolean;
   }
-): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
+) {
   const quarter = style?.quarter ?? false;
   const half = quarter ? false : (style?.half ?? false);
   const ramp = Boolean(style?.ramp);
@@ -1644,26 +1708,24 @@ export function sendPlaceBlock(
     { hex, pyramid, sphere, ramp },
     style ?? {}
   );
-  ws.send(
-    JSON.stringify({
-      type: "placeBlock",
-      x,
-      z,
-      half,
-      quarter,
-      hex,
-      pyramid,
-      pyramidBaseScale,
-      hexRadiusScale,
-      sphere,
-      sphereRadiusScale,
-      ramp,
-      rampDir: ramp ? rampDir : 0,
-      ...cubeRot,
-      colorRgb: clampColorRgb(style?.colorRgb ?? DEFAULT_BLOCK_COLOR_RGB),
-      claimable,
-    })
-  );
+  return {
+    type: "placeBlock",
+    x,
+    z,
+    half,
+    quarter,
+    hex,
+    pyramid,
+    pyramidBaseScale,
+    hexRadiusScale,
+    sphere,
+    sphereRadiusScale,
+    ramp,
+    rampDir: ramp ? rampDir : 0,
+    ...cubeRot,
+    colorRgb: clampColorRgb(style?.colorRgb ?? DEFAULT_BLOCK_COLOR_RGB),
+    claimable,
+  };
 }
 
 export function sendPlacePatronsBoard(ws: WebSocket, x: number, z: number): void {
@@ -1752,6 +1814,15 @@ export function sendSetObstacleProps(
   props: ObstacleProps
 ): void {
   if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(obstaclePropsBody(x, z, y, props)));
+}
+
+export function obstaclePropsBody(
+  x: number,
+  z: number,
+  y: number,
+  props: ObstacleProps
+) {
   const quarter = props.quarter;
   const half = quarter ? false : props.half;
   const ramp = props.ramp;
@@ -1774,7 +1845,7 @@ export function sendSetObstacleProps(
     props
   );
 
-  const body: Record<string, unknown> = {
+  return {
     type: "setObstacleProps",
     x,
     z,
@@ -1794,17 +1865,16 @@ export function sendSetObstacleProps(
     locked,
     claimable: Boolean(props.claimable),
     active: props.active !== false,
+    rampDir: props.gate || ramp ? rampDir : 0,
+    ...(props.gate
+      ? {
+          gateExitDir: Math.max(
+            0,
+            Math.min(3, Math.floor(Number(props.gateExitDir ?? 0)))
+          ),
+        }
+      : {}),
   };
-  if (props.gate) {
-    body.rampDir = rampDir;
-    body.gateExitDir = Math.max(
-      0,
-      Math.min(3, Math.floor(Number(props.gateExitDir ?? 0)))
-    );
-  } else {
-    body.rampDir = ramp ? rampDir : 0;
-  }
-  ws.send(JSON.stringify(body));
 }
 
 export function sendRemoveObstacle(ws: WebSocket, x: number, z: number): void {
@@ -2022,10 +2092,22 @@ export function sendCampaignLinkClick(
   ws.send(JSON.stringify(body));
 }
 
-/** `landZoneId`: say it inside that Land space only. */
-export function sendChat(ws: WebSocket, text: string, landZoneId?: number): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "chat", text, ...(landZoneId ? { landZoneId } : {}) }));
+/**
+ * `landZoneId`: say it inside that Land space only. With a `chatSeq` the server answers with
+ * `chatDone` (see `ownChat.ts`) and only says it in `chatRoom`. False without a connection.
+ */
+export function sendChat(
+  ws: WebSocket,
+  text: string,
+  landZoneId?: number,
+  chatSeq?: number,
+  chatRoom?: string
+): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(
+    JSON.stringify({ type: "chat", text, chatSeq, chatRoom, ...(landZoneId ? { landZoneId } : {}) })
+  );
+  return true;
 }
 
 /**
@@ -2038,10 +2120,11 @@ export function sendChat(ws: WebSocket, text: string, landZoneId?: number): void
 export function sendWhisper(
   ws: WebSocket,
   target: { toAddress?: string; toName?: string; reply?: boolean },
-  text: string
-): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  const body: Record<string, unknown> = { type: "whisper", text };
+  text: string,
+  chatSeq?: number
+): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  const body: Record<string, unknown> = { type: "whisper", text, chatSeq };
   if (target.reply) {
     body.reply = true;
   } else if (target.toAddress) {
@@ -2049,9 +2132,10 @@ export function sendWhisper(
   } else if (target.toName) {
     body.toName = target.toName;
   } else {
-    return;
+    return false;
   }
   ws.send(JSON.stringify(body));
+  return true;
 }
 
 /** worldcup: set/change the player's country (ISO 3166-1 alpha-2). */
@@ -2100,6 +2184,12 @@ export function sendMosquitoTag(
 ): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: "mosquitoTag", action }));
+}
+
+/** Wave at somebody in this room, or wave back. `noMore`: no more waves from them for a day. */
+export function sendWave(ws: WebSocket, toAddress: string, noMore = false): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "wave", toAddress, ...(noMore && { noMore }) }));
 }
 
 /** A call to the community games on the server. False when it could not be sent. */

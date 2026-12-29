@@ -18,6 +18,9 @@ import {
   type PassiveSlotId,
 } from "../cosmetics/presetSwatch.js";
 import { loadCachedSession } from "../auth/session.js";
+import { notes } from "./notes.js";
+import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 
 function nimPriceLabel(priceLuna: string): string {
   const luna = Number(priceLuna);
@@ -98,58 +101,49 @@ export function createSaleDisplayPanels(host: HTMLElement): {
   closeAll: () => void;
   destroy: () => void;
 } {
-  const editOverlay = document.createElement("div");
-  editOverlay.className = "sale-display-overlay";
-  editOverlay.hidden = true;
-  editOverlay.innerHTML = `
-    <div class="sale-display-overlay__panel" role="dialog" aria-modal="true" aria-labelledby="sale-display-edit-title">
-      <h2 id="sale-display-edit-title" class="sale-display-overlay__title">Sale Display</h2>
-      <p class="sale-display-overlay__hint" id="sale-display-edit-hint"></p>
-      <label class="sale-display-overlay__field">
-        <span>Published Catalog Entry</span>
-        <select id="sale-display-edit-sku" class="sale-display-overlay__select" size="8"></select>
+  const edit = gameWindow({ parent: host, id: "sale-edit", className: "sale-window", onClose: closeEdit });
+  edit.head.title.textContent = "Sale Display";
+  edit.body.innerHTML = `
+    <p class="gw__text" id="sale-display-edit-hint"></p>
+    <div class="sale-window__row">
+      <button type="button" class="gw__btn" data-act="move">Move</button>
+      <button type="button" class="gw__btn" data-act="clear">Clear</button>
+      <button type="button" class="gw__btn gw__btn--danger" data-act="delete">Remove</button>
+    </div>
+    <div class="sale-window__walk" id="sale-display-edit-walk" hidden>
+      <label class="sale-window__check">
+        <input type="checkbox" id="sale-display-edit-walk-enabled" />
+        <span>Mannequin walks</span>
       </label>
-      <div class="sale-display-overlay__walk" id="sale-display-edit-walk" hidden>
-        <label class="sale-display-overlay__check">
-          <input type="checkbox" id="sale-display-edit-walk-enabled" />
-          <span>Mannequin walks</span>
-        </label>
-        <p class="sale-display-overlay__walk-meta" id="sale-display-edit-walk-meta"></p>
-        <div class="sale-display-overlay__actions sale-display-overlay__actions--walk">
-          <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--ghost" data-act="set-path">Set path</button>
-          <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--ghost" data-act="clear-path">Clear path</button>
-          <button type="button" class="sale-display-overlay__btn" data-act="save-walk">Save walk</button>
-        </div>
-      </div>
-      <p class="sale-display-overlay__status" id="sale-display-edit-status" hidden></p>
-      <div class="sale-display-overlay__actions">
-        <button type="button" class="sale-display-overlay__btn" data-act="bind">Bind</button>
-        <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--ghost" data-act="clear">Clear</button>
-        <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--ghost" data-act="move">Move</button>
-        <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--danger" data-act="delete">Remove</button>
-        <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--ghost" data-act="cancel">Cancel</button>
+      <p class="gw__text" id="sale-display-edit-walk-meta"></p>
+      <div class="sale-window__row">
+        <button type="button" class="gw__btn" data-act="set-path">Set path</button>
+        <button type="button" class="gw__btn" data-act="clear-path">Clear path</button>
+        <button type="button" class="gw__btn" data-act="save-walk">Save walk</button>
       </div>
     </div>
+    <p class="gw__note" id="sale-display-edit-status" role="status" hidden></p>
+    <h3 class="gw__heading" data-page-heading>Published Catalog Entry</h3>
+    <div class="sale-window__list" id="sale-display-edit-sku" role="radiogroup" aria-label="Published Catalog Entry"></div>
   `;
+  const bindBtn = document.createElement("button");
+  bindBtn.type = "button";
+  bindBtn.className = "gw__btn gw__btn--primary";
+  bindBtn.dataset.act = "bind";
+  bindBtn.textContent = "Bind";
+  edit.foot.append(bindBtn);
 
-  const buyOverlay = document.createElement("div");
-  buyOverlay.className = "sale-display-overlay";
-  buyOverlay.hidden = true;
-  buyOverlay.innerHTML = `
-    <div class="sale-display-overlay__panel" role="dialog" aria-modal="true" aria-labelledby="sale-display-buy-title">
-      <h2 id="sale-display-buy-title" class="sale-display-overlay__title">For sale</h2>
-      <p class="sale-display-overlay__hint" id="sale-display-buy-meta"></p>
-      <div class="sale-display-overlay__preview" id="sale-display-buy-preview" hidden>
-        <div class="wardrobe-doll wardrobe-doll--mini sale-display-overlay__doll">
-          <canvas class="wardrobe-doll__canvas" width="112" height="112" aria-label="You with this cosmetic — click to cycle background"></canvas>
-        </div>
-      </div>
-      <p class="sale-display-overlay__status" id="sale-display-buy-status" hidden></p>
-      <div class="sale-display-overlay__actions" id="sale-display-buy-actions"></div>
+  const buy = gameWindow({ parent: host, id: "sale-buy", className: "sale-window", onClose: closeBuy });
+  buy.body.innerHTML = `
+    <p class="gw__text" id="sale-display-buy-meta"></p>
+    <div class="sale-window__preview" id="sale-display-buy-preview" hidden>
+      <div class="wardrobe-doll wardrobe-doll--mini sale-window__doll"></div>
     </div>
+    <p class="gw__note" id="sale-display-buy-status" role="status" hidden></p>
   `;
-
-  host.append(editOverlay, buyOverlay);
+  const buyActions = document.createElement("div");
+  buyActions.className = "sale-window__actions";
+  buy.foot.append(buyActions);
 
   const pathBar = document.createElement("div");
   pathBar.className = "sale-display-path-bar";
@@ -159,12 +153,12 @@ export function createSaleDisplayPanels(host: HTMLElement): {
       <p class="sale-display-path-bar__title">Sale Display walk path</p>
       <p class="sale-display-path-bar__meta" id="sale-display-path-bar-meta"></p>
       <div class="sale-display-path-bar__actions">
-        <button type="button" class="sale-display-overlay__btn sale-display-overlay__btn--ghost" data-path-act="cancel">Cancel</button>
-        <button type="button" class="sale-display-overlay__btn" data-path-act="confirm">Confirm path</button>
+        <button type="button" class="gw__btn" data-path-act="cancel">Cancel</button>
+        <button type="button" class="gw__btn gw__btn--primary" data-path-act="confirm">Confirm path</button>
       </div>
     </div>
   `;
-  host.appendChild(pathBar);
+  notes(host).append(pathBar);
 
   const pathBarMeta = pathBar.querySelector(
     "#sale-display-path-bar-meta"
@@ -207,37 +201,32 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     });
   });
 
-  const skuSelect = editOverlay.querySelector(
-    "#sale-display-edit-sku"
-  ) as HTMLSelectElement;
-  const editHint = editOverlay.querySelector(
+  const skuList = edit.body.querySelector("#sale-display-edit-sku") as HTMLElement;
+  let pickedSku = "";
+  const editHint = edit.body.querySelector(
     "#sale-display-edit-hint"
   ) as HTMLElement;
-  const editStatus = editOverlay.querySelector(
+  const editStatus = edit.body.querySelector(
     "#sale-display-edit-status"
   ) as HTMLElement;
-  const walkSection = editOverlay.querySelector(
+  const walkSection = edit.body.querySelector(
     "#sale-display-edit-walk"
   ) as HTMLElement;
-  const walkEnabledInput = editOverlay.querySelector(
+  const walkEnabledInput = edit.body.querySelector(
     "#sale-display-edit-walk-enabled"
   ) as HTMLInputElement;
-  const walkMeta = editOverlay.querySelector(
+  const walkMeta = edit.body.querySelector(
     "#sale-display-edit-walk-meta"
   ) as HTMLElement;
-  const buyMeta = buyOverlay.querySelector(
+  const buyMeta = buy.body.querySelector(
     "#sale-display-buy-meta"
   ) as HTMLElement;
-  const buyPreviewHost = buyOverlay.querySelector(
+  const buyPreviewHost = buy.body.querySelector(
     "#sale-display-buy-preview"
   ) as HTMLElement;
-  const buyStatus = buyOverlay.querySelector(
+  const buyStatus = buy.body.querySelector(
     "#sale-display-buy-status"
   ) as HTMLElement;
-  const buyActions = buyOverlay.querySelector(
-    "#sale-display-buy-actions"
-  ) as HTMLElement;
-
   let editHandlers: SaleDisplayEditHandlers | null = null;
   let editWire: SaleDisplayWire | null = null;
   let shopEntries: ShopEntry[] = [];
@@ -249,7 +238,7 @@ export function createSaleDisplayPanels(host: HTMLElement): {
   function buyPreviewCanvasEl(): HTMLCanvasElement {
     let canvas = buyPreviewHost.querySelector("canvas");
     if (canvas instanceof HTMLCanvasElement) return canvas;
-    const doll = buyPreviewHost.querySelector(".sale-display-overlay__doll");
+    const doll = buyPreviewHost.querySelector(".sale-window__doll");
     canvas = document.createElement("canvas");
     canvas.className = "wardrobe-doll__canvas";
     canvas.width = 112;
@@ -286,16 +275,18 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     if (!text) {
       buyStatus.hidden = true;
       buyStatus.textContent = "";
-      buyStatus.classList.remove("sale-display-overlay__status--error");
+      buyStatus.classList.remove("gw__note--error");
       return;
     }
     buyStatus.hidden = false;
     buyStatus.textContent = text;
-    buyStatus.classList.toggle("sale-display-overlay__status--error", error);
+    buyStatus.classList.toggle("gw__note--error", error);
   }
 
   function closeEdit(): void {
-    editOverlay.hidden = true;
+    if (edit.root.hidden) return;
+    windowClosed("sale-display");
+    edit.root.hidden = true;
     editHandlers = null;
     editWire = null;
   }
@@ -309,8 +300,10 @@ export function createSaleDisplayPanels(host: HTMLElement): {
   }
 
   function closeBuy(): void {
+    if (buy.root.hidden) return;
     releaseBuyPreview();
-    buyOverlay.hidden = true;
+    windowClosed("sale-display");
+    buy.root.hidden = true;
     buyActions.replaceChildren();
     buyHandlers = null;
   }
@@ -352,7 +345,8 @@ export function createSaleDisplayPanels(host: HTMLElement): {
   }
 
   async function populateShopList(selectedSku: string | null): Promise<void> {
-    skuSelect.replaceChildren();
+    skuList.replaceChildren();
+    pickedSku = selectedSku ?? "";
     setEditStatus("Loading catalog…");
     try {
       shopEntries = await fetchPublishedShop();
@@ -361,42 +355,34 @@ export function createSaleDisplayPanels(host: HTMLElement): {
           sensitivity: "base",
         })
       );
-      const empty = document.createElement("option");
-      empty.value = "";
-      empty.textContent = shopEntries.length
-        ? "— Choose a Catalog Entry —"
-        : "No Published shop entries";
-      skuSelect.appendChild(empty);
+      if (!shopEntries.length) skuList.textContent = "No Published shop entries";
       for (const e of shopEntries) {
-        const opt = document.createElement("option");
-        opt.value = e.cosmeticSku;
-        opt.textContent = `${e.displayName} (${e.slot}) · ${nimPriceLabel(e.priceLuna)}`;
-        if (selectedSku && e.cosmeticSku === selectedSku) opt.selected = true;
-        skuSelect.appendChild(opt);
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "sale-window__entry";
+        row.setAttribute("role", "radio");
+        row.textContent = `${e.displayName} (${e.slot}) · ${nimPriceLabel(e.priceLuna)}`;
+        row.setAttribute("aria-checked", String(e.cosmeticSku === pickedSku));
+        row.addEventListener("click", () => {
+          pickedSku = e.cosmeticSku;
+          for (const other of skuList.children) other.setAttribute("aria-checked", String(other === row));
+          bindBtn.disabled = false;
+        });
+        skuList.appendChild(row);
       }
+      bindBtn.disabled = !pickedSku;
       setEditStatus(null);
     } catch (err) {
       setEditStatus(`Failed to load shop: ${String(err)}`);
     }
   }
 
-  editOverlay.addEventListener("click", (ev) => {
-    if (ev.target === editOverlay) closeEdit();
-  });
-  buyOverlay.addEventListener("click", (ev) => {
-    if (ev.target === buyOverlay) closeBuy();
-  });
-
-  editOverlay.querySelectorAll("[data-act]").forEach((btn) => {
+  edit.panel.querySelectorAll("[data-act]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const act = (btn as HTMLElement).dataset.act;
       if (!editWire || !editHandlers) return;
-      if (act === "cancel") {
-        closeEdit();
-        return;
-      }
       if (act === "bind") {
-        const sku = skuSelect.value.trim();
+        const sku = pickedSku.trim();
         if (!sku) {
           setEditStatus("Pick a Published Catalog Entry first.");
           return;
@@ -454,6 +440,7 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     handlers: SaleDisplayEditHandlers
   ): void {
     closeBuy();
+    windowOpened("sale-display", closeEdit);
     editWire = wire;
     editHandlers = handlers;
     editWalkTiles = (wire.walkTiles ?? []).map((t) => ({ x: t.x, z: t.z }));
@@ -469,7 +456,8 @@ export function createSaleDisplayPanels(host: HTMLElement): {
         : `Currently bound: ${wire.label ?? wire.cosmeticSku}`
       : "Unbound — players cannot see this fixture.";
     editHint.textContent = bound;
-    editOverlay.hidden = false;
+    edit.root.hidden = false;
+    edit.pages.first();
     void populateShopList(wire.cosmeticSku);
   }
 
@@ -478,36 +466,24 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     handlers: SaleDisplayBuyHandlers
   ): Promise<void> {
     closeEdit();
+    windowOpened("sale-display", closeBuy);
     releaseBuyPreview();
+    buy.root.hidden = false;
     buyHandlers = handlers;
     buyActions.replaceChildren();
     setBuyStatus(null);
-    const title = buyOverlay.querySelector(
-      "#sale-display-buy-title"
-    ) as HTMLElement;
-    title.textContent = wire.label?.trim() || "Cosmetic";
+    buy.head.title.textContent = wire.label?.trim() || "Cosmetic";
     buyMeta.textContent = wire.slot
       ? `${wire.slot}${wire.kind ? ` · ${wire.kind}` : ""}`
       : "";
 
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className =
-      "sale-display-overlay__btn sale-display-overlay__btn--ghost";
-    closeBtn.textContent = "Close";
-    closeBtn.onclick = () => closeBuy();
-
     if (!wire.cosmeticSku || !wire.presetId || wire.bindInactive) {
       setBuyStatus("This display is not available.", true);
-      buyActions.appendChild(closeBtn);
-      buyOverlay.hidden = false;
       return;
     }
 
     if (!isShopPubliclyOpen()) {
       setBuyStatus("The shop is closed right now.", true);
-      buyActions.appendChild(closeBtn);
-      buyOverlay.hidden = false;
       return;
     }
 
@@ -547,6 +523,7 @@ export function createSaleDisplayPanels(host: HTMLElement): {
       };
     }
 
+    if (buy.root.hidden || buyHandlers !== handlers) return;
     buyMeta.textContent = owned
       ? `${entry.slot} · Owned`
       : `${entry.slot} · ${nimPriceLabel(entry.priceLuna)}`;
@@ -557,7 +534,7 @@ export function createSaleDisplayPanels(host: HTMLElement): {
       const previewBtn = document.createElement("button");
       previewBtn.type = "button";
       previewBtn.className =
-        "sale-display-overlay__btn sale-display-overlay__btn--ghost";
+        "gw__btn";
       previewBtn.textContent = "Try on";
       previewBtn.onclick = () => handlers.onPreview(entry!.slot, entry!.presetId);
       buyActions.appendChild(previewBtn);
@@ -566,7 +543,7 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     if (!owned) {
       const buyBtn = document.createElement("button");
       buyBtn.type = "button";
-      buyBtn.className = "sale-display-overlay__btn";
+      buyBtn.className = "gw__btn gw__btn--primary";
       buyBtn.textContent = "Buy";
       buyBtn.onclick = () => {
         void (async () => {
@@ -600,7 +577,7 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     } else if (isPassiveSlot(entry.slot)) {
       const equipBtn = document.createElement("button");
       equipBtn.type = "button";
-      equipBtn.className = "sale-display-overlay__btn";
+      equipBtn.className = "gw__btn gw__btn--primary";
       equipBtn.textContent = "Equip";
       equipBtn.onclick = () => {
         void updateLoadoutSlot(entry!.slot, entry!.cosmeticSku)
@@ -616,8 +593,6 @@ export function createSaleDisplayPanels(host: HTMLElement): {
       setBuyStatus("Owned — use Action Wheel → Items to place.");
     }
 
-    buyActions.appendChild(closeBtn);
-    buyOverlay.hidden = false;
   }
 
   function closeAll(): void {
@@ -637,8 +612,8 @@ export function createSaleDisplayPanels(host: HTMLElement): {
     closeAll,
     destroy: () => {
       closeAll();
-      editOverlay.remove();
-      buyOverlay.remove();
+      edit.root.remove();
+      buy.root.remove();
       pathBar.remove();
     },
   };

@@ -21,6 +21,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   "not-here": "games.notHere",
   "asked-recently": "games.askedRecently",
   rate: "games.askedRecently",
+  blocked: "block.play",
 };
 const getLocale = (): string => getSharedTranslator().getLocale();
 const ANSWER_MS = 8000;

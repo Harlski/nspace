@@ -110,6 +110,8 @@ export type FriendsHost = {
   publicRoomName(roomId: string, viewer: string): string | null;
   /** Also true for a hidden admin, who does get their own list. */
   connected(wallet: string): boolean;
+  /** `by` blocked `who` (`playerBlocks.ts`). The blocked one must not be able to tell. */
+  blocked(by: string, who: string): boolean;
   send(wallet: string, msg: FriendsMessage): void;
   now?(): number;
 };
@@ -199,6 +201,8 @@ export function createFriendsService(host: FriendsHost) {
     return availability === "open" || (availability === "friends" && linked(target, viewer));
   }
 
+  const keptApart = (a: string, b: string): boolean => host.blocked(a, b) || host.blocked(b, a);
+
   /** `hidden` must look the same as somebody who is not there. */
   function visitProblem(targetAddress: string, viewerAddress: string): "hidden" | "closed" | null {
     const target = friendKey(targetAddress);
@@ -239,7 +243,8 @@ export function createFriendsService(host: FriendsHost) {
     if (!at || (!here && !seesOnline(friend, viewer))) {
       return { ...person(friend), favourite, status: "offline", place: null, here: false, canGo: false };
     }
-    const place = mayVisitKey(friend, viewer) ? placeOf(at.roomId) : null;
+    // Blocked, either way: like somebody in a private room.
+    const place = mayVisitKey(friend, viewer) && !keptApart(friend, viewer) ? placeOf(at.roomId) : null;
     return {
       ...person(friend),
       favourite,
@@ -255,7 +260,7 @@ export function createFriendsService(host: FriendsHost) {
     const at = online.get(party.leader);
     if (!at) return null;
     const { availability } = settingsOf(party.leader);
-    if (availability === "busy" || availability === "hidden") return null;
+    if (availability === "busy" || availability === "hidden" || keptApart(party.leader, viewer)) return null;
     return host.publicRoomName(at.roomId, viewer);
   }
 
@@ -293,7 +298,7 @@ export function createFriendsService(host: FriendsHost) {
       friends: linksOf(wallet)
         .map((l) => friendRow(wallet, l.friend, l.favourite, online, placeOf))
         .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)),
-      incoming: requestsTo(wallet, now()).map(person),
+      incoming: requestsTo(wallet, now()).filter((from) => !host.blocked(wallet, from)).map(person),
       outgoing: requestsFrom(wallet, now()).map(person),
       settings: settingsOf(wallet),
       party: party ? partyWire(party, wallet, online) : null,
@@ -318,7 +323,7 @@ export function createFriendsService(host: FriendsHost) {
         address: formatWalletAddressGrouped(key),
         name: at.displayName,
         here,
-        place: mayVisitKey(key, wallet) ? placeOf(at.roomId) : null,
+        place: mayVisitKey(key, wallet) && !keptApart(key, wallet) ? placeOf(at.roomId) : null,
       });
     }
     people.sort((a, b) => Number(b.here) - Number(a.here) || a.name.localeCompare(b.name));
@@ -340,9 +345,10 @@ export function createFriendsService(host: FriendsHost) {
     if (!other) return notice(me, "badAddress");
     if (other === me) return notice(me, "self");
     if (linked(me, other)) return notice(me, "already", "warn", other);
+    if (host.blocked(me, other)) return notice(me, "cannotAsk");
     const t = now();
     // They had asked already: this is a yes.
-    if (hasRequest(other, me, t)) return befriend(me, other);
+    if (hasRequest(other, me, t) && !host.blocked(other, me)) return befriend(me, other);
     if (hasRequest(me, other, t)) return notice(me, "asked", "warn", other);
     const online = onlineNow().has(other);
     if (!online && !realWallet(other)) return notice(me, "badAddress");
@@ -351,7 +357,7 @@ export function createFriendsService(host: FriendsHost) {
     const recent = (asked.get(me) ?? []).filter((at) => at > t - HOUR_MS);
     if (recent.length >= MAX_REQUESTS_PER_HOUR) return notice(me, "slow");
     // One answer for every no, so nobody learns which it was.
-    if (!host.open(other) || !settingsOf(other).requests || isDeclined(me, other, t) || requestsTo(other, t).length >= MAX_REQUESTS_IN) {
+    if (host.blocked(other, me) || !host.open(other) || !settingsOf(other).requests || isDeclined(me, other, t) || requestsTo(other, t).length >= MAX_REQUESTS_IN) {
       return notice(me, "cannotAsk");
     }
     asked.set(me, [...recent, t]);
@@ -437,7 +443,7 @@ export function createFriendsService(host: FriendsHost) {
     if (mine?.members.has(other)) return notice(me, "inParty", "warn", other);
     const { availability } = settingsOf(other);
     if (!online.has(other) || !host.open(other) || availability === "hidden") return notice(me, "offline", "warn", other);
-    if (availability === "busy") return notice(me, "busy", "warn", other);
+    if (availability === "busy" || keptApart(me, other)) return notice(me, "busy", "warn", other);
     if (mine && pendingIn(mine).some((i) => i.to === other)) return notice(me, "invited", "warn", other);
     if (mine && mine.members.size + pendingIn(mine).length >= MAX_PARTY) return notice(me, "partyFull");
     if ([...invites.values()].filter((i) => i.to === other).length >= MAX_INVITES_IN) return notice(me, "busy", "warn", other);
@@ -493,7 +499,7 @@ export function createFriendsService(host: FriendsHost) {
     let sent = 0;
     for (const w of party.members.keys()) {
       const at = online.get(w);
-      if (w === me || !at || at.roomId === room || settingsOf(w).availability === "busy") continue;
+      if (w === me || !at || at.roomId === room || settingsOf(w).availability === "busy" || keptApart(w, me)) continue;
       const place = meetingPlace(party, w, online);
       if (place === null) continue;
       host.send(w, { type: "friendsMeet", leader: person(me), place, destination: party.destination, expiresInMs: MEET_MS });
@@ -549,7 +555,7 @@ export function createFriendsService(host: FriendsHost) {
     const { availability } = settingsOf(me);
     if (availability === "hidden" || availability === "busy" || !once(`arrive:${me}`, ARRIVAL_REST_MS)) return;
     for (const { friend } of linksOf(me)) {
-      if (!online.has(friend) || !host.open(friend)) continue;
+      if (!online.has(friend) || !host.open(friend) || keptApart(friend, me)) continue;
       const theirs = settingsOf(friend);
       if (theirs.availability === "busy" || theirs.arrivals === "off") continue;
       if (theirs.arrivals === "favourites" && !isFavourite(friend, me)) continue;
@@ -618,7 +624,7 @@ export function createFriendsService(host: FriendsHost) {
         add(me, other);
         break;
       case "friendsAccept":
-        if (hasRequest(other, me, now())) befriend(me, other);
+        if (hasRequest(other, me, now()) && !keptApart(me, other)) befriend(me, other);
         else sendState(me);
         break;
       case "friendsDecline":

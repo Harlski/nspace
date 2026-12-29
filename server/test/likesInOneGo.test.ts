@@ -24,9 +24,9 @@ class Player extends EventEmitter {
   }
 }
 const wallet = (n: number): string => `NQ07 ONEGO${String(n).padStart(27, "0")}`;
-function join(n: number): Player {
+function join(n: number, roomId: string = CHAMBER_ROOM_ID): Player {
   const p = new Player();
-  addClient(CHAMBER_ROOM_ID, p as unknown as WebSocket, wallet(n));
+  addClient(roomId, p as unknown as WebSocket, wallet(n));
   p.sent = [];
   return p;
 }
@@ -55,6 +55,25 @@ test("many likes make one room list, with the last count", () => {
   mock.timers.tick(5000);
   assert.equal(looker.of("roomCatalog").length, 2);
   mock.timers.reset();
+  assert.equal(looker.of("roomLiked").length, 0); // they are in another room
   looker.close();
+  fan.close();
+});
+
+test("whoever is in the room sees the first like of each player arrive, without a name", () => {
+  const made = createDynamicRoom({ minX: 0, maxX: 9, minZ: 0, maxZ: 9 }, new Set(), wallet(1), 10, "Seen room", true);
+  assert.ok(made.ok);
+  const [inside, fan] = [join(4, made.id), join(5)];
+  const like = (): void => {
+    fan.emit("message", JSON.stringify({ type: "thumbRoom", roomId: made.id }));
+  };
+  like();
+  assert.equal(inside.of("roomLiked").length, 1);
+  assert.deepEqual(Object.keys(inside.of("roomLiked")[0]!).sort(), ["type", "x", "z"]);
+  like(); // taken back
+  like(); // and given again
+  assert.equal(inside.of("roomLiked").length, 1);
+  assert.equal(fan.of("roomLiked").length, 0);
+  inside.close();
   fan.close();
 });

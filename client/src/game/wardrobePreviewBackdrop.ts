@@ -1,6 +1,6 @@
 import type { RoomBackgroundNeutral } from "../net/ws.js";
 import {
-  ROOM_BG_NEUTRAL_RGB,
+  roomBackgroundFixedRgb,
   roomBgHueDegToRgb,
 } from "./blockStyle.js";
 import { isBaseTile, isWalkableTile, tileKey } from "./grid.js";
@@ -166,10 +166,8 @@ export function roomSceneBackgroundToRgb(opts: {
   hueDeg?: number | null;
   neutral?: RoomBackgroundNeutral | null;
 }): number {
-  const n = opts.neutral;
-  if (n === "black") return ROOM_BG_NEUTRAL_RGB.black;
-  if (n === "white") return ROOM_BG_NEUTRAL_RGB.white;
-  if (n === "gray") return ROOM_BG_NEUTRAL_RGB.gray;
+  const fixed = roomBackgroundFixedRgb(opts.neutral);
+  if (fixed !== null) return fixed;
   const hueDeg = opts.hueDeg;
   if (hueDeg == null || !Number.isFinite(Number(hueDeg))) {
     return TERRAIN_WATER_COLOR;

@@ -70,7 +70,7 @@ function enterRoom(game: Game, roomId: string): void {
   });
 }
 
-const EMPTY_FLOOR = { extraFloorTiles: [], spawnX: 5, spawnZ: 5 };
+const EMPTY_FLOOR = { extraFloorTiles: [] };
 
 describe("ground edges in a room", () => {
   it("follow floor that is added, removed and left behind", () => {

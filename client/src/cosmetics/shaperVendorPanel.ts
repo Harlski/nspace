@@ -20,6 +20,9 @@ import { openShaperCheckout } from "./shaperCheckout.js";
 import { loadCachedSession } from "../auth/session.js";
 import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
 import { formatLunaAsNimLabel } from "../unlockPad/nimLuna.js";
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameWindow } from "../ui/window.js";
+import "./shaper.css";
 
 /** Portrait of Hexley, The Shaper's vendor (menu header + in-world avatar). */
 export const ATELIER_NPC_FACE_URL = "/assets/shaper/vendor-face.png";
@@ -91,15 +94,15 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return n;
 }
 
-function thumb(entry: ShopEntry, size: "sm" | "lg"): HTMLElement {
+function thumb(entry: ShopEntry): HTMLElement {
   const url = cosmeticThumbnailDataUrl(entry.presetId);
   if (url) {
-    const img = el("img", `shaper-vendor__thumb shaper-vendor__thumb--${size}`);
+    const img = el("img", "shaper-thumb");
     img.src = url;
     img.alt = "";
     return img;
   }
-  const ph = el("div", `shaper-vendor__thumb shaper-vendor__thumb--${size} shaper-vendor__thumb--ph`);
+  const ph = el("div", "shaper-thumb shaper-thumb--ph");
   if (entry.slot === "deployable") {
     ph.textContent = deployableEmoji(entry.presetId);
   } else {
@@ -107,6 +110,13 @@ function thumb(entry: ShopEntry, size: "sm" | "lg"): HTMLElement {
     ph.append(createPresetSwatch(entry.presetId, entry.slot));
   }
   return ph;
+}
+
+function button(cls: string, label: string, run: () => void): HTMLButtonElement {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", run);
+  return b;
 }
 
 export type ShaperVendorPanel = {
@@ -119,9 +129,10 @@ export function createShaperVendorPanel(
   host: HTMLElement,
   api: ShaperVendorHost
 ): ShaperVendorPanel {
-  let root: HTMLElement | null = null;
   let tab: AtelierTab = "featured";
   let selected: string | null = null;
+  /** Opened from a showcase: only this one item, until the player asks for the rest. */
+  let direct = false;
   let shop: ShopEntry[] = [];
   let featured: ShopEntry[] = [];
   let owned = new Set<string>();
@@ -131,15 +142,43 @@ export function createShaperVendorPanel(
   let busy = false;
   let loadSeq = 0;
 
-  let sayEl: HTMLElement;
-  let tabsEl: HTMLElement;
-  let gridEl: HTMLElement;
-  let detailEl: HTMLElement;
+  // Beside the player: what they try on is on their own avatar.
+  const w = gameWindow({ parent: host, id: "shaper", className: "shaper-shop", dock: true, onClose: close });
+  const face = el("img", "shaper-shop__face");
+  face.src = ATELIER_NPC_FACE_URL;
+  face.alt = "";
+  const racks = el("select", "gw__input shaper-shop__rack");
+  racks.setAttribute("aria-label", "What to look at");
+  for (const t of TABS) {
+    const o = el("option", "", t.label);
+    o.value = t.id;
+    racks.append(o);
+  }
+  racks.addEventListener("change", () => {
+    direct = false;
+    tab = racks.value as AtelierTab;
+    selected = null;
+    say(LINES[tab]);
+    render();
+    w.pages.first();
+  });
+  w.head.title.before(face);
+  w.head.close.before(racks);
+  const lookEl = el("div", "shaper-shop__look");
+  const sayEl = el("p", "shaper-shop__say");
+  sayEl.setAttribute("role", "status");
+  w.head.root.after(lookEl, sayEl);
+  const gridEl = w.body;
+  gridEl.classList.add("shaper-shop__grid");
+  const actions = el("div", "shaper-shop__actions");
+  w.foot.append(actions);
 
   function say(text: string, inWorld = false): void {
-    if (sayEl) sayEl.textContent = text;
+    sayEl.textContent = text;
     if (inWorld) api.npcSay?.(text);
   }
+
+  const empty = (text: string): HTMLElement => el("p", "gw__text shaper-shop__empty", text);
 
   function rows(): ShopEntry[] {
     if (tab === "earned") return shop.filter(isEarnedEntry);
@@ -160,7 +199,7 @@ export function createShaperVendorPanel(
 
   async function load(): Promise<void> {
     const seq = ++loadSeq;
-    gridEl.replaceChildren(el("div", "shaper-vendor__empty", "Hexley is fetching the racks…"));
+    if (!shop.length) gridEl.replaceChildren(empty("Hexley is fetching the racks…"));
     try {
       const w = await fetchWardrobe({ force: true });
       if (seq !== loadSeq) return;
@@ -182,9 +221,7 @@ export function createShaperVendorPanel(
         freeItems = 0;
       } catch (e) {
         if (seq !== loadSeq) return;
-        gridEl.replaceChildren(
-          el("div", "shaper-vendor__empty", `Couldn't load the shop (${String((e as Error).message ?? e)}).`)
-        );
+        gridEl.replaceChildren(empty(`Couldn't load the shop (${String((e as Error).message ?? e)}).`));
         return;
       }
     }
@@ -192,95 +229,83 @@ export function createShaperVendorPanel(
   }
 
   function render(): void {
-    if (!root) return;
-    tabsEl.replaceChildren(
-      ...TABS.map((t) => {
-        const b = el("button", "shaper-vendor__tab", t.label);
-        b.type = "button";
-        b.setAttribute("role", "tab");
-        b.setAttribute("aria-selected", String(t.id === tab));
-        b.addEventListener("click", () => {
-          root?.classList.remove("shaper-vendor--direct");
-          gridEl.scrollTop = 0;
-          tab = t.id;
-          selected = null;
-          say(LINES[tab]);
-          render();
-        });
-        return b;
-      })
-    );
+    if (w.root.hidden) return;
+    racks.value = tab;
     const list = rows();
     if (!list.some((r) => r.presetId === selected)) {
       // A showcase must never substitute the first item while the rack is loading.
-      if (root.classList.contains("shaper-vendor--direct")) {
-        gridEl.replaceChildren(el("div", "shaper-vendor__empty", "This look is unavailable."));
+      if (direct) {
+        gridEl.hidden = false;
+        gridEl.replaceChildren(empty(shop.length ? "This look is unavailable." : "Hexley is fetching the racks…"));
         renderDetail(null);
         return;
       }
       selected = list[0]?.presetId ?? null;
     }
-    if (!list.length) {
-      gridEl.replaceChildren(el("div", "shaper-vendor__empty", "Nothing on this rack yet."));
-    } else {
-      gridEl.replaceChildren(
-        ...list.map((r) => {
-          const b = el("button", `shaper-vendor__item shaper-vendor__item--${r.rarity ?? "common"}`);
-          b.type = "button";
-          b.setAttribute("aria-pressed", String(r.presetId === selected));
-          if (r.dealPct) b.classList.add("shaper-vendor__item--deal");
-          b.append(thumb(r, "sm"), el("b", "", r.displayName));
-          const own = owned.has(r.cosmeticSku);
-          const price = formatLunaAsNimLabel(r.priceLuna);
-          const small = el(
-            "small",
-            own ? "shaper-vendor__owned" : "",
-            own ? "Owned" : isEarnedEntry(r) ? "Achievement" : price ? `${price} NIM` : "Free"
-          );
-          if (!own && r.listPriceLuna) {
-            small.prepend(el("s", "shaper-vendor__was", formatLunaAsNimLabel(r.listPriceLuna)), " ");
-          }
-          b.append(small);
-          b.addEventListener("click", () => {
-            selected = r.presetId;
-            render();
-          });
-          return b;
-        })
-      );
-    }
+    gridEl.hidden = direct;
+    gridEl.replaceChildren(...(list.length ? list.map(tile) : [empty("Nothing on this rack yet.")]));
     renderDetail(list.find((r) => r.presetId === selected) ?? null);
   }
 
+  function tile(r: ShopEntry): HTMLElement {
+    const b = button(`shaper-shop__tile shaper-shop__tile--${r.rarity ?? "common"}`, "", () => {
+      selected = r.presetId;
+      say(r.description || LINES[tab]);
+      for (const other of gridEl.querySelectorAll<HTMLElement>("[data-preset]")) {
+        other.setAttribute("aria-pressed", String(other.dataset.preset === selected));
+      }
+      renderDetail(r);
+    });
+    b.dataset.preset = r.presetId;
+    b.setAttribute("aria-pressed", String(r.presetId === selected));
+    b.title = r.displayName;
+    const own = owned.has(r.cosmeticSku);
+    const price = formatLunaAsNimLabel(r.priceLuna);
+    const status = own ? "Owned" : isEarnedEntry(r) ? "Earn it" : price ? `${price} NIM` : "Free";
+    b.setAttribute("aria-label", `${r.displayName}, ${SLOT_LABEL[r.slot] ?? r.slot}, ${status}`);
+    b.append(thumb(r), el("small", own ? "shaper-shop__owned" : "", status));
+    if (r.dealPct && !own) b.append(el("span", "shaper-shop__off", `-${r.dealPct}%`));
+    return b;
+  }
+
   function renderDetail(it: ShopEntry | null): void {
-    detailEl.replaceChildren();
-    if (!it) return;
+    lookEl.hidden = !it;
+    if (!it) {
+      lookEl.replaceChildren();
+      actions.replaceChildren();
+      return;
+    }
     const slot = it.slot as CosmeticGallerySlot;
     const own = owned.has(it.cosmeticSku);
     const earned = isEarnedEntry(it);
     const price = formatLunaAsNimLabel(it.priceLuna);
     const rarity = earned ? "earned" : it.rarity ?? "common";
-    const meta = el("div", "shaper-vendor__meta");
+    const words = el("div", "shaper-shop__words");
+    const meta = el("div", "shaper-shop__meta");
     meta.append(
-      el("span", `shaper-vendor__rarity shaper-vendor__rarity--${rarity}`, cap(rarity)),
-      el("span", "", ` · ${SLOT_LABEL[it.slot] ?? it.slot}`)
+      el("b", `shaper-shop__rarity shaper-shop__rarity--${rarity}`, cap(rarity)),
+      ` · ${SLOT_LABEL[it.slot] ?? it.slot}`
     );
-    detailEl.append(thumb(it, "lg"), el("h3", "", it.displayName), meta);
+    words.append(el("h3", "shaper-shop__name", it.displayName), meta);
     if (it.listPriceLuna && !own) {
-      const deal = el("div", "shaper-vendor__deal");
+      const deal = el("div", "shaper-shop__deal");
       deal.append(el("s", "", formatLunaAsNimLabel(it.listPriceLuna)), ` ${price} NIM`);
-      detailEl.append(deal);
+      words.append(deal);
     }
-    if (it.description) detailEl.append(el("p", "shaper-vendor__desc", it.description));
+    lookEl.replaceChildren(thumb(it), words);
+    if (direct) {
+      lookEl.append(
+        button("gw__btn", "See all", () => {
+          direct = false;
+          render();
+          const mine = gridEl.querySelector(`[data-preset="${CSS.escape(it.presetId)}"]`);
+          if (mine) w.pages.show(mine);
+        })
+      );
+    }
 
     const triedOn = api.isTriedOn(slot, it.presetId);
-    const tryBtn = el(
-      "button",
-      "shaper-vendor__btn shaper-vendor__btn--try",
-      triedOn ? "Take off" : slot === "deployable" ? "Preview on me" : "Try on"
-    );
-    tryBtn.type = "button";
-    tryBtn.addEventListener("click", () => {
+    const tryBtn = button("gw__btn", triedOn ? "Take off" : slot === "deployable" ? "Preview" : "Try on", () => {
       if (api.isTriedOn(slot, it.presetId)) {
         api.takeOff(slot);
         say("Back to your usual look.");
@@ -294,17 +319,16 @@ export function createShaperVendorPanel(
               : "Have a look. That's how you'd look!"
         );
       }
-      render();
+      renderDetail(it);
     });
-    detailEl.append(tryBtn);
 
-    const main = el("button", "shaper-vendor__btn shaper-vendor__btn--buy");
-    main.type = "button";
+    const main = button("gw__btn shaper-shop__buy", "", () => {});
     if (earned && !own) {
-      main.textContent = "Unlock via Achievements";
+      main.textContent = "Earn it";
+      main.title = "Unlock it with Achievements";
       main.disabled = true;
     } else if (own && slot === "deployable") {
-      main.textContent = "Owned · use from Items";
+      main.textContent = "In your Bag";
       main.disabled = true;
     } else if (own) {
       const key = LOADOUT_KEY[slot];
@@ -319,13 +343,11 @@ export function createShaperVendorPanel(
       main.addEventListener("click", () => buy(it));
     }
     if (busy) main.disabled = true;
-    detailEl.append(main);
+    actions.replaceChildren(tryBtn, main);
     if (freeItems > 0 && signedIn && !own && !earned && price) {
-      const free = el("button", "shaper-vendor__btn shaper-vendor__btn--free", `${tr("membership.useFreeItem")} (${freeItems})`);
-      free.type = "button";
+      const free = button("gw__btn", `${tr("membership.useFreeItem")} (${freeItems})`, () => void takeFree(it));
       free.disabled = busy;
-      free.addEventListener("click", () => void takeFree(it));
-      detailEl.append(free);
+      actions.prepend(free);
     }
   }
 
@@ -376,12 +398,12 @@ export function createShaperVendorPanel(
         rarity: it.rarity ?? "common",
         priceLabel: formatLunaAsNimLabel(it.priceLuna),
         ...(it.listPriceLuna ? { listPriceLabel: formatLunaAsNimLabel(it.listPriceLuna) } : {}),
-        thumb: () => thumb(it, "lg"),
+        thumb: () => thumb(it),
         equippable: slot !== "deployable",
       },
       {
-        vendorName: api.npcName?.() || "Hexley",
-        vendorFaceUrl: ATELIER_NPC_FACE_URL,
+        parent: host,
+        over: "shaper",
         payerLabel: formatWalletAddressGap4(loadCachedSession()?.address ?? ""),
         equip: async () => {
           const r = await updateLoadoutSlot(it.slot, it.cosmeticSku);
@@ -400,67 +422,27 @@ export function createShaperVendorPanel(
     );
   }
 
-  function onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape" && root) {
-      e.stopPropagation();
-      close();
-    }
-  }
-
-  function build(): void {
-    root = el("div", "shaper-vendor");
-    root.setAttribute("role", "dialog");
-    root.setAttribute("aria-label", "The Shaper: Hexley's shop");
-    const card = el("div", "shaper-vendor__card");
-
-    const head = el("div", "shaper-vendor__npc");
-    const face = el("img", "shaper-vendor__face");
-    face.src = ATELIER_NPC_FACE_URL;
-    face.alt = "";
-    const who = el("div", "shaper-vendor__who");
-    const name = api.npcName?.() || "Hexley";
-    root.setAttribute("aria-label", `The Shaper: ${name}'s shop`);
-    who.append(el("h2", "", name), el("div", "shaper-vendor__role", "Keeper of The Shaper"));
-    const closeBtn = el("button", "shaper-vendor__close", "✕");
-    closeBtn.type = "button";
-    closeBtn.setAttribute("aria-label", "Close");
-    closeBtn.addEventListener("click", close);
-    sayEl = el("div", "shaper-vendor__say", LINES[tab]);
-    head.append(face, who, closeBtn, sayEl);
-
-    tabsEl = el("div", "shaper-vendor__tabs");
-    tabsEl.setAttribute("role", "tablist");
-    gridEl = el("div", "shaper-vendor__grid");
-    detailEl = el("div", "shaper-vendor__detail");
-    const body = el("div", "shaper-vendor__body");
-    body.append(gridEl, detailEl);
-    card.append(head, tabsEl, body);
-    root.append(card);
-    // Keep clicks inside the panel from reaching the game canvas (walk-to-tap).
-    for (const ev of ["pointerdown", "mousedown", "click", "wheel", "touchstart"] as const) {
-      root.addEventListener(ev, (e) => e.stopPropagation());
-    }
-    host.appendChild(root);
-    document.addEventListener("keydown", onKey, true);
-  }
-
   function open(nextTab: AtelierTab = "featured", presetId?: string): void {
-    if (!root) build();
-    root?.classList.toggle("shaper-vendor--direct", !!presetId);
+    direct = !!presetId;
     tab = nextTab;
     selected = presetId ?? null;
     say(LINES[tab]);
+    w.head.title.textContent = api.npcName?.() || "Hexley";
+    if (w.root.hidden) {
+      windowOpened("shaper", close);
+      w.root.hidden = false;
+    }
     render();
+    w.pages.first();
     void load();
   }
 
   function close(): void {
-    if (!root) return;
-    document.removeEventListener("keydown", onKey, true);
-    root.remove();
-    root = null;
+    if (w.root.hidden) return;
+    w.root.hidden = true;
+    windowClosed("shaper");
     loadSeq++;
   }
 
-  return { open, close, isOpen: () => root !== null };
+  return { open, close, isOpen: () => !w.root.hidden };
 }

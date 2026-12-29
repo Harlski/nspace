@@ -50,6 +50,7 @@ const OTHER: Record<string, (p: Payload) => string> = {
   achievement: (p) => `Got the achievement “${String(p.title ?? plain(p.id))}”`,
   cosmetic_unlocked: (p) => `Got ${String(p.name ?? "something to wear")}`,
   item_used: (p) => `Used ${plain(p.item)}`,
+  undo_build: () => "Took back a building step",
   membership_paid: (p) => plus("Became a member", p.level && `(${plain(p.level)})`),
 };
 

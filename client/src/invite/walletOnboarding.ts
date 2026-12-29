@@ -1,3 +1,6 @@
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameWindow } from "../ui/window.js";
+
 export const NIMIQ_PAY_APP_STORE_URL =
   "https://apps.apple.com/au/app/nimiq-pay/id6471844738";
 export const NIMIQ_PAY_PLAY_STORE_URL =
@@ -51,78 +54,31 @@ function storeLinksHtml(): string {
   </div>`;
 }
 
-function walletOnboardingCardInnerHtml(opts: {
-  title: string;
-  hint: string;
-  showClose: boolean;
-}): string {
-  return `
-    ${opts.showClose ? `<button type="button" class="join-gate__close" aria-label="Close">✕</button>` : ""}
-    <header class="join-gate__brand">
-      <h1 class="main-menu__title join-gate__brand-title">
-        <span class="main-menu__title-nimiq">NIMIQ</span>
-        <span class="main-menu__title-space">SPACE</span>
-      </h1>
-    </header>
-    <h2 id="nspaceWalletOnboardingTitle" class="invite-splash__title join-gate__title">${escapeHtml(opts.title)}</h2>
-    <p class="invite-splash__hint join-gate__hint">${escapeHtml(opts.hint)}</p>
-    <div class="join-gate__body join-gate__body--wallet">
-      <div class="invite-splash__actions join-gate__wallet-actions">
-        <button type="button" class="invite-splash__signin join-gate__signin join-gate__signin-wallet">Sign in with wallet</button>
-      </div>
-      <p class="join-gate__miniapp-note">--- or find us as a mini app on Nimiq Pay ---</p>
-      ${storeLinksHtml()}
-    </div>
-  `;
-}
-
-function mountJoinGateShell(
-  innerHtml: string,
-  extraRootClass = ""
-): HTMLElement {
-  const root = document.createElement("div");
-  root.className = ["invite-splash", "join-gate", extraRootClass].filter(Boolean).join(" ");
-  root.innerHTML = `<div class="invite-splash__card join-gate__card">${innerHtml}</div>`;
-  return root;
-}
-
-function bindWalletOnboardingActions(
-  root: HTMLElement,
-  opts: { onWebWallet: () => void; onClose?: () => void }
-): void {
-  root.querySelector(".join-gate__signin-wallet")?.addEventListener("click", () => {
-    opts.onClose?.();
+/** Over the game, from the "Get a wallet" button. */
+export function showGetWalletPrompt(opts: { parent: HTMLElement; onWebWallet: () => void }): void {
+  const close = (): void => {
+    if (w.root.hidden) return;
+    w.root.hidden = true;
+    windowClosed("wallet");
+    w.pages.destroy();
+    w.root.remove();
+  };
+  const w = gameWindow({ parent: opts.parent, id: "wallet", className: "wallet-window", onClose: close });
+  w.head.title.textContent = "Get a Nimiq wallet";
+  w.body.innerHTML = `
+    <p class="gw__text">You are playing as a guest. With a wallet you can explore all of Nimiq Space. Get one with the Nimiq Pay app, or sign in with the one you have.</p>
+    ${storeLinksHtml()}`;
+  const signIn = document.createElement("button");
+  signIn.type = "button";
+  signIn.className = "gw__btn gw__btn--primary";
+  signIn.textContent = "Sign in with wallet";
+  signIn.addEventListener("click", () => {
+    close();
     opts.onWebWallet();
   });
-  const closeBtn = root.querySelector(".join-gate__close");
-  if (closeBtn && opts.onClose) {
-    closeBtn.addEventListener("click", opts.onClose);
-  }
-}
-
-/** Dismissible overlay over the game (Get a Wallet toolbar button). */
-export function showGetWalletPrompt(opts: { onWebWallet: () => void }): void {
-  document.getElementById("nspaceGetWalletPrompt")?.remove();
-
-  const wrap = mountJoinGateShell(
-    walletOnboardingCardInnerHtml({
-      title: "Get a Nimiq wallet",
-      hint: "Play as a guest today - or sign in with a wallet to explore all of Nimiq Space.",
-      showClose: true,
-    }),
-    "join-gate--overlay"
-  );
-  wrap.id = "nspaceGetWalletPrompt";
-  wrap.setAttribute("role", "dialog");
-  wrap.setAttribute("aria-modal", "true");
-  wrap.setAttribute("aria-labelledby", "nspaceWalletOnboardingTitle");
-  document.body.appendChild(wrap);
-
-  const close = (): void => wrap.remove();
-  bindWalletOnboardingActions(wrap, { onWebWallet: opts.onWebWallet, onClose: close });
-  wrap.addEventListener("click", (e) => {
-    if (e.target === wrap) close();
-  });
+  w.foot.append(signIn);
+  windowOpened("wallet", close);
+  w.root.hidden = false;
 }
 
 /** Full-page onboarding when a guest's Play Space is gone (not dismissible). */
@@ -131,13 +87,26 @@ export function mountGuestPlaySpaceClosedOnboarding(
   opts: { message: string; title?: string; onWebWallet: () => void }
 ): void {
   app.innerHTML = "";
-  const root = mountJoinGateShell(
-    walletOnboardingCardInnerHtml({
-      title: opts.title ?? "Play space closed",
-      hint: opts.message,
-      showClose: false,
-    })
-  );
+  const root = document.createElement("div");
+  root.className = "invite-splash join-gate";
+  root.innerHTML = `
+    <div class="invite-splash__card join-gate__card">
+      <header class="join-gate__brand">
+        <h1 class="main-menu__title join-gate__brand-title">
+          <span class="main-menu__title-nimiq">NIMIQ</span>
+          <span class="main-menu__title-space">SPACE</span>
+        </h1>
+      </header>
+      <h2 class="invite-splash__title join-gate__title">${escapeHtml(opts.title ?? "Play space closed")}</h2>
+      <p class="invite-splash__hint join-gate__hint">${escapeHtml(opts.message)}</p>
+      <div class="join-gate__body join-gate__body--wallet">
+        <div class="invite-splash__actions join-gate__wallet-actions">
+          <button type="button" class="invite-splash__signin join-gate__signin join-gate__signin-wallet">Sign in with wallet</button>
+        </div>
+        <p class="join-gate__miniapp-note">Or find us as a mini app in Nimiq Pay:</p>
+        ${storeLinksHtml()}
+      </div>
+    </div>`;
   app.appendChild(root);
-  bindWalletOnboardingActions(root, { onWebWallet: opts.onWebWallet });
+  root.querySelector(".join-gate__signin-wallet")?.addEventListener("click", opts.onWebWallet);
 }

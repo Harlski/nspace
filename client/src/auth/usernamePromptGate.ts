@@ -31,6 +31,29 @@ async function fetchUsernamePromptStatus(token: string): Promise<UsernamePromptS
   return j;
 }
 
+/** After that, asking again also shows that the server is still there. */
+const AHEAD_FOR_MS = 60_000;
+let ahead: { token: string; at: number; status: Promise<UsernamePromptStatus | undefined> } | null =
+  null;
+
+/** Ask as the player picks an account, so that Enter does not have to wait for the answer. */
+export function askUsernameStatusAhead(token: string): void {
+  // After a failure Enter asks again, and tells the player.
+  const status = fetchUsernamePromptStatus(token).catch(() => undefined);
+  ahead = { token, at: Date.now(), status };
+}
+
+/**
+ * That answer, once. The name may have been cleared since: the server checks by itself as the
+ * player goes in.
+ */
+export async function usernameStatusAhead(token: string): Promise<UsernamePromptStatus | undefined> {
+  const a = ahead;
+  ahead = null;
+  if (a?.token !== token || Date.now() - a.at > AHEAD_FOR_MS) return undefined;
+  return navigator.onLine === false ? undefined : a.status;
+}
+
 async function putUsername(token: string, username: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const r = await fetch(apiUrl("/api/player-profile/username"), {
     method: "PUT",
@@ -79,7 +102,8 @@ export type UsernameGateResult = "ready" | "saved" | "blocked";
 
 /**
  * After wallet login or cached re-entry, prompt for a username when needed.
- * Always loads fresh status from the server (cached sessions do not skip the gate).
+ * Cached sessions do not skip the gate: the status is the server's, from now or from when the
+ * account was picked ({@link usernameStatusAhead}).
  * A required prompt stays open until the name is saved.
  */
 export function runUsernamePromptGate(

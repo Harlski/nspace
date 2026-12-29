@@ -35,7 +35,7 @@ describe("billboard dialog preview image", () => {
     });
     expect(previewSrc()).toBeNull();
     hud.promptBillboardPlace(1, 2);
-    expect(previewSrc()).toBe("/nimiq-bb.png");
+    expect(previewSrc()).toBe("/nimiq-bb.webp");
   });
 
   it("follows the first advert as the rotation is edited", () => {
@@ -45,24 +45,24 @@ describe("billboard dialog preview image", () => {
       advertIds: ["ai_bb"],
       intervalMs: 8000,
     });
-    expect(previewSrc()).toBe("/ai-bb.png");
+    expect(previewSrc()).toBe("/ai-bb.webp");
     q<HTMLSelectElement>("#billboard-rotation-add").value = "nimiqlive_bb";
     q("#billboard-rotation-add-btn").click();
-    expect(previewSrc()).toBe("/ai-bb.png");
-    q(".billboard-modal__slide-remove").click();
-    expect(previewSrc()).toBe("/nimiqlive-bb.png");
+    expect(previewSrc()).toBe("/ai-bb.webp");
+    q(".billboard-window__item button").click();
+    expect(previewSrc()).toBe("/nimiqlive-bb.webp");
   });
 
   it("shows the right advert when reopened on another board", () => {
     hud.promptBillboardPlace(1, 2);
-    q(".billboard-modal__btn--cancel").click();
+    q(".billboard-window .gw__close").click();
     hud.promptBillboardEdit("b1", {
       orientation: "horizontal",
       advertId: "join_nimiqspace_telegram_bb",
       advertIds: ["join_nimiqspace_telegram_bb", "nimiq_bb"],
       intervalMs: 5000,
     });
-    expect(previewSrc()).toBe("/join-nimiqspace-telegram-bb.png");
+    expect(previewSrc()).toBe("/join-nimiqspace-telegram-bb.webp");
   });
 
   it("fills the preview when a chart board is switched to the Images tab", () => {
@@ -75,6 +75,6 @@ describe("billboard dialog preview image", () => {
     });
     expect(previewSrc()).toBeNull();
     q("#billboard-tab-images").click();
-    expect(previewSrc()).toBe("/nimiq-bb.png");
+    expect(previewSrc()).toBe("/nimiq-bb.webp");
   });
 });

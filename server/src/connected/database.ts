@@ -1,9 +1,9 @@
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const defaultFile = join(dirname(fileURLToPath(import.meta.url)), "../../data/connected.sqlite");
+const defaultFile = join(DATA_FOLDER, "connected.sqlite");
 let db: Database.Database | undefined;
 
 /** One connection for what players keep outside their rooms. Each feature owns its tables and migrations. */

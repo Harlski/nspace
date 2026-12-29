@@ -117,6 +117,46 @@ export function blockKey(x: number, z: number, y: number): string {
   return `${x},${z},${y}`;
 }
 
+/** Blocks stack at levels 0 to this one. */
+export const STACK_MAX_LEVEL = 2;
+
+/** The blocks on one tile, lowest first. The ground block may be stored under the old `x,z` form. */
+export function stackEntriesAt<P>(
+  placed: ReadonlyMap<string, P>,
+  x: number,
+  z: number
+): Array<{ y: number; key: string; props: P }> {
+  const out: Array<{ y: number; key: string; props: P }> = [];
+  const add = (y: number, key: string): void => {
+    const props = placed.get(key);
+    if (props !== undefined) out.push({ y, key, props });
+  };
+  add(0, tileKey(x, z));
+  for (let y = 0; y <= STACK_MAX_LEVEL; y++) add(y, blockKey(x, z, y));
+  const [first, second] = out;
+  if (second?.y === 0) {
+    // Both forms, such as a sign put on a ground block: the one placed last counts as higher.
+    for (const k of placed.keys()) {
+      if (k === first!.key) break;
+      if (k !== second.key) continue;
+      out[0] = second;
+      out[1] = first!;
+      break;
+    }
+  }
+  return out;
+}
+
+/** Whether a block stands on the tile. Ground blocks stored under the old `x,z` form do not count. */
+export function tileHasPlacedBlocks(
+  placed: ReadonlyMap<string, unknown>,
+  x: number,
+  z: number
+): boolean {
+  for (let y = 0; y <= STACK_MAX_LEVEL; y++) if (placed.has(blockKey(x, z, y))) return true;
+  return false;
+}
+
 export function manhattanPathTiles(
   sx: number,
   sz: number,
@@ -653,11 +693,7 @@ export function canPlaceTeleporterFoot(
   noWalkFloor?: ReadonlySet<string> | null
 ): boolean {
   if (!floorWalkableTerrain(x, z, placed, extraWalkable, roomId, baseRemoved, noWalkFloor)) return false;
-  const prefix = `${x},${z},`;
-  for (const key of placed.keys()) {
-    if (key.startsWith(prefix)) return false;
-  }
-  return true;
+  return !tileHasPlacedBlocks(placed, x, z);
 }
 
 export function teleporterInColumn(
@@ -665,9 +701,8 @@ export function teleporterInColumn(
   x: number,
   z: number
 ): boolean {
-  const prefix = `${x},${z},`;
-  for (const [key, props] of placed) {
-    if (key.startsWith(prefix) && props.teleporter) return true;
+  for (let y = 0; y <= STACK_MAX_LEVEL; y++) {
+    if (placed.get(blockKey(x, z, y))?.teleporter) return true;
   }
   return false;
 }

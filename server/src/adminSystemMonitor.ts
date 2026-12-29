@@ -162,6 +162,7 @@ export type SaveReason =
   | "teleporter"
   | "tutorialTemplate"
   | "tutorialClaim"
+  | "undoBuild"
   | "unlockPad"
   | "wildsAdd"
   | "wildsRemove";

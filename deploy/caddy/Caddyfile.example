@@ -13,4 +13,16 @@ api.nimiq.space {
 		reverse_proxy 127.0.0.1:3080
 	}
 	reverse_proxy 127.0.0.1:3001
+	# Access logs, if you want them, without the login:
+	# log {
+	# 	format filter {
+	# 		wrap json
+	# 		fields {
+	# 			request>headers>Sec-Websocket-Protocol delete
+	# 			request>uri query {
+	# 				delete token
+	# 			}
+	# 		}
+	# 	}
+	# }
 }

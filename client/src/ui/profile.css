@@ -1,0 +1,811 @@
+/* A player's card (`hud.ts`) with Wardrobe and Shop (`cosmetics/wardrobePanel.ts`). The frame,
+   tabs and buttons are in window.css. */
+.profile {
+  --look-h: 132px;
+  --tile: 52px;
+}
+
+/* Tabs differ in height: from the top, so that they stay where they are. */
+html:not(.nspace-mobile-play-host) .profile .gw__panel {
+  min-height: min(100%, 430px);
+}
+
+html.nspace-mobile-portrait .profile .gw__panel {
+  min-height: calc(var(--gw-height) * 0.5);
+}
+
+html.nspace-mobile-play-host .profile {
+  --look-h: 84px;
+}
+
+/* --- Head: flag, name, and the field to change it ------------------------------------------- */
+.other-player-profile__flag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 0 2px 0 -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #f8fafc;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.other-player-profile__flag[hidden] {
+  display: none;
+}
+
+.other-player-profile__flag:not(:disabled) {
+  cursor: pointer;
+}
+
+.other-player-profile__flag:not(:disabled):hover {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.other-player-profile__flag--empty {
+  opacity: 0.7;
+}
+
+.other-player-profile__display-name--editable {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 12px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(148, 163, 184, 0.5);
+  text-underline-offset: 4px;
+}
+
+.gw .gw__title:has(> .other-player-profile__display-name[hidden]) {
+  display: none;
+}
+
+.gw .gw__title:has(> .other-player-profile__display-name--editable) {
+  line-height: 40px;
+}
+
+.other-player-profile__username-input {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 8px;
+  background: rgba(2, 6, 16, 0.6);
+  color: #f1f5f9;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.other-player-profile__username-commit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: #2563eb;
+  color: #fff;
+  cursor: pointer;
+}
+
+:is(.other-player-profile__username-input, .other-player-profile__username-commit)[hidden] {
+  display: none;
+}
+
+/* --- The card ------------------------------------------------------------------------------- */
+.other-player-profile__info > * {
+  margin: 0 0 10px;
+}
+
+.other-player-profile__info > :last-child {
+  margin-bottom: 0;
+}
+
+.other-player-profile__info > :is([hidden], :empty) {
+  display: none;
+}
+
+.other-player-profile__message-text {
+  min-height: 24px;
+  color: #dbe3f0;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.other-player-profile__message-text--editable {
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.other-player-profile__message-text--editable:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.other-player-profile__message-text--editing {
+  outline: none;
+  background: rgba(2, 6, 16, 0.6);
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.6);
+  font-size: 16px;
+  cursor: text;
+}
+
+.other-player-profile__message-placeholder {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.other-player-profile__message-note {
+  color: #fca5a5;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.other-player-profile__addr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.other-player-profile__copy-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #b6c1d4;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.other-player-profile__copy-address:hover {
+  background: rgba(148, 163, 184, 0.2);
+  color: #fff;
+}
+
+.other-player-profile__copy-address[hidden] {
+  display: none;
+}
+
+.other-player-profile__copy-address svg {
+  display: block;
+  fill: currentColor;
+}
+
+.other-player-profile__fact {
+  color: #a9b4c6;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.other-player-profile__days strong {
+  color: #f8fafc;
+}
+
+.other-player-profile__fact svg {
+  margin-right: 6px;
+  vertical-align: -2px;
+  fill: currentColor;
+}
+
+.other-player-profile__admin-actions,
+.other-player-profile__challenge {
+  min-height: 40px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 9px;
+  background: #1b2130;
+  color: #eef2fa;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+:is(.other-player-profile__admin-actions, .other-player-profile__challenge)[hidden] {
+  display: none;
+}
+
+.gw :is(.other-player-profile__flag, .other-player-profile__display-name, .other-player-profile__username-commit, .other-player-profile__copy-address, .other-player-profile__message-text--editable, .other-player-profile__room, .wardrobe-look__slot, .wardrobe-shelf__tile, .wardrobe-line__btn):focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
+}
+
+.other-player-profile__achievements-head {
+  margin: 0;
+  color: #fbbf24;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.other-player-profile__earn-allowance-label {
+  margin: 4px 0 6px;
+  color: #c3cde0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.other-player-profile__earn-allowance-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(51, 65, 85, 0.85);
+}
+
+.other-player-profile__earn-allowance-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transition: width 0.2s ease;
+}
+
+.other-player-profile__achievements-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.other-player-profile__achievements-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.other-player-profile__achievements-list > li + li {
+  border-top: 1px solid rgba(61, 70, 90, 0.6);
+}
+
+.other-player-profile__achievement-points {
+  flex: none;
+  color: #fde68a;
+  font-size: 12px;
+}
+
+.other-player-profile__achievements-empty {
+  margin: 6px 0 0;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.other-player-profile__achievements > .gw__btn {
+  margin-top: 8px;
+}
+
+/* --- Rooms ---------------------------------------------------------------------------------- */
+.other-player-profile__room {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 4px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #eef2fa;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.other-player-profile__room:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.other-player-profile__room-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.other-player-profile__room-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: #a9b4c6;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.other-player-profile__room-meta-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.other-player-profile__rooms-empty {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+/* --- Wardrobe and Shop: the avatar with its side, a line, a shelf --------------------------- */
+.gw.profile .gw__body.wardrobe-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.gw.profile .gw__body.wardrobe-panel[hidden] {
+  display: none;
+}
+
+.wardrobe-panel > :not(.gw__foot) {
+  margin-right: 12px;
+  margin-left: 12px;
+}
+
+.wardrobe-look {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.wardrobe-look__doll {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--look-h);
+  height: var(--look-h);
+  overflow: hidden;
+  border-radius: 10px;
+  background: #1d2433;
+}
+
+.wardrobe-look__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.wardrobe-look__side {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wardrobe-look__side--slots {
+  display: grid;
+  grid-template-rows: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 6px;
+}
+
+/* Picture, and next to it what it is. */
+.wardrobe-look__slot {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  column-gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #eef2fa;
+  font: inherit;
+  text-align: left;
+}
+
+button.wardrobe-look__slot {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button.wardrobe-look__slot:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.wardrobe-look__slot[aria-pressed="true"] {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.wardrobe-look__slot > .wardrobe-swatch {
+  grid-row: 1 / 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+}
+
+.wardrobe-look__kind,
+.wardrobe-look__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wardrobe-look__kind {
+  align-self: end;
+  color: #a9b4c6;
+  font-size: 11px;
+}
+
+.wardrobe-look__name {
+  align-self: start;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wardrobe-look__slot.is-empty .wardrobe-look__name {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.wardrobe-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.wardrobe-line[hidden],
+.wardrobe-shelf[hidden] {
+  display: none;
+}
+
+.wardrobe-line__title {
+  color: #f1f5ff;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.wardrobe-line__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #a9b4c6;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wardrobe-line__picked {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #7dd3fc;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wardrobe-line__btn {
+  flex: none;
+  margin: 0 -6px 0 0;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #7dd3fc;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wardrobe-shelf {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+  align-content: start;
+  gap: 6px;
+  min-height: 0;
+}
+
+.wardrobe-shelf__tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid rgba(71, 85, 105, 0.55);
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #eef2fa;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.wardrobe-shelf__tile:hover {
+  border-color: rgba(148, 163, 184, 0.7);
+}
+
+.wardrobe-shelf__tile:is([aria-selected="true"], [aria-pressed="true"]) {
+  border-color: #38bdf8;
+  box-shadow: inset 0 0 0 1px #38bdf8;
+}
+
+/* A press stays on the tile when its price is drawn anew. */
+.wardrobe-shelf__tile > * {
+  pointer-events: none;
+}
+
+.wardrobe-shelf__tile > .wardrobe-swatch {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 6px;
+}
+
+.wardrobe-shelf__tile--loading {
+  aspect-ratio: 1;
+  opacity: 0.5;
+}
+
+.wardrobe-shelf__tile.is-equipped::after {
+  content: "✓";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ea580c;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.wardrobe-shelf__empty {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #a9b4c6;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.wardrobe-shelf__status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 18px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.wardrobe-shelf__status--owned {
+  color: #86efac;
+}
+
+.wardrobe-shelf__status--equipped {
+  color: #fdba74;
+}
+
+.wardrobe-panel__note {
+  flex: none;
+  margin-top: 6px;
+  margin-bottom: 0;
+  color: #a7f3d0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.wardrobe-panel__note[hidden] {
+  display: none;
+}
+
+.wardrobe-panel__note--err {
+  color: #fca5a5;
+}
+
+.wardrobe-panel__actions {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  min-height: 40px;
+}
+
+.wardrobe-panel__actions[hidden] {
+  display: none;
+}
+
+.wardrobe-panel__actions > .gw__btn {
+  padding-inline: 11px;
+}
+
+.wardrobe-panel__hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #a9b4c6;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pages and buttons share one line, also in the narrow window. */
+.gw .wardrobe-panel > .gw__foot {
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-top: auto;
+  padding: 6px 12px 10px;
+}
+
+.gw .wardrobe-panel > .gw__foot > .pages {
+  margin: 0 0 0 -8px;
+}
+
+/* --- What is for sale ------------------------------------------------------------------------ */
+.wardrobe-shop__name {
+  max-width: 100%;
+  overflow: hidden;
+  color: #f1f5ff;
+  font-size: 16px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wardrobe-shop__slot {
+  margin-bottom: 4px;
+  color: #a9b4c6;
+  font-size: 13px;
+}
+
+.wardrobe-shop__buy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wardrobe-shop__nim {
+  flex: none;
+  color: #f6ae2d;
+}
+
+.wardrobe-shop__deal {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #fbbf24;
+  color: #1c1505;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+/* Little room: two rows of the shelf upright, one row held sideways. */
+html.nspace-mobile-play-host .wardrobe-line {
+  min-height: 28px;
+}
+
+html.nspace-mobile-play-host .gw .wardrobe-panel > .gw__foot {
+  padding-top: 2px;
+  padding-bottom: 6px;
+}
+
+html.nspace-mobile-play-host .wardrobe-shelf {
+  gap: 5px;
+}
+
+html.nspace-mobile-landscape .profile {
+  --tile: 50px;
+}
+
+html.nspace-mobile-landscape .wardrobe-look__slot {
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 5px;
+}
+
+html.nspace-mobile-landscape .wardrobe-look__slot > .wardrobe-swatch {
+  width: 28px;
+  height: 28px;
+}
+
+/* A low phone: a whole row of the shelf goes before a big picture. */
+@media (max-height: 340px), (max-height: 680px) and (orientation: portrait) {
+  html.nspace-mobile-play-host .profile {
+    --look-h: 58px;
+    --tile: 44px;
+  }
+
+  html.nspace-mobile-play-host .wardrobe-line {
+    min-height: 24px;
+  }
+
+  html.nspace-mobile-play-host .wardrobe-look__side--slots {
+    row-gap: 2px;
+  }
+
+  html.nspace-mobile-play-host .wardrobe-look__slot {
+    grid-template-columns: 22px minmax(0, 1fr);
+    column-gap: 6px;
+  }
+
+  html.nspace-mobile-play-host .wardrobe-look__slot > .wardrobe-swatch {
+    grid-row: auto;
+    width: 22px;
+    height: 22px;
+  }
+
+  html.nspace-mobile-play-host :is(.wardrobe-look__kind, .wardrobe-shop__slot) {
+    display: none;
+  }
+
+  /* Nothing on: then it says what goes there. */
+  html.nspace-mobile-play-host .wardrobe-look__slot.is-empty > .wardrobe-look__kind {
+    display: block;
+    align-self: center;
+    font-size: 12px;
+  }
+
+  html.nspace-mobile-play-host .wardrobe-look__slot.is-empty > .wardrobe-look__name {
+    display: none;
+  }
+
+  html.nspace-mobile-play-host .wardrobe-look__name {
+    align-self: center;
+    font-size: 12px;
+  }
+}

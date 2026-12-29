@@ -73,3 +73,15 @@ export function getFirstSlideUrlForAdvertId(id: string): string | null {
   const u = a?.slides?.[0];
   return typeof u === "string" && u.trim() ? u.trim() : null;
 }
+
+const BUILT_IN_PICTURES: ReadonlySet<string> = new Set(
+  BILLBOARD_ADVERTS_CATALOG.flatMap((a) => a.slides)
+);
+
+/**
+ * The address to fetch a billboard picture from. Rooms store and the server sends the built-in
+ * pictures as `.png`; next to each one lies a WebP copy a tenth of the size. Other pictures: as they are.
+ */
+export function billboardPictureUrl(url: string): string {
+  return BUILT_IN_PICTURES.has(url) ? url.replace(/\.png$/, ".webp") : url;
+}

@@ -1,4 +1,5 @@
 import {
+  createLayoutRound,
   getMobilePlayViewportSize,
   isMobilePlayHostDocument,
   isMobilePortraitDocument,
@@ -50,9 +51,7 @@ function readPortraitNow(): boolean {
   return isViewportPortrait(width, height);
 }
 
-function applyMobileBrowserImmersivePolicy(
-  preferredFullscreenEl: HTMLElement
-): void {
+function applyMobileBrowserImmersivePolicy(): void {
   if (!shouldUseMobileBrowserPlay()) return;
 
   setPseudoFullscreen(true);
@@ -70,29 +69,19 @@ function applyMobileBrowserImmersivePolicy(
 
   if (document.fullscreenElement) return;
 
-  void tryRequestFullscreen(preferredFullscreenEl).then((entered) => {
-    if (entered) lockLandscapeBestEffort();
-    else lockLandscapeBestEffort();
-  });
+  void tryRequestFullscreen().then(lockLandscapeBestEffort);
 }
+
+const immersiveRound = createLayoutRound([100, 300]);
 
 /**
  * Orientation-aware immersive layout for **Mobile Browser Play**:
  * portrait stays in the normal browser viewport; landscape requests fullscreen best-effort.
  */
-export function syncMobileBrowserImmersiveLayout(
-  preferredFullscreenEl: HTMLElement,
-  _appEl: HTMLElement | null
-): void {
+export function syncMobileBrowserImmersiveLayout(): void {
   if (!shouldUseMobileBrowserPlay()) return;
 
-  const run = (): void => applyMobileBrowserImmersivePolicy(preferredFullscreenEl);
-
-  run();
-  requestAnimationFrame(run);
-  requestAnimationFrame(() => requestAnimationFrame(run));
-  window.setTimeout(run, 100);
-  window.setTimeout(run, 300);
+  immersiveRound(applyMobileBrowserImmersivePolicy);
 }
 
 let mobileBrowserLayoutLifecycleBound = false;
@@ -103,8 +92,7 @@ function bindMobileBrowserLayoutLifecycle(): void {
 
   const onOrientationChange = (): void => {
     if (!isMobilePlayHostDocument() || isNimiqPayWebViewHost()) return;
-    const app = document.getElementById("app");
-    syncMobileBrowserImmersiveLayout(app ?? document.documentElement, app);
+    syncMobileBrowserImmersiveLayout();
   };
 
   window.addEventListener("pageshow", onOrientationChange);
@@ -128,6 +116,5 @@ export function enableMobileBrowserPlayLayout(): void {
   syncMobileOrientationClasses();
   setPseudoFullscreen(true);
   scheduleMobilePlayLayoutResync();
-  const app = document.getElementById("app");
-  syncMobileBrowserImmersiveLayout(app ?? document.documentElement, app);
+  syncMobileBrowserImmersiveLayout();
 }

@@ -8,6 +8,7 @@ import test, { after, before } from "node:test";
 import type { WebSocket } from "ws";
 import { ADMIN_ADDRESSES } from "../src/config.js";
 import { CHAMBER_ROOM_ID, HUB_ROOM_ID, PIXEL_ROOM_ID } from "../src/roomLayouts.js";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
 // With membership on, visits from the Online menu are counted. Set before the stores load.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nspace-friends-"));
@@ -17,7 +18,7 @@ fs.writeFileSync(process.env.ADMIN_RUNTIME_SETTINGS_FILE, JSON.stringify({ setti
 const { addClient, getWalletCurrentRoomId } = await import("../src/rooms.js");
 
 // One test makes a room, and rooms have no path of their own.
-const roomsFile = path.join(import.meta.dirname, "../data/rooms.json");
+const roomsFile = path.join(DATA_FOLDER, "rooms.json");
 const roomsBefore = fs.existsSync(roomsFile) ? fs.readFileSync(roomsFile) : null;
 
 type WireMsg = { type: string; [k: string]: any };

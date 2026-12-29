@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const STORE_FILE = process.env.MODERATION_STORE_FILE
   ? path.resolve(process.env.MODERATION_STORE_FILE)
-  : path.join(__dirname, "..", "data", "moderation.json");
+  : path.join(DATA_FOLDER, "moderation.json");
 
 const MINING_BAN_NOTE_MAX_LEN = 500;
 

@@ -1,6 +1,9 @@
 /** Land HUD: whose zone you step into, what you can do here, your zones, and the buy and pay panels. */
 import { t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconTexture.js";
+import { notes } from "../ui/notes.js";
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameWindow, type GameWindow } from "../ui/window.js";
 import type { LandSpot } from "./placement.js";
 import { boundsOf, rectDepth, rectWidth, type LandRect } from "./rules.js";
 import type { LandRoomChoice, LandVisitorWire } from "./types.js";
@@ -54,7 +57,8 @@ export type LandHudView = {
     /** The spot is out of view. */
     offScreen: boolean;
   } | null;
-  paying: { tiles: number; price: string; state: "ready" | "opening" | "confirming"; test: boolean } | null;
+  /** `away`: the player looks at something else meanwhile. */
+  paying: { tiles: number; price: string; state: "ready" | "opening" | "confirming"; test: boolean; away: boolean } | null;
 };
 
 export type LandHudActions = {
@@ -66,6 +70,10 @@ export type LandHudActions = {
   confirm(): void;
   pay(): void;
   cancelOrder(): void;
+  /** Leave the payment for now, or come back to it. */
+  payLater(later: boolean): void;
+  /** Another window opened: whatever was going on here ends. */
+  leave(): void;
   walkThere(): void;
   resize(w: number, h: number): void;
   pickRoom(id: string): void;
@@ -91,11 +99,6 @@ const TOAST_MS = 3200;
 const NAME_MS = 2600;
 /** Same limit as the server. */
 const NAME_MAX = 24;
-/** Most rows on one page of a list, and the height one takes. */
-const PAGE_MAX = 5;
-const PLACE_PX = 58;
-/** Height the rest of the screen needs beside the list. */
-const PAGE_ROOM_PX = 230;
 const ROAD =
   '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#0582CA"/><path fill="#fff" d="M16.5 9h2.6v5h1.8V9h2.6l5.5 22h-8.1v-5h-1.8v5H11zm2.6 8v5h1.8v-5z"/></svg>';
 const MUTE =
@@ -106,10 +109,11 @@ const PENCIL =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.2V21h3.8L17.8 9.9l-3.7-3.7L3 17.2zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7L20.7 7z"/></svg>';
 
 const CSS = `
-.land-hud{position:fixed;inset:0;pointer-events:none;z-index:40;color:#fff;font:700 14px/1.3 Mulish,Muli,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
-.land-hud *{box-sizing:border-box}
-.land-hud button{font:inherit;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-.land-top{position:absolute;left:calc(10px + env(safe-area-inset-left,0px));top:calc(var(--land-top,56px) + 8px);display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:calc(100% - 165px)}
+.land-hud{position:fixed;inset:0;pointer-events:none;z-index:38;color:#fff;font:700 14px/1.3 Mulish,Muli,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+.land-hud *,.land-top *{box-sizing:border-box}
+.land-hud button,.land-top button{font:inherit;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.land-top{display:flex;flex-direction:column;align-items:inherit;gap:6px;color:#fff;font:700 14px/1.3 Mulish,Muli,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+.land-top:not(:has(>:not([hidden]):not(:empty))){display:none}
 .land-name{position:absolute;left:50%;top:30%;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);min-height:52px;padding:6px 20px 6px 8px;border-radius:26px;background:rgba(31,35,72,.94);font-size:18px;font-weight:800;opacity:0;transform:translate(-50%,8px);transition:opacity .25s,transform .25s}
 .land-name.on{opacity:1;transform:translate(-50%,0)}
 .land-name img,.land-name svg{width:40px;height:40px;flex:none}
@@ -117,51 +121,41 @@ const CSS = `
 .land-name small{display:block;font-size:12px;font-weight:700;opacity:.75}
 .land-name span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.land-name{transition:none;transform:translate(-50%,0)}}
-.land-places{display:flex;flex-direction:column;gap:6px}
-.land-row>.land-btn.land-turn{flex:none;width:44px;min-height:44px;border-radius:22px;padding:0;font-size:20px}
-.land-row>.land-price{flex:1;min-width:0}
-.land-price span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.land-page{flex:none;min-width:40px;text-align:center;font-variant-numeric:tabular-nums}
-.land-place{flex:1;min-width:0;display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 14px 6px 8px;border:0;border-radius:12px;background:rgba(255,255,255,.12);text-align:left;cursor:pointer}
-.land-place:disabled{opacity:.5;cursor:default}
-.land-place svg{width:40px;height:40px;flex:none}
-.land-pencil{flex:none;width:44px;height:52px;padding:12px;border:0;border-radius:12px;background:rgba(255,255,255,.12);cursor:pointer}
-.land-pencil.on{background:#D94432}
-.land-who{cursor:default}
-.land-who img{width:36px;height:36px;flex:none}
-.land-none{padding:18px 8px;text-align:center;font-weight:600}
-.land-pencil svg{display:block;width:20px;height:20px}
-.land-panel input{flex:1;min-width:0;height:44px;padding:0 14px;border:0;border-radius:12px;background:rgba(255,255,255,.12);color:#fff;font:700 16px Mulish,Muli,system-ui,sans-serif;-webkit-user-select:text;user-select:text}
-.land-panel input::placeholder{color:rgba(255,255,255,.55)}
-.land-place span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.land-place small{flex:none;font-size:12px;opacity:.75}
 .land-acts{display:flex;flex-wrap:wrap;gap:6px}
 .land-btn{pointer-events:auto;min-height:36px;padding:0 14px;border:0;border-radius:18px;background:rgba(31,35,72,.92);cursor:pointer;white-space:nowrap}
 .land-btn:active{transform:scale(.97)}
 .land-btn:disabled{opacity:.4;cursor:default}
 .land-btn.main{background:linear-gradient(135deg,#265DD7,#0582CA)}
 .land-btn.go{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348;font-weight:800}
-.land-panel{pointer-events:auto;position:absolute;left:50%;bottom:calc(var(--land-bottom,10px) + 8px);transform:translateX(-50%);width:min(360px,calc(100% - 20px));padding:14px;border-radius:16px;background:rgba(31,35,72,.96);box-shadow:0 8px 24px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:10px}
-.land-panel[hidden],.land-panel:empty,.land-acts[hidden]{display:none}
-.land-row{display:flex;align-items:center;gap:8px}
-.land-row>.land-btn{flex:1;min-width:0;padding:0 8px;background:rgba(255,255,255,.12)}
-.land-row>.land-btn.on{background:#fff;color:#1F2348}
-.land-row>.land-btn.go{flex:2;background:linear-gradient(135deg,#E9B213,#EC991C)}
-.land-step{flex:1;display:flex;align-items:center;justify-content:space-between;border-radius:18px;background:rgba(255,255,255,.12);font-variant-numeric:tabular-nums}
-.land-step button{width:36px;height:36px;border:0;background:none;font-size:18px;cursor:pointer}
-.land-say{min-height:18px;text-align:center;font-size:13px}
-.land-say.strong{color:#FFC43D}
-.land-price{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:28px;font-size:13px}
-.land-price b{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.land-window .gw__body{display:flex;flex-direction:column;gap:8px;font-size:14px}
+.land-row{display:flex;flex:none;align-items:center;gap:8px}
+.land-row>.gw__btn{flex:1;min-width:0}
+.land-row>.gw__btn[aria-pressed=true]{border-color:transparent;background:rgba(59,130,246,.4)}
+.land-row>.gw__btn.land-icon{flex:none;width:44px;min-height:44px;padding:0;font-size:20px}
+.land-window .land-icon svg{display:block;width:20px;height:20px;margin:auto}
+.land-row>.gw__btn.land-icon.on{border-color:transparent;background:#b93629}
+.land-place{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:44px;padding:2px 12px 2px 6px;text-align:left}
+.land-place :is(svg,img){width:34px;height:34px;flex:none}
+.land-place span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.land-place small{flex:none;font-size:12px;font-weight:600;color:#b6c1d4}
+.land-who{box-sizing:border-box;border:1px solid transparent;font-weight:600}
+.land-step{flex:1;min-width:0;font-size:13px;text-align:center;display:flex;align-items:center;justify-content:space-between;border-radius:9px;background:rgba(148,163,184,.14);font-weight:600;font-variant-numeric:tabular-nums}
+.land-step button{width:44px;height:44px;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:20px;cursor:pointer}
+.land-say{margin:0;color:#c3cde0;line-height:1.4}
+.land-say.strong{color:#ffc43d}
+.land-row>.land-price{flex:1}
+.land-price{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;color:#c3cde0}
+.land-price b{color:#fff;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
 .land-test{align-self:center;padding:2px 10px;border-radius:8px;background:#7a3dff;font-size:12px}
-.land-toast{position:absolute;left:50%;top:calc(var(--land-top,56px) + 100px);transform:translateX(-50%);max-width:min(340px,calc(100% - 24px));padding:9px 16px;border-radius:18px;background:rgba(31,35,72,.96);text-align:center;opacity:0;transition:opacity .2s}
-.land-toast.on{opacity:1}
-.land-undo{pointer-events:auto;position:absolute;left:50%;top:calc(var(--land-top,56px) + 146px);transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100% - 24px);padding:6px 6px 6px 16px;border-radius:26px;background:rgba(31,35,72,.96);box-shadow:0 8px 24px rgba(0,0,0,.4)}
-.land-undo[hidden]{display:none}
+.land-toast{max-width:340px;padding:9px 16px;border-radius:18px;background:rgba(31,35,72,.96)}
+.land-undo{pointer-events:auto;display:flex;align-items:center;gap:12px;padding:6px 6px 6px 16px;border-radius:26px;background:rgba(31,35,72,.96);box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.land-undo[hidden],.land-toast[hidden]{display:none}
 .land-undo .land-btn{min-height:40px;border-radius:20px;background:#fff;color:#1F2348;font-weight:800}
 .land-toast.warn{background:#D94432}
-@media (max-width:600px) and (min-height:501px){.land-panel{bottom:var(--land-bottom,8px)}}
-@media (max-height:500px){.land-panel{gap:6px;padding:8px;bottom:var(--land-bottom,8px)}.land-top{left:calc(215px + env(safe-area-inset-left,0px));max-width:calc(100% - 465px)}.land-name{top:42%}}
+@media (max-height:500px){.land-name{top:42%}}
+html.nspace-mobile-landscape.nspace-window-open .land-name{left:75%;max-width:45%}
+/* As much of the game as possible stays in sight, as the spot is picked there. */
+.land-window--pick{--gw-side:42%}
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
@@ -186,12 +180,19 @@ function shapeOf(parts: readonly LandRect[]): SVGSVGElement {
   return svg;
 }
 
+/** What the window has in it. `go`: the button at the bottom. */
+type Shown = { title: string; rows: HTMLElement[]; go?: HTMLButtonElement; close: () => void };
+
 export class LandHud {
   private readonly root = el("div", "land-hud");
+  /** In the column at the top of the game. */
+  private readonly top = el("div", "land-top");
   private readonly nameEl = el("div", "land-name");
   private nameTimer = 0;
   private readonly acts = el("div", "land-acts");
-  private readonly panel = el("div", "land-panel");
+  /** Beside the player: land and rooms are picked in the game itself. */
+  private w: GameWindow | null = null;
+  private onClose = (): void => {};
   private readonly toastEl = el("div", "land-toast");
   private toastTimer = 0;
   private readonly undoEl = el("div", "land-undo");
@@ -202,8 +203,6 @@ export class LandHud {
   private drawn = "";
   private view: LandHudView | null = null;
   /** The zone being renamed. The field outlives a redraw, so nothing typed is lost. */
-  /** Page of the open list. */
-  private page = 0;
   private naming: { id: number; field: HTMLInputElement } | null = null;
 
   constructor(private readonly a: LandHudActions) {
@@ -211,12 +210,12 @@ export class LandHud {
     this.nameEl.setAttribute("role", "status");
     this.undoEl.setAttribute("role", "status");
     this.undoEl.hidden = true;
-    const top = el("div", "land-top");
-    top.append(this.acts);
-    this.root.append(top, this.nameEl, this.panel, this.toastEl, this.undoEl);
+    this.toastEl.hidden = true;
+    this.top.append(this.toastEl, this.undoEl, this.acts);
+    this.root.append(this.nameEl);
     // Taps on the HUD must not walk the player.
     for (const ev of ["pointerdown", "pointerup", "click", "wheel"]) {
-      this.root.addEventListener(ev, (e) => e.stopPropagation());
+      for (const box of [this.root, this.top]) box.addEventListener(ev, (e) => e.stopPropagation());
     }
   }
 
@@ -228,41 +227,55 @@ export class LandHud {
       s.textContent = CSS;
       document.head.append(s);
     }
-    host.append(this.root);
+    const hud = host.querySelector<HTMLElement>(".hud") ?? host;
+    hud.append(this.root);
+    notes(host).append(this.top);
+    this.w = gameWindow({
+      parent: hud,
+      id: "land",
+      className: "land-window",
+      dock: true,
+      onClose: () => this.onClose(),
+      onBack: () => {
+        if (!this.naming) return false;
+        this.setNaming(null);
+        return true;
+      },
+    });
   }
 
   unmount(): void {
+    this.open(false);
+    this.w?.pages.destroy();
+    this.w?.root.remove();
+    this.w = null;
     this.root.remove();
+    this.top.remove();
     this.offerUndo(0);
     this.hideName();
     this.drawn = "";
     this.frameKey = "";
   }
 
-  /** Stay inside the game frame, below its top bar and above the avatar button. */
+  /** Stay inside the game frame. */
   syncFrame(): void {
     const r = this.a.frameRect();
     if (r.width <= 0) return;
-    const bar = document.querySelector(".hud-top-wrap")?.getBoundingClientRect();
-    const avatar = document.querySelector(".player-menu__trigger-row")?.getBoundingClientRect();
-    const top = bar && bar.height > 0 ? bar.bottom - r.top : 56;
-    const bottom = avatar && avatar.height > 0 ? r.bottom - avatar.top + 8 : 10;
-    const key = [r.left, r.top, r.width, r.height, top, bottom].map(Math.round).join();
+    const key = [r.left, r.top, r.width, r.height].map(Math.round).join();
     if (key === this.frameKey) return;
     this.frameKey = key;
     const st = this.root.style;
     st.inset = `${r.top}px auto auto ${r.left}px`;
     st.width = `${r.width}px`;
     st.height = `${r.height}px`;
-    st.setProperty("--land-top", `${Math.round(top)}px`);
-    st.setProperty("--land-bottom", `${Math.round(bottom)}px`);
   }
 
   toast(text: string, tone: "info" | "warn"): void {
     this.toastEl.textContent = text;
-    this.toastEl.className = `land-toast on ${tone}`;
+    this.toastEl.className = `land-toast ${tone}`;
+    this.toastEl.hidden = false;
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove("on"), TOAST_MS);
+    this.toastTimer = window.setTimeout(() => (this.toastEl.hidden = true), TOAST_MS);
   }
 
   /** A room was just placed: say so, with a way back for this long. 0 takes the offer away. */
@@ -270,37 +283,49 @@ export class LandHud {
     clearTimeout(this.undoTimer);
     this.undoEl.hidden = ms <= 0;
     if (ms <= 0) return;
-    this.undoEl.replaceChildren(el("span", "", t("land.roomPlaced")), this.button(t("land.undo"), this.a.undoRoom));
+    this.undoEl.replaceChildren(el("span", "", t("land.roomPlaced")), this.pill(t("land.undo"), this.a.undoRoom));
     this.undoTimer = window.setTimeout(() => this.offerUndo(0), ms);
   }
 
   render(v: LandHudView): void {
     this.view = v;
     if (!v.places?.some((p) => p.id === this.naming?.id)) this.naming = null;
-    const listed = v.places || v.visitors || v.rooms;
-    if (!listed) this.page = 0;
-    const key = JSON.stringify([v, this.naming?.id, this.page, listed && this.perPage()]);
-    if (key === this.drawn) return;
+    const key = JSON.stringify([v, this.naming?.id]);
+    if (key === this.drawn || !this.w) return;
     this.drawn = key;
     const typing = this.naming !== null && document.activeElement === this.naming.field;
-    const rows = v.buying
-      ? this.buyRows(v.buying, v.ownsLand)
-      : v.placing
-        ? this.placingRows(v.placing)
-        : v.rooms
-          ? this.roomRows(v.rooms)
-          : v.paying
-            ? this.payRows(v.paying)
-            : v.places
-              ? this.placeRows(v.places)
-              : v.visitors
-                ? this.visitorRows(v.visitors)
-                : [];
-    this.acts.hidden = rows.length > 0;
+    const shown = this.shown(v);
+    this.acts.hidden = shown !== null;
     this.acts.replaceChildren(...this.actions(v));
-    this.panel.hidden = rows.length === 0;
-    this.panel.replaceChildren(...rows);
+    if (shown) {
+      const { head, body, foot, pages } = this.w;
+      this.onClose = shown.close;
+      this.w.root.classList.toggle("land-window--pick", v.buying !== null || v.placing !== null);
+      head.title.textContent = shown.title;
+      head.back.hidden = this.naming === null;
+      body.replaceChildren(...shown.rows);
+      foot.replaceChildren(pages.bar, ...(shown.go ? [shown.go] : []));
+    }
+    this.open(shown !== null);
     if (typing) this.naming?.field.focus();
+  }
+
+  private open(on: boolean): void {
+    if (!this.w || this.w.root.hidden !== on) return;
+    this.w.root.hidden = !on;
+    if (!on) return windowClosed("land");
+    this.w.pages.first();
+    windowOpened("land", this.a.leave);
+  }
+
+  private shown(v: LandHudView): Shown | null {
+    if (v.buying) return this.buyRows(v.buying, v.ownsLand);
+    if (v.placing) return this.placingRows(v.placing);
+    if (v.rooms) return this.roomRows(v.rooms);
+    if (v.paying && !v.paying.away) return this.payRows(v.paying);
+    if (v.places) return this.placeRows(v.places);
+    if (v.visitors) return this.visitorRows(v.visitors);
+    return null;
   }
 
   /** The player is out on the paths, where the chat is everyone's. */
@@ -334,7 +359,7 @@ export class LandHud {
     this.nameEl.classList.remove("on");
   }
 
-  private placeRows(places: LandPlace[]): HTMLElement[] {
+  private placeRows(places: LandPlace[]): Shown {
     const naming = this.naming;
     if (naming) {
       const save = (): void => {
@@ -345,29 +370,21 @@ export class LandHud {
         // Letters typed here are not game keys.
         e.stopPropagation();
         if (e.key === "Enter" && !e.isComposing) save();
-        else if (e.key === "Escape") this.setNaming(null);
       };
-      return [
-        this.row(naming.field),
-        this.row(this.button(t("land.cancel"), () => this.setNaming(null)), this.button(t("land.save"), save, "go")),
-      ];
+      return { title: t("land.rename"), rows: [naming.field], go: this.go(t("land.save"), save), close: this.a.closePlaces };
     }
-    return this.pagedRows(places, this.a.closePlaces, (p) => {
-      const b = el("button", "land-place");
-      b.type = "button";
+    const rows = places.map((p) => {
+      const b = this.button("", () => this.a.visit(p.id), "land-place");
       b.disabled = p.here;
       const size = p.here ? t("land.youAreHere") : t("land.tiles", { tiles: p.tiles.toLocaleString("en-US") });
       b.append(shapeOf(p.parts), el("span", "", p.given || p.unnamed), el("small", "", size));
-      b.addEventListener("click", () => this.a.visit(p.id));
       return this.row(b, this.iconButton(PENCIL, t("land.rename"), p.given || p.unnamed, () => this.setNaming(p)));
     });
+    return { title: t("land.myLand"), rows, close: this.a.closePlaces };
   }
 
-  private visitorRows(people: LandVisitorWire[]): HTMLElement[] {
-    if (people.length === 0) {
-      return [el("div", "land-none", t("land.noVisitors")), this.row(this.button(t("land.close"), this.a.closeVisitors))];
-    }
-    return this.pagedRows(people, this.a.closeVisitors, (p) => {
+  private visitorRows(people: LandVisitorWire[]): Shown {
+    const rows = people.map((p) => {
       const who = el("div", "land-place land-who");
       const face = el("img");
       face.alt = "";
@@ -382,97 +399,51 @@ export class LandHud {
       };
       return this.row(who, toggle(MUTE, "muted", "land.mute", "land.unmute"), toggle(BLOCK, "blocked", "land.block", "land.unblock"));
     });
+    if (rows.length === 0) rows.push(this.say(t("land.noVisitors")));
+    return { title: t("land.visitors"), rows, close: this.a.closeVisitors };
   }
 
-  private roomRows(rooms: NonNullable<LandHudView["rooms"]>): HTMLElement[] {
-    if (rooms.length === 0) {
-      return [el("div", "land-none", t("land.noRooms")), this.row(this.button(t("land.close"), this.a.closeRooms))];
-    }
-    const list = this.pagedRows(rooms, this.a.closeRooms, (r) => {
-      const b = el("button", "land-place");
-      b.type = "button";
+  private roomRows(rooms: NonNullable<LandHudView["rooms"]>): Shown {
+    const rows = rooms.map((r) => {
+      const b = this.button("", () => this.a.pickRoom(r.id), "land-place");
       b.disabled = !r.fits;
       const size = `${r.w}×${r.h}`;
       const box = { minX: 0, minZ: 0, maxX: r.w - 1, maxZ: r.h - 1 };
       b.append(shapeOf([box]), el("span", "", r.name), el("small", "", r.fits ? size : t("land.needs", { size })));
-      b.addEventListener("click", () => this.a.pickRoom(r.id));
       return this.row(b);
     });
-    return [el("div", "land-say", t("land.roomsAreCopies")), ...list];
+    rows.unshift(this.say(t(rooms.length ? "land.roomsAreCopies" : "land.noRooms")));
+    return { title: t("land.myRooms"), rows, close: this.a.closeRooms };
   }
 
-  private placingRows(p: NonNullable<LandHudView["placing"]>): HTMLElement[] {
-    const turn = (sign: string, label: string, clockwise: boolean): HTMLButtonElement => {
-      const b = this.button(sign, () => this.a.turn(clockwise), "land-turn");
-      b.setAttribute("aria-label", label);
-      b.title = label;
-      return b;
-    };
-    const what = this.priceRow(p.name, `${p.w}×${p.h}`);
-    const rows = [this.row(what, turn("↺", t("land.turnLeft"), false), turn("↻", t("land.turnRight"), true))];
+  private placingRows(p: NonNullable<LandHudView["placing"]>): Shown {
     const hint = !p.ok ? "outside" : !p.pinned ? "choose" : p.replaces > 0 ? "replaces" : "move";
-    const strong = hint === "outside" || hint === "replaces";
-    rows.push(el("div", `land-say${strong ? " strong" : ""}`, t(`land.place.${hint}`, { n: p.replaces })));
+    const rows = [
+      this.row(
+        this.priceRow(`${p.w}×${p.h}`, ""),
+        this.iconButton("↺", t("land.turnLeft"), "", () => this.a.turn(false)),
+        this.iconButton("↻", t("land.turnRight"), "", () => this.a.turn(true))
+      ),
+      this.say(t(`land.place.${hint}`, { n: p.replaces }), hint === "outside" || hint === "replaces"),
+    ];
     if (p.offScreen && p.pinned) rows.push(this.row(this.button(t("land.walkThere"), this.a.walkThere)));
-    const go = this.button(t("land.placeHere"), this.a.place, "go");
+    const go = this.go(t("land.placeHere"), this.a.place);
     go.disabled = !p.ok || !p.pinned || p.busy;
-    rows.push(this.row(this.button(t("land.cancel"), this.a.cancelPlace), go));
-    return rows;
+    return { title: p.name, rows, go, close: this.a.cancelPlace };
   }
 
   private iconButton(icon: string, does: string, what: string, run: () => void): HTMLButtonElement {
-    const b = el("button", "land-pencil");
-    b.type = "button";
+    const b = this.button("", run, "land-icon");
     b.innerHTML = icon;
     b.title = does;
-    b.setAttribute("aria-label", `${does}: ${what}`);
-    b.addEventListener("click", run);
+    b.setAttribute("aria-label", what ? `${does}: ${what}` : does);
     return b;
-  }
-
-  /** One page of a list, with buttons to turn pages when there are more. */
-  private pagedRows<T>(items: T[], onClose: () => void, rowOf: (item: T) => HTMLElement): HTMLElement[] {
-    const per = this.perPage();
-    const pages = Math.ceil(items.length / per);
-    this.page = Math.min(this.page, pages - 1);
-    const list = el("div", "land-places");
-    // A short last page keeps the panel as tall as the others.
-    if (pages > 1) list.style.minHeight = `${per * PLACE_PX - 6}px`;
-    list.append(...items.slice(this.page * per, (this.page + 1) * per).map(rowOf));
-    const close = this.button(t("land.close"), onClose);
-    if (pages < 2) return [list, this.row(close)];
-    const turn = (sign: string, label: string, by: number): HTMLButtonElement => {
-      const b = this.button(sign, () => this.turnPage(by), "land-turn");
-      b.setAttribute("aria-label", label);
-      b.disabled = this.page + by < 0 || this.page + by >= pages;
-      return b;
-    };
-    return [
-      list,
-      this.row(
-        turn("‹", t("land.prevPage"), -1),
-        el("span", "land-page", `${this.page + 1} / ${pages}`),
-        turn("›", t("land.nextPage"), 1),
-        close
-      ),
-    ];
-  }
-
-  /** As many rows as fit without scrolling. */
-  private perPage(): number {
-    const fit = Math.floor((this.a.frameRect().height - PAGE_ROOM_PX) / PLACE_PX);
-    return Math.max(2, Math.min(PAGE_MAX, fit));
-  }
-
-  private turnPage(by: number): void {
-    this.page += by;
-    if (this.view) this.render(this.view);
   }
 
   private setNaming(p: LandPlace | null): void {
     this.naming = null;
     if (p) {
-      const field = el("input");
+      const field = el("input", "gw__input");
       field.type = "text";
       field.maxLength = NAME_MAX;
       field.value = p.given;
@@ -486,23 +457,39 @@ export class LandHud {
   }
 
   private button(label: string, run: () => void, cls = ""): HTMLButtonElement {
-    const b = el("button", `land-btn ${cls}`, label);
+    const b = el("button", `gw__btn ${cls}`.trim(), label);
     b.type = "button";
     b.addEventListener("click", run);
     return b;
   }
 
+  private go(label: string, run: () => void): HTMLButtonElement {
+    return this.button(label, run, "gw__btn--primary");
+  }
+
+  /** In the column at the top. */
+  private pill(label: string, run: () => void, cls = ""): HTMLButtonElement {
+    const b = this.button(label, run);
+    b.className = `land-btn ${cls}`.trim();
+    return b;
+  }
+
+  private say(text: string, strong = false): HTMLElement {
+    return el("p", `land-say${strong ? " strong" : ""}`, text);
+  }
+
   private actions(v: LandHudView): HTMLElement[] {
     const out: HTMLElement[] = [];
+    if (v.paying?.away) out.push(this.pill(t("land.pay", { price: v.paying.price }), () => this.a.payLater(false), "go"));
     if (v.zone?.mine) {
-      if (v.selling) out.push(this.button(t("land.grow"), this.a.grow));
-      out.push(this.button(t("land.visitors"), this.a.showVisitors));
+      if (v.selling) out.push(this.pill(t("land.grow"), this.a.grow));
+      out.push(this.pill(t("land.visitors"), this.a.showVisitors));
     } else if (v.zone) {
-      out.push(this.button(t("land.toPath"), this.a.toPath));
+      out.push(this.pill(t("land.toPath"), this.a.toPath));
     }
-    if (v.ownsLand) out.push(this.button(t("land.myLand"), this.a.showPlaces));
-    if (v.goldGifts) out.push(this.button(t(v.zone ? "gold.giftHere" : "gold.gift"), this.a.giftGold));
-    if (v.selling) out.push(this.button(t("land.buy"), this.a.buy, v.ownsLand ? "" : "main"));
+    if (v.ownsLand) out.push(this.pill(t("land.myLand"), this.a.showPlaces));
+    if (v.goldGifts) out.push(this.pill(t(v.zone ? "gold.giftHere" : "gold.gift"), this.a.giftGold));
+    if (v.selling) out.push(this.pill(t("land.buy"), this.a.buy, v.ownsLand ? "" : "main"));
     return out;
   }
 
@@ -518,47 +505,53 @@ export class LandHud {
     return r;
   }
 
-  private buyRows(m: NonNullable<LandHudView["buying"]>, ownsLand: boolean): HTMLElement[] {
-    const mode = (label: string, grow: boolean): HTMLButtonElement =>
-      this.button(label, () => this.a.setGrow(grow), m.grow === grow ? "on" : "");
+  private buyRows(m: NonNullable<LandHudView["buying"]>, ownsLand: boolean): Shown {
+    const choice = (label: string, on: boolean, run: () => void): HTMLButtonElement => {
+      const b = this.button(label, run);
+      b.setAttribute("aria-pressed", String(on));
+      return b;
+    };
+    const all = m.w * m.h;
+    const count = m.tiles < all ? t("land.tilesOf", { tiles: m.tiles, all }) : t("land.tiles", { tiles: m.tiles });
+    const off = m.percentOff > 0 ? ` · ${t("land.percentOff", { percent: m.percentOff })}` : "";
+    const hint = m.joins ? "joins" : m.separate ? "separate" : m.pinned ? "move" : "choose";
     const rows = [
-      ...(ownsLand ? [this.row(mode(t("land.newZone"), false), mode(t("land.growMine"), true))] : []),
-      this.row(
-        ...SIZES.map((n) => this.button(`${n}×${n}`, () => this.a.resize(n, n), m.w === n && m.h === n ? "on" : ""))
-      ),
+      // First what there is to know, then what can be changed.
+      ...(m.problem ? [] : [this.priceRow(count + off, m.price)]),
+      m.offScreen && m.pinned && !m.problem
+        ? this.row(this.button(t("land.walkThere"), this.a.walkThere))
+        : this.say(t(`land.say.${m.problem ?? hint}`, { w: m.w, h: m.h }), m.joins),
+      ...(ownsLand
+        ? [
+            this.row(
+              choice(t("land.newZone"), !m.grow, () => this.a.setGrow(false)),
+              choice(t("land.growMine"), m.grow, () => this.a.setGrow(true))
+            ),
+          ]
+        : []),
+      this.row(...SIZES.map((n) => choice(`${n}×${n}`, m.w === n && m.h === n, () => this.a.resize(n, n)))),
       this.row(
         this.stepper(t("land.width"), m.w, (d) => this.a.resize(m.w + d, m.h)),
         this.stepper(t("land.depth"), m.h, (d) => this.a.resize(m.w, m.h + d))
       ),
     ];
-    const all = m.w * m.h;
-    const count = m.tiles < all ? t("land.tilesOf", { tiles: m.tiles, all }) : t("land.tiles", { tiles: m.tiles });
-    const off = m.percentOff > 0 ? ` · ${t("land.percentOff", { percent: m.percentOff })}` : "";
-    if (!m.problem) rows.push(this.priceRow(count + off, m.price));
-    if (m.offScreen && m.pinned && !m.problem) {
-      rows.push(this.row(this.button(t("land.walkThere"), this.a.walkThere)));
-    } else {
-      const hint = m.joins ? "joins" : m.separate ? "separate" : m.pinned ? "move" : "choose";
-      rows.push(el("div", `land-say${m.joins ? " strong" : ""}`, t(`land.say.${m.problem ?? hint}`, { w: m.w, h: m.h })));
-    }
-    const go = this.button(t(m.sent ? "land.reserving" : m.joins ? "land.buyJoin" : "land.buyNow"), this.a.confirm, "go");
+    const go = this.go(t(m.sent ? "land.reserving" : m.joins ? "land.buyJoin" : "land.buyNow"), this.a.confirm);
     go.disabled = m.problem !== null || !m.pinned || m.sent;
-    rows.push(this.row(this.button(t("land.cancel"), this.a.cancel), go));
-    return rows;
+    return { title: t("land.buy"), rows, go, close: this.a.cancel };
   }
 
-  private payRows(p: NonNullable<LandHudView["paying"]>): HTMLElement[] {
+  private payRows(p: NonNullable<LandHudView["paying"]>): Shown {
     const rows = [this.priceRow(t("land.tiles", { tiles: p.tiles }), p.price)];
     if (p.test) rows.push(el("div", "land-test", t("land.testPay")));
-    const say = el("div", "land-say");
+    const say = this.say("");
     if (p.state === "confirming") say.textContent = t("land.confirming");
     else say.append(this.clock);
-    const go = this.button(t("land.pay", { price: p.price }), this.a.pay, "go");
-    go.disabled = p.state === "opening" || (p.test && p.state === "confirming");
+    rows.push(say);
     // Once sent, paying again would be a mistake: only the cancelled wallet comes back here.
-    const buttons = p.state === "confirming" ? [] : [this.row(this.button(t("land.cancel"), this.a.cancelOrder), go)];
-    rows.push(say, ...buttons);
-    return rows;
+    if (p.state === "confirming") return { title: t("land.buy"), rows, close: () => this.a.payLater(true) };
+    const go = this.go(t("land.pay", { price: p.price }), this.a.pay);
+    go.disabled = p.state === "opening";
+    return { title: t("land.buy"), rows, go, close: this.a.cancelOrder };
   }
 
   /** Time left to pay. Kept out of `render`, so the buttons are never rebuilt under a finger. */

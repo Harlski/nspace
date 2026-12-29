@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   moveOrderPlaybackActive,
   moveOrderPlaybackFinished,
-  playbackNowMs,
+  PlaybackClock,
   playbackSameWalk,
   remotePoseFromMoveOrder,
   remainingAlongPath,
@@ -91,17 +91,6 @@ describe("remotePoseFromMoveOrder", () => {
         path,
       })
     ).toBe(false);
-  });
-
-  it("playbackNowMs offsets local time by serverNowMs - recvLocalMs", () => {
-    expect(
-      playbackNowMs({
-        localNowMs: 2_000,
-        serverNowMs: 10_000,
-        recvLocalMs: 1_000,
-      })
-    ).toBe(11_000);
-    expect(playbackNowMs({ localNowMs: 5_000 })).toBe(5_000);
   });
 
   it("walks a single straight-line pitch waypoint", () => {
@@ -438,5 +427,60 @@ describe("Path Playback on a route that loops back near its start", () => {
     expect(
       shouldAdvancePlaybackSample({ last, candidatePose: { x: 0, z: 4 }, order })
     ).toBe(false);
+  });
+});
+
+describe("PlaybackClock", () => {
+  /** The server's clock is 1000 s ahead; `lateMs` is how long the message was on its way. */
+  const AHEAD = 1_000_000;
+  const heard = (clock: PlaybackClock, sentAt: number, lateMs: number): void =>
+    clock.note(sentAt + AHEAD, sentAt + lateMs);
+  /** One message every 200 ms, 100 ms on its way, for the first 5 s. */
+  function settled(): PlaybackClock {
+    const clock = new PlaybackClock();
+    for (let t = 0; t < 5000; t += 200) heard(clock, t, 100);
+    return clock;
+  }
+
+  it("is the local clock until the server has said something", () => {
+    expect(new PlaybackClock().now(5000)).toBe(5000);
+  });
+
+  it("does not stop or rush when one message is held up", () => {
+    const clock = settled();
+    expect(clock.now(5100)).toBe(5000 + AHEAD);
+    heard(clock, 5200, 700);
+    expect(clock.now(5900)).toBe(5800 + AHEAD);
+    heard(clock, 5850, 100);
+    expect(clock.now(5950)).toBe(5850 + AHEAD);
+  });
+
+  it("follows a connection that stays slower, evenly and never backwards", () => {
+    const clock = settled();
+    let last = clock.now(5000);
+    for (let t = 5000; t < 25_000; t += 50) {
+      if (t % 200 === 0) heard(clock, t - 400, 400);
+      const now = clock.now(t);
+      if (t > 5000) {
+        expect(now - last).toBeGreaterThanOrEqual(45);
+        expect(now - last).toBeLessThanOrEqual(55);
+      }
+      last = now;
+    }
+    expect(last).toBe(24_950 - 400 + AHEAD);
+  });
+
+  it("corrects a first message that waited behind the room's download at once", () => {
+    const clock = new PlaybackClock();
+    heard(clock, 0, 1200);
+    expect(clock.now(1200)).toBe(AHEAD);
+    heard(clock, 1300, 100);
+    expect(clock.now(1400)).toBe(1300 + AHEAD);
+  });
+
+  it("goes over to another clock at once", () => {
+    const clock = settled();
+    clock.note(9_000_000, 6000);
+    expect(clock.now(6000)).toBe(9_000_000);
   });
 });

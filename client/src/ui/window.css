@@ -1,0 +1,556 @@
+/*
+ * The frame that every window of the game shares (`window.ts`). A window never takes more than half
+ * of the screen, stays clear of the bars and the round buttons, and has its way out at the same
+ * place. What does not fit is on the next page (`pages.ts`), nothing scrolls.
+ *
+ *   .gw          the area a window can be in   (`.gw--dock`: beside the player, play goes on)
+ *     .gw__shade   a tap beside the window closes it
+ *     .gw__panel   the window
+ *       .gw__head    ‹ title ✕
+ *       .gw__body    the part with pages
+ *       .gw__foot    buttons
+ *
+ * Phone held upright: a sheet on top of the Bottom Bar. Held sideways: the left half, as the map,
+ * the round buttons and the menu are on the right. Otherwise in the middle, between the two bars.
+ * Selectors have two classes, so that they win over the style of a single window in any order.
+ */
+html {
+  /* The picture of the game in the browser window, set by `syncWindowFrame`. */
+  --gw-left: 0px;
+  --gw-top: 0px;
+  --gw-width: 100vw;
+  --gw-height: 100dvh;
+  /* Bars at the top and at the bottom of it. */
+  --gw-head: 0px;
+  --gw-foot: var(--hud-bar-height, 0px);
+  --gw-z: 40;
+  /* Width of a single window: `--gw-panel`, and `--gw-side` on a phone held sideways. */
+}
+
+.gw.gw {
+  position: fixed;
+  z-index: var(--gw-z);
+  inset: auto;
+  left: var(--gw-left);
+  top: calc(var(--gw-top) + var(--gw-head));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--gw-width);
+  height: calc(var(--gw-height) - var(--gw-head) - var(--gw-foot));
+  margin: 0;
+  padding: 8px;
+  overflow: visible;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.gw.gw[hidden],
+.gw .gw__panel[hidden],
+.gw .gw__head[hidden],
+.gw .gw__foot[hidden],
+.gw .gw__foot:not(:has(> :not([hidden]))),
+.gw .gw__back[hidden] {
+  display: none;
+}
+
+/* On top of another window. */
+.gw.gw--over {
+  z-index: calc(var(--gw-z) + 5);
+}
+
+/* A question that has to be answered first: everything else is dimmed. "No" is its way out. */
+.gw.gw--ask {
+  --gw-panel: 340px;
+  z-index: calc(var(--gw-z) + 20);
+}
+
+.gw.gw--ask .gw__close {
+  display: none;
+}
+
+.gw .gw__shade {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: auto;
+}
+
+.gw.gw--ask .gw__shade {
+  position: fixed;
+  background: rgba(5, 8, 16, 0.55);
+}
+
+.gw .gw__panel {
+  position: relative;
+  inset: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--gw-panel, 440px), 100%);
+  max-width: calc(var(--gw-width) * 0.6);
+  height: auto;
+  min-height: 0;
+  max-height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(61, 70, 90, 0.9);
+  border-radius: 14px;
+  background: #0f1117;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+  color: #e8eaef;
+  font-weight: 500;
+  pointer-events: auto;
+  transform: none;
+  /* A layer of its own. Sharing one with the blurred parts of the HUD, Chrome draws a second pair of
+     round corners across the window. */
+  will-change: transform;
+}
+
+/* Beside the player, in the corner above its button: what is behind it goes on. */
+.gw.gw--dock {
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+
+/* --- Head, body, foot --------------------------------------------------------------------- */
+.gw .gw__head {
+  position: static;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: auto;
+  min-height: 48px;
+  margin: 0;
+  padding: 2px 4px 2px 16px;
+  border: 0;
+}
+
+.gw .gw__head:has(> .gw__back:not([hidden])) {
+  padding-left: 4px;
+}
+
+.gw .gw__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: #f1f5ff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gw :is(.gw__back, .gw__close) {
+  position: static;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #c3cde0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gw :is(.gw__back, .gw__close):hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: #fff;
+}
+
+.gw :is(.gw__back, .gw__close, .pages__btn):focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: -3px;
+}
+
+.gw .gw__body {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-height: 0;
+  margin: 0;
+  padding: 0 16px;
+}
+
+/* The last thing in the window needs air below it. */
+.gw .gw__body:last-child,
+.gw .gw__body:not(:has(+ .gw__foot > :not([hidden]))) {
+  padding-bottom: 14px;
+}
+
+.gw .gw__foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: auto 0 0;
+  padding: 8px 16px 12px;
+}
+
+/* Pages on the left, buttons on the right. */
+.gw .gw__foot > .pages {
+  margin: 0 auto 0 -8px;
+}
+
+/* Nothing but pages: in the middle. */
+.gw .gw__foot > .pages:not(:has(~ :not([hidden]))) {
+  margin: 0 auto;
+}
+
+/* --- Controls ----------------------------------------------------------------------------- */
+.gw__btn {
+  flex: none;
+  box-sizing: border-box;
+  min-height: 40px;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #eef2fa;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gw__btn:hover {
+  background: rgba(148, 163, 184, 0.26);
+}
+
+.gw__btn--primary {
+  border-color: transparent;
+  background: #2563eb;
+  color: #fff;
+}
+
+.gw__btn--primary:hover {
+  background: #3b74f0;
+}
+
+.gw__btn--danger {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(127, 29, 29, 0.35);
+  color: #fecaca;
+}
+
+.gw__btn--danger:hover {
+  background: rgba(153, 27, 27, 0.55);
+}
+
+.gw__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gw__btn[hidden],
+.gw__tabs[hidden],
+.gw__tab[hidden] {
+  display: none;
+}
+
+/* A row of tabs between the head and the body: all of them visible, none to scroll to. */
+.gw__tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0;
+  padding: 0 12px 8px;
+}
+
+.gw__tab {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0;
+  padding: 4px 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #b6c1d4;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gw__tab:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.gw__tab[aria-selected="true"] {
+  background: rgba(59, 130, 246, 0.32);
+  color: #fff;
+}
+
+/* 16px: below that, iPhones zoom in on the field. */
+.gw__input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  background: rgba(2, 6, 16, 0.6);
+  color: #e9f1ff;
+  font: inherit;
+  font-size: 16px;
+}
+
+textarea.gw__input {
+  display: block;
+  height: auto;
+  padding: 9px 11px;
+  line-height: 1.4;
+  resize: none;
+}
+
+.gw__input[hidden] {
+  display: none;
+}
+
+.gw__text {
+  margin: 0;
+  color: #c3cde0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.gw__text + .gw__text {
+  margin-top: 8px;
+}
+
+.gw__heading {
+  margin: 14px 0 6px;
+  color: #94a3b8;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.gw__heading:first-child {
+  margin-top: 0;
+}
+
+.gw__detail {
+  margin: 10px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(2, 6, 16, 0.6);
+  color: #dbe5f5;
+  font: 13px/1.45 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+/* What just happened, or what went wrong. */
+.gw__note {
+  margin: 8px 0 0;
+  color: #a7f3d0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.gw__note[hidden] {
+  display: none;
+}
+
+.gw__note--error {
+  color: #fca5a5;
+}
+
+.gw :is(.gw__btn, .gw__tab):focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
+}
+
+/* Inside the field: around it, the edge of the page would cut the line off. */
+.gw .gw__input:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: -2px;
+}
+
+/* --- Pages -------------------------------------------------------------------------------- */
+.paged {
+  overflow: hidden !important;
+  touch-action: none;
+}
+
+.paged :is(input, textarea, select) {
+  touch-action: auto;
+}
+
+/* A layer of its own as well. Without it, headless Chrome on screens with a high pixel density leaves
+   parts of the page before on the screen when the window gets another height. */
+.gw .paged {
+  will-change: transform;
+}
+
+.pages {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  color: #c3cde0;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pages[hidden] {
+  display: none;
+}
+
+.pages__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #e8eaef;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pages__btn:hover:enabled {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.pages__btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.pages__label {
+  min-width: 44px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* --- Phones ------------------------------------------------------------------------------- */
+html.nspace-mobile-portrait .gw.gw:not(.gw--ask) {
+  align-items: flex-end;
+  padding: 0;
+}
+
+html.nspace-mobile-portrait .gw:not(.gw--ask) .gw__panel {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(var(--gw-height) * 0.5);
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.4);
+}
+
+html.nspace-mobile-portrait .gw.gw--ask .gw__panel {
+  max-width: calc(100% - 32px);
+}
+
+html.nspace-mobile-landscape .gw.gw:not(.gw--ask) {
+  top: var(--gw-top);
+  align-items: stretch;
+  justify-content: flex-start;
+  height: var(--gw-height);
+  padding: 0;
+}
+
+/* The bars stay free: only the room between them closes the window. */
+html.nspace-mobile-landscape .gw.gw:not(.gw--ask) .gw__shade {
+  inset: var(--gw-head) 0 var(--gw-foot);
+}
+
+html.nspace-mobile-landscape .gw:not(.gw--ask) .gw__panel {
+  width: var(--gw-side, 50%);
+  max-width: 420px;
+  border-width: 0 1px 0 0;
+  border-radius: 0;
+}
+
+html.nspace-mobile-landscape .gw .gw__head {
+  min-height: 44px;
+}
+
+html.nspace-mobile-landscape .gw .gw__foot {
+  padding-top: 4px;
+  padding-bottom: 8px;
+}
+
+html.nspace-mobile-landscape .gw .pages,
+html.nspace-mobile-landscape .gw .pages__btn {
+  min-height: 0;
+  height: 40px;
+}
+
+html.nspace-mobile-landscape .gw .pages__btn {
+  width: 40px;
+}
+
+html.nspace-mobile-landscape .gw .pages__label {
+  min-width: 34px;
+}
+
+/* Beside the page buttons, so that the row does not break. */
+html.nspace-mobile-landscape .gw .gw__foot > .pages:not([hidden]) ~ .gw__btn {
+  padding-inline: 10px;
+}
+
+html.nspace-mobile-landscape .gw :is(.gw__foot, .gw__body, .gw__tabs) {
+  padding-right: 12px;
+  padding-left: 12px;
+}
+
+html.nspace-mobile-landscape .gw .gw__head:not(:has(> .gw__back:not([hidden]))) {
+  padding-left: 12px;
+}
+
+/* While the keyboard is up there is less than half of the screen left: the window gets all of it. */
+html.nspace-keyboard .gw.gw:not(.gw--ask) {
+  z-index: calc(var(--gw-z) + 10);
+  top: var(--gw-top);
+  height: var(--gw-height);
+}
+
+html.nspace-keyboard .gw:not(.gw--ask) .gw__panel {
+  width: 100%;
+  max-width: none;
+  max-height: 100%;
+}

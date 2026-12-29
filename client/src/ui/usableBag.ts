@@ -1,12 +1,10 @@
 /**
- * The Bag: a docked, non-modal panel listing the player's owned Deployables (usable items).
- * Clicking an item uses it at once (it plays centred on the player). Equippable cosmetics stay
- * in the Wardrobe; the Bag holds only things you use.
- *
- * Layout (CSS in `style.css`, `.usable-bag`): a right-edge rail on desktop; on narrow or short
- * viewports an icon-only column on the right edge, vertically centred, so the world view and
- * the bottom HUD (chat, player menu, build dock) stay clear.
+ * The Bag: a panel beside the player with the owned Deployables (usable items). Clicking an item
+ * uses it at once (it plays centred on the player). Equippable cosmetics stay in the Wardrobe; the
+ * Bag holds only things you use.
  */
+import { whenFree } from "./quietRefresh.js";
+import { gameWindow } from "./window.js";
 
 export type UsableBagItem = {
   sku: string;
@@ -34,26 +32,13 @@ export type UsableBag = {
 };
 
 export function createUsableBag(parent: HTMLElement): UsableBag {
-  const root = document.createElement("section");
-  root.className = "usable-bag";
-  root.hidden = true;
-  root.setAttribute("aria-label", "Bag");
-
-  const header = document.createElement("header");
-  header.className = "usable-bag__header";
-  const title = document.createElement("h2");
-  title.className = "usable-bag__title";
-  title.textContent = "Bag";
+  const { root, head, body } = gameWindow({ parent, id: "bag", className: "usable-bag", dock: true, onClose: () => setOpen(false) });
+  head.title.textContent = "Bag";
   const keyHint = document.createElement("kbd");
   keyHint.className = "usable-bag__key";
   keyHint.textContent = "I";
   keyHint.title = "Press I to open or close the Bag";
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "usable-bag__close";
-  closeBtn.setAttribute("aria-label", "Close Bag");
-  closeBtn.textContent = "×";
-  header.append(title, keyHint, closeBtn);
+  head.close.before(keyHint);
 
   const notice = document.createElement("p");
   notice.className = "usable-bag__notice";
@@ -74,28 +59,7 @@ export function createUsableBag(parent: HTMLElement): UsableBag {
   shopBtn.textContent = "Open Shop";
   empty.append(emptyText, shopBtn);
 
-  root.append(header, notice, grid, empty);
-  parent.appendChild(root);
-
-  /** Hover name tag; lives outside the scrolling grid so it is never clipped. */
-  const tip = document.createElement("div");
-  tip.className = "usable-bag__tip";
-  tip.hidden = true;
-  tip.setAttribute("aria-hidden", "true");
-  parent.appendChild(tip);
-
-  function showTip(btn: HTMLElement, name: string): void {
-    tip.textContent = name;
-    tip.hidden = false;
-    const host = parent.getBoundingClientRect();
-    const r = btn.getBoundingClientRect();
-    // Left of the tile (the Bag hugs the right edge), vertically centred on it.
-    tip.style.right = `${host.right - r.left + 8}px`;
-    tip.style.top = `${r.top - host.top + r.height / 2}px`;
-  }
-  function hideTip(): void {
-    tip.hidden = true;
-  }
+  body.append(notice, grid, empty);
 
   let items: UsableBagItem[] | null = null;
   let loadError: string | null = null;
@@ -129,7 +93,6 @@ export function createUsableBag(parent: HTMLElement): UsableBag {
     syncNotice();
     grid.replaceChildren();
     tileBySku.clear();
-    hideTip();
     if (items === null) {
       grid.setAttribute("aria-busy", "true");
       for (let i = 0; i < 3; i++) {
@@ -155,17 +118,14 @@ export function createUsableBag(parent: HTMLElement): UsableBag {
       const sweep = document.createElement("span");
       sweep.className = "usable-bag__cooldown";
       sweep.setAttribute("aria-hidden", "true");
-      btn.append(glyph, sweep);
+      const name = document.createElement("span");
+      name.className = "usable-bag__name";
+      name.textContent = item.label;
+      btn.append(glyph, sweep, name);
       btn.addEventListener("click", () => {
         if (!roomAllows || cooldownLeftMs(item.sku) > 0) return;
         useHandler?.(item.sku);
       });
-      btn.addEventListener("pointerenter", (e) => {
-        if (e.pointerType !== "touch") showTip(btn, item.label);
-      });
-      btn.addEventListener("pointerleave", hideTip);
-      btn.addEventListener("focus", () => showTip(btn, item.label));
-      btn.addEventListener("blur", hideTip);
       grid.appendChild(btn);
       tileBySku.set(item.sku, { btn, sweep });
     }
@@ -186,7 +146,6 @@ export function createUsableBag(parent: HTMLElement): UsableBag {
       const cooling = left > 0;
       anyActive ||= cooling;
       tile.btn.classList.toggle("is-cooling", cooling);
-      // Not `disabled`: a disabled button drops hover, and the name tag should still show.
       const unusable = !roomAllows || cooling;
       tile.btn.classList.toggle("is-unusable", unusable);
       tile.btn.setAttribute("aria-disabled", unusable ? "true" : "false");
@@ -218,14 +177,12 @@ export function createUsableBag(parent: HTMLElement): UsableBag {
     root.hidden = !next;
     if (next) render();
     else {
-      hideTip();
-      if (rafId !== null) cancelAnimationFrame(rafId);
+        if (rafId !== null) cancelAnimationFrame(rafId);
       rafId = null;
     }
     openChangeHandler?.(next);
   }
 
-  closeBtn.addEventListener("click", () => setOpen(false));
   shopBtn.addEventListener("click", () => openShopHandler?.());
   // Keep world input (walk / build clicks) from firing through the panel.
   for (const type of ["pointerdown", "pointerup", "click", "wheel"] as const) {
@@ -239,9 +196,14 @@ export function createUsableBag(parent: HTMLElement): UsableBag {
     toggle: () => setOpen(root.hidden),
     isOpen: () => !root.hidden,
     setItems: (next) => {
+      const same = items !== null && !loadError && JSON.stringify(next) === JSON.stringify(items);
+      const filling = !items?.length || next === null;
       items = next;
       if (next) loadError = null;
-      if (!root.hidden) render();
+      if (root.hidden || same) return;
+      // The items they see stay where they are while they point at them.
+      if (filling) render();
+      else whenFree(grid, render);
     },
     setLoadError: (message) => {
       loadError = message;

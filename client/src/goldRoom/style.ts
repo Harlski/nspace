@@ -1,8 +1,7 @@
 const STYLE_ID = "gold-room-style";
 
 const CSS = `
-.gold-bar{position:absolute;z-index:41;left:50%;top:var(--gold-top,64px);transform:translateX(-50%);display:flex;align-items:center;width:max-content;max-width:min(320px,calc(100% - 330px));border-radius:23px;background:rgba(31,35,72,.95);color:#fff;font:700 15px/1.25 Muli,Mulish,system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.33);-webkit-user-select:none;user-select:none;--ring:#f5c33b;--rest:rgba(255,255,255,.18);--hole:#1f2348}
-.gold-bar.behind{visibility:hidden}
+.gold-bar{display:flex;align-items:center;width:max-content;pointer-events:auto;border-radius:23px;background:rgba(31,35,72,.95);color:#fff;font:700 15px/1.25 Muli,Mulish,system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.33);-webkit-user-select:none;user-select:none;--ring:#f5c33b;--rest:rgba(255,255,255,.18);--hole:#1f2348}
 .gold-bar[hidden],.gold-bar [hidden]{display:none}
 .gold-bar.in{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348;--ring:#1f2348;--rest:rgba(31,35,72,.2);--hole:#f1bb2b}
 .gold-bar button{min-height:46px;padding:0;border:0;border-radius:23px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;touch-action:manipulation}
@@ -18,9 +17,8 @@ const CSS = `
 .gold-bar .x{flex:none;width:40px;margin-left:-12px;text-align:center;font-size:14px;opacity:.65}
 .gold-bar .x:hover,.gold-bar .x:focus-visible{opacity:1}
 .gold-bar.small .main{padding:3px}
-.gold-bar button:focus-visible,.gold-win :focus-visible{outline:2px solid #fff;outline-offset:2px}
-@media (max-width:760px){.gold-bar{left:10px;transform:none;top:calc(var(--gold-top,64px) + var(--gold-under,46px));max-width:calc(100% - 170px);font-size:14px}.gold-bar .main{gap:8px;padding-right:12px}.gold-bar .x{width:32px}.gold-bar.in small{white-space:normal}}
-@media (max-height:500px){.gold-bar{top:auto;bottom:10px;left:50%;right:auto;transform:translateX(-50%);max-width:46%}}
+.gold-bar button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (max-width:760px),(max-height:500px){.gold-bar{font-size:14px}.gold-bar .main{gap:8px;padding-right:12px}.gold-bar .x{width:40px}}
 
 .gold-sign{position:absolute;z-index:1;left:0;top:0;width:0;height:0;pointer-events:none}
 .gold-sign[hidden]{display:none}
@@ -36,31 +34,24 @@ const CSS = `
 @keyframes gold-sign-in{from{opacity:0;transform:translateX(-50%) scale(.7)}}
 @media (prefers-reduced-motion:reduce){.gold-sign>div{animation:none}}
 
-.gold-shade{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(8,10,24,.66)}
-.gold-win{display:flex;flex-direction:column;gap:12px;width:min(720px,100%);max-height:100%;overflow:auto;padding:18px;border-radius:18px;background:#1b1f42;color:#fff;font:600 15px/1.4 Mulish,Muli,system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.5)}
-.gold-win *{box-sizing:border-box}
-.gold-win [hidden]{display:none!important}
-.gold-win button,.gold-win input{font:inherit;color:inherit}
-.gold-win button{cursor:pointer;touch-action:manipulation}
-.gold-head{position:relative;display:flex;align-items:center;gap:10px}
-.gold-head h2{margin:0;font-size:20px;font-weight:800;line-height:1.2}
-.gold-head .x{margin-left:auto;width:40px;height:40px;border:0;border-radius:20px;background:rgba(255,255,255,.12);font-size:18px}
-.gold-q{flex:none;width:28px;height:28px;padding:0;border:0;border-radius:14px;background:rgba(255,255,255,.14);font-weight:800;font-size:14px}
-.gold-q[aria-expanded=true]{background:#fff;color:#1F2348}
-.gold-help{padding:14px 16px;border-radius:12px;background:rgba(255,255,255,.1);font-size:14px}
-.gold-help p{margin:0 0 8px}.gold-help p:last-child{margin:0}
-.gold-find{position:relative;display:flex;gap:8px}
-.gold-in{width:100%;min-width:0;height:46px;padding:0 14px;border:0;border-radius:12px;background:rgba(255,255,255,.12);font-size:16px!important;font-weight:700!important}
-.gold-in::placeholder{color:rgba(255,255,255,.6)}
-.gold-find select{flex:none;max-width:45%;height:46px;padding:0 10px;border:0;border-radius:12px;background:#2f3560;color:#fff;font:inherit}
-.gold-hits{position:absolute;z-index:3;left:0;right:0;top:50px;max-height:260px;overflow:auto;border-radius:12px;background:#2f3560;box-shadow:0 12px 30px rgba(0,0,0,.5)}
-.gold-hits button{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:6px 14px;border:0;background:none;text-align:left}
-.gold-hits button:hover,.gold-hits button:focus-visible{background:rgba(255,255,255,.12)}
+.gold-gift.gold-gift{--gw-panel:560px}
+.gold-gift [hidden]{display:none!important}
+.gold-gift.is-map .gw__panel{height:min(440px,100%)}
+html.nspace-mobile-portrait .gold-gift.is-map .gw__panel{height:calc(var(--gw-height)*.5)}
+html.nspace-mobile-landscape .gold-gift.is-map .gw__panel,html.nspace-keyboard .gold-gift.is-map .gw__panel{height:100%}
+.gold-gift.is-map .gw__body{display:flex;flex-direction:column}
+.gold-q{flex:none;width:44px;height:44px;padding:0;border:0;border-radius:10px;background:none;color:#c3cde0;font:inherit;font-size:17px;font-weight:800;cursor:pointer;touch-action:manipulation}
+.gold-q:hover{background:rgba(148,163,184,.16);color:#fff}
+.gold-find{display:flex;flex:none;gap:8px;padding:0 16px 8px}
+html.nspace-mobile-landscape .gold-find{padding:0 12px 6px}
+.gold-find select{flex:none;width:auto;max-width:45%}
+.gold-hits button{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;min-height:44px;padding:6px 10px;border:0;border-radius:8px;background:rgba(148,163,184,.1);color:inherit;font:inherit;font-size:15px;text-align:left;cursor:pointer;touch-action:manipulation}
+.gold-hits button+button{margin-top:4px}
+.gold-hits button:hover{background:rgba(148,163,184,.2)}
 .gold-hits i{flex:none;width:14px;height:14px;border-radius:4px}
 .gold-hits span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gold-hits small{flex:none;font-size:13px;opacity:.75}
-.gold-hits p{margin:0;padding:14px}
-.gold-map{position:relative;flex:none;height:min(340px,38vh);min-height:150px;overflow:hidden;border-radius:12px;background:#0e1126}
+.gold-map{position:relative;flex:1 1 0;min-height:80px;overflow:hidden;border-radius:12px;background:#0e1126}
 .gold-map svg{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 .gold-map path{vector-effect:non-scaling-stroke;stroke-width:1.5}
 .gold-map path[data-id]{cursor:pointer}
@@ -69,29 +60,31 @@ const CSS = `
 .gold-map path.on{fill:#e9b213;stroke:#fff;stroke-width:3;opacity:1}
 .gold-label{position:absolute;transform:translate(-50%,-50%);max-width:70%;overflow:hidden;text-overflow:ellipsis;padding:3px 12px;border-radius:14px;background:#1F2348;font-size:14px;font-weight:800;white-space:nowrap;pointer-events:none}
 .gold-zoom{position:absolute;right:8px;bottom:8px;display:flex;flex-direction:column;gap:6px}
-.gold-zoom button{width:38px;height:38px;border:0;border-radius:19px;background:rgba(31,35,72,.92);font-size:20px;line-height:1}
-.gold-spot{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
-.gold-spot b{display:block;font-size:17px;font-weight:800;line-height:1.25}
-.gold-spot span{opacity:.8;font-size:14px}
-.gold-spot em{flex:none;font-style:normal;font-size:14px;color:#FFC43D;text-align:right}
-.gold-times{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.gold-times button{min-height:58px;padding:8px 4px;border:2px solid transparent;border-radius:12px;background:rgba(255,255,255,.12);line-height:1.25}
-.gold-times b{display:block;font-size:17px;font-weight:800}
+.gold-zoom button{width:44px;height:44px;padding:0;border:0;border-radius:22px;background:rgba(31,35,72,.92);color:#fff;font:700 20px/1 inherit;cursor:pointer;touch-action:manipulation}
+.gold-spot{display:flex;flex:1 1 0;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:40px;line-height:1.3}
+.gold-spot div{min-width:0}
+.gold-spot b,.gold-spot span{display:block;overflow:hidden;text-overflow:ellipsis}
+.gold-spot b{font-size:16px;font-weight:700;white-space:nowrap}
+.gold-spot span{color:#b6c1d4;font-size:13px}
+.gold-spot em{flex:none;font-style:normal;font-size:13px;color:#FFC43D;text-align:right}
+.gw__foot .gold-spot em{display:none}
+.gold-times{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.gold-times button{min-height:52px;padding:6px 4px;border:2px solid transparent;border-radius:10px;background:rgba(148,163,184,.14);color:inherit;font:inherit;font-size:14px;line-height:1.25;cursor:pointer;touch-action:manipulation}
+.gold-times b{display:block;font-size:16px;font-weight:700}
 .gold-times button[aria-checked=true]{border-color:#E9B213;background:rgba(233,178,19,.2)}
-.gold-row{display:flex;flex-wrap:wrap;gap:8px}
-.gold-row>*{flex:1 1 200px}
-.gold-btn{min-height:48px;padding:0 18px;border:0;border-radius:24px;background:rgba(255,255,255,.14);font-weight:800!important}
-.gold-btn.go{background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348!important}
-.gold-btn:disabled{opacity:.45;cursor:default}
+.gold-go.gold-go{border-color:transparent;background:linear-gradient(135deg,#E9B213,#EC991C);color:#1F2348}
+.gold-go:hover:enabled{filter:brightness(1.08)}
+.gold-pay{flex:1 1 200px;min-height:44px}
 .gold-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
-.gold-nums div{padding:12px 6px;border-radius:12px;background:rgba(255,255,255,.1);font-size:14px;line-height:1.3}
-.gold-nums b{display:block;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
-.gold-allow{display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px;cursor:pointer}
-.gold-allow input{width:20px;height:20px;accent-color:#E9B213}
-.gold-say{min-height:0;text-align:center;font-size:14px;color:#FFC43D}
+.gold-nums div{min-width:0;padding:10px 6px;border-radius:10px;background:rgba(148,163,184,.12);font-size:13px;line-height:1.3}
+.gold-nums b{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:18px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+html.nspace-mobile-landscape .gold-nums b{font-size:15px}
+.gold-nums+.gw__text{margin-top:10px}
+.gold-allow{display:flex;flex:none;align-items:center;gap:10px;min-height:40px;font-size:14px;cursor:pointer}
+.gold-allow input{width:20px;height:20px;margin:0;accent-color:#E9B213}
+.gold-say{padding:0 16px;color:#FFC43D}
 .gold-say:empty{display:none}
-.gold-test{align-self:center;padding:2px 10px;border-radius:8px;background:#7a3dff;font-size:12px}
-@media (max-width:520px){.gold-shade{padding:0;align-items:flex-end}.gold-win{padding:14px 12px calc(14px + env(safe-area-inset-bottom,0px));border-radius:18px 18px 0 0}.gold-map{height:32vh}}
+.gold-test{width:max-content;margin:0 auto 8px;padding:2px 10px;border-radius:8px;background:#7a3dff;font-size:12px}
 `;
 
 export function addGoldStyle(): void {

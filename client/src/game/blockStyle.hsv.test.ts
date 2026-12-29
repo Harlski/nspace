@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hsvToRgbNumber,
   rgbToHsv,
-  hueDegToBlockColorRgb,
-  blockColorRgbToHueDeg,
+  roomBackgroundFixedRgb,
 } from "./blockStyle.js";
 
 describe("rgbToHsv / hsvToRgbNumber", () => {
@@ -25,9 +24,12 @@ describe("rgbToHsv / hsvToRgbNumber", () => {
     expect(rgbToHsv(0x000000)).toEqual({ h: 0, s: 0, v: 0 });
     expect(rgbToHsv(0xffffff)).toEqual({ h: 0, s: 0, v: 1 });
   });
+});
 
-  it("keeps hueDeg helper aligned with hsv for chroma colors", () => {
-    const rgb = hueDegToBlockColorRgb(120);
-    expect(blockColorRgbToHueDeg(rgb)).toBe(120);
+describe("roomBackgroundFixedRgb", () => {
+  it("takes a color or one of the older names, and nothing else", () => {
+    expect(roomBackgroundFixedRgb("#2f6f9f")).toBe(0x2f6f9f);
+    expect(roomBackgroundFixedRgb("black")).toBe(0x070a0f);
+    for (const none of [null, undefined, "", "#12", "red", "toString", 7]) expect(roomBackgroundFixedRgb(none)).toBeNull();
   });
 });

@@ -38,7 +38,7 @@ async function withAchievementStore(
   }
 }
 
-function seedLoginStreak(wallet: string, streakDays: number): void {
+function seedLoginStreak(wallet: string, streakDays: number, daysHere?: number): void {
   const file = process.env.LOGIN_STREAK_STORE_FILE;
   if (!file) throw new Error("LOGIN_STREAK_STORE_FILE not set");
   const normalized = wallet.replace(/\s+/g, "").toUpperCase();
@@ -49,6 +49,7 @@ function seedLoginStreak(wallet: string, streakDays: number): void {
         [normalized]: {
           streakDays,
           lastLoginDayUtc: "2026-06-30",
+          daysHere,
           updatedAt: Date.now(),
         },
       },
@@ -363,11 +364,11 @@ test("login streak top tier respects ACHIEVEMENT_LOGIN_STREAK_TOP", async () => 
   process.env.ACHIEVEMENT_LOGIN_STREAK_TOP = "12";
   const wallet = "NQ07 TEST000000000000000000000000000012";
   await withAchievementStore(async ({
-    evaluateLoginStreakAchievements,
+    evaluateVisitDayAchievements,
     getAchievementsForWallet,
   }) => {
     seedLoginStreak(wallet, 11);
-    evaluateLoginStreakAchievements(wallet);
+    evaluateVisitDayAchievements(wallet);
     const at11 = getAchievementsForWallet(wallet).achievements.find(
       (a) => a.achievementId === "social-login-top"
     );
@@ -378,7 +379,7 @@ test("login streak top tier respects ACHIEVEMENT_LOGIN_STREAK_TOP", async () => 
 
     const unlocks: Array<{ achievementId: string }> = [];
     seedLoginStreak(wallet, 12);
-    evaluateLoginStreakAchievements(wallet, (u) => unlocks.push(...u));
+    evaluateVisitDayAchievements(wallet, (u) => unlocks.push(...u));
     assert.ok(unlocks.some((u) => u.achievementId === "social-login-top"));
   });
   delete process.env.ACHIEVEMENT_LOGIN_STREAK_TOP;
@@ -409,11 +410,11 @@ test("login streak achievements show live streak progress on all tiers", async (
 test("You Kaan Do It unlocks at 100 consecutive UTC login days", async () => {
   const wallet = "NQ07 TEST000000000000000000000000000017";
   await withAchievementStore(async ({
-    evaluateLoginStreakAchievements,
+    evaluateVisitDayAchievements,
     getAchievementsForWallet,
   }) => {
     seedLoginStreak(wallet, 99);
-    evaluateLoginStreakAchievements(wallet);
+    evaluateVisitDayAchievements(wallet);
     const at99 = getAchievementsForWallet(wallet).achievements.find(
       (a) => a.achievementId === "social-login-100"
     );
@@ -421,7 +422,7 @@ test("You Kaan Do It unlocks at 100 consecutive UTC login days", async () => {
 
     const unlocks: Array<{ achievementId: string }> = [];
     seedLoginStreak(wallet, 100);
-    evaluateLoginStreakAchievements(wallet, (u) => unlocks.push(...u));
+    evaluateVisitDayAchievements(wallet, (u) => unlocks.push(...u));
     assert.ok(unlocks.some((u) => u.achievementId === "social-login-100"));
     const at100 = getAchievementsForWallet(wallet).achievements.find(
       (a) => a.achievementId === "social-login-100"
@@ -434,11 +435,11 @@ test("You Kaan Do It unlocks at 100 consecutive UTC login days", async () => {
 test("earned login streak achievements stay complete when streak drops", async () => {
   const wallet = "NQ07 TEST000000000000000000000000000015";
   await withAchievementStore(async ({
-    evaluateLoginStreakAchievements,
+    evaluateVisitDayAchievements,
     getAchievementsForWallet,
   }) => {
     seedLoginStreak(wallet, 7);
-    evaluateLoginStreakAchievements(wallet);
+    evaluateVisitDayAchievements(wallet);
     seedLoginStreak(wallet, 2);
     const rows = getAchievementsForWallet(wallet).achievements;
     const week = rows.find((a) => a.achievementId === "social-login-7");
@@ -458,6 +459,48 @@ test("getAchievementsForWallet silently completes missed login streak tiers", as
     );
     assert.equal(week?.completed, true);
   });
+});
+
+test("days here unlock their achievements, in a row or not, and only ever grow", async () => {
+  const wallet = "NQ07 TEST000000000000000000000000000018";
+  await withAchievementStore(async ({
+    evaluateVisitDayAchievements,
+    getAchievementsForWallet,
+  }) => {
+    const row = (id: string) =>
+      getAchievementsForWallet(wallet).achievements.find((a) => a.achievementId === id);
+    seedLoginStreak(wallet, 1, 29);
+    const unlocks: string[] = [];
+    const note = (u: ReadonlyArray<{ achievementId: string }>) =>
+      unlocks.push(...u.map((x) => x.achievementId));
+    evaluateVisitDayAchievements(wallet, note);
+    assert.deepEqual(unlocks, ["social-days-10"]);
+    assert.equal(row("social-days-10")?.completed, true);
+    assert.equal(row("social-days-30")?.progress, 29);
+    assert.equal(row("social-days-30")?.threshold, 30);
+    assert.equal(row("social-days-365")?.progress, 29);
+    // A broken streak takes nothing away and earns nothing for days in a row.
+    assert.equal(row("social-login-7")?.progress, 1);
+
+    seedLoginStreak(wallet, 1, 30);
+    evaluateVisitDayAchievements(wallet, note);
+    evaluateVisitDayAchievements(wallet, note);
+    assert.deepEqual(unlocks, ["social-days-10", "social-days-30"]);
+  });
+});
+
+test("days here are worth little next to playing, and stay so", async () => {
+  const { listDaysHereAchievements } = await import("../src/achievementDefinitions.js");
+  const list = listDaysHereAchievements();
+  assert.deepEqual(
+    list.map((d) => [d.id, d.points]),
+    [
+      ["social-days-10", 10],
+      ["social-days-30", 20],
+      ["social-days-100", 40],
+      ["social-days-365", 80],
+    ]
+  );
 });
 
 test("world cup gating skips progress but preserves completions", async () => {

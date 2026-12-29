@@ -9,14 +9,12 @@
  *   moments/<id>/…                                    copies kept for a saved Moment
  */
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 export function eventLogDir(): string {
   return process.env.EVENT_LOG_DIR
     ? path.resolve(process.env.EVENT_LOG_DIR)
-    : path.join(here, "..", "..", "data", "events");
+    : path.join(DATA_FOLDER, "events");
 }
 
 export const recordingsDir = (): string => path.join(eventLogDir(), "recordings");

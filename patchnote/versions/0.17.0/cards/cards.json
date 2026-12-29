@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-29",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.17.0",
+      "line": ""
+    },
+    {
+      "file": "instant.webp",
+      "title": "No more waiting",
+      "line": "Walking, building and chat"
+    },
+    {
+      "file": "screens.webp",
+      "title": "Every screen fits",
+      "line": "Half the screen, with pages"
+    },
+    {
+      "file": "build-bar.webp",
+      "title": "Building on phones",
+      "line": "One Build button, one slim bar"
+    },
+    {
+      "file": "build-higher.webp",
+      "title": "Move and build higher",
+      "line": "Two new buttons for a block"
+    },
+    {
+      "file": "blocks-light.webp",
+      "title": "Blocks land",
+      "line": "With a soft knock and a light"
+    },
+    {
+      "file": "colors.webp",
+      "title": "Any color",
+      "line": "For blocks, floor, text and rooms"
+    },
+    {
+      "file": "gold.webp",
+      "title": "Knock on gold",
+      "line": "The cracks show how far you are"
+    },
+    {
+      "file": "celebrate.webp",
+      "title": "Celebrate together",
+      "line": "One emoji each lights up the floor"
+    },
+    {
+      "file": "wave.webp",
+      "title": "Wave",
+      "line": "They wave back with one tap"
+    },
+    {
+      "file": "room-likes.webp",
+      "title": "Like a room",
+      "line": "Everybody there sees it"
+    },
+    {
+      "file": "days-here.webp",
+      "title": "Days here",
+      "line": "A number that only grows"
+    },
+    {
+      "file": "score.webp",
+      "title": "Running score",
+      "line": "For all games for two"
+    },
+    {
+      "file": "world-map.webp",
+      "title": "World map",
+      "line": "Every public room is an island",
+      "in": "patchnotes"
+    },
+    {
+      "file": "switches.webp",
+      "title": "Three new switches",
+      "line": "World map, Undo and Block a person",
+      "in": "patchnotes"
+    }
+  ]
+}

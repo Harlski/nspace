@@ -118,6 +118,19 @@ describe("buildOtherPlayerMenuModel", () => {
     });
   });
 
+  it("puts waving right on the first page", () => {
+    const view = buildOtherPlayerMenuModel({
+      username: "Ada",
+      challengeOpen: true,
+      tagCallOpen: false,
+      viewerIsGameAdmin: false,
+      targetIsGameAdmin: false,
+      targetFrozen: false,
+      canWave: true,
+    });
+    expect(view.panels.root!.rows.map((r) => r.id)).toEqual(["view", "wave", "accept1v1"]);
+  });
+
   it("root shows Join Mosquito Tag when the target has a Tag Call", () => {
     const open = buildOtherPlayerMenuModel({
       username: "Ada",

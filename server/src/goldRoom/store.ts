@@ -2,9 +2,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 /** `open`: not paid yet. `ended`: never paid. */
 export type GoldGiftState = "open" | "queued" | "soon" | "gold" | "done" | "ended";
@@ -57,7 +55,7 @@ export class GoldRoomStore {
   static defaultPath(): string {
     const raw = process.env.GOLD_ROOMS_SQLITE_PATH?.trim();
     if (raw === ":memory:") return raw;
-    return raw ? path.resolve(raw) : path.join(__dirname, "..", "..", "data", "gold-rooms.sqlite");
+    return raw ? path.resolve(raw) : path.join(DATA_FOLDER, "gold-rooms.sqlite");
   }
 
   constructor(file = GoldRoomStore.defaultPath()) {

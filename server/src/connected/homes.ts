@@ -175,6 +175,8 @@ export type HomesHost = {
   isAdmin(address: string): boolean;
   isMuted(address: string): boolean;
   areFriends(a: string, b: string): boolean;
+  /** `by` blocked `who` everywhere in the game, not only at their door. */
+  blocked(by: string, who: string): boolean;
   name(address: string): string;
   /** In the game and visible to others. */
   isOnline(address: string): boolean;
@@ -275,7 +277,7 @@ export class Homes {
     if (!row || !room || room.owner !== row.owner || room.isPublic) return true;
     const address = compact(addressRaw);
     if (address === row.owner || this.host.isAdmin(address) || this.host.isBuilder(roomId, address)) return true;
-    if (store.isBlocked(row.owner, address)) return false;
+    if (this.shutOut(row.owner, address)) return false;
     if (row.codeOpen || this.hasPass(address, roomId)) return true;
     return this.friendWalksIn(row.owner, address, roomId);
   }
@@ -295,6 +297,11 @@ export class Homes {
     else this.notice(address, "doorLocked");
   }
 
+  /** Shut out at this door, or everywhere. */
+  private shutOut(owner: string, address: string): boolean {
+    return store.isBlocked(owner, address) || this.host.blocked(owner, address);
+  }
+
   private friendWalksIn(owner: string, address: string, roomId: string): boolean {
     const home = this.home(owner);
     return home?.roomId === roomId && home.door === "friendsIn" && this.host.areFriends(owner, address);
@@ -310,7 +317,7 @@ export class Homes {
     if (!home || !this.host.open(owner)) return "none";
     if (this.host.where(address)?.roomId === home.roomId) return "here";
     if (home.room.isPublic || this.mayEnter(home.roomId, address)) return "in";
-    if (store.isBlocked(owner, address)) return "closed";
+    if (this.shutOut(owner, address)) return "closed";
     if (home.door === "closed" || (home.door !== "everyone" && !this.host.areFriends(owner, address))) return "closed";
     return this.host.takesVisitors(owner, address) ? "knock" : "away";
   }
@@ -696,7 +703,7 @@ export class Homes {
       op: "book",
       owner,
       open: home.bookOpen,
-      canSign: home.bookOpen && !isGuest(address) && !store.isBlocked(owner, address),
+      canSign: home.bookOpen && !isGuest(address) && !this.shutOut(owner, address),
       notes: store.listNotes(owner, all ? store.NOTES_KEPT : NOTES_SHOWN).map(({ author, ...n }) => ({
         ...n,
         ...this.person(author),
@@ -710,7 +717,7 @@ export class Homes {
     if (!home) return;
     const text = cleanNote(raw);
     const now = this.host.now();
-    if (!home.bookOpen || store.isBlocked(owner, address)) return this.notice(address, "bookClosed");
+    if (!home.bookOpen || this.shutOut(owner, address)) return this.notice(address, "bookClosed");
     if (this.host.isMuted(address)) return this.notice(address, "noteMuted");
     if (!text) return this.notice(address, "noteEmpty");
     if (LINK.test(text)) return this.notice(address, "noteLink");

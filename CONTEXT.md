@@ -101,7 +101,7 @@ _Avoid_: close button, back button, hub button.
 **Other Player Menu**:
 The nested drill-in menu opened by right-click (desktop) or long-press (touch) on another
 player's avatar — not yourself. The root shows their identicon and **View {username}**,
-and may add a second root row to Accept 1v1 when that player has a Challenge raised, or
+then **Wave**, and may add a further root row to Accept 1v1 when that player has a Challenge raised, or
 to Join Mosquito Tag when that player has a Tag Call raised.
 Choosing View opens a header+Back panel of available actions (today: View Profile, Whisper,
 and More only when More has children). More drills to Administrative for allowlisted
@@ -162,6 +162,12 @@ _Avoid_: accept, kickoff.
 The 7 second count after Start before the Mosquito is assigned. Participants can still walk;
 Bystanders are unaffected. The overlay shows the rules: don't get the Mosquito; last Holder loses.
 _Avoid_: Kickoff Countdown, warmup, pre-game.
+
+**Wave**:
+A 👋 at one player in the same room, from the Other Player Menu. That player answers with one tap
+(**Wave back**) on the card over the one who waves, or says with **✕** that they want no more cards
+from them today. Everybody in the room sees a wave and its answer.
+_Avoid_: poke, ping, friend request, emote.
 
 **Tag Round**:
 A live Mosquito Tag game after Start. The party locks at Start; no late Join. Play stays
@@ -854,8 +860,9 @@ _Avoid_: achievements panel, achievement modal, trophy window, trophy case.
 
 **Achievement Unlock Banner**:
 The non-blocking in-game notification when the player earns an achievement. Slides in below the
-top header on desktop and landscape; on portrait mobile it sits near the bottom of the viewport
-for thumb reach. No dimmed backdrop. Tap opens the Achievements Window; multiple unlocks queue.
+top header on every screen, away from the Bottom Bar and the build bar. No dimmed backdrop. Tap
+opens the Achievements Window; its cross only closes the banner. Multiple unlocks queue. On phones
+the banner waits while a window is open, so it never covers that window's Close button.
 _Avoid_: unlock toast, achievement toast, popup.
 
 **Achievement Unlock Modal** *(reserved)*:
@@ -865,8 +872,8 @@ _Avoid_: unlock popup (ambiguous with the Banner).
 
 **Achievement Unlock Celebration**:
 The brief in-world social signal when a player earns an achievement — the Nimiq starburst
-icon with a static soft gold glow springs in above their avatar and hovers gently for eight
-seconds, visible to everyone in the same room at unlock time (not retroactive on room enter). Keeps a constant on-screen size while
+icon with a static soft gold glow springs in above their avatar and hovers gently for about
+three seconds, and for about one second on the screens of everyone else in the same room at unlock time. Keeps a constant on-screen size while
 zooming, like chat bubbles and name labels. (not retroactive on
 room enter). Generic starburst icon only; achievement title and points stay in the earner's
 **Achievement Unlock Banner**. Multiple unlocks in one burst play staggered Celebrations (one
@@ -955,12 +962,19 @@ row's target denominator (e.g. day 3 → `3 / 7`, `3 / 30`, `3 / 54`, `3 / 100`)
 the streak breaks. Criteria use a dedicated **`login_streak`** type (threshold per
 achievement), not a binary **event** type. Unlock evaluation walks those definitions
 (retired: `login_streak_7` / `login_streak_30` / `login_streak_top` event keys). Evaluation
-runs **on login** (after the streak ledger updates) and **on achievements fetch**
+runs **on entering a room** (after the streak ledger updates) and **on achievements fetch**
 (self-healing when the panel loads). Fetch-time unlocks are **silent** — they update
-**Complete** state only; **Achievement Unlock Banners** fire on login evaluation, not when
+**Complete** state only; **Achievement Unlock Banners** fire on entering a room, not when
 the panel refetches. Once earned, a login-streak tier stays **Complete** permanently even if
 the live streak later breaks.
 _Avoid_: lifetime best streak, binary 0/1 progress, legacy login-streak event keys, Hub-only verify as the sole credit.
+
+**Days here**:
+All UTC calendar days on which the player was in the world, in a row or not. It only grows, and it comes
+before the **Login Streak** wherever both are shown. Drives the four Social achievements **Familiar Face**
+(**10**), **Feels Like Home** (**30**), **Part of the Place** (**100**) and **A Year of Days** (**365**),
+criteria type **`days_here`**, evaluated together with those of the **Login Streak**.
+_Avoid_: total logins, visits, lost streak, streak broken.
 
 **Week Warrior** (achievement):
 Social achievement for logging in on **7** consecutive UTC calendar days.

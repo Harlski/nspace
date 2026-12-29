@@ -3,7 +3,6 @@ import { phaseAfter, type DayNightState } from "../../dayNight/sky.js";
 import type { Game } from "../../game/Game.js";
 import { mountHolidayDressing } from "../../holiday/index.js";
 import { mountMiningFx } from "../../miningFx/index.js";
-import { isMineTier } from "../../miningFx/tiers.js";
 import type { Scene } from "../scenes.js";
 import type { Line, RoomPart } from "./part.js";
 
@@ -68,7 +67,8 @@ export class Basics implements RoomPart {
         this.game.showCosmeticDeployed(String(m.presetId), Number(m.x), Number(m.z), Number(m.expiresAt));
       }
     } else if (!fresh) return;
-    else if (m.type === "mineBurst" && isMineTier(m.tier)) this.mining.play(m.tier, m as never, String(m.minerAddress));
+    else if (m.type === "mineBurst") this.mining.play(m as never, String(m.minerAddress));
+    else if (m.type === "wave") this.game.showChatBubble(String(m.fromAddress), "👋");
     else if (m.type === "achievementCelebration") this.game.showAchievementCelebration(String(m.address));
   }
 

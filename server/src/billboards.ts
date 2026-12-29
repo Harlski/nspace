@@ -3,15 +3,14 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   BILLBOARD_LIVE_CHART_PLACEHOLDER_SLIDE,
   type BillboardLiveChart,
   normalizeLiveChartWire,
 } from "./billboardLiveChart.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const BILLBOARDS_FILE = path.join(DATA_DIR, "billboards.json");
 
 export type BillboardOrientation = "horizontal" | "vertical";

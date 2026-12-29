@@ -6,6 +6,7 @@ import "./nimiqStyleShell.js";
 // Part of the game, but it has to stay before style.css, which wins where both set the same.
 import "./ui/hudBar.css";
 import "./style.css";
+import "./ui/window.css";
 import { t } from "@nspace/i18n";
 import { parseAuthQrTicketFromPath } from "./auth/qrPayLoginApi.js";
 import { mountQrPayLoginPhonePage } from "./auth/qrPayLoginPhone.js";
@@ -19,6 +20,7 @@ import { parseJoinSlugFromPath } from "./invite/api.js";
 import { mountJoinGate } from "./invite/joinGate.js";
 import { mountGuestPlaySpaceClosedOnboarding } from "./invite/walletOnboarding.js";
 import { enterGame, loadGame, lobbyTouchDebugHooks, openMainMenu } from "./lobby.js";
+import { closeEntrySocket, openEntrySocket } from "./net/entrySocket.js";
 import { enableMobileBrowserPlayLayout } from "./ui/mobileBrowserPlay.js";
 import { syncPayTouchDebug } from "./ui/payTouchDebug.js";
 import {
@@ -115,6 +117,8 @@ async function bootstrapJoinInvite(): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
+  // Safari on iOS shows the pressed look (`:active`) only on a page that listens for touches.
+  document.addEventListener("touchstart", () => {}, { passive: true });
   await loadClientI18n();
   initNimiqPayDevEmulation();
   enableNimiqPayViewportLayout();
@@ -169,10 +173,14 @@ async function bootstrapMainMenuOrResume(): Promise<void> {
     }
     if (comingBack.address === undefined || cached?.nimiqPay) await waitForNimiqPayWebViewHost();
     if (cached && !isTokenExpired(cached.token)) {
+      openEntrySocket(cached.token);
       const gate = await runUsernamePromptGate(cached.token, cached.address);
-      if (gate !== "blocked") {
+      if (gate === "blocked") closeEntrySocket();
+      else {
         try {
-          await enterGame(cached.token, cached.address, cached.nimiqPay);
+          await enterGame(cached.token, cached.address, cached.nimiqPay, {
+            newPlayer: gate === "saved",
+          });
         } catch (e) {
           openMainMenu(e instanceof Error ? e.message : undefined);
         }

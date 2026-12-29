@@ -1,15 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const STORE_FILE = process.env.FEEDBACK_STORE_FILE
   ? path.resolve(process.env.FEEDBACK_STORE_FILE)
-  : path.join(__dirname, "..", "data", "feedback", "tickets.json");
+  : path.join(DATA_FOLDER, "feedback", "tickets.json");
 
 export const FEEDBACK_MAX_CHARS = 700;
 /** Player-written reason on chat reports (server composes the quoted message). */

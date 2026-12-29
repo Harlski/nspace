@@ -1,5 +1,6 @@
 /** Keeps this player's membership numbers, opens the window, and decides about the banner. */
 import { t } from "@nspace/i18n";
+import { notes } from "../ui/notes.js";
 import { fetchMembership, type MembershipInfo, type MembershipLevel } from "./api.js";
 import { showMembershipBanner, type MembershipBanner } from "./banner.js";
 import { membershipDate, openMembershipDialog, type MembershipDialog } from "./dialog.js";
@@ -159,7 +160,7 @@ export class MembershipController {
 
   private showBanner(kind: BannerKind, info: MembershipInfo, preview = false): void {
     this.banner?.close();
-    this.banner = showMembershipBanner(this.host.parent, {
+    this.banner = showMembershipBanner(notes(this.host.parent), {
       badges: kind === "nudge" ? info.levels.map((l) => l.id) : [info.level!],
       title: kind === "nudge" ? t("membership.banner.title") : t("membership.banner.endsSoon"),
       text:

@@ -2,7 +2,8 @@
  * In-world UI for object prefab save (drag bbox) and place (stamp catalog).
  */
 import type { DesignWire } from "../net/ws.js";
-import { walletDisplayName } from "../walletDisplayName.js";
+import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 
 export type PrefabBbox = {
   minX: number;
@@ -29,10 +30,6 @@ export type PrefabPublishPayload = {
 export type PrefabAuthoringMode = "save" | "place";
 
 export type ObjectPrefabAuthoringUi = {
-  root: HTMLElement;
-  dockPanel: HTMLElement;
-  statsEl: HTMLElement;
-  overlay: HTMLElement;
   setPrefabToolActive: (active: boolean) => void;
   setAllowPublish: (allow: boolean) => void;
   setMode: (mode: PrefabAuthoringMode) => void;
@@ -51,6 +48,8 @@ export type ObjectPrefabAuthoringUi = {
   onDesignChange: (cb: (design: DesignWire | null) => void) => void;
   onCatalogChange: (cb: (() => void) | null) => void;
   updateStats: (stats: PrefabCaptureStats | null) => void;
+  /** Size of what is marked for saving, or empty. */
+  getStats: () => string;
   /** Live capture thumbnail in the build preview satellite (above the dock). */
   bindSavePreviewHost: (host: HTMLElement, img: HTMLImageElement) => void;
   onSaveCapturePreviewChange: (cb: (() => void) | null) => void;
@@ -67,7 +66,7 @@ export type ObjectPrefabAuthoringUi = {
   getMobilePresetSize: () => 3 | 4 | 6;
 };
 
-export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
+export function createObjectPrefabAuthoringUi(parent: HTMLElement): ObjectPrefabAuthoringUi {
   let prefabToolActive = false;
   let allowPublish = false;
   let mode: PrefabAuthoringMode = "place";
@@ -81,127 +80,19 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
   let catalogChangeCb: (() => void) | null = null;
   let publishModalCloseCb: (() => void) | null = null;
   let saveCapturePreviewChangeCb: (() => void) | null = null;
-
-  const dockPanel = document.createElement("div");
-  dockPanel.className = "hud-prefab-dock";
-  dockPanel.hidden = true;
-  dockPanel.setAttribute("role", "group");
-  dockPanel.setAttribute("aria-label", "Object prefab");
-
-  const saveSection = document.createElement("div");
-  saveSection.className = "hud-prefab-save";
-  saveSection.hidden = true;
-
-  const saveHint = document.createElement("p");
-  saveHint.className = "hud-prefab-save__hint";
-  saveHint.textContent =
-    "Click and drag on the floor to capture the area you want as a prefab.";
-
+  let statsText = "";
   let savePreviewHost: HTMLElement | null = null;
   let savePreviewImg: HTMLImageElement | null = null;
-
-  const statsEl = document.createElement("p");
-  statsEl.className = "hud-prefab-save__stats";
-  statsEl.textContent = "";
-
-  if (window.matchMedia("(pointer: coarse)").matches) {
-    saveHint.textContent =
-      "Press on the floor, then drag to the opposite corner to capture your prefab area.";
-  }
-
-  saveSection.appendChild(saveHint);
-  saveSection.appendChild(statsEl);
-
-  const placeMeta = document.createElement("div");
-  placeMeta.className = "hud-prefab-place-meta";
-  placeMeta.hidden = true;
-  const creatorRow = document.createElement("div");
-  creatorRow.className = "hud-prefab-place-meta__creator";
-  const creatorLabel = document.createElement("span");
-  creatorLabel.className = "hud-prefab-place-meta__creator-label";
-  creatorLabel.textContent = "Created by:";
-  const creatorIdenticon = document.createElement("img");
-  creatorIdenticon.className = "hud-prefab-place-meta__identicon";
-  creatorIdenticon.alt = "";
-  creatorIdenticon.width = 18;
-  creatorIdenticon.height = 18;
-  creatorIdenticon.decoding = "async";
-  creatorIdenticon.draggable = false;
-  creatorIdenticon.hidden = true;
-  const creatorWalletEl = document.createElement("span");
-  creatorWalletEl.className = "hud-prefab-place-meta__wallet";
-  creatorRow.append(creatorLabel, creatorIdenticon, creatorWalletEl);
-  placeMeta.appendChild(creatorRow);
-
-  const placeSection = document.createElement("div");
-  placeSection.className = "hud-prefab-place";
-  const designList = document.createElement("div");
-  designList.className = "hud-prefab-place__list";
-  designList.setAttribute("role", "listbox");
-  designList.setAttribute("aria-label", "Prefabs you can place");
-  const designEmpty = document.createElement("p");
-  designEmpty.className = "hud-prefab-place__empty";
-  designEmpty.textContent = "No prefabs yet.";
-  designEmpty.hidden = true;
-  placeSection.appendChild(designList);
-  placeSection.appendChild(designEmpty);
-
-  dockPanel.appendChild(saveSection);
-  dockPanel.appendChild(placeMeta);
-  dockPanel.appendChild(placeSection);
-
-  function syncPlaceMeta(): void {
-    const saveOn = mode === "save";
-    const design = selectedDesign();
-    placeMeta.hidden = saveOn || !design;
-    if (!design || saveOn) {
-      creatorIdenticon.hidden = true;
-      creatorIdenticon.removeAttribute("src");
-      creatorIdenticon.removeAttribute("data-address");
-      creatorWalletEl.textContent = "";
-      return;
-    }
-    const wallet = design.creatorWallet.trim();
-    creatorWalletEl.textContent = walletDisplayName(wallet);
-    creatorWalletEl.title = wallet;
-    creatorIdenticon.hidden = false;
-    creatorIdenticon.dataset.address = wallet;
-    void (async (): Promise<void> => {
-      try {
-        const { identiconDataUrl } = await import("../game/identiconTexture.js");
-        const url = await identiconDataUrl(wallet);
-        if (creatorIdenticon.dataset.address !== wallet) return;
-        creatorIdenticon.src = url;
-      } catch {
-        if (creatorIdenticon.dataset.address === wallet) {
-          creatorIdenticon.hidden = true;
-        }
-      }
-    })();
-  }
 
   function selectedDesign(): DesignWire | null {
     if (!selectedDesignId) return null;
     return placeableDesigns.find((d) => d.id === selectedDesignId) ?? null;
   }
 
-  function syncDesignActiveStates(): void {
-    for (const el of designList.querySelectorAll(".hud-prefab-place__item")) {
-      const on =
-        (el as HTMLElement).dataset.designId === selectedDesignId;
-      el.classList.toggle("hud-prefab-place__item--active", on);
-      if (on) el.setAttribute("aria-selected", "true");
-      else el.removeAttribute("aria-selected");
-    }
-  }
-
   function syncModeChrome(): void {
-    saveSection.hidden = true;
-    placeSection.hidden = true;
     if (!allowPublish && mode === "save") {
       mode = "place";
     }
-    syncPlaceMeta();
   }
 
   function emitMode(): void {
@@ -211,94 +102,42 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
   }
 
   function emitDesign(): void {
-    syncPlaceMeta();
     designChangeCb?.(selectedDesign());
   }
 
-  function rebuildDesignList(): void {
-    const prev = selectedDesignId;
-    designList.replaceChildren();
-    if (placeableDesigns.length === 0) {
-      selectedDesignId = null;
-      designEmpty.hidden = false;
-      designList.hidden = true;
-      emitDesign();
-      return;
+  function keepSelectedDesign(): void {
+    if (!placeableDesigns.some((d) => d.id === selectedDesignId)) {
+      selectedDesignId = placeableDesigns[0]?.id ?? null;
     }
-    designEmpty.hidden = true;
-    designList.hidden = false;
-    for (const d of placeableDesigns) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hud-prefab-place__item";
-      btn.dataset.designId = d.id;
-      btn.setAttribute("role", "option");
-      const price = d.priceLuna === "0" ? "free" : `${d.priceLuna} luna`;
-      btn.title = `${d.name} · ${d.footprintW}×${d.footprintD} · ${price}`;
-      btn.textContent = d.name;
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        selectedDesignId = d.id;
-        for (const el of designList.querySelectorAll(".hud-prefab-place__item")) {
-          el.classList.toggle(
-            "hud-prefab-place__item--active",
-            (el as HTMLElement).dataset.designId === d.id
-          );
-        }
-        emitDesign();
-      });
-      designList.appendChild(btn);
-    }
-    const keep = prev && placeableDesigns.some((d) => d.id === prev);
-    selectedDesignId = keep ? prev! : placeableDesigns[0]!.id;
-    syncDesignActiveStates();
     emitDesign();
-    catalogChangeCb?.();
+    if (placeableDesigns.length > 0) catalogChangeCb?.();
   }
 
-  const overlay = document.createElement("div");
-  overlay.className = "prefab-publish-overlay";
-  overlay.hidden = true;
-
-  const backdrop = document.createElement("button");
-  backdrop.type = "button";
-  backdrop.className = "prefab-publish-overlay__backdrop";
-  backdrop.setAttribute("aria-label", "Dismiss");
-
-  const dialog = document.createElement("div");
-  dialog.className = "prefab-publish-overlay__dialog";
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "prefab-publish-title");
-  dialog.innerHTML = `
-    <button type="button" class="prefab-publish-overlay__close" data-prefab-cancel aria-label="Close">×</button>
-    <h2 class="prefab-publish-overlay__title" id="prefab-publish-title">Save prefab</h2>
-    <div class="prefab-publish-overlay__main">
-      <div class="prefab-publish-overlay__aside">
-        <div class="prefab-publish-overlay__preview" data-prefab-publish-preview>
-          <img class="prefab-publish-overlay__preview-img" data-prefab-publish-preview-img alt="" width="96" height="96" decoding="async" draggable="false" />
-          <p class="prefab-publish-overlay__preview-empty" data-prefab-publish-preview-empty hidden>No blocks</p>
-        </div>
-        <div class="prefab-publish-overlay__vis" role="group" aria-label="Visibility">
-          <button type="button" class="prefab-publish-overlay__vis-btn prefab-publish-overlay__vis-btn--active" data-prefab-vis="private" aria-pressed="true">Private</button>
-          <button type="button" class="prefab-publish-overlay__vis-btn" data-prefab-vis="public" aria-pressed="false">Public</button>
+  const w = gameWindow({ parent, id: "prefab-save", className: "prefab-save", onClose: closePublishModal });
+  w.head.title.textContent = "Save prefab";
+  const dialog = w.panel;
+  w.body.innerHTML = `
+    <div class="prefab-save__top">
+      <div class="prefab-save__preview" data-prefab-publish-preview>
+        <img data-prefab-publish-preview-img alt="" width="88" height="88" decoding="async" draggable="false" />
+        <p data-prefab-publish-preview-empty hidden>No blocks</p>
+      </div>
+      <div class="prefab-save__fields">
+        <input type="text" class="gw__input" data-prefab-name maxlength="12" placeholder="Name" aria-label="Name" autocomplete="off" />
+        <div class="gw__tabs prefab-save__vis" role="group" aria-label="Who can place it">
+          <button type="button" class="gw__tab" data-prefab-vis="private">Private</button>
+          <button type="button" class="gw__tab" data-prefab-vis="public">Public</button>
         </div>
       </div>
-      <div class="prefab-publish-overlay__form">
-        <label class="prefab-publish-overlay__label" for="prefab-publish-name">Name</label>
-        <input id="prefab-publish-name" type="text" class="prefab-publish-overlay__input" data-prefab-name maxlength="12" placeholder="My rocks" autocomplete="off" />
-        <label class="prefab-publish-overlay__label" for="prefab-publish-desc">Description</label>
-        <textarea id="prefab-publish-desc" class="prefab-publish-overlay__textarea" data-prefab-desc maxlength="256" rows="2" placeholder="Optional"></textarea>
-        <p class="prefab-publish-overlay__error" data-prefab-error hidden></p>
-      </div>
     </div>
-    <div class="prefab-publish-overlay__footer">
-      <button type="button" class="prefab-publish-overlay__btn prefab-publish-overlay__btn--cancel" data-prefab-cancel>Cancel</button>
-      <button type="button" class="prefab-publish-overlay__btn prefab-publish-overlay__btn--publish" data-prefab-publish>Save</button>
-    </div>
+    <textarea class="gw__input" data-prefab-desc maxlength="256" rows="2" placeholder="Description (optional)" aria-label="Description"></textarea>
+    <p class="gw__note gw__note--error" data-prefab-error role="status" hidden></p>
   `;
-  overlay.append(backdrop, dialog);
+  const publishBtn = document.createElement("button");
+  publishBtn.type = "button";
+  publishBtn.className = "gw__btn gw__btn--primary";
+  publishBtn.textContent = "Save";
+  w.foot.append(publishBtn);
 
   const nameInput = dialog.querySelector(
     "[data-prefab-name]"
@@ -316,16 +155,8 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
 
   function syncPublishVisibilityUi(): void {
     const priv = publishVisibility === "private";
-    visPrivateBtn.classList.toggle(
-      "prefab-publish-overlay__vis-btn--active",
-      priv
-    );
-    visPublicBtn.classList.toggle(
-      "prefab-publish-overlay__vis-btn--active",
-      !priv
-    );
-    visPrivateBtn.setAttribute("aria-pressed", priv ? "true" : "false");
-    visPublicBtn.setAttribute("aria-pressed", priv ? "false" : "true");
+    visPrivateBtn.setAttribute("aria-pressed", String(priv));
+    visPublicBtn.setAttribute("aria-pressed", String(!priv));
   }
 
   function setPublishVisibility(next: "private" | "public"): void {
@@ -345,9 +176,6 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
   const errEl = dialog.querySelector(
     "[data-prefab-error]"
   ) as HTMLParagraphElement;
-  const publishBtn = dialog.querySelector(
-    "[data-prefab-publish]"
-  ) as HTMLButtonElement;
   const publishPreviewWrap = dialog.querySelector(
     "[data-prefab-publish-preview]"
   ) as HTMLDivElement;
@@ -391,7 +219,8 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
   }
 
   function closePublishModal(): void {
-    overlay.hidden = true;
+    windowClosed("prefab-save");
+    w.root.hidden = true;
     pendingSubmit = null;
     pendingBbox = null;
     errEl.hidden = true;
@@ -400,17 +229,6 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
     publishPreviewImg.removeAttribute("src");
     publishModalCloseCb?.();
   }
-
-  for (const el of dialog.querySelectorAll("[data-prefab-cancel]")) {
-    el.addEventListener("click", (e) => {
-      e.preventDefault();
-      closePublishModal();
-    });
-  }
-  backdrop.addEventListener("click", (e) => {
-    e.preventDefault();
-    closePublishModal();
-  });
 
   publishBtn.addEventListener("click", (e) => {
     e.preventDefault();
@@ -436,20 +254,11 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
     });
   });
 
-  const root = document.createElement("div");
-  root.className = "hud-prefab-authoring-root";
-  root.appendChild(overlay);
-
   syncModeChrome();
 
   return {
-    root,
-    dockPanel,
-    statsEl,
-    overlay,
     setPrefabToolActive(active: boolean) {
       prefabToolActive = active;
-      dockPanel.hidden = true;
       if (!active) closePublishModal();
     },
     setAllowPublish(allow: boolean) {
@@ -485,7 +294,7 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
     isPlaceModeActive: () => prefabToolActive && mode === "place",
     setPlaceableDesigns(designs: DesignWire[]) {
       placeableDesigns = designs.filter((d) => d.kind === "object");
-      rebuildDesignList();
+      keepSelectedDesign();
     },
     getPlaceableDesigns: () => placeableDesigns,
     selectDesign(designId: string | null) {
@@ -497,7 +306,6 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
       } else {
         selectedDesignId = designId ?? placeableDesigns[0]!.id;
       }
-      syncDesignActiveStates();
       emitDesign();
       catalogChangeCb?.();
     },
@@ -517,13 +325,13 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
     onSaveCapturePreviewChange(cb) {
       saveCapturePreviewChangeCb = cb;
     },
+    getStats: () => statsText,
     updateStats(stats: PrefabCaptureStats | null) {
+      statsText = stats ? `${stats.footprintW}×${stats.footprintD} · ${stats.tileCount} tiles` : "";
       if (!stats) {
-        statsEl.textContent = "";
         setCapturePreview(null);
         return;
       }
-      statsEl.textContent = `${stats.footprintW}×${stats.footprintD} · ${stats.tileCount} tiles`;
       setCapturePreview(stats.previewDataUrl);
     },
     openPublishModal(bbox, previewDataUrl, onSubmit) {
@@ -534,7 +342,9 @@ export function createObjectPrefabAuthoringUi(): ObjectPrefabAuthoringUi {
       setPublishVisibility("private");
       errEl.hidden = true;
       setCapturePreview(previewDataUrl, { inModal: true });
-      overlay.hidden = false;
+      windowOpened("prefab-save", closePublishModal);
+      w.root.hidden = false;
+      w.pages.first();
     },
     closePublishModal,
     onPublishModalClose(cb) {

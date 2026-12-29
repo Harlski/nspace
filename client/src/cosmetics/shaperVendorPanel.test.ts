@@ -21,7 +21,7 @@ it("keeps the showcase selection through the first fetch and never substitutes a
     await vi.waitFor(() => expect(host.querySelector("h3")?.textContent).toBe("Emberheart"));
     panel.open("aura", "removed");
     await vi.waitFor(() => expect(host.textContent).toContain("unavailable"));
-    expect(host.querySelector(".shaper-vendor__btn--buy")).toBeNull();
+    expect(host.querySelector(".shaper-shop__buy")).toBeNull();
   } finally {
     panel.close();
   }

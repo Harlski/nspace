@@ -1,3 +1,5 @@
+import { forgetAccountMemory } from "./accountMemory.js";
+
 const STORAGE_KEY = "nspace_auth_v1";
 const STORAGE_ACCOUNTS_KEY = "nspace_auth_accounts_v1";
 
@@ -165,6 +167,7 @@ export function saveCachedSession(
 ): void {
   const trimmed = address.trim();
   if (!trimmed) return;
+  forgetAccountMemory();
   const resolvedNimiqPay = typeof nimiqPay === "boolean" ? nimiqPay : false;
   const next: CachedSessionEntry = {
     token,
@@ -192,6 +195,7 @@ export function saveCachedSession(
 export function removeCachedSession(address: string): void {
   const trimmed = address.trim();
   if (!trimmed) return;
+  forgetAccountMemory();
   const remaining = listCachedSessions().filter((e) => e.address !== trimmed);
   writeAccountEntries(remaining);
   const legacy = loadLegacyCachedSession();
@@ -210,6 +214,7 @@ export function removeCachedSession(address: string): void {
 }
 
 export function clearCachedSession(): void {
+  forgetAccountMemory();
   try {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(STORAGE_ACCOUNTS_KEY);

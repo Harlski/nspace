@@ -1,17 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { cachedFileRead } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import { isUsernameSetBanned } from "./moderationStore.js";
 import { canonicalUsername, usernameAssignmentError } from "./usernamePolicy.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const STORE_FILE = process.env.PLAYER_PROFILE_STORE_FILE
   ? path.resolve(process.env.PLAYER_PROFILE_STORE_FILE)
-  : path.join(__dirname, "..", "data", "player-profiles.json");
+  : path.join(DATA_FOLDER, "player-profiles.json");
 
 export const USERNAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const USERNAME_PROMPT_MAX_DEFERRALS = 5;

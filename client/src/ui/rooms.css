@@ -1,0 +1,462 @@
+/* The Rooms window (main.ts, `roomCreateForm.ts`) inside the shared frame (`window.css`). */
+.rooms-modal {
+  --gw-panel: 420px;
+}
+
+.rooms-modal--wide {
+  --gw-panel: 780px;
+}
+
+/* Side by side it keeps its height, whichever room or step is open. */
+.gw.rooms-modal--wide .gw__panel {
+  height: min(100%, 560px);
+}
+
+.rooms-modal [data-step][hidden],
+.rooms-modal [hidden] {
+  display: none;
+}
+
+.rooms-modal__main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rooms-modal--wide .rooms-modal__main {
+  flex-direction: row;
+}
+
+.gw.rooms-modal--wide .rooms-modal__list-pane {
+  flex: 0 0 44%;
+  padding-right: 8px;
+}
+
+.rooms-modal__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rooms-modal__pick-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  margin: 0 0 4px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #e9f1ff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rooms-modal__pick-btn:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.rooms-modal__pick-row--selected .rooms-modal__pick-btn {
+  border-color: rgba(96, 165, 250, 0.8);
+  background: rgba(59, 130, 246, 0.2);
+}
+
+.rooms-modal__pick-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rooms-modal__pick-meta {
+  flex: none;
+  color: #a9b4c6;
+  font-size: 12px;
+}
+
+/* New likes on a room of yours: a line of its own below the name. */
+.rooms-modal__pick-btn--news {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+
+.rooms-modal__pick-btn--news .rooms-modal__pick-name {
+  flex-basis: 0;
+}
+
+.rooms-modal__like-news {
+  flex: 0 0 100%;
+  color: #ffa64d;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* The room you are in, above the others: not a button, only its like is. */
+.rooms-modal__here {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 10px;
+  min-height: 42px;
+  margin: 0 0 4px;
+  padding: 0 0 0 11px;
+}
+
+.rooms-modal__here-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: #b6c1d4;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rooms-modal__empty {
+  padding: 20px 4px;
+  color: #a9b4c6;
+  font-size: 14px;
+  text-align: center;
+}
+
+/* --- The chosen room ---------------------------------------------------------------------- */
+.rooms-modal__room-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 16px;
+}
+
+.rooms-modal--wide .rooms-modal__room-pane {
+  padding-left: 8px;
+}
+
+.rooms-modal__preview-canvas-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 60px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #0b0f18;
+}
+
+/* A sheet is as high as what is in it, and the picture has no height of its own. */
+html.nspace-mobile-portrait .rooms-modal__preview-canvas-wrap {
+  flex: 1 1 210px;
+}
+
+.rooms-modal__preview-host {
+  position: absolute;
+  inset: 0;
+}
+
+/* The renderer only sets the drawing buffer size, in device pixels. */
+.rooms-modal__preview-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.rooms-modal__preview-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 12px;
+  color: #a9b4c6;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.rooms-modal__preview-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.rooms-modal__preview-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: #f1f5ff;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* As a step of its own the name is in the head already. */
+.rooms-modal:not(.rooms-modal--wide) .rooms-modal__preview-title {
+  display: none;
+}
+
+.rooms-modal__preview-meta {
+  flex: 1 1 auto;
+  margin: 0;
+  color: #b6c1d4;
+  font-size: 13px;
+}
+
+.rooms-modal__preview-meta-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.rooms-modal__preview-meta-icon {
+  flex: none;
+}
+
+button.rooms-modal__preview-like {
+  min-height: 36px;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #e9f1ff;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.rooms-modal__preview-like:hover {
+  background: rgba(148, 163, 184, 0.24);
+}
+
+.rooms-modal__preview-like.is-active {
+  border-color: rgba(96, 165, 250, 0.7);
+  background: rgba(59, 130, 246, 0.25);
+}
+
+.rooms-modal__preview-owner {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.rooms-modal__preview-owner:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.rooms-modal__preview-owner-ident {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+
+/* --- Code, settings, delete ---------------------------------------------------------------- */
+.rooms-modal__form {
+  color: #dbe3ee;
+}
+
+.rooms-modal :is(.rooms-modal__label, .room-create__label) {
+  display: block;
+  margin: 0 0 10px;
+  color: #b6c1d4;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rooms-modal :is(.rooms-modal__label, .room-create__label) > input {
+  margin-top: 4px;
+}
+
+.rooms-modal__check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.rooms-modal__check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: #38bdf8;
+}
+
+.rooms-modal__input--code {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rooms-modal__input--code::placeholder {
+  letter-spacing: 0.08em;
+}
+
+.rooms-modal__status {
+  margin: 8px 0;
+  color: #93c5fd;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.rooms-modal__status--error {
+  color: #fca5a5;
+}
+
+.rooms-modal__note {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.rooms-modal__delete-word {
+  color: #fca5a5;
+}
+
+/* --- A new room --------------------------------------------------------------------------- */
+.room-create {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rooms-modal--wide .room-create {
+  flex-direction: row;
+}
+
+/* The picture of the size is for screens with room for it. */
+.room-create__preview {
+  display: none;
+}
+
+.rooms-modal--wide .room-create__preview {
+  position: relative;
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 16px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 45%, #1b2436, #0c111c 75%);
+}
+
+.rooms-modal--wide .room-create__form {
+  flex: 0 0 50%;
+}
+
+.room-create__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.room-create__stat {
+  position: absolute;
+  bottom: 12px;
+  left: 16px;
+  margin: 0;
+  color: #f1f5ff;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-create__presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.room-create__preset {
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #e9f1ff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.room-create__preset span {
+  display: block;
+  margin-top: 1px;
+  color: #a9b4c6;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.room-create__preset:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.room-create__preset[aria-pressed="true"] {
+  border-color: #60a5fa;
+  background: rgba(59, 130, 246, 0.22);
+}
+
+.room-create__side {
+  display: grid;
+  grid-template-columns: 52px 1fr 68px;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+}
+
+.room-create__side .room-create__label {
+  margin: 0;
+}
+
+.room-create__range {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  accent-color: #60a5fa;
+  cursor: pointer;
+}
+
+.room-create__side .room-create__number {
+  height: 38px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-create__number::-webkit-inner-spin-button,
+.room-create__number::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.room-create__note {
+  margin: 6px 0 0;
+  color: #a9b4c6;
+  font-size: 13px;
+  line-height: 1.45;
+}

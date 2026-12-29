@@ -1,5 +1,6 @@
-/** Total visible lifetime for one Achievement Unlock Celebration (8s). */
-export const ACHIEVEMENT_CELEBRATION_DURATION_MS = 8000;
+/** How long one Achievement Unlock Celebration shows: yours a little longer than anybody else's. */
+export const ACHIEVEMENT_CELEBRATION_OWN_MS = 3200;
+export const ACHIEVEMENT_CELEBRATION_OTHERS_MS = 1200;
 
 /** Delay between staggered celebration pops on the same avatar when several unlock at once. */
 export const ACHIEVEMENT_CELEBRATION_STAGGER_MS = 1200;

@@ -1,7 +1,15 @@
 import { windowClosed, windowOpened } from "../ui/oneWindow.js";
-import { fetchMyAchievements, type AchievementProgress, type AchievementUnlockMessage } from "./api.js";
+import { quietRefresh } from "../ui/quietRefresh.js";
+import {
+  fetchMyAchievements,
+  lastKnownAchievements,
+  type AchievementMeResponse,
+  type AchievementProgress,
+  type AchievementUnlockMessage,
+} from "./api.js";
 import { hydratePresetSwatches, presetSwatchMarkup } from "../cosmetics/presetSwatch.js";
-import type { OverlayBackStack } from "../ui/overlayBackStack.js";
+import { gameWindow } from "../ui/window.js";
+import "./achievements.css";
 import {
   localizedAchievementDescription,
   localizedAchievementTitle,
@@ -9,16 +17,14 @@ import {
 import {
   SUMMARY_VIEW_ID,
   achievementsForCategory,
-  orderedCategories,
   overallProgress,
   playerLevelProgress,
   progressPercent,
   recentCompletedAchievements,
   type AchievementViewId,
   viewTitle,
-  categoryProgress,
   isAchievementVisibleInView,
-  syncDerivedAchievementProgress,
+  withUnlock,
   navRows,
   type AchievementNavRow,
   temporarilyUnavailableLabel,
@@ -88,7 +94,7 @@ function renderAchievementRow(
       : "";
   const tag = opts?.clickable ? "button" : "div";
   const typeAttr = opts?.clickable ? ' type="button"' : "";
-  const dataAttr = ` data-achievement-id="${esc(a.achievementId)}"${
+  const dataAttr = ` data-key="${esc(a.achievementId)}" data-achievement-id="${esc(a.achievementId)}"${
     opts?.clickable ? ` data-achievement-category="${esc(a.category)}"` : ""
   }`;
   const rowClass = `achievement-panel__row${a.completed ? " achievement-panel__row--done" : ""}${
@@ -105,8 +111,10 @@ function renderAchievementRow(
       </div>
       <p class="achievement-panel__desc">${esc(localizedAchievementDescription(a.achievementId, a.description))}</p>
       ${reward}
-      <div class="achievement-panel__progress" aria-hidden="true"><div class="achievement-panel__progress-fill" style="width:${pct}%"></div></div>
-      ${status}
+      <div class="achievement-panel__row-foot">
+        <div class="achievement-panel__progress" aria-hidden="true"><div class="achievement-panel__progress-fill" style="width:${pct}%"></div></div>
+        ${status}
+      </div>
     </div>
     <span class="achievement-panel__points">${a.points} AP</span>
   </${tag}>`;
@@ -127,59 +135,21 @@ export type AchievementPanel = {
   applyUnlock: (unlock: AchievementUnlockMessage) => void;
 };
 
+/** Level, what was earned last and the categories; a category opens as a step of its own. */
 export function createAchievementPanel(
   parent: HTMLElement,
-  opts?: { overlayBack?: OverlayBackStack }
+  opts?: {
+    /** The list is shown as it was last time, and a newer one could not be had. */
+    onRefreshFailed?: () => void;
+  }
 ): AchievementPanel {
-  const root = document.createElement("div");
-  root.className = "achievement-panel";
-  root.hidden = true;
-  root.setAttribute("aria-hidden", "true");
-  root.innerHTML = `
-    <button type="button" class="achievement-panel__backdrop" aria-label="Close achievements"></button>
-    <div class="achievement-panel__dialog" role="dialog" aria-modal="true" aria-labelledby="achievement-panel-title">
-      <button type="button" class="achievement-panel__close" aria-label="Close">×</button>
-      <header class="achievement-panel__header">
-        <div class="achievement-panel__header-main">
-          <h2 id="achievement-panel-title" class="achievement-panel__title-main">Achievements</h2>
-          <p class="achievement-panel__points-total" id="achievementPanelPointsTotal"></p>
-        </div>
-      </header>
-      <div class="achievement-panel__layout">
-        <nav class="achievement-panel__nav achievement-panel__nav--sidebar" aria-label="Achievement categories">
-          <ul class="achievement-panel__nav-list" id="achievementPanelNavSidebar"></ul>
-        </nav>
-        <div class="achievement-panel__content" id="achievementPanelContent"></div>
-      </div>
-      <div class="achievement-panel__dropup">
-        <button type="button" class="achievement-panel__dropup-trigger" id="achievementPanelDropupTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="achievementPanelDropupMenu"></button>
-        <div class="achievement-panel__dropup-menu" id="achievementPanelDropupMenu" role="listbox" hidden></div>
-      </div>
-    </div>
-  `;
-  parent.appendChild(root);
-
-  const backdrop = root.querySelector(
-    ".achievement-panel__backdrop"
-  ) as HTMLButtonElement;
-  const closeBtn = root.querySelector(
-    ".achievement-panel__close"
-  ) as HTMLButtonElement;
-  const contentEl = root.querySelector(
-    "#achievementPanelContent"
-  ) as HTMLElement;
-  const pointsEl = root.querySelector(
-    "#achievementPanelPointsTotal"
-  ) as HTMLElement;
-  const navSidebar = root.querySelector(
-    "#achievementPanelNavSidebar"
-  ) as HTMLUListElement;
-  const dropupTrigger = root.querySelector(
-    "#achievementPanelDropupTrigger"
-  ) as HTMLButtonElement;
-  const dropupMenu = root.querySelector(
-    "#achievementPanelDropupMenu"
-  ) as HTMLElement;
+  const { root, head, body: contentEl, pages } = gameWindow({
+    parent,
+    id: "achievements",
+    className: "achievement-panel",
+    onClose: () => close(),
+    onBack,
+  });
 
   let openState = false;
   let loadGen = 0;
@@ -187,26 +157,8 @@ export function createAchievementPanel(
   let achievements: AchievementProgress[] = [];
   let totalPoints = 0;
   let viewId: AchievementViewId = SUMMARY_VIEW_ID;
-  let dropupOpen = false;
   /** Unlocks waiting for a glow until their row appears in the active view. */
   const pendingUnlockHighlights = new Set<string>();
-
-  const sheetMql = window.matchMedia("(max-width: 560px)");
-  const applySheetMode = (): void => {
-    const sheet =
-      sheetMql.matches ||
-      document.documentElement.classList.contains("nspace-mobile-play-host");
-    root.classList.toggle("achievement-panel--sheet", sheet);
-  };
-  applySheetMode();
-  sheetMql.addEventListener("change", applySheetMode);
-
-  function setDropupOpen(next: boolean): void {
-    dropupOpen = next;
-    dropupMenu.hidden = !next;
-    dropupTrigger.setAttribute("aria-expanded", next ? "true" : "false");
-    root.classList.toggle("achievement-panel--dropup-open", next);
-  }
 
   function isAchievementVisibleInCurrentView(achievementId: string): boolean {
     return isAchievementVisibleInView(achievements, viewId, achievementId);
@@ -222,7 +174,7 @@ export function createAchievementPanel(
       // Force reflow so repeated unlocks retrigger the animation.
       void row.offsetWidth;
       row.classList.add("achievement-panel__row--just-unlocked");
-      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      pages.show(row);
       row.addEventListener(
         "animationend",
         () => {
@@ -245,15 +197,18 @@ export function createAchievementPanel(
 
   function selectView(next: AchievementViewId): void {
     viewId = next;
-    setDropupOpen(false);
     render();
+    pages.first();
   }
 
-  function setPointsHeader(points: number): void {
-    totalPoints = points;
-    const level = playerLevelProgress(points).level;
-    pointsEl.textContent = `Level ${level} · ${points.toLocaleString()} achievement points`;
+  function onBack(): boolean {
+    if (viewId === SUMMARY_VIEW_ID) return false;
+    const from = viewId;
+    selectView(SUMMARY_VIEW_ID);
+    contentEl.querySelector<HTMLElement>(`[data-achievement-view="${CSS.escape(from)}"]`)?.focus();
+    return true;
   }
+
 
   function renderSummary(): string {
     const recent = recentCompletedAchievements(achievements);
@@ -267,143 +222,62 @@ export function createAchievementPanel(
             )
             .join("")}</ul>`
         : `<p class="achievement-panel__empty">Complete achievements to see them here.</p>`;
-    const categoryBars = orderedCategories(achievements)
-      .map((cat) => {
-        const p = categoryProgress(achievements, cat);
-        return `<li class="achievement-panel__overview-cat">
-          <button type="button" class="achievement-panel__overview-cat-btn" data-achievement-view="${esc(cat)}">
-            <span class="achievement-panel__overview-cat-label">${esc(viewTitle(cat))}</span>
-            <span class="achievement-panel__overview-cat-count">${p.earned} / ${p.total}</span>
-            ${renderProgressBar(p.earned, p.total)}
-          </button>
-        </li>`;
-      })
-      .join("");
-    return `<div class="achievement-panel__view achievement-panel__view--summary">
-      <section class="achievement-panel__section">
-        <h3 class="achievement-panel__section-title">Player Level</h3>
-        <div class="achievement-panel__overview-total">
-          <div class="achievement-panel__overview-total-head">
-            <span>Level ${levelProg.level}</span>
-            <span>${levelProg.pointsIntoLevel} / ${levelProg.pointsPerLevel} achievement points to Level ${levelProg.level + 1}</span>
-          </div>
-          ${renderProgressBar(levelProg.pointsIntoLevel, levelProg.pointsPerLevel)}
+    // The first one is this summary itself.
+    const categories = navRows(achievements).slice(1).map(renderNavRow).join("");
+    return `<section class="achievement-panel__section">
+        <div class="achievement-panel__overview-total-head">
+          <strong>Level ${levelProg.level}</strong>
+          <span>${levelProg.pointsIntoLevel} / ${levelProg.pointsPerLevel} points to Level ${levelProg.level + 1}</span>
         </div>
+        ${renderProgressBar(levelProg.pointsIntoLevel, levelProg.pointsPerLevel)}
+        <p class="achievement-panel__overall">${overall.earned} of ${overall.total} achievements earned</p>
       </section>
+      <ul class="achievement-panel__cats" aria-label="Categories">${categories}</ul>
       <section class="achievement-panel__section">
         <h3 class="achievement-panel__section-title">Recent achievements</h3>
         ${recentHtml}
-      </section>
-      <section class="achievement-panel__section">
-        <h3 class="achievement-panel__section-title">Progress overview</h3>
-        <div class="achievement-panel__overview-total">
-          <div class="achievement-panel__overview-total-head">
-            <span>Achievements earned</span>
-            <span>${overall.earned} / ${overall.total}</span>
-          </div>
-          ${renderProgressBar(overall.earned, overall.total)}
-        </div>
-        <ul class="achievement-panel__overview-cats">${categoryBars}</ul>
-      </section>
-    </div>`;
+      </section>`;
   }
 
   function renderCategory(category: string): string {
     const rows = achievementsForCategory(achievements, category);
-    return `<div class="achievement-panel__view achievement-panel__view--category">
-      <h3 class="achievement-panel__view-heading">${esc(viewTitle(category))}</h3>
-      <ul class="achievement-panel__list">${rows.map((a) => renderAchievementRow(a)).join("")}</ul>
-    </div>`;
+    return `<ul class="achievement-panel__list">${rows.map((a) => renderAchievementRow(a)).join("")}</ul>`;
   }
 
   function renderNavRow(row: AchievementNavRow): string {
     if (row.kind === "group-header") {
-      return `<li class="achievement-panel__nav-group"><span class="achievement-panel__nav-group-label">${esc(row.label)}</span></li>`;
+      return `<li class="achievement-panel__cat-group" data-key="${esc(row.label)}" data-page-heading>${esc(row.label)}</li>`;
     }
-    const active = row.id === viewId;
-    const nested = row.nested ? " achievement-panel__nav-btn--nested" : "";
-    return `<li><button type="button" class="achievement-panel__nav-btn${nested}${active ? " is-active" : ""}" data-achievement-view="${esc(row.id)}" role="option" aria-selected="${active}">
-      <span class="achievement-panel__nav-label">${esc(row.label)}</span>
-      <span class="achievement-panel__nav-count">${row.earned} / ${row.total}</span>
+    return `<li data-key="${esc(row.id)}"><button type="button" class="achievement-panel__cat" data-achievement-view="${esc(row.id)}">
+      <span class="achievement-panel__cat-label">${esc(row.label)}</span>
+      <span class="achievement-panel__cat-count">${row.earned} / ${row.total}</span>
+      ${renderProgressBar(row.earned, row.total)}
     </button></li>`;
   }
 
-  function render(): void {
-    const rows = navRows(achievements);
-    navSidebar.innerHTML = rows.map(renderNavRow).join("");
-    dropupTrigger.textContent = viewTitle(viewId);
-    dropupMenu.innerHTML = rows.map(renderNavRow).join("");
-    contentEl.innerHTML =
-      viewId === SUMMARY_VIEW_ID
-        ? renderSummary()
-        : renderCategory(viewId);
-    hydratePresetSwatches(contentEl);
+  /** `quietly`: newer numbers for the view that is already there. */
+  function render(quietly = false): void {
+    head.title.textContent = viewId === SUMMARY_VIEW_ID ? "Achievements" : viewTitle(viewId);
+    head.back.hidden = viewId === SUMMARY_VIEW_ID;
+    const next = document.createElement("div");
+    next.innerHTML = viewId === SUMMARY_VIEW_ID ? renderSummary() : renderCategory(viewId);
+    hydratePresetSwatches(next);
+    if (quietly) quietRefresh(contentEl, [...next.childNodes]);
+    else contentEl.replaceChildren(...next.childNodes);
     flushPendingUnlockHighlights();
   }
 
-  function bindContentEvents(): void {
-    contentEl.addEventListener("click", (e) => {
-      const t = e.target;
-      if (!(t instanceof Element)) return;
-      const viewBtn = t.closest<HTMLElement>("[data-achievement-view]");
-      if (viewBtn?.dataset.achievementView) {
-        selectView(viewBtn.dataset.achievementView);
-        return;
-      }
-      const catBtn = t.closest<HTMLElement>("[data-achievement-category]");
-      if (catBtn?.dataset.achievementCategory) {
-        selectView(catBtn.dataset.achievementCategory);
-      }
-    });
-  }
-
-  function bindNavEvents(): void {
-    const onNavClick = (e: Event): void => {
-      const t = e.target;
-      if (!(t instanceof Element)) return;
-      const btn = t.closest<HTMLButtonElement>("[data-achievement-view]");
-      if (!btn?.dataset.achievementView) return;
-      selectView(btn.dataset.achievementView);
-    };
-    navSidebar.addEventListener("click", onNavClick);
-    dropupMenu.addEventListener("click", onNavClick);
-  }
-
-  bindContentEvents();
-  bindNavEvents();
-
-  dropupTrigger.addEventListener("click", () => {
-    setDropupOpen(!dropupOpen);
+  contentEl.addEventListener("click", (e) => {
+    if (!(e.target instanceof Element)) return;
+    const to = e.target.closest<HTMLElement>("[data-achievement-view], [data-achievement-category]")?.dataset;
+    const next = to?.achievementView ?? to?.achievementCategory;
+    if (next) selectView(next);
   });
 
-  backdrop.addEventListener("click", () => {
-    if (dropupOpen) {
-      setDropupOpen(false);
-      return;
-    }
-    close();
-  });
-
-  function mergeUnlockOptimistic(unlock: AchievementUnlockMessage): void {
-    setPointsHeader(unlock.totalPoints);
-    const idx = achievements.findIndex(
-      (a) => a.achievementId === unlock.achievementId
-    );
-    if (idx >= 0) {
-      const prev = achievements[idx]!;
-      achievements[idx] = {
-        ...prev,
-        title: unlock.title,
-        description: unlock.description,
-        points: unlock.points,
-        completed: true,
-        completedAt: new Date().toISOString(),
-        progress: prev.threshold,
-        rewardDisplayName:
-          unlock.rewardDisplayName ?? prev.rewardDisplayName,
-      };
-    }
-    achievements = syncDerivedAchievementProgress(achievements);
+  function show(known: Pick<AchievementMeResponse, "totalPoints" | "achievements">, quietly = false): void {
+    achievements = known.achievements;
+    totalPoints = known.totalPoints;
+    render(quietly);
   }
 
   async function refreshAchievementsWhileOpen(): Promise<void> {
@@ -411,84 +285,51 @@ export function createAchievementPanel(
     const gen = ++refreshGen;
     const payload = await fetchMyAchievements({ force: true });
     if (!openState || gen !== refreshGen) return;
-    if (!payload) return;
-    achievements = payload.achievements;
-    setPointsHeader(payload.totalPoints);
-    render();
+    if (payload) show(payload, true);
   }
 
   function applyUnlock(unlock: AchievementUnlockMessage): void {
     pendingUnlockHighlights.add(unlock.achievementId);
     if (!openState) return;
-    mergeUnlockOptimistic(unlock);
-    render();
+    show(withUnlock({ achievements }, unlock), true);
     void refreshAchievementsWhileOpen();
   }
 
-  function handleDismissLayer(): boolean {
-    if (dropupOpen) {
-      setDropupOpen(false);
-      return true;
-    }
-    return false;
-  }
-
-  function close(fromHistory = false): void {
+  function close(): void {
     if (!openState) return;
     openState = false;
     windowClosed("achievements");
-    setDropupOpen(false);
     root.hidden = true;
-    root.setAttribute("aria-hidden", "true");
-    if (!fromHistory && opts?.overlayBack?.isOpen("achievements")) {
-      opts.overlayBack.dismiss("achievements");
-    }
   }
 
   async function open(): Promise<void> {
-    if (!openState) {
-      windowOpened("achievements", close);
-      opts?.overlayBack?.push("achievements", () => {
-        if (handleDismissLayer()) return true;
-        close(true);
-        return false;
-      });
-    }
+    if (!openState) windowOpened("achievements", close);
     openState = true;
     viewId = SUMMARY_VIEW_ID;
     root.hidden = false;
-    root.setAttribute("aria-hidden", "false");
-    applySheetMode();
-    contentEl.innerHTML =
-      '<p class="achievement-panel__loading">Loading achievements…</p>';
-    pointsEl.textContent = "";
-    navSidebar.replaceChildren();
-    dropupMenu.replaceChildren();
+    head.close.focus({ preventScroll: true });
+    const known = lastKnownAchievements();
+    if (known) {
+      show(known);
+    } else {
+      head.title.textContent = "Achievements";
+      head.back.hidden = true;
+      contentEl.innerHTML =
+        '<p class="achievement-panel__loading">Loading achievements…</p>';
+    }
+    pages.first();
     const gen = ++loadGen;
     const payload = await fetchMyAchievements();
     if (!openState || gen !== loadGen) return;
-    if (!payload) {
+    if (payload) {
+      if (payload !== known) show(payload, known !== null);
+    } else if (known) {
+      opts?.onRefreshFailed?.();
+    } else {
       contentEl.innerHTML =
         '<p class="achievement-panel__error">Could not load achievements.</p>';
-      return;
     }
-    achievements = payload.achievements;
-    setPointsHeader(payload.totalPoints);
-    render();
-    closeBtn.focus({ preventScroll: true });
   }
-
-  closeBtn.addEventListener("click", () => close());
-  root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (dropupOpen) {
-        e.preventDefault();
-        setDropupOpen(false);
-        return;
-      }
-      close();
-    }
-  });
 
   return {
     root,

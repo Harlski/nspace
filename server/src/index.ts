@@ -14,6 +14,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { gzip } from "node:zlib";
 import { createNonce, consumeNonce, verifySession, isGuestSession } from "./auth.js";
 import { answerAsyncErrors } from "./asyncRoutes.js";
+import { gameSocketLogin, pickGameProtocol } from "./gameSocketLogin.js";
 import { registerQrPayLoginRoutes } from "./qrPayLoginRoutes.js";
 import { buildQrPayLoginDeepLink } from "./qrPayLogin.js";
 import { resolvePublicBaseUrl } from "./publicBaseUrl.js";
@@ -60,7 +61,7 @@ import {
   flushPlayerLastSessionSync,
   listRecentSessionAddresses,
 } from "./playerLastSessionStore.js";
-import { flushLoginStreaksSync } from "./loginStreakStore.js";
+import { flushLoginStreaksSync, getVisitDaysForWallet } from "./loginStreakStore.js";
 import {
   addClient,
   claimAccountForWindow,
@@ -101,6 +102,7 @@ import {
   setRoomLand,
   applyLandMode,
   connectedFeaturesChanged,
+  applyPlayerBlocksSetting,
   getLandLateOrders,
   isClosedLand,
   markLandOrderRefunded,
@@ -111,6 +113,7 @@ import {
   connectedSessionIds,
   getWalletCurrentRoomId,
   canPreviewRoomLayout,
+  rememberEveryPlace,
   resolveResumeLogin,
   setDirectInvitePublicBaseUrl,
   liveRoomIds,
@@ -188,6 +191,7 @@ import {
   normalizeBackgroundNeutralPatch,
   normalizeBuilderAddressesPatch,
   normalizeOwnerAddressPatch,
+  type RoomBackgroundNeutral,
   getDynamicRoomLand,
   updateDynamicRoomMetadata,
 } from "./roomRegistry.js";
@@ -237,6 +241,7 @@ import { startRetention } from "./replay/retention.js";
 import { registerReviewRoutes } from "./replay/reviewRoutes.js";
 import { deviceFromUserAgent } from "./replayCapture.js";
 import { reportBotScript } from "./roomBots.js";
+import { buildUndoMode, forgetAllUndoSteps } from "./buildUndo.js";
 import { LAND_ROOM_ID, changePricing, landMode, landModeFromEnv, type LandMode } from "./land/index.js";
 import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
@@ -445,10 +450,11 @@ import {
   getLandDefaults,
   parseShaperModeSetting,
   type LandModeSetting,
+  type BuildUndoModeSetting,
   type ShaperModeSetting,
   getMembershipModeSetting,
   CONNECTED_MODES,
-  REPLAY_SWITCHES,
+  PLAIN_SWITCHES,
 } from "./adminRuntimeSettingsStore.js";
 import {
   canEnterShaper,
@@ -531,6 +537,7 @@ import {
 } from "./adminPlayerOps.js";
 import { listRoomsOwnedBy } from "./roomRegistry.js";
 import { nimiqIdenticonDataUrl } from "./nimiqIdenticonServer.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
 function analyticsDayStartUtcMs(dayStr: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayStr.trim());
@@ -579,7 +586,7 @@ refuseIfDamaged("rooms.json", "unlock-pad-grants.json");
 connectedDb(); // Not earlier, because .env can move it. A file that cannot be used stops the start here.
 const SWARM_ERROR_LOG_PATH =
   process.env.SWARM_ERROR_LOG_PATH ??
-  path.join(__dirname, "../data/swarm-errors.log");
+  path.join(DATA_FOLDER, "swarm-errors.log");
 installSwarmErrorForwarder(SWARM_ERROR_LOG_PATH);
 
 const PORT = process.env.PORT === "0" ? 0 : Number(process.env.PORT) || 3001;
@@ -928,8 +935,9 @@ app.get("/api/player-profile/:address", (req, res) => {
     pub.achievementPoints = achievementSummary.totalPoints;
     pub.playerLevel = playerLevelFromPoints(achievementSummary.totalPoints);
     pub.achievementHighlights = achievementSummary.recentHighlights;
-    // Daily Earn Allowance remaining is private to the subject wallet only.
+    // Daily Earn Allowance remaining and the visits are private to the subject wallet only.
     if (isSelfProfile) {
+      pub.visits = getVisitDaysForWallet(addr);
       const earn = peekDailyEarnRemaining({
         wallet: addr,
         achievementPoints: achievementSummary.totalPoints,
@@ -3094,6 +3102,7 @@ app.get("/api/admin/settings", requireSystemAdminWallet, (_req, res) => {
     ...getAdminRuntimeSettings(),
     ...shaperSettingsWire(),
     ...landSettingsWire(),
+    buildUndoModeEffective: buildUndoMode(),
     streamObserverEnvConfigured: streamObserverEnvConfigured(),
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
     tutorialEnvEnabled: isTutorialEnvEnabled(),
@@ -3117,14 +3126,17 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     friendsMode?: ShaperModeSetting;
     homesMode?: ShaperModeSetting;
     coursesMode?: ShaperModeSetting;
+    atlasMode?: ShaperModeSetting;
+    buildUndoMode?: BuildUndoModeSetting;
     publicRoomsHallEnabled?: boolean;
     holidayMode?: HolidayModeSetting;
     dayNightMode?: DayNightModeSetting;
     roomRecordingEnabled?: boolean;
     playTraceEnabled?: boolean;
     aiReviewEnabled?: boolean;
+    playerBlocksEnabled?: boolean;
   } = {};
-  for (const key of REPLAY_SWITCHES) {
+  for (const key of PLAIN_SWITCHES) {
     if (body && Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key] === true;
   }
   if (
@@ -3195,6 +3207,14 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     }
     patch[key] = mode;
   }
+  if (body && Object.prototype.hasOwnProperty.call(body, "buildUndoMode")) {
+    const mode = parseShaperModeSetting(body.buildUndoMode);
+    if (!mode) {
+      res.status(400).json({ error: "invalid_build_undo_mode" });
+      return;
+    }
+    patch.buildUndoMode = mode;
+  }
   if (body && Object.prototype.hasOwnProperty.call(body, "holidayMode")) {
     const mode = parseHolidayModeSetting(body.holidayMode);
     if (!mode) {
@@ -3218,6 +3238,8 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
   if (patch.publicRoomsHallEnabled !== undefined) applyPublicRoomsHallSetting();
   if (patch.landMode !== undefined) applyLandMode();
   if (CONNECTED_MODES.some((key) => patch[key] !== undefined)) connectedFeaturesChanged();
+  if (patch.buildUndoMode !== undefined) forgetAllUndoSteps();
+  if (patch.playerBlocksEnabled !== undefined) applyPlayerBlocksSetting();
   if (patch.holidayMode !== undefined) syncHolidayState();
   if (patch.dayNightMode !== undefined) syncDayNightState();
   let shaperMoved = 0;
@@ -3232,6 +3254,7 @@ app.put("/api/admin/settings", requireSystemAdminWallet, (req, res) => {
     ...next,
     ...shaperSettingsWire(),
     ...landSettingsWire(),
+    buildUndoModeEffective: buildUndoMode(),
     shaperMoved,
     streamObserverEnvConfigured: streamObserverEnvConfigured(),
     streamObserverAllowlistConfigured: streamObserverAllowlistConfigured(),
@@ -3696,7 +3719,7 @@ app.put("/api/admin/rooms/:id", requireSystemAdminWallet, (req, res) => {
     displayName?: string;
     isPublic?: boolean;
     backgroundHueDeg?: number | null;
-    backgroundNeutral?: "black" | "white" | "gray" | null;
+    backgroundNeutral?: RoomBackgroundNeutral | null;
     joinSpawn?: { x: number; z: number } | null;
     builderAddresses?: string[];
     ownerAddress?: string;
@@ -4820,6 +4843,7 @@ const wss = new WebSocketServer({
   path: "/ws",
   // Closes that connection with 1009.
   maxPayload: MAX_CLIENT_MESSAGE_BYTES,
+  handleProtocols: pickGameProtocol,
   // Only whole-room messages are big enough to compress: the Commons is about 4 MB as JSON, which
   // took seconds to download on a normal connection. zlib runs off the game thread.
   perMessageDeflate: {
@@ -4874,20 +4898,77 @@ wss.on("connection", (ws, req) => {
   // Without a listener, data that is not valid WebSocket traffic ends the process. The socket closes itself.
   ws.on("error", (err) => console.warn("[ws] connection error:", err.message));
   const started = performance.now();
-  handleGameConnection(ws, req);
+  if (isEntrySocket(req)) waitForEnter(ws, req);
+  else handleGameConnection(ws, req);
   reportSlowWork("client join", started);
 });
 
-function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
-  const url = new URL(req.url || "", "http://localhost");
-  const token = url.searchParams.get("token") || "";
+// Opened by a player who is about to go in, before their game has started (`waitForEnter`).
+const handlesGamePath = wss.shouldHandle.bind(wss);
+wss.shouldHandle = (req) => handlesGamePath(req) || isEntrySocket(req);
+
+function isEntrySocket(req: IncomingMessage): boolean {
+  return (req.url ?? "").split("?")[0] === "/ws/enter";
+}
+
+/** Longer than any start of the game after its files have arrived. */
+const ENTER_WAIT_MS = 30_000;
+/** Close code: nobody went in through this socket. The client opens an ordinary one instead. */
+const WS_NOT_ENTERED = 4011;
+/** One for each account, so that nobody can collect them. */
+const entrySockets = new Map<string, WebSocket>();
+
+/**
+ * Checks the session and then only waits, so that the connection is there by the time the
+ * player's game is. The player is nowhere yet: nobody sees them, nothing is counted, and their
+ * other window plays on. Going in starts with `enter`, which brings the query that `/ws` takes.
+ */
+function waitForEnter(ws: WebSocket, req: IncomingMessage): void {
+  let account: string;
+  try {
+    account = verifySession(gameSocketLogin(req), jwtSecret).sub;
+  } catch {
+    ws.close(4001, "unauthorized");
+    return;
+  }
+  const giveUp = (): void => ws.close(WS_NOT_ENTERED, "not_entered");
+  entrySockets.get(account)?.close(WS_NOT_ENTERED, "not_entered");
+  entrySockets.set(account, ws);
+  const timer = setTimeout(giveUp, ENTER_WAIT_MS);
+  const done = (): void => {
+    clearTimeout(timer);
+    if (entrySockets.get(account) === ws) entrySockets.delete(account);
+  };
+  ws.once("close", done);
+  ws.once("message", (raw) => {
+    // Sent before the client heard that this socket was given up: it is opening another one.
+    if (ws.readyState !== ws.OPEN) return;
+    done();
+    let msg: { type?: unknown; query?: unknown } | null = null;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      /* Closed below. */
+    }
+    if (msg?.type !== "enter" || typeof msg.query !== "string") {
+      giveUp();
+      return;
+    }
+    const started = performance.now();
+    handleGameConnection(ws, req, `/ws?${msg.query}`);
+    reportSlowWork("client join", started);
+  });
+}
+
+function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.url): void {
+  const url = new URL(reqUrl || "", "http://localhost");
   let address: string;
   let sessionNimiqPay = false;
   let guestDisplayName: string | undefined;
   let guestId: string | undefined;
   let guestInviteSlug: string | undefined;
   try {
-    const payload = verifySession(token, jwtSecret);
+    const payload = verifySession(gameSocketLogin(req), jwtSecret);
     address = payload.sub;
     sessionNimiqPay = payload.nimiqPay === true;
     if (isGuestSession(payload)) {
@@ -4940,7 +5021,7 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage): void {
   if (resumeSession && !streamRequested && !targetIsPlaySpace) {
     const resolved = resolveResumeLogin(address);
     roomId = resolved.roomId;
-    spawnHint = { x: resolved.spawn.x, z: resolved.spawn.z };
+    spawnHint = resolved.fresh ? undefined : { x: resolved.spawn.x, z: resolved.spawn.z };
     explorationDoorSpawn = false;
   }
   // Guest confinement: a guest may only ever connect into their own Play Space. Any other
@@ -5076,6 +5157,7 @@ function shutdown(signal: string): void {
   }
   console.log(`\n${signal} - flushing world state…`);
   closeGoldRooms();
+  rememberEveryPlace();
   flushPersistWorldStateSync();
   flushPendingProgress();
   flushEventLogSync();

@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 /** Same cap as public chat lines in rooms.ts. */
 export const CHAT_SUBSTITUTION_MAX_LEN = 256;
@@ -58,7 +56,7 @@ type StoreFile = { substitutions: ChatSubstitution[] };
 function storeFilePath(): string {
   return process.env.CHAT_SUBSTITUTION_STORE_FILE
     ? path.resolve(process.env.CHAT_SUBSTITUTION_STORE_FILE)
-    : path.join(__dirname, "..", "data", "chat-substitutions.json");
+    : path.join(DATA_FOLDER, "chat-substitutions.json");
 }
 
 function ensureDir(): void {

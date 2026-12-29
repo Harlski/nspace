@@ -1,4 +1,6 @@
 import { Game } from "../game/Game.js";
+import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 
 /** Same-room bidirectional pair sentinel (matches build dock / server pair configure). */
 export const TELEPORTER_PAIR_ROOM_VALUE = "__THIS_ROOM_PAIR__";
@@ -97,70 +99,45 @@ async function runTeleporterDestinationPicker(
   const base = (opts.apiBase ?? "").replace(/\/$/, "");
   const currentRoomId = normalizeId(opts.currentRoomId);
 
-  const backdrop = document.createElement("div");
-  backdrop.className = "teleporter-dest-preview-overlay";
-  backdrop.setAttribute("role", "presentation");
-
-  const dlg = document.createElement("div");
-  dlg.className = "teleporter-dest-preview-dialog";
-  dlg.setAttribute("role", "dialog");
-  dlg.setAttribute("aria-modal", "true");
-  dlg.setAttribute("aria-labelledby", "tp-dest-preview-title");
-  dlg.innerHTML = `
-    <div class="teleporter-dest-preview-dialog__head">
-      <h2 class="teleporter-dest-preview-dialog__title" id="tp-dest-preview-title">Set destination</h2>
-      <button type="button" class="teleporter-dest-preview-dialog__close" aria-label="Close">×</button>
-    </div>
-    <label class="teleporter-dest-preview-dialog__room-label">
-      <span class="teleporter-dest-preview-dialog__room-label-text">Destination room</span>
-      <select id="tp-dest-room-select" class="teleporter-dest-preview-dialog__room-select" aria-label="Destination room"></select>
-    </label>
-    <p class="teleporter-dest-preview-dialog__hint">Click a walkable floor tile. Teal ring = Join Spawn fallback if your hint becomes blocked.</p>
-    <p class="teleporter-dest-preview-dialog__hub-note" hidden>Players warp to Hub spawn. No landing tile is needed.</p>
-    <p class="teleporter-dest-preview-dialog__coords" aria-live="polite"></p>
-    <div class="teleporter-dest-preview-dialog__canvas-wrap">
-      <div class="teleporter-dest-preview-dialog__host"></div>
-      <p class="teleporter-dest-preview-dialog__status" hidden></p>
-    </div>
-    <div class="teleporter-dest-preview-dialog__actions">
-      <button type="button" class="teleporter-dest-preview-dialog__btn teleporter-dest-preview-dialog__btn--secondary" data-action="cancel">Cancel</button>
-      <button type="button" class="teleporter-dest-preview-dialog__btn teleporter-dest-preview-dialog__btn--primary" data-action="confirm" disabled>Confirm</button>
+  const cancel = (): void => finish({ ok: false, reason: "cancelled" });
+  const w = gameWindow({ parent: document.body, id: "teleporter-destination", className: "teleporter-window", onClose: cancel });
+  const dlg = w.panel;
+  w.head.title.textContent = "Set destination";
+  w.body.innerHTML = `
+    <select id="tp-dest-room-select" class="gw__input" aria-label="Destination room"></select>
+    <p class="gw__text teleporter-window__coords" aria-live="polite"></p>
+    <p class="gw__text teleporter-window__hub-note" hidden>Players land where everybody enters the Hub. There is no tile to choose.</p>
+    <div class="teleporter-window__map">
+      <div class="teleporter-window__host"></div>
+      <p class="teleporter-window__status" hidden></p>
     </div>`;
-
-  backdrop.appendChild(dlg);
-  document.body.appendChild(backdrop);
+  const confirmBtn = document.createElement("button");
+  confirmBtn.type = "button";
+  confirmBtn.className = "gw__btn gw__btn--primary";
+  confirmBtn.textContent = "Confirm";
+  confirmBtn.disabled = true;
+  w.foot.append(confirmBtn);
+  windowOpened("teleporter", cancel);
+  w.root.hidden = false;
 
   const roomSelect = dlg.querySelector(
     "#tp-dest-room-select"
   ) as HTMLSelectElement;
   const coordsEl = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__coords"
+    ".teleporter-window__coords"
   ) as HTMLElement;
   const hubNoteEl = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__hub-note"
-  ) as HTMLElement;
-  const hintEl = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__hint"
+    ".teleporter-window__hub-note"
   ) as HTMLElement;
   const statusEl = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__status"
+    ".teleporter-window__status"
   ) as HTMLElement;
   const canvasWrap = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__canvas-wrap"
+    ".teleporter-window__map"
   ) as HTMLElement;
   const hostEl = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__host"
+    ".teleporter-window__host"
   ) as HTMLElement;
-  const confirmBtn = dlg.querySelector(
-    '[data-action="confirm"]'
-  ) as HTMLButtonElement;
-  const cancelBtn = dlg.querySelector(
-    '[data-action="cancel"]'
-  ) as HTMLButtonElement;
-  const closeBtn = dlg.querySelector(
-    ".teleporter-dest-preview-dialog__close"
-  ) as HTMLButtonElement;
-
   roomSelect.replaceChildren();
   if (opts.lockToPairOnly) {
     const pairOpt = document.createElement("option");
@@ -213,13 +190,13 @@ async function runTeleporterDestinationPicker(
 
   const syncCoords = (): void => {
     if (isHubSelection(selectedRoomId, opts.hubRoomId)) {
-      coordsEl.textContent = "Hub spawn";
+      coordsEl.textContent = "";
       confirmBtn.disabled = false;
       return;
     }
     coordsEl.textContent = hasPick
-      ? `Landing Hint: (${pickedX}, ${pickedZ})`
-      : "Click the map to choose a tile.";
+      ? `Players land on (${pickedX}, ${pickedZ}). Tap another tile to change it.`
+      : "Tap the tile where players land.";
     confirmBtn.disabled = !hasPick;
   };
 
@@ -246,9 +223,11 @@ async function runTeleporterDestinationPicker(
   const cleanup = (): void => {
     if (disposed) return;
     disposed = true;
-    window.removeEventListener("keydown", onKeydown, true);
+    windowClosed("teleporter");
     disposePreviewGame();
-    backdrop.remove();
+    w.root.hidden = true;
+    w.pages.destroy();
+    w.root.remove();
     if (activeCleanup === cleanup) activeCleanup = null;
   };
 
@@ -259,19 +238,6 @@ async function runTeleporterDestinationPicker(
     resolve(result);
   };
 
-  const onKeydown = (ev: KeyboardEvent): void => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      finish({ ok: false, reason: "cancelled" });
-    }
-  };
-
-  cancelBtn.addEventListener("click", () =>
-    finish({ ok: false, reason: "cancelled" })
-  );
-  closeBtn.addEventListener("click", () =>
-    finish({ ok: false, reason: "cancelled" })
-  );
   confirmBtn.addEventListener("click", () => {
     if (isHubSelection(selectedRoomId, opts.hubRoomId)) {
       finish({ ok: true, roomId: opts.hubRoomId, x: 0, z: 0 });
@@ -286,8 +252,6 @@ async function runTeleporterDestinationPicker(
     });
   });
 
-  window.addEventListener("keydown", onKeydown, true);
-
   const loadLayoutForSelection = async (): Promise<void> => {
     const gen = ++loadGen;
     syncCoords();
@@ -296,14 +260,12 @@ async function runTeleporterDestinationPicker(
       disposePreviewGame();
       canvasWrap.hidden = true;
       hubNoteEl.hidden = false;
-      hintEl.hidden = true;
       statusEl.hidden = true;
       return;
     }
 
     canvasWrap.hidden = false;
     hubNoteEl.hidden = true;
-    hintEl.hidden = false;
 
     const rid = layoutRoomId(selectedRoomId, opts.currentRoomId);
     if (!rid) {

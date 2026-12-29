@@ -121,6 +121,6 @@ A run ends for a player who does nothing for 90 s. A lost connection keeps its p
 | `run` | the state of the player's own run; `run: null` when they are out |
 | `note` | a short message such as "this gate is shut" |
 
-`connectedFeatures` `{ friends, homes, courses }` says which of the three are open to this player. It is sent after `welcome` and when a switch changes.
+`connectedFeatures` `{ friends, homes, courses, atlas }` says which of them are open to this player. It is sent after `welcome` and when a switch changes.
 
 Best results carry display names, never wallet addresses.

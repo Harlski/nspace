@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { fileURLToPath } from "node:url";
 import {
   ANALYTICS_EVENT_KINDS,
   logGameplayEvent,
@@ -16,12 +15,11 @@ import {
   fetchSentHistoryFromService,
   isPayoutServiceClientConfigured,
 } from "./payoutServiceClient.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const SYNC_DIR = process.env.PAYOUT_ANALYTICS_SYNC_DIR
   ? path.resolve(process.env.PAYOUT_ANALYTICS_SYNC_DIR)
-  : path.join(__dirname, "..", "data", "payout-analytics");
+  : path.join(DATA_FOLDER, "payout-analytics");
 
 const SYNCED_CLAIM_IDS_FILE = path.join(SYNC_DIR, "synced-claim-ids.json");
 const SYNCED_DEAD_LETTERS_FILE = path.join(SYNC_DIR, "synced-dead-letter-claim-ids.json");

@@ -1,4 +1,5 @@
 import { t } from "@nspace/i18n";
+import { notes } from "../ui/notes.js";
 import "./notice.css";
 
 export type RefreshNotice = {
@@ -40,7 +41,8 @@ export function createRefreshNotice(onReload: () => Promise<void>): RefreshNotic
       if (text.textContent !== line) text.textContent = line;
       reload.textContent = t("clientRefresh.reload");
       close.setAttribute("aria-label", t("common.close"));
-      if (!root.isConnected) document.body.append(root);
+      const place = notes(document.body);
+      if (root.parentElement !== place) place.append(root);
     },
     hide: () => root.remove(),
   };

@@ -332,11 +332,16 @@ export function adminRoomsPageHtml(): string {
 
     function peopleHtml(room) { return ownerTransferHtml(room) + builderListHtml(room); }
 
+    // Three names were all there was before a room could have any color.
+    function fixedColor(room) {
+      var older = { black: "#070a0f", white: "#d4dce8", gray: "#2a313c" };
+      return older[room.backgroundNeutral] || room.backgroundNeutral || older.gray;
+    }
+
     function detailHtml(room) {
       var tags = categoryTag(room) +
         (room.isPublic ? "" : "<span class='room-tag room-tag--hidden'>Hidden</span>") +
         (room.isDeleted ? "<span class='room-tag room-tag--deleted'>Deleted</span>" : "");
-      var neutralSel = room.backgroundNeutral || "";
       var fields =
         "<div class='room-field'><label>Display name</label><input type='text' data-field='displayName' value='" + esc(room.displayName) + "' maxlength='48'/></div>" +
         "<div class='room-row'><label class='room-toggle'><input type='checkbox' data-field='isPublic' " + (room.isPublic ? "checked" : "") + "/> Public</label></div>" +
@@ -344,14 +349,10 @@ export function adminRoomsPageHtml(): string {
           "<select data-field='bgMode'>" +
             "<option value='default'" + (room.backgroundNeutral == null && room.backgroundHueDeg == null ? " selected" : "") + ">Default</option>" +
             "<option value='hue'" + (room.backgroundHueDeg != null ? " selected" : "") + ">Hue</option>" +
-            "<option value='neutral'" + (room.backgroundNeutral != null ? " selected" : "") + ">Neutral</option>" +
+            "<option value='neutral'" + (room.backgroundNeutral != null ? " selected" : "") + ">Color</option>" +
           "</select>" +
           "<input type='number' data-field='bgHue' aria-label='Hue' min='0' max='359' value='" + (room.backgroundHueDeg != null ? room.backgroundHueDeg : 210) + "' style='max-width:6rem'/>" +
-          "<select data-field='bgNeutral' aria-label='Neutral color'>" +
-            "<option value='gray'" + (neutralSel === "gray" ? " selected" : "") + ">Gray</option>" +
-            "<option value='black'" + (neutralSel === "black" ? " selected" : "") + ">Black</option>" +
-            "<option value='white'" + (neutralSel === "white" ? " selected" : "") + ">White</option>" +
-          "</select>" +
+          "<input type='color' data-field='bgNeutral' aria-label='Background color' value='" + esc(fixedColor(room)) + "'/>" +
         "</div></div>" +
         landSalesHtml(room) +
         landPricingHtml(room) +
@@ -626,7 +627,7 @@ export function adminRoomsPageHtml(): string {
         if (room.backgroundHueDeg !== hue || room.backgroundNeutral != null) patch.backgroundHueDeg = hue;
       } else if (bgMode === "neutral") {
         var neutral = card.querySelector("[data-field='bgNeutral']").value;
-        if (room.backgroundNeutral !== neutral) patch.backgroundNeutral = neutral;
+        if (room.backgroundNeutral == null || fixedColor(room) !== neutral) patch.backgroundNeutral = neutral;
       }
       if (room.builderEditable) patch.builderAddresses = (room.builderAddresses || []).slice();
       var landEl = card.querySelector("[data-field='landSales']");

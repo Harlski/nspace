@@ -3,16 +3,24 @@ import { listOpenMiningChallengeWallets, miningClaimDenialReason } from "./minin
 import { isMiningBanned, listMiningBannedWalletKeys } from "./moderationStore.js";
 import { normalizeWalletKey } from "./playerWalletLabel.js";
 
-/** Block-claim mining payouts use grid coordinates; other rewards use sentinel tile keys. */
+/**
+ * Block-claim mining payouts use grid coordinates, which are negative west and north of a room's
+ * middle; other rewards use sentinel tile keys.
+ */
 export function isBlockClaimMiningPayoutTileKey(tileKey: string): boolean {
-  return /^\d+,\d+(,\d+)?$/.test(String(tileKey ?? "").trim());
+  return /^-?\d+,-?\d+(,-?\d+)?$/.test(String(tileKey ?? "").trim());
 }
 
-/** When true, keep the pay-intent in backlog and do not deliver or send on-chain. */
+/**
+ * When true, keep the pay-intent in backlog and do not deliver or send on-chain. The gold of the
+ * tutorial is mined too, but comes as a priority payout and is never held.
+ */
 export function shouldHoldMiningPayoutForBannedWallet(
   recipientAddress: string,
-  tileKey: string
+  tileKey: string,
+  priority?: boolean
 ): boolean {
+  if (priority === true) return false;
   if (!isBlockClaimMiningPayoutTileKey(tileKey)) return false;
   const key = normalizeWalletKey(recipientAddress);
   if (!key) return false;

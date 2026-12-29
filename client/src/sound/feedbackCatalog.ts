@@ -19,6 +19,8 @@ export const FEEDBACK_ITEMS: readonly FeedbackItem[] = [
   effect("room-warp", ["room-warp"]),
   effect("nim-received", ["nim-received"]),
   effect("block-place", ["block-place"]),
+  effect("block-remove", ["block-remove"]),
+  effect("gold-knock", ["gold-knock"]),
   effect("whisper", ["whisper"]),
   effect("goal", ["goal"]),
   effect("achievement", ["achievement"]),

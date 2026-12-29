@@ -1,14 +1,14 @@
 /** Which community games are on, and where. Kept in a file, so a restart does not switch one back on. */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "../dataFolder.js";
 
 /** `room`: only in one test room. */
 export type GameSwitch = { state: "off" | "room" | "all"; roomId?: string };
 
 const FILE = process.env.COMMUNITY_GAMES_FILE
   ? path.resolve(process.env.COMMUNITY_GAMES_FILE)
-  : path.join(path.dirname(fileURLToPath(import.meta.url)), "../../data/community-games.json");
+  : path.join(DATA_FOLDER, "community-games.json");
 
 export function parseSwitch(v: unknown): GameSwitch | null {
   const s = v as { state?: unknown; roomId?: unknown } | null;

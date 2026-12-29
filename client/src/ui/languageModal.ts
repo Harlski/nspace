@@ -9,6 +9,7 @@ import {
 import { setClientLocale } from "../i18n/bootstrap.js";
 import { createFlagImg } from "./flags.js";
 import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 
 export type LanguageModal = {
   open: () => void;
@@ -18,64 +19,18 @@ export type LanguageModal = {
 };
 
 /**
- * Full-screen language picker (confirm-dialog chrome). Flags stay recognizable
- * after a locale switch so players can find their way back.
+ * Language picker. Flags stay recognizable after a locale switch so players can find their way back.
  */
 export function createLanguageModal(parent: HTMLElement): LanguageModal {
-  const root = document.createElement("div");
-  root.className = "external-visit-confirm language-modal";
-  root.hidden = true;
-  root.setAttribute("aria-hidden", "true");
-
-  const backdrop = document.createElement("div");
-  backdrop.className = "external-visit-confirm__backdrop";
-  backdrop.setAttribute("aria-hidden", "true");
-
-  const dialog = document.createElement("div");
-  dialog.className = "external-visit-confirm__dialog language-modal__dialog";
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "language-modal-title");
-
-  const recovery = document.createElement("p");
-  recovery.className = "language-modal__recovery";
-  recovery.id = "language-modal-recovery";
-
-  const title = document.createElement("h2");
-  title.className = "external-visit-confirm__title";
-  title.id = "language-modal-title";
-
-  const lead = document.createElement("p");
-  lead.className = "external-visit-confirm__lead language-modal__lead";
-
-  const list = document.createElement("div");
-  list.className = "language-modal__list";
+  const { root, head, body: list } = gameWindow({ parent, id: "language", className: "language-modal", onClose: closeModal });
+  list.classList.add("language-modal__list");
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-labelledby", "language-modal-title");
-
-  const actions = document.createElement("div");
-  actions.className = "external-visit-confirm__actions";
-
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className =
-    "external-visit-confirm__btn external-visit-confirm__btn--cancel";
-
-  actions.appendChild(closeBtn);
-  dialog.append(recovery, title, lead, list, actions);
-  root.append(backdrop, dialog);
-  parent.appendChild(root);
-
-  let open = false;
-  let escHandler: ((e: KeyboardEvent) => void) | null = null;
+  list.setAttribute("aria-labelledby", head.title.id);
 
   function applyCopy(): void {
-    // Always English so a switched locale still reads as "Language".
-    recovery.textContent =
-      getSharedTranslator().en("language.recoveryTitle") ?? "Language";
-    title.textContent = t("language.title");
-    lead.textContent = t("language.modalLead");
-    closeBtn.textContent = t("common.close");
+    // Always with the English word too, so a switched locale still reads as "Language".
+    const names = [getSharedTranslator().en("language.title") ?? "Language", t("language.title")];
+    head.title.textContent = [...new Set(names)].join(" · ");
   }
 
   function renderChoices(): void {
@@ -122,45 +77,22 @@ export function createLanguageModal(parent: HTMLElement): LanguageModal {
     }
   }
 
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    closeModal();
-  }
-
   function closeModal(): void {
-    if (!open) return;
-    open = false;
+    if (root.hidden) return;
     root.hidden = true;
     windowClosed("language");
-    root.setAttribute("aria-hidden", "true");
-    if (escHandler) {
-      window.removeEventListener("keydown", escHandler, true);
-      escHandler = null;
-    }
   }
 
   function openModal(): void {
     applyCopy();
     renderChoices();
     windowOpened("language", closeModal);
-    open = true;
     root.hidden = false;
-    root.setAttribute("aria-hidden", "false");
-    escHandler = onKeydown;
-    window.addEventListener("keydown", escHandler, true);
-    const current = list.querySelector(
-      ".language-modal__option--current"
-    ) as HTMLButtonElement | null;
-    (current ?? closeBtn).focus();
+    (list.querySelector<HTMLElement>(".language-modal__option--current") ?? head.close).focus();
   }
 
-  backdrop.addEventListener("click", () => closeModal());
-  closeBtn.addEventListener("click", () => closeModal());
-
   getSharedTranslator().subscribe(() => {
-    if (!open) return;
+    if (root.hidden) return;
     applyCopy();
     renderChoices();
   });
@@ -169,6 +101,6 @@ export function createLanguageModal(parent: HTMLElement): LanguageModal {
     root,
     open: openModal,
     close: closeModal,
-    isOpen: () => open,
+    isOpen: () => !root.hidden,
   };
 }

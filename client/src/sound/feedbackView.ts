@@ -22,16 +22,25 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = "
 }
 const pressed = (b: HTMLElement, on: boolean): void => b.setAttribute("aria-pressed", String(on));
 
-export type SoundFeedbackView = { root: HTMLElement; show: () => void; hide: () => void };
+export type SoundFeedbackView = {
+  root: HTMLElement;
+  show: () => void;
+  hide: () => void;
+  /** From one sound back to the list; false when the list is showing. */
+  back: () => boolean;
+  /** Name of the sound that is open, or empty. */
+  title: () => string;
+};
 
-export function createSoundFeedbackView(): SoundFeedbackView {
+/** `onStep`: went from the list to one sound, or back. */
+export function createSoundFeedbackView(onStep: () => void): SoundFeedbackView {
   const root = el("div", "sound-feedback");
   /** Unsent changes survive closing the window, until the page closes. */
   const drafts = new Map<string, SoundAnswer>();
   let saved = new Map<string, SoundAnswer>();
   let openId: string | null = null;
   let playing: { id: string; stop: () => void } | null = null;
-  let rows = new Map<string, { sync: () => void }>();
+  let rows = new Map<string, { sync: () => void; toggle: HTMLElement }>();
   /** Bumped on every show, so that a slow answer cannot draw into a later one. */
   let visit = 0;
 
@@ -55,13 +64,23 @@ export function createSoundFeedbackView(): SoundFeedbackView {
     rows.get(item.id)?.sync();
   }
 
+  /** One sound on its own, or the list. */
+  function openItem(id: string | null): void {
+    const last = openId;
+    openId = id;
+    root.classList.toggle("sound-feedback--one", id !== null);
+    for (const each of [last, id]) if (each) rows.get(each)?.sync();
+    onStep();
+    if (last && !id) rows.get(last)?.toggle.focus();
+  }
+
   function form(item: FeedbackItem, changed: () => void): HTMLElement {
     const box = el("div", "sound-feedback__form");
     const before = saved.get(item.id);
     const now: SoundAnswer = drafts.get(item.id) ?? { rating: before?.rating ?? null, reasons: [...(before?.reasons ?? [])], comment: before?.comment ?? "" };
     const status = el("span", "sound-feedback__status");
     status.setAttribute("role", "status");
-    const send = el("button", "external-visit-confirm__btn external-visit-confirm__btn--confirm", t(before ? "sound.feedback.update" : "sound.feedback.send"));
+    const send = el("button", "gw__btn gw__btn--primary", t(before ? "sound.feedback.update" : "sound.feedback.send"));
     const ready = (): boolean => (item.sample ? now.rating !== null : now.comment.trim() !== "");
     const edited = (): void => {
       drafts.set(item.id, now);
@@ -100,7 +119,7 @@ export function createSoundFeedbackView(): SoundFeedbackView {
     }
 
     const comment = el("textarea", "sound-feedback__comment");
-    comment.rows = 3;
+    comment.rows = 2;
     comment.maxLength = FEEDBACK_COMMENT_MAX;
     comment.placeholder = t(item.sample ? "sound.feedback.comment" : "sound.feedback.idea");
     comment.setAttribute("aria-label", comment.placeholder);
@@ -160,18 +179,12 @@ export function createSoundFeedbackView(): SoundFeedbackView {
       }
     };
     play.addEventListener("click", () => togglePreview(item));
-    toggle.addEventListener("click", () => {
-      const last = openId;
-      openId = last === item.id ? null : item.id;
-      if (last) rows.get(last)?.sync();
-      sync();
-      if (openId) box.scrollIntoView({ block: "nearest" });
-    });
+    toggle.addEventListener("click", () => openItem(openId === item.id ? null : item.id));
     toggle.disabled = !canSendFeedback();
     if (item.sample) head.append(play);
     head.append(toggle);
     box.append(head);
-    rows.set(item.id, { sync });
+    rows.set(item.id, { sync, toggle });
     sync();
     return box;
   }
@@ -196,8 +209,8 @@ export function createSoundFeedbackView(): SoundFeedbackView {
     show(): void {
       const mine = ++visit;
       openId = null;
+      root.classList.remove("sound-feedback--one");
       render();
-      root.scrollTop = 0;
       if (!canSendFeedback()) return;
       void loadMyAnswers().then((answers) => {
         if (mine !== visit) return;
@@ -217,5 +230,11 @@ export function createSoundFeedbackView(): SoundFeedbackView {
       visit++;
       stopPreview();
     },
+    back(): boolean {
+      if (!openId) return false;
+      openItem(null);
+      return true;
+    },
+    title: () => (openId ? t(`sound.item.${openId}`) : ""),
   };
 }

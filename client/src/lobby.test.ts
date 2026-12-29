@@ -7,10 +7,17 @@ const MARKER = "nspace_game_return_resume_v1";
 const startGame = vi.fn();
 const reportMissingChunk = vi.fn(async () => false);
 const reload = vi.fn();
+const openEntrySocket = vi.fn();
+const closeEntrySocket = vi.fn();
+const askUsernameStatusAhead = vi.fn();
+const usernameGate = vi.fn(async (): Promise<string> => gate);
 /** Settled by each test: when, and whether, the game arrives. */
 let arrive: () => void;
 let fail: () => void;
 let menu: MainMenuOptions;
+let gate: "ready" | "saved";
+let expired = false;
+let cards = 0;
 
 async function openLobby(): Promise<typeof import("./lobby.js")> {
   vi.resetModules();
@@ -27,6 +34,7 @@ async function openLobby(): Promise<typeof import("./lobby.js")> {
   vi.doMock("./ui/mainMenu.js", () => ({
     mountMainMenu: (o: MainMenuOptions) => {
       menu = o;
+      cards += 1;
       o.app.innerHTML = `<div class="main-menu"><p id="main-menu-notice" hidden></p></div>`;
       return () => {};
     },
@@ -36,10 +44,16 @@ async function openLobby(): Promise<typeof import("./lobby.js")> {
     listCachedSessions: () => [session],
     loadCachedSession: () => session,
     saveCachedSession: () => {},
+    removeCachedSession: () => {},
     getTokenExpiryMs: () => null,
-    isTokenExpired: () => false,
+    isTokenExpired: () => expired,
   }));
-  vi.doMock("./auth/usernamePromptGate.js", () => ({ runUsernamePromptGate: async () => "ready" }));
+  vi.doMock("./auth/usernamePromptGate.js", () => ({
+    askUsernameStatusAhead,
+    runUsernamePromptGate: usernameGate,
+    usernameStatusAhead: async () => undefined,
+  }));
+  vi.doMock("./net/entrySocket.js", () => ({ closeEntrySocket, openEntrySocket }));
   vi.doMock("./clientRefresh/index.js", () => ({ reportMissingChunk, setRefreshPlace: () => {} }));
   const lobby = await import("./lobby.js");
   lobby.openMainMenu();
@@ -51,7 +65,10 @@ const notice = (): string => document.getElementById("main-menu-notice")!.textCo
 describe("from the login card into the game", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    gate = "ready";
     sessionStorage.clear();
+    expired = false;
+    cards = 0;
     document.body.innerHTML = `<div id="app"></div>`;
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true })));
     vi.spyOn(location, "reload").mockImplementation(reload);
@@ -75,11 +92,25 @@ describe("from the login card into the game", () => {
     expect(sessionStorage.getItem(MARKER)).toBeNull();
   });
 
+  it("tells the game when this wallet has just picked its first name", async () => {
+    await openLobby();
+    arrive();
+    await menu.onLoggedIn("token", WALLET);
+    await vi.waitFor(() => expect(startGame).toHaveBeenCalledTimes(1));
+    gate = "saved";
+    await menu.onLoggedIn("token", WALLET);
+    await vi.waitFor(() => expect(startGame).toHaveBeenCalledTimes(2));
+    expect(startGame.mock.calls.map((c) => c[3].newPlayer)).toEqual([false, true]);
+  });
+
   it("tells the player when it cannot be loaded, and Enter then tries on a fresh page", async () => {
     await openLobby();
     const entering = menu.onReconnect(WALLET);
+    expect(openEntrySocket).toHaveBeenCalledWith("token");
+    expect(closeEntrySocket).not.toHaveBeenCalled();
     fail();
     await expect(entering).rejects.toThrow(/could not be loaded/);
+    expect(closeEntrySocket).toHaveBeenCalled();
     expect(notice()).toBe("");
 
     vi.mocked(fetch).mockRejectedValueOnce(new Error("offline"));
@@ -93,6 +124,26 @@ describe("from the login card into the game", () => {
     expect(startGame).not.toHaveBeenCalled();
   });
 
+  it("connects and asks for the name as the account is picked", async () => {
+    await openLobby();
+    expect(openEntrySocket).not.toHaveBeenCalled();
+    menu.onPicked("token");
+    expect(openEntrySocket).toHaveBeenCalledWith("token");
+    expect(askUsernameStatusAhead).toHaveBeenCalledWith("token");
+    menu.onLogout(WALLET);
+    expect(closeEntrySocket).toHaveBeenCalledOnce();
+  });
+
+  it("lets the connection go when the player does not choose a name", async () => {
+    await openLobby();
+    usernameGate.mockResolvedValueOnce("blocked");
+    await menu.onReconnect(WALLET);
+    expect(openEntrySocket).toHaveBeenCalledOnce();
+    expect(closeEntrySocket).toHaveBeenCalledOnce();
+    arrive();
+    expect(startGame).not.toHaveBeenCalled();
+  });
+
   it("leaves the reload to clientRefresh when a new release took the files away", async () => {
     reportMissingChunk.mockResolvedValueOnce(true);
     await openLobby();
@@ -101,5 +152,13 @@ describe("from the login card into the game", () => {
     await expect(entering).rejects.toThrow(/New version/);
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(MARKER)).not.toBeNull();
+  });
+
+  it("draws the card again when the login ran out, instead of doing nothing", async () => {
+    await openLobby();
+    expired = true;
+    await menu.onReconnect(WALLET);
+    expect(cards).toBe(2);
+    expect(startGame).not.toHaveBeenCalled();
   });
 });

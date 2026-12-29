@@ -8,7 +8,18 @@ import { normalizeRoomId } from "../game/roomLayouts.js";
 import { WARP_TOTAL_MS } from "../game/roomWarp.js";
 import { SoundEngine, type ClipId } from "./engine.js";
 import type { SoundSample } from "./feedbackCatalog.js";
-import { BallKicks, CueLimiter, PITCH_STEPS, distanceGain, isNight, trackForRoom } from "./rules.js";
+import {
+  BallKicks,
+  BLOCK_PITCH,
+  CueLimiter,
+  PITCH_STEPS,
+  ROUND_BREATH_MS,
+  ROUND_CLOSING_MS,
+  Wear,
+  distanceGain,
+  isNight,
+  trackForRoom,
+} from "./rules.js";
 import { getSoundSettings, onSoundSettings } from "./settings.js";
 
 const COUNTDOWN: readonly (readonly [msLeft: number, clip: ClipId])[] = [
@@ -20,7 +31,6 @@ const COUNTDOWN: readonly (readonly [msLeft: number, clip: ClipId])[] = [
 const GESTURES = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
 /** The sky turns slowly, and so does the music with it. */
 const DUSK_FADE_SEC = 6;
-const PLACED_WAIT_MS = 2000;
 
 export type GameSound = ReturnType<typeof mountGameSound>;
 
@@ -39,11 +49,13 @@ export function mountGameSound(opts: {
   let sky: { state: DayNightState; atMs: number } | null = null;
   let pitch = 0;
   let countdown: { key: string; endsAt: number; timers: ReturnType<typeof setTimeout>[] } | null = null;
-  /** Blocks this player asked for, waiting for the server to place them. */
-  let placed: { x: number; z: number; atMs: number }[] = [];
+  let round: { endsAt: number; timers: ReturnType<typeof setTimeout>[] } | null = null;
+  const building = new Wear(8, 0.5, 60_000);
+  const mining = new Wear(3, 1, 300_000);
+  let knockGain = 1;
 
   /** `gapMs`: this effect stays silent if it played less than this long ago. */
-  function cue(clip: ClipId, gapMs: number, o: { gain?: number; rate?: number; key?: string } = {}): void {
+  function cue(clip: ClipId, gapMs: number, o: { gain?: number; rate?: number; delayMs?: number; key?: string } = {}): void {
     if (!engine || !limiter.allow(o.key ?? clip, gapMs, performance.now())) return;
     void engine.play(clip, o);
   }
@@ -57,12 +69,14 @@ export function mountGameSound(opts: {
     return id;
   }
 
+  /** The same sound again, but never quite the same. */
+  const almost = (rate: number): number => rate * (0.98 + Math.random() * 0.04);
   const nextPitch = (): number => PITCH_STEPS[pitch++ % PITCH_STEPS.length]!;
 
-  function chooseTrack(fadeSec: number): void {
+  function chooseTrack(fadeSec: number, arriving = false): void {
     if (!roomId) return;
     const night = sky !== null && isNight(sky.state, performance.now() - sky.atMs);
-    engine?.setTrack(trackForRoom(roomId, night), fadeSec);
+    engine?.setTrack(trackForRoom(roomId, night), fadeSec, arriving);
   }
 
   /** `undefined` = a room without day and night. */
@@ -106,8 +120,7 @@ export function mountGameSound(opts: {
       ringDue = roomId !== "" && next !== roomId;
       roomId = next;
       setSky(dayNight);
-      kicks.reset();
-      chooseTrack(WARP_TOTAL_MS / 1000);
+      chooseTrack(WARP_TOTAL_MS / 1000, true);
     },
     /** The blocks of the new room start to grow in. */
     roomGrowsIn(): void {
@@ -150,22 +163,22 @@ export function mountGameSound(opts: {
       else if (what === "open") cue("countdown-go", 500);
     },
 
-    /** This player asked for a block; it sounds once the server has placed it. */
-    blockAsked(x: number, z: number): void {
-      const now = performance.now();
-      placed = placed.filter((p) => now - p.atMs < PLACED_WAIT_MS);
-      placed.push({ x, z, atMs: now });
+    /** A block of this player lands, `delayMs` from now. `pitch`: 0 to 2, higher for a high or small block. */
+    blockPlaced(pitch: number, delayMs = 0): void {
+      const gain = building.next(performance.now());
+      cue("block-place", 40, { gain, rate: almost(BLOCK_PITCH[pitch] ?? 1), delayMs });
     },
-    blocksAdded(tiles: readonly { x: number; z: number }[] | undefined): void {
-      if (!placed.length || !tiles?.length) return;
-      const now = performance.now();
-      const i = placed.findIndex(
-        (p) => now - p.atMs < PLACED_WAIT_MS && tiles.some((t) => t.x === p.x && t.z === p.z)
-      );
-      if (i < 0) return;
-      placed.splice(i, 1);
-      cue("block-place", 200, { rate: nextPitch() });
+    /** This player took a block away. */
+    blockRemoved(pitch: number): void {
+      cue("block-remove", 40, { rate: almost(BLOCK_PITCH[pitch] ?? 1) });
     },
+    /** This player knocks on a gold block. Every block they mine in a row is a little quieter. */
+    goldKnock(first: boolean, delayMs: number): void {
+      if (first) knockGain = 0.7 * mining.next(performance.now());
+      cue("gold-knock", 200, { gain: knockGain * (0.9 + Math.random() * 0.2), rate: almost(1), delayMs });
+    },
+    /** Seconds on the clock of the music, or null while none can be heard. */
+    musicAt: () => engine?.musicAt() ?? null,
 
     /** Knocks on the floor with every hop, quieter with distance. */
     diceRolled(tiles: readonly { x: number; z: number; die?: DieWire }[] | undefined): void {
@@ -183,13 +196,23 @@ export function mountGameSound(opts: {
       }
     },
 
-    balls(list: Parameters<BallKicks["update"]>[0]): void {
+    /** The balls of the room the player comes to, so that the very first kick counts. */
+    ballsHere(list: Parameters<BallKicks["update"]>[0]): void {
+      kicks.reset();
+      kicks.update(list);
+    },
+    /** Where the balls are now. Returns those that were kicked; a hard kick is louder and deeper. */
+    balls(list: Parameters<BallKicks["update"]>[0]): ReturnType<BallKicks["update"]> {
       const kicked = kicks.update(list);
       const me = kicked.length ? opts.selfPosition() : null;
-      if (!me) return;
-      const nearest = Math.min(...kicked.map((b) => Math.hypot(b.x - me.x, b.z - me.z)));
-      const gain = distanceGain(nearest);
-      if (gain > 0.01) cue("ball-kick", 250, { gain, rate: nextPitch() });
+      if (me) {
+        const [near] = kicked
+          .map(({ x, z, hard }) => ({ hard, gain: distanceGain(Math.hypot(x - me.x, z - me.z)) }))
+          .sort((a, b) => b.gain - a.gain);
+        const gain = near!.gain * (0.5 + 0.5 * near!.hard);
+        if (gain > 0.01) cue("ball-kick", 250, { gain, rate: almost(1.12 - 0.2 * near!.hard) });
+      }
+      return kicked;
     },
 
     /** 3, 2, 1, go: call as often as the server says how long is left. */
@@ -210,6 +233,34 @@ export function mountGameSound(opts: {
       if (countdown?.key !== key || countdown.endsAt - performance.now() < 400) return;
       countdown.timers.forEach(clearTimeout);
       countdown = null;
+    },
+
+    /**
+     * The end of a round this player is in. Nothing is added: the music draws back for the last
+     * seconds and is silent when time is up, until `roundOver`. Call as often as the server says
+     * how long is left.
+     */
+    roundEndsIn(remainingMs: number): void {
+      const endsAt = performance.now() + remainingMs;
+      if (round && Math.abs(round.endsAt - endsAt) < 250) return;
+      round?.timers.forEach(clearTimeout);
+      round = {
+        endsAt,
+        timers: [
+          later(Math.max(0, remainingMs - ROUND_CLOSING_MS), () => engine?.hold("thin")),
+          later(remainingMs, () => engine?.hold("silent")),
+        ],
+      };
+    },
+    /** `breath`: the result is in, and the music comes back after a moment of silence. */
+    roundOver(breath: boolean): void {
+      if (!round) return;
+      round.timers.forEach(clearTimeout);
+      round = null;
+      if (breath) engine?.hold("silent");
+      later(breath ? ROUND_BREATH_MS : 0, () => {
+        if (!round) engine?.hold("full");
+      });
     },
 
     /** An attack is coming down on these tiles. */

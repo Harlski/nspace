@@ -1,6 +1,7 @@
-import type { Game, InspectorPreviewLayoutProfileId } from "../game/Game.js";
-import type { MineTier } from "../miningFx/tiers.js";
+import type { Game } from "../game/Game.js";
 import { mountEffectsAdminControl } from "./effectsAdminControl.js";
+import { windowClosed, windowOpened } from "./oneWindow.js";
+import { gameWindow } from "./window.js";
 import { mountHolidayAdminControl } from "../holiday/adminControl.js";
 import { mountMembershipAdminControl } from "../membership/adminControl.js";
 import type { MembershipController } from "../membership/controller.js";
@@ -27,13 +28,11 @@ export function installAdminOverlay(
     /** Game session token for `/api/admin/settings`. */
     getAuthToken?: () => string | null;
     /** Play a mining burst on this admin, only on their screen. */
-    onPreviewMine?: (tier: MineTier) => void;
+    onPreviewMine?: () => void;
     /** Membership tab: its window, banners and rehearsed payments. */
     membership?: MembershipController["debug"];
     /** Open or clear a Mining Challenge on this admin's own wallet. */
     onMiningChallengeSelf?: (action: "open" | "clear") => void;
-    /** Re-run build-dock thumbnail strip after inspector preview layout tweaks. */
-    onInspectorPreviewLayoutChange?: () => void;
   }
 ): {
   destroy: () => void;
@@ -67,23 +66,30 @@ export function installAdminOverlay(
   toggle.textContent = "Admin";
   toggle.title = "Toggle admin tools (also `)";
 
-  const panel = document.createElement("div");
-  panel.className = "admin-overlay-panel";
-  panel.hidden = true;
+  const w = gameWindow({
+    parent: frame.querySelector<HTMLElement>(".hud") ?? (frame as HTMLElement),
+    id: "admin",
+    className: "admin-window",
+    // Beside the game: most of this changes what is seen there.
+    dock: true,
+    onClose: () => show(false),
+  });
+  w.head.title.textContent = "Admin";
+  const panel = w.panel;
 
-  panel.innerHTML = `
-    <div class="admin-overlay-title">Admin</div>
-    <div class="admin-overlay-tabs" role="tablist">
-      <button type="button" class="admin-overlay-tab admin-overlay-tab--active" data-tab="layout" role="tab" aria-selected="true">Layout</button>
-      <button type="button" class="admin-overlay-tab" data-tab="fog" role="tab" aria-selected="false">Fog</button>
-      <button type="button" class="admin-overlay-tab" data-tab="camera" role="tab" aria-selected="false">Camera</button>
-      <button type="button" class="admin-overlay-tab" data-tab="avatar" role="tab" aria-selected="false">Avatar</button>
-      <button type="button" class="admin-overlay-tab" data-tab="watch" role="tab" aria-selected="false" id="admin-tab-watch" hidden>Watch</button>
-      <button type="button" class="admin-overlay-tab" data-tab="bots" role="tab" aria-selected="false" id="admin-tab-bots" hidden>Bots</button>
-      <button type="button" class="admin-overlay-tab" data-tab="holiday" role="tab" aria-selected="false" id="admin-tab-holiday" hidden>Holiday</button>
-      <button type="button" class="admin-overlay-tab" data-tab="effects" role="tab" aria-selected="false" id="admin-tab-effects" hidden>Effects</button>
-      <button type="button" class="admin-overlay-tab" data-tab="membership" role="tab" aria-selected="false" id="admin-tab-membership" hidden>Membership</button>
-    </div>
+  const tabs = document.createElement("div");
+  tabs.className = "admin-window__tabs";
+  tabs.innerHTML = `
+    <select class="gw__input" aria-label="Section">
+      <option value="layout">Layout</option>
+      <option value="fog">Fog</option>
+      <option value="camera">Camera</option>
+      <option value="avatar">Avatar</option>
+    </select>`;
+  w.head.root.after(tabs);
+  const tabSelect = tabs.querySelector("select")!;
+
+  w.body.innerHTML = `
     <div class="admin-overlay-tab-panel" data-panel="layout">
       <p class="admin-overlay-hint">Floor tile overlap - scale on shared 1×1 quads to hide subpixel blue seams. Persists locally.</p>
       <label class="admin-overlay-field"><span>Tile quad scale</span>
@@ -94,26 +100,6 @@ export function installAdminOverlay(
       <label class="admin-overlay-field"><span>Block visual scale</span>
         <input type="range" class="admin-overlay-range" id="block-visual-scale" min="0.86" max="1.06" step="0.001" value="1" />
         <span class="admin-overlay-range-val" id="block-visual-scale-val">1.000</span>
-      </label>
-      <p class="admin-overlay-hint">Build HUD 3D previews (placement strip, dock thumbnails). Does not change world block scale above. Persists locally per profile.</p>
-      <label class="admin-overlay-field"><span>Preview profile</span>
-        <select class="admin-overlay-input" id="inspector-preview-profile">
-          <option value="default">Default (blocks, gates, signposts, terrain…)</option>
-          <option value="billboard">Billboard</option>
-          <option value="teleporter">Teleporter</option>
-        </select>
-      </label>
-      <label class="admin-overlay-field"><span>Preview display scale</span>
-        <input type="range" class="admin-overlay-range" id="inspector-preview-scale" min="0.35" max="2.5" step="0.01" value="1" />
-        <span class="admin-overlay-range-val" id="inspector-preview-scale-val">1.00</span>
-      </label>
-      <label class="admin-overlay-field"><span>Preview pan X (world)</span>
-        <input type="range" class="admin-overlay-range" id="inspector-preview-pan-x" min="-1.5" max="1.5" step="0.01" value="0" />
-        <span class="admin-overlay-range-val" id="inspector-preview-pan-x-val">0.00</span>
-      </label>
-      <label class="admin-overlay-field"><span>Preview pan Y → world Z</span>
-        <input type="range" class="admin-overlay-range" id="inspector-preview-pan-z" min="-1.5" max="1.5" step="0.01" value="0" />
-        <span class="admin-overlay-range-val" id="inspector-preview-pan-z-val">0.00</span>
       </label>
     </div>
     <div class="admin-overlay-tab-panel" data-panel="fog" hidden>
@@ -195,7 +181,6 @@ export function installAdminOverlay(
   `;
 
   wrap.appendChild(toggle);
-  wrap.appendChild(panel);
   frame.appendChild(wrap);
 
   const $ = <T extends HTMLElement>(id: string): T => panel.querySelector(`#${id}`) as T;
@@ -207,32 +192,31 @@ export function installAdminOverlay(
   const fogOuter = $("fog-outer") as HTMLInputElement;
   const statusEl = $("admin-status") as HTMLDivElement;
 
-  const tabButtons = panel.querySelectorAll<HTMLButtonElement>(".admin-overlay-tab");
   const tabPanels = panel.querySelectorAll<HTMLElement>(".admin-overlay-tab-panel");
 
-  const watchTabBtn = $("admin-tab-watch") as HTMLButtonElement;
   const movementWatchEnabled = $("movement-watch-enabled") as HTMLInputElement;
   const adminInvisibleEnabled = $("admin-invisible-enabled") as HTMLInputElement;
   const allowMovementWatch = opts.allowMovementWatch === true;
-  watchTabBtn.hidden = !allowMovementWatch;
+  const addTab = (id: TabId, label: string): void => tabSelect.add(new Option(label, id));
   let reportMiningChallengeNotice = (_text: string): void => {};
   if (allowMovementWatch) {
-    $("admin-tab-holiday").hidden = false;
-    $("admin-tab-bots").hidden = false;
+    addTab("watch", "Watch");
+    addTab("bots", "Bots");
+    addTab("holiday", "Holiday");
     mountHolidayAdminControl($("admin-holiday-panel"), () => opts.getAuthToken?.() ?? null);
-    $("admin-tab-effects").hidden = false;
+    addTab("effects", "Effects");
     mountEffectsAdminControl($("admin-effects-panel"), {
       getAuthToken: () => opts.getAuthToken?.() ?? null,
-      onPreviewMine: (tier) => opts.onPreviewMine?.(tier),
+      onPreviewMine: () => opts.onPreviewMine?.(),
     });
     if (opts.membership) {
-      $("admin-tab-membership").hidden = false;
+      addTab("membership", "Membership");
       mountMembershipAdminControl($("admin-membership-panel"), {
         getAuthToken: () => opts.getAuthToken?.() ?? null,
         membership: opts.membership,
         // On a phone the panel would cover what it opens.
         makeRoom: () => {
-          if (frame.clientWidth < 900) panel.hidden = true;
+          if (frame.clientWidth < 900) show(false);
         },
       });
     }
@@ -372,7 +356,7 @@ export function installAdminOverlay(
     opts.onBots?.(Number(botsCount.value));
   });
   const botsTimer = window.setInterval(() => {
-    if (!panel.hidden && !botsPanel.hidden) opts.onBots?.();
+    if (!w.root.hidden && !botsPanel.hidden) opts.onBots?.();
   }, 1000);
 
   const syncZoomFields = (): void => {
@@ -401,22 +385,6 @@ export function installAdminOverlay(
   const floorTileQuadVal = $("floor-tile-quad-val") as HTMLSpanElement;
   const blockVisualScale = $("block-visual-scale") as HTMLInputElement;
   const blockVisualScaleVal = $("block-visual-scale-val") as HTMLSpanElement;
-  const inspectorPreviewProfile = $(
-    "inspector-preview-profile"
-  ) as HTMLSelectElement;
-  const inspectorPreviewScale = $("inspector-preview-scale") as HTMLInputElement;
-  const inspectorPreviewScaleVal = $(
-    "inspector-preview-scale-val"
-  ) as HTMLSpanElement;
-  const inspectorPreviewPanX = $("inspector-preview-pan-x") as HTMLInputElement;
-  const inspectorPreviewPanXVal = $(
-    "inspector-preview-pan-x-val"
-  ) as HTMLSpanElement;
-  const inspectorPreviewPanZ = $("inspector-preview-pan-z") as HTMLInputElement;
-  const inspectorPreviewPanZVal = $(
-    "inspector-preview-pan-z-val"
-  ) as HTMLSpanElement;
-
   const syncFloorTileFields = (): void => {
     const s = game.getFloorTileQuadSize();
     floorTileQuad.value = String(s);
@@ -427,26 +395,6 @@ export function installAdminOverlay(
     const s = game.getBlockVisualScale();
     blockVisualScale.value = String(s);
     blockVisualScaleVal.textContent = s.toFixed(3);
-  };
-
-  const notifyInspectorPreviewLayout = (): void => {
-    opts.onInspectorPreviewLayoutChange?.();
-  };
-
-  const inspectorPreviewProfileId = (): InspectorPreviewLayoutProfileId => {
-    const v = inspectorPreviewProfile.value;
-    if (v === "billboard" || v === "teleporter" || v === "default") return v;
-    return "default";
-  };
-
-  const syncInspectorPreviewFields = (): void => {
-    const row = game.getInspectorPreviewLayout(inspectorPreviewProfileId());
-    inspectorPreviewScale.value = String(row.scale);
-    inspectorPreviewScaleVal.textContent = row.scale.toFixed(2);
-    inspectorPreviewPanX.value = String(row.panX);
-    inspectorPreviewPanZ.value = String(row.panZ);
-    inspectorPreviewPanXVal.textContent = row.panX.toFixed(2);
-    inspectorPreviewPanZVal.textContent = row.panZ.toFixed(2);
   };
 
   const syncAvatarFields = (): void => {
@@ -478,11 +426,7 @@ export function installAdminOverlay(
   };
 
   const setTab = (id: TabId): void => {
-    tabButtons.forEach((btn) => {
-      const active = btn.dataset.tab === id;
-      btn.classList.toggle("admin-overlay-tab--active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-    });
+    tabSelect.value = id;
     tabPanels.forEach((p) => {
       p.hidden = p.dataset.panel !== id;
     });
@@ -491,15 +435,12 @@ export function installAdminOverlay(
     if (id === "layout") {
       syncFloorTileFields();
       syncBlockVisualFields();
-      syncInspectorPreviewFields();
     }
   };
 
-  tabButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.tab as TabId | undefined;
-      if (id) setTab(id);
-    });
+  tabSelect.addEventListener("change", () => {
+    setTab(tabSelect.value as TabId);
+    w.pages.first();
   });
 
   const setStatus = (s: string, err = false): void => {
@@ -513,15 +454,20 @@ export function installAdminOverlay(
     syncAvatarFields();
     syncFloorTileFields();
     syncBlockVisualFields();
-    syncInspectorPreviewFields();
     setTab("layout");
     setStatus(`Frustum: ${game.getZoomFrustumSize().toFixed(1)} · Fog: ${game.getFogOfWarEnabled() ? "on" : "off"}`);
   };
 
-  toggle.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    if (!panel.hidden) openPanel();
-  });
+  function show(on: boolean): void {
+    if (w.root.hidden !== on) return;
+    w.root.hidden = !on;
+    if (!on) return windowClosed("admin");
+    windowOpened("admin", () => show(false));
+    openPanel();
+    w.pages.first();
+  }
+
+  toggle.addEventListener("click", () => show(w.root.hidden));
 
   $("admin-zoom-apply").addEventListener("click", () => {
     const lo = Number(zmin.value);
@@ -591,45 +537,11 @@ export function installAdminOverlay(
   };
   blockVisualScale.addEventListener("input", onBlockVisualScaleInput);
 
-  const onInspectorPreviewScaleInput = (): void => {
-    const id = inspectorPreviewProfileId();
-    game.setInspectorPreviewLayout(id, {
-      scale: Number(inspectorPreviewScale.value),
-    });
-    syncInspectorPreviewFields();
-    const row = game.getInspectorPreviewLayout(id);
-    setStatus(
-      `Inspector [${id}] scale ${row.scale.toFixed(2)} (persists locally)`
-    );
-    notifyInspectorPreviewLayout();
-  };
-  inspectorPreviewScale.addEventListener("input", onInspectorPreviewScaleInput);
-
-  const onInspectorPreviewPanInput = (): void => {
-    const id = inspectorPreviewProfileId();
-    game.setInspectorPreviewLayout(id, {
-      panX: Number(inspectorPreviewPanX.value),
-      panZ: Number(inspectorPreviewPanZ.value),
-    });
-    syncInspectorPreviewFields();
-    const row = game.getInspectorPreviewLayout(id);
-    setStatus(
-      `Inspector [${id}] pan X ${row.panX.toFixed(2)} · Z ${row.panZ.toFixed(2)} (world)`
-    );
-    notifyInspectorPreviewLayout();
-  };
-  inspectorPreviewPanX.addEventListener("input", onInspectorPreviewPanInput);
-  inspectorPreviewPanZ.addEventListener("input", onInspectorPreviewPanInput);
-  inspectorPreviewProfile.addEventListener("change", () => {
-    syncInspectorPreviewFields();
-  });
-
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== "`" || e.repeat) return;
     const t = document.activeElement;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-    panel.hidden = !panel.hidden;
-    if (!panel.hidden) openPanel();
+    show(w.root.hidden);
   };
   window.addEventListener("keydown", onKey);
 
@@ -641,6 +553,9 @@ export function installAdminOverlay(
     destroy() {
       window.clearInterval(botsTimer);
       window.removeEventListener("keydown", onKey);
+      show(false);
+      w.pages.destroy();
+      w.root.remove();
       wrap.remove();
     },
   };

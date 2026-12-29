@@ -13,7 +13,6 @@ import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
 import {
   moveOrderPlaybackFinished,
-  playbackNowMs,
   poseIsBehindAlongPath,
   remotePoseFromMoveOrder,
   shouldAdvancePlaybackSample,
@@ -68,8 +67,7 @@ function applyObserverMoveOrder(
   order: MoveOrderWire,
   nowMs: number
 ): void {
-  const clock = playbackNowMs({ localNowMs: nowMs });
-  const { pose } = remotePoseFromMoveOrder(poseArgs(order, clock));
+  const { pose } = remotePoseFromMoveOrder(poseArgs(order, nowMs));
   if (
     !shouldAdoptReplacementMoveOrder({
       last: obs.hold,
@@ -96,10 +94,9 @@ function stepObserver(
   nowMs: number,
   snapshot?: XZ
 ): XZ {
-  const clock = playbackNowMs({ localNowMs: nowMs });
   if (obs.order) {
     const { pose, pathRemaining } = remotePoseFromMoveOrder(
-      poseArgs(obs.order, clock)
+      poseArgs(obs.order, nowMs)
     );
     const candidate = { x: pose.x, z: pose.z };
     if (

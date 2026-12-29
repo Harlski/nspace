@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { migrateWildsSnapshot, type WildsSnapshot } from "./world.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "../dataFolder.js";
 
 function storeFilePath(): string {
   return process.env.WILDS_STORE_FILE
     ? path.resolve(process.env.WILDS_STORE_FILE)
-    : path.join(__dirname, "..", "..", "data", "wilds-state.json");
+    : path.join(DATA_FOLDER, "wilds-state.json");
 }
 
 export function loadWildsSnapshot(): WildsSnapshot | null {

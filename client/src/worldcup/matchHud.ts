@@ -78,7 +78,6 @@ export class WorldcupMatchHud {
   private readonly resultHeadline: HTMLDivElement;
   private readonly resultScore: HTMLDivElement;
   private readonly resultCountdown: HTMLDivElement;
-  private readonly resultLeaveBtn: HTMLButtonElement;
   private resultTimer: number | null = null;
   private resultEndsAt = 0;
   /** Last-rendered side wallets, so the goal banner can tint when the local player scores. */
@@ -103,8 +102,8 @@ export class WorldcupMatchHud {
 
     const bar = document.createElement("div");
     bar.style.cssText =
-      "position:relative;width:100%;box-sizing:border-box;display:flex;align-items:center;" +
-      "justify-content:center;gap:0.55rem;padding:5px 56px;min-height:34px;pointer-events:auto;" +
+      "position:relative;width:100%;box-sizing:border-box;display:grid;align-items:center;" +
+      "grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr);gap:0.3rem;padding:3px 8px;min-height:44px;pointer-events:auto;" +
       "background:rgba(15,17,23,0.82);border-bottom:1px solid rgba(255,255,255,0.1);" +
       "box-shadow:0 2px 16px rgba(0,0,0,0.22);backdrop-filter:blur(10px);color:#f4f5f7;" +
       "font-family:inherit;font-size:1rem;font-variant-numeric:tabular-nums;";
@@ -116,19 +115,24 @@ export class WorldcupMatchHud {
 
     const centre = document.createElement("div");
     centre.style.cssText =
-      "min-width:84px;text-align:center;font-weight:800;line-height:1.1;letter-spacing:0.01em;";
+      "min-width:56px;text-align:center;font-weight:800;line-height:1.1;letter-spacing:0.01em;";
     centre.textContent = "0:00";
     this.centreEl = centre;
 
-    bar.append(this.sideA.wrap, centre, this.sideB.wrap);
+    // In the middle, unless the button beside it needs the room.
+    const score = document.createElement("div");
+    score.style.cssText =
+      "grid-column:2;display:flex;align-items:center;justify-content:center;gap:0.4rem;";
+    score.append(this.sideA.wrap, centre, this.sideB.wrap);
+    bar.append(score);
 
     const leaveBtn = document.createElement("button");
     leaveBtn.type = "button";
     leaveBtn.textContent = "Leave";
     leaveBtn.style.cssText =
-      "position:absolute;right:8px;top:50%;transform:translateY(-50%);border:1px solid " +
+      "grid-column:3;justify-self:end;border:1px solid " +
       "rgba(255,255,255,0.18);background:rgba(255,255,255,0.07);border-radius:8px;" +
-      "padding:0.2rem 0.55rem;font-size:0.74rem;cursor:pointer;color:#fff;";
+      "min-height:36px;padding:0 0.6rem;font-size:0.8rem;white-space:nowrap;cursor:pointer;color:#fff;";
     leaveBtn.addEventListener("click", () => this.onLeave());
     bar.appendChild(leaveBtn);
     this.leaveBtn = leaveBtn;
@@ -162,23 +166,23 @@ export class WorldcupMatchHud {
 
     const result = document.createElement("div");
     result.style.cssText =
-      "position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:93;display:none;" +
-      "flex-direction:column;align-items:center;gap:0.55rem;pointer-events:none;text-align:center;" +
+      "position:fixed;left:50%;top:54%;transform:translate(-50%,-50%);z-index:93;display:none;" +
+      "flex-direction:column;align-items:center;gap:0.4rem;pointer-events:none;text-align:center;" +
       "background:rgba(14,16,22,0.9);color:#f4f5f7;border:1px solid rgba(255,255,255,0.14);" +
-      "border-radius:18px;padding:1.1rem 1.8rem 1rem;min-width:240px;" +
+      "border-radius:18px;padding:0.8rem 1.6rem;min-width:240px;" +
       "box-shadow:0 18px 48px rgba(0,0,0,0.52);font-family:inherit;backdrop-filter:blur(10px);";
     const identRow = document.createElement("div");
     identRow.style.cssText = "display:flex;align-items:center;justify-content:center;gap:1.25rem;";
     const rIdentA = document.createElement("img");
-    rIdentA.width = 64;
-    rIdentA.height = 64;
+    rIdentA.width = 48;
+    rIdentA.height = 48;
     rIdentA.style.cssText =
-      "width:64px;height:64px;border-radius:14px;transition:opacity 0.25s ease;";
+      "width:48px;height:48px;border-radius:14px;transition:opacity 0.25s ease;";
     const rIdentB = document.createElement("img");
-    rIdentB.width = 64;
-    rIdentB.height = 64;
+    rIdentB.width = 48;
+    rIdentB.height = 48;
     rIdentB.style.cssText =
-      "width:64px;height:64px;border-radius:14px;transition:opacity 0.25s ease;";
+      "width:48px;height:48px;border-radius:14px;transition:opacity 0.25s ease;";
     identRow.append(rIdentA, rIdentB);
     const rHeadline = document.createElement("div");
     rHeadline.style.cssText =
@@ -193,8 +197,8 @@ export class WorldcupMatchHud {
     rLeave.textContent = "Leave";
     rLeave.style.cssText =
       "pointer-events:auto;margin-top:0.15rem;border:1px solid rgba(255,255,255,0.2);" +
-      "background:rgba(255,255,255,0.08);border-radius:10px;padding:0.35rem 0.85rem;" +
-      "font-size:0.82rem;cursor:pointer;color:#fff;font-family:inherit;";
+      "background:rgba(255,255,255,0.08);border-radius:10px;min-height:44px;padding:0 1.1rem;" +
+      "font-size:0.9rem;cursor:pointer;color:#fff;font-family:inherit;";
     rLeave.addEventListener("click", () => this.onLeave());
     result.append(identRow, rHeadline, rScore, rCountdown, rLeave);
     document.body.appendChild(result);
@@ -204,7 +208,6 @@ export class WorldcupMatchHud {
     this.resultHeadline = rHeadline;
     this.resultScore = rScore;
     this.resultCountdown = rCountdown;
-    this.resultLeaveBtn = rLeave;
 
     this.observeTopWrap();
   }
@@ -238,8 +241,13 @@ export class WorldcupMatchHud {
     };
     apply();
     if (topWrap && "ResizeObserver" in window) {
-      this.topWrapObserver = new ResizeObserver(apply);
+      this.topWrapObserver = new ResizeObserver(() => {
+        apply();
+        // What is at the top right (the map) makes room for the bar.
+        document.documentElement.style.setProperty("--hud-match-bar", `${this.root.offsetHeight}px`);
+      });
       this.topWrapObserver.observe(topWrap);
+      this.topWrapObserver.observe(this.root);
     }
     window.addEventListener("resize", apply);
   }
@@ -296,9 +304,6 @@ export class WorldcupMatchHud {
     this.root.style.display = "block";
     // Participants forfeit on Leave; Spectators just stop watching (both via leaveMatch).
     this.leaveBtn.style.display = "block";
-    this.leaveBtn.textContent = this.selfSide(s.aAddress, s.bAddress)
-      ? "Leave"
-      : "Stop watching";
     this.renderSides(s);
     this.centreEl.textContent = fmtClock(s.remainingMs);
     this.centreEl.style.color = s.phase === "golden" ? "#ffd23f" : "#f4f5f7";
@@ -391,7 +396,6 @@ export class WorldcupMatchHud {
       this.setResultIdent(this.resultIdentB, bAddress, winner === "b" ? 1 : loserOpacity);
     }
 
-    this.resultLeaveBtn.textContent = side ? "Leave" : "Stop watching";
     this.resultOverlay.style.display = "flex";
 
     const linger = Math.max(1000, resultLingerMs);
@@ -492,6 +496,7 @@ export class WorldcupMatchHud {
 
   destroy(): void {
     this.topWrapObserver?.disconnect();
+    document.documentElement.style.removeProperty("--hud-match-bar");
     this.hideGoal();
     this.hideResultOverlay();
     this.resultOverlay.remove();

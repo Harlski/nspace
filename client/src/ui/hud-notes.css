@@ -1,0 +1,153 @@
+/*
+ * The column under the top bar (`notes.ts`). Each part looks the way its own file says; where it is
+ * is said here. It is in the middle, and makes room for the map, the open window and the menu.
+ */
+.hud-notes {
+  /* The map and its margins. */
+  --notes-map: calc(clamp(140px, 26vmin, 210px) + 24px);
+  container: notes / inline-size;
+  position: absolute;
+  z-index: 39;
+  top: calc(var(--hud-below-top-wrap, 52px) + var(--hud-match-bar, 0px) + 8px);
+  /* Down to the chat: what has no room there waits. */
+  bottom: var(--hud-above-bottom-band, 64px);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(520px, calc(100% - 2 * var(--notes-map)));
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.hud-notes.hud-notes > * {
+  position: relative;
+  inset: auto;
+  flex: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0;
+}
+
+.hud-notes > [hidden],
+.hud-notes .hud-notes__waits {
+  display: none !important;
+}
+
+.hud-notes > :is(.hud-tag-stack, .nim-claim-bar, .sale-display-path-bar) { order: 0; }
+.hud-notes > .client-refresh { order: 1; }
+.hud-notes > .cw-notices { order: 2; }
+.hud-notes > .achievement-unlock-stack { order: 3; }
+.hud-notes > :is(.hud-status-toast, .wilds-toasts) { order: 4; }
+.hud-notes > .hud-whisper-toast { order: 5; }
+.hud-notes > .cwc-notes { order: 5; }
+.hud-notes > .cwh-bar { order: 6; }
+.hud-notes > .land-top { order: 7; }
+.hud-notes > .gold-bar { order: 8; }
+.hud-notes > .shaper-tryon { order: 9; }
+.hud-notes > .membership-banner { order: 10; }
+
+/* A run says where you are itself. */
+.hud:has(:is(.cwc-hud, .cwc-editor):not([hidden])) .cwh-bar {
+  display: none;
+}
+
+/* Over the area beside a window, where a tap would close it. */
+html.nspace-window-open .hud-notes {
+  z-index: 45;
+}
+
+/* --- Computer: left of a window in the middle, or of the player while somebody waits for an answer */
+html.nspace-window-open:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .hud-notes,
+html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .hud-notes:has(.cwh-card, .cwf-prompt) {
+  top: calc(var(--hud-below-top-wrap, 52px) + var(--hud-match-bar, 0px) + var(--wilds-stats-height, 0px) + 8px);
+  left: 12px;
+  align-items: flex-start;
+  width: clamp(200px, calc(50% - 400px), 340px);
+  transform: none;
+}
+
+html:not(.nspace-window-open, .nspace-mobile-portrait, .nspace-mobile-landscape) .hud-notes:has(.cwh-card, .cwf-prompt) {
+  width: 340px;
+}
+
+/* --- Phones: left of the map ------------------------------------------------------------------ */
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .hud-notes {
+  left: 8px;
+  align-items: flex-start;
+  width: calc(100% - var(--notes-map));
+  transform: none;
+}
+
+/* In the Wilds the player's own numbers stand there: below them, or sideways beside them. */
+html.nspace-mobile-portrait .hud-notes {
+  top: calc(var(--hud-below-top-wrap, 52px) + var(--hud-match-bar, 0px) + var(--wilds-stats-height, 0px) + 8px);
+}
+
+html.nspace-mobile-landscape:not(.nspace-window-open) .hud-notes {
+  left: calc(8px + var(--wilds-stats-width, 0px));
+  width: calc(100% - var(--notes-map) - var(--wilds-stats-width, 0px));
+}
+
+/* The map is away during a run (`courses.css`). */
+@media (max-width: 940px) {
+  html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .hud-notes:has(.cwc-hud:not([hidden])) {
+    width: calc(100% - 16px);
+  }
+}
+
+/* A window or the menu is open: what can wait makes room. */
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape):is(.nspace-window-open, .nspace-player-drawer-open) .hud-notes > :is(.land-top, .gold-bar, .shaper-tryon, .membership-banner) {
+  display: none;
+}
+
+/* Sideways there is room for one thing beside the window: somebody at the door goes first. */
+html.nspace-mobile-landscape:is(.nspace-window-open, .nspace-player-drawer-open) .hud-notes:has(.cwh-card, .cwf-prompt) > .cwh-bar {
+  display: none;
+}
+
+/* The biggest of them only comes alone. */
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .hud-notes:has(:is(.cwh-card, .cwf-prompt, :is(.gold-bar, .shaper-tryon, .cwh-bar, .cwc-chip, .cwc-hud):not([hidden]))) > .membership-banner {
+  display: none;
+}
+
+/* Little height: two columns. */
+html.nspace-mobile-landscape .hud-notes {
+  --notes-map: calc(clamp(84px, calc(var(--hud-frame-height, 100vh) - 210px), 140px) + 24px);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  max-height: 170px;
+}
+
+html.nspace-mobile-landscape .hud-notes > :not(.cwc-notes, .hud-tag-stack, .nim-claim-bar, .sale-display-path-bar) {
+  max-width: calc(50% - 3px);
+}
+
+/* The window has the left half: between it and the map. */
+html.nspace-mobile-landscape.nspace-window-open .hud-notes {
+  top: calc(var(--hud-below-top-wrap, 52px) + var(--hud-match-bar, 0px) + var(--wilds-stats-height, 0px) + 8px);
+  left: calc(50% + 8px);
+  width: calc(50% - var(--notes-map));
+}
+
+/* The menu is on the right. */
+html.nspace-mobile-landscape.nspace-player-drawer-open .hud-notes {
+  width: calc(44% - 16px);
+}
+
+html.nspace-mobile-landscape:is(.nspace-window-open, .nspace-player-drawer-open) .hud-notes {
+  flex-wrap: nowrap;
+  max-height: none;
+}
+
+html.nspace-mobile-landscape:is(.nspace-window-open, .nspace-player-drawer-open) .hud-notes > * {
+  max-width: 100%;
+}
+
+/* Too narrow for two. */
+@container notes (max-width: 300px) {
+  html.nspace-mobile-landscape .hud-notes.hud-notes > * {
+    max-width: 100%;
+  }
+}

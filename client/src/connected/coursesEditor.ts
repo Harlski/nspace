@@ -1,10 +1,12 @@
 /**
- * Building an experience. The bar at the top says what it is and tries it out or publishes it. The tray
- * at the bottom has the parts, or whatever the chosen part can do. Between them is the room: choose a
- * part, tap the floor. What opens what is said in names and drawn as lines, never as wiring.
+ * Building an experience, in a window beside the room. Its head says what it is, its tabs have the parts,
+ * the rules, publishing and help, or it shows whatever the chosen part can do. The rest of the screen is
+ * the room: choose a part, tap the floor. What opens what is said in names and drawn as lines, never as
+ * wiring.
  */
 import { t } from "@nspace/i18n";
 import type { CanvasPointerTool, Game } from "../game/Game.js";
+import { gameWindow, type GameWindow } from "../ui/window.js";
 import { button, el, icon, redraw, type Child } from "./coursesDom.js";
 import { EXAMPLES, TOUR, courseTips, placeExample, tourSpots, tourStep, wayAround, type ExampleId, type Tip, type TourStep } from "./coursesPlan.js";
 import type { CourseScene } from "./coursesScene.js";
@@ -18,6 +20,7 @@ type View = "guide" | "parts" | "rules" | "publish" | "plain";
 type Draft = Extract<CoursesMessage, { kind: "draft" }>;
 
 export type EditorHost = {
+  parent: HTMLElement;
   game: Game;
   scene: CourseScene;
   send(msg: object): boolean;
@@ -45,15 +48,16 @@ const LATER: readonly CourseProblem["code"][] = ["noName", "tooManyPeople", "few
 const FOR_STEP: Partial<Record<TourStep, CoursePartKind>> = { start: "spawn", finish: "finish", wall: "wall", gate: "gate", switch: "switch" };
 
 export class CourseEditor {
-  readonly root = el("section", "cwc-editor");
-  private readonly head = el("div", "cw-dialog cwc-bar");
-  private readonly coach = el("div", "cw-dialog cwc-coach");
-  /** What just went wrong or was done. Here, because a message over the bar would hide its buttons. */
-  private readonly note = el("div", "cw-dialog cwc-note");
+  private readonly win: GameWindow;
+  readonly root: HTMLElement;
+  private readonly undoBox = el("span", "cwc-undo");
+  private readonly coach = el("div", "cwc-coach");
+  /** What just went wrong or was done. Beside the window, so that it hides none of its buttons. */
+  private readonly note = el("div", "cwc-note");
   private noteUntil = 0;
-  private readonly tray = el("div", "cw-dialog cwc-tray");
-  private readonly body = el("div", "cwc-tray__body");
-  private readonly foot = el("div", "cwc-tray__foot");
+  private readonly tabs = el("div", "gw__tabs");
+  private readonly body: HTMLElement;
+  private readonly buttons = el("div", "cwc-buttons");
   private course: Course | null = null;
   private rev = 0;
   private problems: CourseProblem[] = [];
@@ -94,13 +98,18 @@ export class CourseEditor {
   private tipsOf: { course: Course; tips: Tip[] } | null = null;
 
   constructor(private readonly o: EditorHost) {
-    this.root.setAttribute("role", "dialog");
-    this.root.setAttribute("aria-label", t("courses.edit.title"));
-    this.root.hidden = this.coach.hidden = this.note.hidden = true;
+    this.win = gameWindow({ parent: o.parent, id: "courses-editor", className: "cwc-editor cwc-win", dock: true, onClose: () => o.close(), onBack: () => this.stepBack() });
+    const { root, panel, head, body, foot } = this.win;
+    this.root = root;
+    this.body = body;
+    this.coach.hidden = this.note.hidden = true;
     this.coach.setAttribute("role", "status");
     this.note.setAttribute("role", "status");
-    this.tray.append(this.body, this.foot);
-    this.root.append(this.head, this.coach, this.note, this.tray);
+    head.close.before(this.undoBox);
+    panel.insertBefore(this.coach, body);
+    panel.insertBefore(this.tabs, body);
+    foot.append(this.buttons);
+    root.prepend(this.note);
   }
 
   get isOpen(): boolean {
@@ -121,6 +130,21 @@ export class CourseEditor {
     if (this.course) this.o.scene.setCourse(this.course, true);
     this.o.send({ type: "courses", op: "edit" });
     this.render();
+  }
+
+  dispose(): void {
+    this.hide();
+    this.win.pages.destroy();
+    this.root.remove();
+  }
+
+  /** From a part back to all of them. */
+  private stepBack(): boolean {
+    if (!this.armed && !this.selected) return false;
+    this.arm(null);
+    this.select(null);
+    this.render();
+    return true;
   }
 
   hide(): void {
@@ -314,7 +338,7 @@ export class CourseEditor {
     this.select(null);
     this.confirming = false;
     this.render();
-    this.body.scrollTop = 0;
+    this.win.pages.first();
   }
 
   private tour(on: boolean): void {
@@ -551,11 +575,8 @@ export class CourseEditor {
 
   private readonly onKey = (e: KeyboardEvent): void => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-    if (e.key === "Escape" && (this.armed || this.selected) && !typing) {
-      this.arm(null);
-      this.select(null);
-    } else if (typing) return;
-    else if ((e.key === "Delete" || e.key === "Backspace") && this.selected) this.remove(this.selected);
+    if (typing) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && this.selected) this.remove(this.selected);
     else if (e.key.toLowerCase() === "z" && (e.ctrlKey || e.metaKey)) this.back();
     else return;
     e.preventDefault();
@@ -593,7 +614,6 @@ export class CourseEditor {
     this.renderHead(c);
     this.renderCoach(c);
     this.root.classList.toggle("cwc-editor--placing", !!this.armed);
-    this.root.classList.toggle("cwc-editor--publish", this.view === "publish");
     if (quiet) return;
     this.o.scene.select(this.selected);
     const part = !this.armed && this.view === "parts" ? c?.parts.find((p) => p.id === this.selected) : undefined;
@@ -609,6 +629,7 @@ export class CourseEditor {
       : this.palette(c)
     ));
     this.renderFoot(part);
+    this.renderTabs(!!this.armed || !!part);
     this.pointOut(c);
     this.root.querySelector(".cwc-glow")?.classList.remove("cwc-glow");
     if (this.glows) this.root.querySelector(`[data-id="${this.glows}"]`)?.classList.add("cwc-glow");
@@ -616,40 +637,38 @@ export class CourseEditor {
 
   private renderHead(c: Course | null): void {
     const status = !c ? "courses.edit.loading" : this.dirty || this.savingSince ? "courses.edit.saving" : this.live ? (this.changed ? "courses.edit.liveChanged" : "courses.edit.live") : "courses.edit.draft";
-    const undo = button("undo", "cw-btn cwc-square", icon("undo"), () => this.back());
+    const undo = button("undo", "cwc-undo__btn", icon("undo"), () => this.back());
     undo.disabled = !this.undo.length;
     undo.title = t("courses.edit.undo");
     undo.setAttribute("aria-label", undo.title);
-    const close = button("close", "cw-btn cwc-square", "×", () => this.o.close());
-    close.setAttribute("aria-label", t("courses.close"));
-    const test = button("test", "cw-btn", t("courses.edit.test"), () => this.then("test"));
-    const out = this.live && !this.changed && !this.dirty && !this.savingSince;
-    const publish = button("publish", `cw-btn${out ? "" : " cw-btn--primary"}`, t(out ? "courses.edit.published" : "courses.edit.publish"), () => this.go("publish"));
-    publish.setAttribute("aria-pressed", String(this.view === "publish"));
-    test.disabled = publish.disabled = !c;
-    redraw(this.head, el("div", "cwc-bar__name", el("strong", "", c?.name || t("courses.edit.title")), el("span", "cw-muted", t(status))), undo, test, publish, close);
+    redraw(this.undoBox, undo);
+    this.win.head.title.replaceChildren(el("span", "cwc-title", c?.name || t("courses.edit.title")), el("small", "cw-muted", t(status)));
   }
 
   private renderFoot(part?: CoursePart): void {
-    if (this.armed || part) {
-      const done = button("done", "cw-btn cw-btn--primary", t("courses.edit.done"), () => {
-        this.arm(null);
-        this.select(null);
-        this.render();
-      });
-      const remove = part && button("remove", "cw-btn cw-btn--danger", t("courses.edit.remove"), () => this.remove(part.id));
-      return redraw(this.foot, remove, this.course && this.count(this.course), done);
-    }
-    redraw(this.foot, ...(["parts", "rules", "guide"] as const).map((id) => {
-      const b = button(`tab-${id}`, "cwc-tab", id === "guide" ? icon("guide") : null, () => this.go(this.view === id ? "plain" : id));
-      b.append(t(`courses.edit.tab.${id}`));
-      b.setAttribute("aria-pressed", String(id === this.view));
+    const at = this.armed || part;
+    const main = !this.touring && this.view !== "guide" && this.view !== "publish";
+    const test = !at && button("test", `cw-btn${main ? " cw-btn--primary" : ""}`, t("courses.edit.test"), () => this.then("test"));
+    if (test) test.disabled = !this.course;
+    redraw(this.buttons,
+      part && button("remove", "cw-btn cw-btn--danger", t("courses.edit.remove"), () => this.remove(part.id)),
+      at && button("done", "cw-btn cw-btn--primary", t("courses.edit.done"), () => void this.stepBack()),
+      test);
+    this.buttons.hidden = !this.buttons.childElementCount;
+  }
+
+  private renderTabs(hidden: boolean): void {
+    this.tabs.hidden = hidden;
+    redraw(this.tabs, ...(["parts", "rules", "publish", "guide"] as const).map((id) => {
+      const b = button(id === "publish" ? id : `tab-${id}`, "gw__tab", t(id === "publish" ? "courses.edit.publish" : `courses.edit.tab.${id}`), () => this.go(this.view === id && id !== "publish" ? "plain" : id));
+      b.setAttribute("aria-selected", String(id === this.view));
+      b.disabled = !this.course;
       return b;
     }));
   }
 
   private count(c: Course): HTMLElement {
-    return el("span", "cw-muted cwc-count", t("courses.edit.count", { n: c.parts.length, max: COURSE_LIMITS.parts }));
+    return el("p", "cw-muted cwc-count", t("courses.edit.count", { n: c.parts.length, max: COURSE_LIMITS.parts }));
   }
 
   /* ---------------- guide ---------------- */
@@ -676,7 +695,7 @@ export class CourseEditor {
     this.wanted = kind ?? null;
     // Shown on the button until it is pressed, and then on the floor.
     const press = !step ? "" : kind ? (this.armed === kind ? "" : this.armed || this.selected ? "done" : this.view === "parts" ? `kind-${kind}` : "tab-parts")
-      : step === "test" ? "test" : this.view === "publish" ? "publish-now" : "publish";
+      : this.armed || this.selected ? "done" : step === "test" ? "test" : this.view === "publish" ? "publish-now" : "publish";
     this.glows = press;
     this.points = kind && this.armed === kind ? step : null;
     if (this.coach.hidden) return;
@@ -729,13 +748,15 @@ export class CourseEditor {
       }));
       row.setAttribute("role", "group");
       row.setAttribute("aria-label", t(`courses.group.${id}`));
-      row.prepend(el("span", "cwc-group__name", t(`courses.group.${id}`)));
+      const name = el("span", "cwc-group__name", t(`courses.group.${id}`));
+      name.dataset.pageHeading = "";
+      row.prepend(name);
       return row;
     });
     const hint = kind
       ? el("p", "cwc-hint cwc-now", icon(kind), el("span", "", el("strong", "", `${t(`courses.part.${kind}`)}. `), this.placingHint(kind)))
       : el("p", "cw-muted cwc-hint", t(c.parts.length ? "courses.edit.choose" : "courses.edit.begin"));
-    return [hint, el("div", "cwc-palette", ...groups)];
+    return [hint, el("div", "cwc-palette", ...groups), !kind && c.parts.length > 0 && this.count(c)];
   }
 
   private placingHint(kind: CoursePartKind): string {
@@ -846,7 +867,7 @@ export class CourseEditor {
   /* ---------------- rules ---------------- */
 
   private text(id: "name" | "hint", max: number): HTMLElement {
-    const input = el(id === "name" ? "input" : "textarea", "cwc-input");
+    const input = el(id === "name" ? "input" : "textarea", "gw__input cwc-input");
     input.value = this.course![id];
     input.maxLength = max;
     input.dataset.id = id;
@@ -965,7 +986,9 @@ function row(label: string, about: string, ...controls: Child[]): HTMLElement {
   const box = el("div", "cwc-choice", ...controls);
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", label);
-  return el("div", "cwc-row", el("span", "", label, about && el("small", "cw-muted", about)), box);
+  const whole = el("div", "cwc-row", el("span", "", label, about && el("small", "cw-muted", about)), box);
+  whole.dataset.pageKeep = "";
+  return whole;
 }
 
 /** Something that is connected or not. */

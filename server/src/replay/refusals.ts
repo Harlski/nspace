@@ -18,6 +18,7 @@ const MINING_GOES_ON: ReadonlySet<string> = new Set([
 const WHAT: Record<string, string> = {
   blockClaimResult: "mine",
   designStampResult: "prefab",
+  undoResult: "undo",
   roomActionResult: "room",
   roomThumbsUpResult: "thumbs up",
   miningChallengeResult: "mining challenge",

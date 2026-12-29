@@ -60,6 +60,15 @@ export function recipientForFeature(
   return (cfg.recipientByFeature?.[featureKind] || cfg.recipientAddress).trim();
 }
 
+/** A number from the environment, never below `min`. An empty line or a typo counts as not set. */
+function numberSetting(name: string, fallback: number, min: number): number {
+  const raw = String(process.env[name] ?? "").trim();
+  const value = raw === "" ? fallback : Number(raw);
+  if (Number.isFinite(value)) return Math.max(min, value);
+  console.warn(`[payment-intent-service] ${name} is not a number, using ${fallback}`);
+  return fallback;
+}
+
 export function loadConfig(): AppConfig {
   const port = Number(process.env.PORT ?? "3090");
   if (!Number.isFinite(port) || port < 1) throw new Error("Invalid PORT");
@@ -80,13 +89,7 @@ export function loadConfig(): AppConfig {
       process.env.PAYMENT_INTENT_NIM_RPC_URL?.trim() ||
       defaultNimRpcUrl(String(process.env.NIM_NETWORK ?? "testalbatross")),
     nimClientLogLevel: String(process.env.NIM_CLIENT_LOG_LEVEL ?? "warn"),
-    intentTtlMs: Math.max(
-      60_000,
-      Number(process.env.PAYMENT_INTENT_TTL_MS ?? 1_800_000)
-    ),
-    minConfirmations: Math.max(
-      1,
-      Math.floor(Number(process.env.PAYMENT_INTENT_MIN_CONFIRMATIONS ?? "1"))
-    ),
+    intentTtlMs: numberSetting("PAYMENT_INTENT_TTL_MS", 1_800_000, 60_000),
+    minConfirmations: Math.floor(numberSetting("PAYMENT_INTENT_MIN_CONFIRMATIONS", 1, 1)),
   };
 }

@@ -192,7 +192,10 @@ class Agent {
       acceptedTermsPrivacyVersion: TERMS_PRIVACY_DOCS_VERSION,
     });
     await post("/api/player-profile/username", { username: this.name }, "PUT", String(token));
-    this.ws = new WebSocket(`${API.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(String(token))}&room=land`);
+    this.ws = new WebSocket(`${API.replace(/^http/, "ws")}/ws?room=land`, [
+      `login.${token}`,
+      "nspace",
+    ]);
     this.ws.on("message", (raw) => this.onMessage(JSON.parse(String(raw)) as AnyMsg));
     const state = this.next("landState");
     await new Promise<void>((ok, fail) => {

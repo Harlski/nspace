@@ -1,6 +1,8 @@
 /** Everyone who is a Patron now, opened from the Patrons board. */
 import { t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconTexture.js";
+import { gameWindow } from "../ui/window.js";
+import "./membership.css";
 import { currentPatrons, refreshPatrons } from "./patronList.js";
 
 export type PatronsDialog = { close: () => void };
@@ -10,32 +12,22 @@ export function openPatronsDialog(
   parent: HTMLElement,
   opts: { onMembership?: () => void; onClose: () => void }
 ): PatronsDialog {
-  const back = document.activeElement as HTMLElement | null;
   let closed = false;
-
-  const root = document.createElement("div");
-  root.className = "external-visit-confirm membership";
-  root.innerHTML = `
-    <div class="external-visit-confirm__backdrop"></div>
-    <div class="external-visit-confirm__dialog membership__dialog" role="dialog" aria-modal="true" tabindex="-1">
-      <div class="membership__head"><h2></h2><button type="button" class="membership__close">×</button></div>
-      <ul class="patrons__list"></ul>
-      <p class="patrons__empty" hidden></p>
-    </div>`;
-  const dialog = root.querySelector<HTMLElement>(".membership__dialog")!;
-  const list = root.querySelector<HTMLElement>(".patrons__list")!;
-  const empty = root.querySelector<HTMLElement>(".patrons__empty")!;
-  const cross = root.querySelector<HTMLElement>(".membership__close")!;
-  dialog.setAttribute("aria-label", t("patrons.title"));
-  root.querySelector("h2")!.textContent = t("patrons.title");
-  cross.setAttribute("aria-label", t("common.close"));
+  const { root, head, body, foot, pages } = gameWindow({ parent, id: "patrons", className: "membership", onClose: () => close() });
+  head.title.textContent = t("patrons.title");
+  const list = document.createElement("ul");
+  list.className = "patrons__list";
+  const empty = document.createElement("p");
+  empty.className = "patrons__empty";
+  empty.hidden = true;
+  body.append(list, empty);
   if (opts.onMembership) {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "membership__pay";
+    b.className = "gw__btn gw__btn--primary";
     b.textContent = t("membership.title");
     b.addEventListener("click", opts.onMembership);
-    dialog.append(b);
+    foot.append(b);
   }
 
   function fill(): void {
@@ -61,31 +53,13 @@ export function openPatronsDialog(
   function close(): void {
     if (closed) return;
     closed = true;
-    window.removeEventListener("keydown", onKey, true);
+    root.hidden = true;
+    pages.destroy();
     root.remove();
-    back?.focus({ preventScroll: true });
     opts.onClose();
   }
-  function onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    } else if (e.key === "Tab") {
-      const stops = [...dialog.querySelectorAll<HTMLElement>("button")];
-      const at = stops.indexOf(document.activeElement as HTMLElement);
-      e.preventDefault();
-      stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
-    }
-    // The game behind must not walk or open chat.
-    e.stopPropagation();
-  }
-
-  cross.addEventListener("click", close);
-  root.querySelector(".external-visit-confirm__backdrop")!.addEventListener("click", close);
-  window.addEventListener("keydown", onKey, true);
   fill();
-  parent.append(root);
-  dialog.focus();
+  root.hidden = false;
   void refreshPatrons().then(() => !closed && fill());
   return { close };
 }

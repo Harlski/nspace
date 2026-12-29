@@ -5,15 +5,15 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 import type { CoursesMessage } from "../src/connected/courses.js";
 import { CHAMBER_ROOM_ID } from "../src/roomLayouts.js";
 import { addClient, startRoomTick } from "../src/rooms.js";
+import { DATA_FOLDER } from "../src/dataFolder.js";
 
 const OWNER = "NQ07 TESTCOURSEOWNER0000000000000001";
 const ADA = "NQ07 TESTCOURSEPLAYER000000000000001";
-const ROOMS_JSON = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "rooms.json");
+const ROOMS_JSON = path.join(DATA_FOLDER, "rooms.json");
 const before = fs.existsSync(ROOMS_JSON) ? fs.readFileSync(ROOMS_JSON) : null;
 test.after(() => {
   if (before) fs.writeFileSync(ROOMS_JSON, before);

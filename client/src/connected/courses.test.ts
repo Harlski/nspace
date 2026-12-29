@@ -10,7 +10,10 @@ import { createCourses } from "./courses.js";
 import { EXAMPLES, courseTips, wayAround, placeExample, tourSpots, tourStep, type ExampleId, type TourStep } from "./coursesPlan.js";
 import { COURSE_LIMITS, PART_KINDS, clock, meets, partTiles, platformAt, wallKeys, wallTiles, type Course, type CoursePart, type CourseRunState } from "./coursesTypes.js";
 
-vi.mock("@nspace/i18n", () => ({ t: (k: string, v?: object) => (v ? `${k} ${JSON.stringify(v)}` : k) }));
+vi.mock("@nspace/i18n", () => ({
+  t: (k: string, v?: object) => (v ? `${k} ${JSON.stringify(v)}` : k),
+  getSharedTranslator: () => ({ subscribe: () => () => {} }),
+}));
 
 const course: Course = {
   name: "Over the gap", hint: "Mind the gap", mode: "race", win: "finish", finishBy: "all",
@@ -182,6 +185,8 @@ describe("experiences", () => {
     expect($(".cwc-hud__task").textContent).toBe("courses.task.finish");
     w.get({ kind: "run", run: state({ phase: "over", done: true, results: [{ names: ["Ada"], team: 0, place: 1, ms: 12_345, score: 2, me: true }] }) });
     expect($(".cwc-hud").textContent).toContain("0:12.3");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(w.ops().at(-1), "Escape leaves the results").toBe("leave");
     w.press("again");
     expect(w.ops().at(-1)).toBe("restart");
     w.get({ kind: "run", run: null });
@@ -247,7 +252,7 @@ describe("experiences", () => {
     w.press("done");
     w.press("kind-gate");
     w.tap(3, 2);
-    expect($(".cwc-tray__body").textContent).toContain("courses.part.gate");
+    expect($(".cwc-editor .gw__body").textContent).toContain("courses.part.gate");
     w.press("add-switch");
     // Only a gate goes into a wall. Anything else would leave a hole.
     w.tap(3, 4);
@@ -313,12 +318,13 @@ describe("experiences", () => {
     w.press("tab-parts");
     w.press("kind-spawn");
     w.tap(1, 1);
+    w.press("done");
     w.press("test");
     expect(w.ops().at(-1)).toBe("save");
     const first = (w.sent.at(-1) as { course: Course }).course;
     w.draft({ course: first, rev: 1, problems: rules.courseProblems(first, () => true, () => true) });
     expect(w.ops()).not.toContain("test");
-    expect($(".cwc-tray").textContent).toContain("courses.problem.noFinish");
+    expect($(".cwc-editor .gw__body").textContent).toContain("courses.problem.noFinish");
     w.press("problem-0");
     w.tap(4, 1);
     const c = w.saved();
@@ -334,7 +340,7 @@ describe("experiences", () => {
     w.draft({ course: { ...c, name: "Hop" }, rev: 9 });
     expect(w.sent.at(-1)).toMatchObject({ op: "publish", rev: 9 });
     w.draft({ course: { ...c, name: "Hop" }, rev: 9, live: true });
-    expect($(".cwc-tray").textContent).toContain("courses.publish.done");
+    expect($(".cwc-editor .gw__body").textContent).toContain("courses.publish.done");
     w.press("offline");
     w.press("offline");
     expect(w.ops().at(-1)).toBe("unpublish");

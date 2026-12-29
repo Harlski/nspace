@@ -1,9 +1,11 @@
 /**
  * Single floating context-menu host for in-world UI (gates, chat lines, …).
- * ESC, click-outside, and Tab wrap apply while open. Player avatar menu keeps
+ * Escape, the back button, click-outside, and Tab wrap apply while open. Player avatar menu keeps
  * its own DOM (`other-player-ctx` with multi-picker) but shares positioning
  * and listeners via {@link WorldContextMenuOpenOwned}.
  */
+
+import { layerOpened } from "./window.js";
 
 export type WorldContextMenuItem = {
   id: string;
@@ -38,6 +40,8 @@ export type WorldContextMenuOpenOwned = {
   element: HTMLElement;
   /** Reset DOM / state when the coordinator closes this panel. */
   onOwnedClose: () => void;
+  /** One step back inside the panel; false or nothing: it closes. */
+  onBack?: () => boolean;
   /** Optional `querySelector` relative to `element` after layout. */
   focusSelector?: string;
 };
@@ -54,18 +58,19 @@ export type WorldContextMenu = {
   isOpen(): boolean;
 };
 
+/** At the pointer, and all of it inside `area`, the picture of the game. */
 function clampMenuPosition(
   el: HTMLElement,
   clientX: number,
-  clientY: number
+  clientY: number,
+  area: DOMRect
 ): void {
   const w = el.offsetWidth || 160;
   const h = el.offsetHeight || 44;
   const pad = 8;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const x = Math.min(Math.max(pad, clientX), vw - w - pad);
-  const y = Math.min(Math.max(pad, clientY), vh - h - pad);
+  const box = area.width > 1 ? area : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+  const x = Math.max(box.left + pad, Math.min(clientX, box.right - w - pad));
+  const y = Math.max(box.top + pad, Math.min(clientY, box.bottom - h - pad));
   el.style.left = `${x}px`;
   el.style.top = `${y}px`;
   el.style.position = "fixed";
@@ -103,6 +108,27 @@ export function createWorldContextMenu(opts: {
 
   let pointerBound = false;
   let keydownBound = false;
+  /** Takes the menu off the back button again. */
+  let layerClosed: (() => void) | null = null;
+  let ownedOnBack: (() => boolean) | null = null;
+  /** Where it was opened: it goes on fitting there when it grows, such as on its next level. */
+  let openedAt = { x: 0, y: 0 };
+  const grown =
+    typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => place());
+
+  function place(): void {
+    const surf = activeSurface();
+    if (surf && !surf.hidden) {
+      clampMenuPosition(surf, openedAt.x, openedAt.y, opts.parent.getBoundingClientRect());
+    }
+  }
+
+  /** The phone's back button and Escape. */
+  function back(): boolean {
+    if (ownedOnBack?.()) return true;
+    close();
+    return false;
+  }
 
   function activeSurface(): HTMLElement | null {
     if (mode === "items") return itemsRoot;
@@ -131,11 +157,6 @@ export function createWorldContextMenu(opts: {
   function onKeyDown(ev: KeyboardEvent): void {
     const surf = activeSurface();
     if (!surf || surf.hidden) return;
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      close();
-      return;
-    }
     if (ev.key !== "Tab") return;
     const focusables = listFocusableIn(surf);
     if (focusables.length === 0) return;
@@ -161,10 +182,17 @@ export function createWorldContextMenu(opts: {
       window.addEventListener("keydown", onKeyDown, true);
       keydownBound = true;
     }
+    layerClosed ??= layerOpened("context-menu", back);
+    const surf = activeSurface();
+    if (surf) grown?.observe(surf);
   }
 
   function close(): void {
     detachGlobalListeners();
+    layerClosed?.();
+    layerClosed = null;
+    grown?.disconnect();
+    ownedOnBack = null;
     const wasOwned = mode === "owned";
     const wasItems = mode === "items";
     if (wasOwned && ownedOnClose) {
@@ -343,7 +371,8 @@ export function createWorldContextMenu(opts: {
     itemsRoot.hidden = false;
     requestAnimationFrame(() => {
       if (mode !== "items") return;
-      clampMenuPosition(itemsRoot, o.clientX, o.clientY);
+      openedAt = { x: o.clientX, y: o.clientY };
+      place();
       attachGlobalListeners();
       const focusables = listFocusableIn(itemsRoot);
       if (focusables.length === 0 || o.initialFocus === "none") return;
@@ -360,12 +389,14 @@ export function createWorldContextMenu(opts: {
     mode = "owned";
     ownedElement = o.element;
     ownedOnClose = o.onOwnedClose;
+    ownedOnBack = o.onBack ?? null;
     o.element.setAttribute("aria-label", o.ariaLabel);
     o.element.hidden = false;
     o.element.style.position = "fixed";
     requestAnimationFrame(() => {
       if (mode !== "owned" || ownedElement !== o.element) return;
-      clampMenuPosition(o.element, o.clientX, o.clientY);
+      openedAt = { x: o.clientX, y: o.clientY };
+      place();
       attachGlobalListeners();
       if (o.focusSelector) {
         const t = o.element.querySelector<HTMLElement>(o.focusSelector);

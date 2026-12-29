@@ -1,0 +1,949 @@
+/* What is inside the small windows. Their frame, tabs and buttons are in window.css. */
+
+/* --- A sign ---------------------------------------------------------------------------------- */
+.sign-window {
+  --gw-panel: 400px;
+}
+
+.sign-window__text {
+  margin: 0;
+  color: #eef2fa;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* As high as its text: 256 characters fit in every window. */
+.sign-window__field {
+  min-height: 104px;
+  field-sizing: content;
+}
+
+.sign-window__author {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+  margin: 0 auto 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #b6c1d4;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sign-window__author:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: #fff;
+}
+
+.sign-window__author[hidden] {
+  display: none;
+}
+
+.sign-window__author > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sign-window__count {
+  margin-right: auto;
+  color: #94a3b8;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Messages to the team --------------------------------------------------------------------- */
+.feedback-window__quote {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-left: 3px solid #64748b;
+  border-radius: 0 8px 8px 0;
+  background: rgba(148, 163, 184, 0.1);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.feedback-window__quote p {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: #c3cde0;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.feedback-window__kinds {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 10px;
+}
+
+.feedback-window :is(.feedback-window__quote, .feedback-window__kinds, .feedback-window__list, .feedback-window__thread)[hidden] {
+  display: none;
+}
+
+.feedback-window__kinds .gw__tab[aria-checked="true"] {
+  background: rgba(59, 130, 246, 0.32);
+  color: #fff;
+}
+
+.feedback-window__field {
+  min-height: 104px;
+  max-height: 220px;
+  field-sizing: content;
+}
+
+.feedback-window__row {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  margin: 0 0 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #eef2fa;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.feedback-window__row:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.feedback-window__row b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feedback-window__row small,
+.feedback-window__msg small,
+.feedback-window__state {
+  color: #9aa7bd;
+  font-size: 13px;
+}
+
+.feedback-window__row[data-unread="true"] small {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.feedback-window__state {
+  margin: 0 0 6px;
+}
+
+.feedback-window__msg {
+  margin: 0 0 8px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.feedback-window__msg--team {
+  background: rgba(59, 130, 246, 0.2);
+}
+
+.feedback-window__msg p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* --- Links: community and wallet -------------------------------------------------------------- */
+.links-window {
+  --gw-panel: 400px;
+}
+
+.links-window .gw__title {
+  letter-spacing: 0.02em;
+}
+
+.links-window__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.links-window__row .gw__btn {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 10px;
+  color: #eef2fa;
+  text-align: center;
+  text-decoration: none;
+}
+
+html.nspace-mobile-landscape .links-window__row {
+  gap: 6px;
+}
+
+html.nspace-mobile-landscape .links-window__row .gw__btn {
+  padding: 6px 7px;
+  font-size: 13px;
+}
+
+.links-window__row .gw__btn > img {
+  flex: none;
+}
+
+.links-window__row:first-child .gw__btn {
+  flex-basis: calc(50% - 8px);
+}
+
+.links-window [hidden] {
+  display: none;
+}
+
+.links-window__unread::after {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f59e0b;
+  content: "";
+}
+
+.links-window__wallet {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+
+.links-window__wallet img {
+  flex: none;
+}
+
+.links-window__address {
+  min-width: 0;
+  color: #c3cde0;
+  font: 600 14px/1.5 ui-monospace, monospace;
+  overflow-wrap: break-word;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.links-window__qr {
+  display: grid;
+  box-sizing: content-box;
+  width: 176px;
+  margin: 0 auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+/* --- People in a list ------------------------------------------------------------------------- */
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+
+.person-row img {
+  flex: none;
+}
+
+.person-row__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #eef2fa;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-row__note {
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+/* --- Sale Display: bind one, and buy what it shows --------------------------------------------- */
+.sale-window {
+  --gw-panel: 400px;
+}
+
+.sale-window__row,
+.sale-window__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sale-window__actions {
+  margin: 0;
+}
+
+.sale-window__walk {
+  margin-top: 14px;
+}
+
+.sale-window :is(.sale-window__walk, .sale-window__preview)[hidden] {
+  display: none;
+}
+
+.sale-window__check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: #eef2fa;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sale-window__check input {
+  width: 20px;
+  height: 20px;
+}
+
+.sale-window__entry {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  margin: 0 0 4px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #dbe5f5;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.sale-window__entry:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.sale-window__entry[aria-checked="true"] {
+  background: rgba(59, 130, 246, 0.32);
+  color: #fff;
+}
+
+.sale-window__preview {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+/* --- Prefab library --------------------------------------------------------------------------- */
+.prefab-lib {
+  --gw-panel: 480px;
+}
+
+.prefab-lib__toolbar {
+  align-items: center;
+}
+
+.prefab-lib .prefab-lib__size {
+  flex: none;
+  width: 108px;
+  height: 38px;
+}
+
+.prefab-lib__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+}
+
+.prefab-lib__grid[hidden] {
+  display: none;
+}
+
+.prefab-lib__count {
+  color: #94a3b8;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.prefab-picker-card {
+  position: relative;
+  min-width: 0;
+}
+
+.prefab-picker-card__pick {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 5px 5px 7px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #eef2fa;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.prefab-picker-card__pick:hover {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.prefab-picker-card__pick[aria-pressed="true"] {
+  border-color: rgba(245, 158, 11, 0.7);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.prefab-picker-card__check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f59e0b;
+  color: #1a1206;
+  place-items: center;
+}
+
+.prefab-picker-card__pick[aria-pressed="false"] .prefab-picker-card__check {
+  display: none;
+}
+
+.prefab-picker-card__preview {
+  display: grid;
+  height: 72px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  place-items: center;
+}
+
+.prefab-picker-card__thumb {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+}
+
+/* On a phone two rows fit on a page. */
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .prefab-picker-card__preview {
+  height: 54px;
+}
+
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .prefab-picker-card__thumb {
+  width: 50px;
+  height: 50px;
+}
+
+.prefab-picker-card__name {
+  padding-right: 26px;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prefab-picker-card__vis {
+  color: #94a3b8;
+  font-size: 11.5px;
+}
+
+.prefab-picker-card__creator,
+.prefab-picker-card__more {
+  position: absolute;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #dbe5f5;
+  font: 700 20px/1 system-ui, sans-serif;
+  cursor: pointer;
+  place-items: center;
+  touch-action: manipulation;
+}
+
+.prefab-picker-card__creator {
+  right: 2px;
+  bottom: 2px;
+}
+
+.prefab-picker-card__creator[hidden] {
+  display: none;
+}
+
+.prefab-picker-card__more {
+  top: 2px;
+  right: 2px;
+}
+
+.prefab-save {
+  --gw-panel: 400px;
+}
+
+.prefab-save__top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.prefab-save__preview {
+  display: grid;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #94a3b8;
+  font-size: 13px;
+  place-items: center;
+}
+
+.prefab-save__preview [hidden] {
+  display: none;
+}
+
+.prefab-save__fields {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.prefab-save .prefab-save__vis {
+  margin-top: 8px;
+  padding: 0;
+}
+
+.prefab-save__vis .gw__tab[aria-pressed="true"] {
+  background: rgba(59, 130, 246, 0.32);
+  color: #fff;
+}
+
+/* --- Where a teleporter goes: a small view of the room to tap in ------------------------------- */
+.teleporter-window {
+  --gw-panel: 520px;
+}
+
+.teleporter-window .gw__body {
+  display: flex;
+  flex-direction: column;
+  height: 420px;
+}
+
+.teleporter-window__coords:empty,
+.teleporter-window [hidden] {
+  display: none;
+}
+
+.teleporter-window .gw__text {
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+.teleporter-window__map {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #05070c;
+}
+
+.teleporter-window__host {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.teleporter-window__status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  margin: 0;
+  color: #c3cde0;
+  font-size: 14px;
+  place-items: center;
+}
+
+/* --- Billboard ------------------------------------------------------------------------------- */
+.billboard-window :is([hidden], .billboard-window__hint:empty),
+.unlock-pad-window [hidden] {
+  display: none;
+}
+
+.billboard-window__top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.billboard-window__preview {
+  flex: 1 1 60%;
+  min-width: 0;
+  max-width: 260px;
+  height: 64px;
+  border-radius: 8px;
+  background: #05070c;
+  object-fit: contain;
+}
+
+.billboard-window__seconds,
+.billboard-window__field {
+  display: block;
+  color: #b6c1d4;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.billboard-window__seconds {
+  flex: 1 1 96px;
+  max-width: 140px;
+}
+
+.billboard-window__field {
+  margin-bottom: 10px;
+}
+
+.billboard-window :is(.billboard-window__seconds, .billboard-window__field) .gw__input,
+.unlock-pad-window .gw__input {
+  margin-top: 4px;
+}
+
+/* The name on the left, a small field on the right. */
+.billboard-window__field--line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.billboard-window .billboard-window__field--line .gw__input {
+  flex: 0 1 200px;
+  margin: 0;
+}
+
+.billboard-window__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.billboard-window__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0 0 4px;
+  padding: 0 4px 0 12px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  color: #eef2fa;
+  font-size: 14px;
+}
+
+.billboard-window__item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.billboard-window__item .gw__btn {
+  border-color: transparent;
+  background: none;
+}
+
+.billboard-window__row {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.billboard-window .billboard-window__hint {
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.billboard-window__check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin-bottom: 6px;
+  color: #eef2fa;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.billboard-window__check input {
+  width: 20px;
+  height: 20px;
+}
+
+.billboard-window__chart {
+  display: block;
+  width: 100%;
+  height: 84px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #05070c;
+  object-fit: contain;
+}
+
+.billboard-window__sizes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: #b6c1d4;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.billboard-window__sizes .gw__tab {
+  flex: none;
+  width: 56px;
+}
+
+.billboard-window__sizes .gw__tab[aria-pressed="true"] {
+  background: rgba(59, 130, 246, 0.32);
+  color: #fff;
+}
+
+.billboard-window__sizes .gw__tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- Unlock Pad ------------------------------------------------------------------------------- */
+.unlock-pad-window {
+  --gw-panel: 400px;
+}
+
+.unlock-pad-window__row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 10px;
+}
+
+/* --- Private play space ------------------------------------------------------------------------ */
+.play-space-window {
+  --gw-panel: 420px;
+}
+
+.play-space-window__row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.play-space-window__qr {
+  flex: none;
+  box-sizing: border-box;
+  width: 136px;
+  height: 136px;
+  padding: 8px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.play-space-window__qr canvas {
+  display: block;
+  width: 120px;
+  height: 120px;
+}
+
+.play-space-window__side {
+  min-width: 0;
+}
+
+.play-space-window__code {
+  display: block;
+  margin: 2px 0 10px;
+  color: #fde68a;
+  font-size: 22px;
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.play-space-window .gw__detail {
+  margin-top: 10px;
+}
+
+/* Leaving is not what somebody comes here for: it is on the other side. */
+.play-space-window .play-space-window__leave {
+  margin-right: auto;
+}
+
+.play-space-window .play-space-window__x {
+  flex: none;
+  width: 44px;
+  padding: 0;
+}
+
+.play-space-window__x img {
+  display: block;
+  margin: 0 auto;
+}
+
+.play-space-template .play-space-template__option {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  text-align: left;
+}
+
+.play-space-template__option[aria-pressed="true"] {
+  border-color: rgba(125, 211, 252, 0.7);
+}
+
+/* --- Get a wallet ------------------------------------------------------------------------------ */
+.wallet-window .join-gate__stores {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  max-width: none;
+  margin: 10px 0 0;
+}
+
+.wallet-window .join-gate__store {
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 10px;
+}
+
+.wallet-window .join-gate__store-kicker {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.wallet-window .join-gate__store-name {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.wallet-window .join-gate__store--web {
+  grid-column: 1 / -1;
+}
+
+/* --- Countries --------------------------------------------------------------------------------- */
+.country-window .country-window__search {
+  flex: none;
+  width: auto;
+  min-height: 40px;
+  margin: 0 12px 8px;
+}
+
+.country-window__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 5px;
+}
+
+.country-window__country {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #eef2fa;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.15;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.country-window__country img {
+  flex: none;
+}
+
+.country-window__country[aria-pressed="true"] {
+  border-color: rgba(125, 211, 252, 0.8);
+}
+
+/* --- Goals of today (World Cup) ---------------------------------------------------------------- */
+.leaderboard-window {
+  --gw-panel: 340px;
+}
+
+.leaderboard-window__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+/* --- Blocked players -------------------------------------------------------------------------- */
+.blocked-window {
+  --gw-panel: 380px;
+}
+
+.blocked-window__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.blocked-window__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+
+.blocked-window__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #f1f5ff;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.blocked-window__list, .blocked-window .gw__text)[hidden] {
+  display: none;
+}

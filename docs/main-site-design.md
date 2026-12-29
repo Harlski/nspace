@@ -20,7 +20,7 @@ This document describes **main-site** pages: HTML served from the game API host 
 | Piece | Server (canonical) | Client (Vite static pages) |
 |--------|----------------------|----------------------------|
 | Tokens + layout + tables + buttons + auth gate utilities | `server/src/mainSiteShell.ts` → `mainSiteShellCss()` | `client/src/mainSiteClient.css` (keep in sync when tokens change) |
-| Nimiq Style fonts (Muli + Fira Mono) | `server/src/mainSiteTypography.ts` | Same `@import` + stacks in `mainSiteClient.css` |
+| Nimiq Style fonts (Muli + Fira Mono), from our own server: files, licences and `main-site.css` in `client/public/fonts/` | `server/src/mainSiteTypography.ts` | `@import` of the same `main-site.css` + stacks in `mainSiteClient.css`; the game adds `gameFonts.css` |
 | Brand row + `#authUser` | `server/src/analyticsTopbar.ts` + `server/src/mainSiteNav.ts` + `server/src/mainSiteAuthTopbar.ts` | `renderMainSiteTopbar()` in `client/src/ui/analyticsTopbar.ts` |
 | Footer (X + Telegram + "Nimiq Space 2026") | `server/src/analyticsTopbar.ts` → `mainSiteFooterInnerHtml()`, injected on every page by `analyticsTopbarHtml()` | static `<footer class="ms-site-footer">` in `client/*.html`; CSS in `client/src/mainSiteClient.css` |
 | Wallet “Signing in…” UI (spinner + cycling dots) | Inline markup + interval in server page scripts | `client/src/ui/walletSigningUi.ts` (`walletSigningMarkup`, `animateSigningDots`, `isSigningUserCancelledError`) |

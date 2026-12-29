@@ -153,6 +153,7 @@ describe("VoxelTextStore", () => {
   let sent: VoxelTextCommand[];
   let online: boolean;
   let errors: string[];
+  let given: string[];
   let renamed: [string, string][];
   let store: VoxelTextStore;
   const me = { roomId: "hub", address: "ME", name: "Me" };
@@ -162,6 +163,7 @@ describe("VoxelTextStore", () => {
     sent = [];
     online = true;
     errors = [];
+    given = [];
     renamed = [];
     store = new VoxelTextStore(
       new VoxelTextLayer(),
@@ -171,7 +173,10 @@ describe("VoxelTextStore", () => {
       },
       {
         onChange: () => {},
-        onError: (code) => errors.push(code),
+        onError: (code, _id, restored) => {
+          errors.push(code);
+          if (restored) given.push(restored.text);
+        },
         onRenamed: (a, b) => renamed.push([a, b]),
         onRemoved: () => {},
       }
@@ -246,6 +251,34 @@ describe("VoxelTextStore", () => {
     expect(store.place(spec(), me)).toBeNull();
     expect(errors).toEqual(["offline", "offline"]);
   });
+
+  it("gives the words of a text back that never reached the server", () => {
+    store.place(spec({ text: "LOST", x: 4 }), me);
+    store.place(spec({ text: "THERE", x: 9 }), me);
+    // The second one did arrive; only its answer got lost.
+    store.comeBack([spec(), spec({ id: "real", text: "THERE", x: 9 })]);
+    expect(given).toEqual(["LOST"]);
+    expect(store.list().map((s) => s.text)).toEqual(["HI", "THERE"]);
+  });
+
+  it("sends a change again that got no answer before the connection was lost", () => {
+    store.edit("a", { text: "NEW" });
+    store.flush("a");
+    store.edit("a", { x: 3 });
+    store.comeBack([spec()]);
+    expect(store.get("a")).toMatchObject({ text: "NEW", x: 3 });
+    vi.advanceTimersByTime(600);
+    expect(sent.at(-1)).toMatchObject({ id: "a", fields: { text: "NEW", x: 3 } });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("does not bring back a text that is gone when the player returns", () => {
+    store.edit("a", { x: 3 });
+    store.comeBack([]);
+    vi.advanceTimersByTime(600);
+    expect(store.list()).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+  });
 });
 
 describe("axis sliders", () => {
@@ -282,7 +315,7 @@ describe("axis sliders", () => {
         dragging: false,
         axes: { x: plain, y: { sign: 1, angle: -90 }, z: { sign: -1, angle: -30 } },
       });
-    return { host, show, steps, moving: () => host.classList.contains("hud--voxel-text-moving") };
+    return { host, show, steps, moving: () => host.classList.contains("hud--voxel-text-alone") };
   };
 
   it("step the way they point on screen, not the way the axis counts", () => {

@@ -134,6 +134,26 @@ describe("forum strings", () => {
   });
 });
 
+describe("new likes on a room", () => {
+  it("is a full line in every language, and says nothing more than one for one", () => {
+    const translator = createTranslator();
+    for (const locale of SUPPORTED_LOCALES) {
+      const catalog = JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), "utf8"));
+      translator.setLocale(locale);
+      for (const key of ["", ".sinceLook", ".sinceYesterday", ".sinceDate"].map((k) => `rooms.newLikes${k}`)) {
+        assert.ok(catalog[key], `${locale} ${key}`);
+        for (const n of [1, 2, 100]) {
+          const text = translator.t(key, { count: n, date: "D" });
+          assert.ok(text.includes(String(n)) && !/[{}#]/.test(text), `${locale} ${key}: ${text}`);
+        }
+      }
+      assert.ok(translator.t("rooms.newLikes.room", { name: "Den" }).includes("Den"), locale);
+    }
+    translator.setLocale("en");
+    assert.equal(translator.t("rooms.newLikes", { count: 1 }), "1 new like");
+  });
+});
+
 describe("sound catalog", () => {
   const read = (loc: string) =>
     JSON.parse(readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), "utf8")) as Record<string, string>;

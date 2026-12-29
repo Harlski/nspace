@@ -15,12 +15,11 @@
 import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { utcDayKey } from "./scoreStore.js";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "..", "data");
+const DATA_DIR = DATA_FOLDER;
 
 /** Resolved lazily so WORLDCUP_GOAL_REWARDS_FILE (tests / ops) can override the location. */
 function rewardsFile(): string {

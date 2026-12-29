@@ -466,7 +466,7 @@ function findNextReadyJob(now: number = Date.now()): PayoutJob | undefined {
     (j) =>
       j.status === "pending" &&
       j.nextRetryAt <= now &&
-      !isMiningPayoutHeldForBannedWallet(j.recipientAddress, j.tileKey)
+      !isMiningPayoutHeldForBannedWallet(j.recipientAddress, j.tileKey, j.priority)
   );
   const priorityReady = ready.filter(isPriorityJob);
   if (priorityReady.length > 0) return pickOldestReadyJob(priorityReady);
@@ -550,7 +550,7 @@ async function processOne(job: PayoutJob, now: number = Date.now()): Promise<voi
   if (job.nextRetryAt > now) return;
 
   if (
-    isMiningPayoutHeldForBannedWallet(job.recipientAddress, job.tileKey)
+    isMiningPayoutHeldForBannedWallet(job.recipientAddress, job.tileKey, job.priority)
   ) {
     return;
   }
@@ -997,7 +997,7 @@ export async function manualBulkPayoutPendingForRecipient(
     (j) =>
       j.status === "pending" &&
       normalizeNimWalletId(j.recipientAddress) === target &&
-      !isMiningPayoutHeldForBannedWallet(j.recipientAddress, j.tileKey) &&
+      !isMiningPayoutHeldForBannedWallet(j.recipientAddress, j.tileKey, j.priority) &&
       !(opts?.excludePriority && isPriorityJob(j))
   );
   if (pendingFor.length === 0) {
@@ -1177,7 +1177,7 @@ function recipientsWithStalePending(now: number): string[] {
     if (j.status !== "pending") continue;
     // Priority jobs stay on the individual fast path; never trigger auto-bulk.
     if (isPriorityJob(j)) continue;
-    if (isMiningPayoutHeldForBannedWallet(j.recipientAddress, j.tileKey)) {
+    if (isMiningPayoutHeldForBannedWallet(j.recipientAddress, j.tileKey, j.priority)) {
       continue;
     }
     const k = normalizeNimWalletId(j.recipientAddress);

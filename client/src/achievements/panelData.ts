@@ -1,5 +1,5 @@
 import { t } from "@nspace/i18n";
-import type { AchievementProgress } from "./api.js";
+import type { AchievementProgress, AchievementUnlockMessage } from "./api.js";
 import { TELESCOPE_ACHIEVEMENT_ID } from "../telescope/constants.js";
 
 export const SUMMARY_VIEW_ID = "__summary__" as const;
@@ -302,4 +302,30 @@ export function syncDerivedAchievementProgress(
     }
     return { ...a, progress: prereqProgress, threshold: prereqThreshold };
   });
+}
+
+/** The list as it is after an unlock the server told us about. */
+export function withUnlock(
+  known: { achievements: AchievementProgress[] },
+  unlock: Omit<AchievementUnlockMessage, "rewardSku">
+): { totalPoints: number; achievements: AchievementProgress[] } {
+  return {
+    totalPoints: unlock.totalPoints,
+    achievements: syncDerivedAchievementProgress(
+      known.achievements.map((a) =>
+        a.achievementId !== unlock.achievementId
+          ? a
+          : {
+              ...a,
+              title: unlock.title,
+              description: unlock.description,
+              points: unlock.points,
+              completed: true,
+              completedAt: new Date().toISOString(),
+              progress: a.threshold,
+              rewardDisplayName: unlock.rewardDisplayName ?? a.rewardDisplayName,
+            }
+      )
+    ),
+  };
 }

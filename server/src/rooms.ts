@@ -11,7 +11,9 @@ import {
   type GoldSubResult,
 } from "./goldRoom/index.js";
 import { isTelegramConfigured, sendTelegramPlainText } from "./telegramNotify.js";
-import { mineTierForLuna, mineTierIsShared, type MineTier } from "./mineTier.js";
+import { isJackpot } from "./mineJackpot.js";
+import { Waves } from "./waves.js";
+import { pickArrivalTile } from "./arrivalSpot.js";
 import { pickFollowLanding } from "./followLanding.js";
 import { featureOpen, featuresFor } from "./connected/access.js";
 import { areFriends, createFriendsService } from "./connected/friends.js";
@@ -80,12 +82,16 @@ import {
   pathfindTerrain as pathfindTerrainUntimed,
   level1SurfaceOpen,
   snapToTile,
+  STACK_MAX_LEVEL,
+  stackEntriesAt,
   terrainObstacleHeight,
+  tileHasPlacedBlocks,
   tileKey,
   type PathfindMoverContext,
   type TerrainProps,
   type ExtraWalkableRef,
 } from "./grid.js";
+import { timedBlockKeys } from "./timedBlocks.js";
 import {
   DEFAULT_INTEREST_HALF_TILES,
   interestChunksFromRect,
@@ -120,6 +126,7 @@ import {
   setPlaySpaceJoinSpawn,
   setPlaySpaceBackground,
   type RoomBounds,
+  type RoomDefinition,
 } from "./roomLayouts.js";
 import {
   getBuiltinRoomBackgroundState,
@@ -171,7 +178,9 @@ import {
 } from "./roomBuildScore.js";
 import {
   getRoomThumbsUpCount,
+  likesSeenByOwner,
   loadRoomThumbsUp,
+  noteLikesSeen,
   toggleRoomThumbsUp,
   viewerHasRoomThumbedUp,
 } from "./roomThumbsUp.js";
@@ -189,7 +198,7 @@ import {
 import {
   ensureAchievementRewardEntitlements,
   ensureOnboardingCompleteAchievements,
-  evaluateLoginStreakAchievements,
+  evaluateVisitDayAchievements,
   fireAchievementEvent,
   getAchievementCounterValue,
   isAchievementEligibleWallet,
@@ -227,6 +236,7 @@ import {
   recordSignpostPlaced,
   recordTeleporterActivated,
   recordTerrainShapePlaced,
+  uncountPlacedBlock,
   recordTeleporterWarp,
   recordTrustCircleWalk,
   evaluateOwnedRoomStateAchievements,
@@ -237,13 +247,15 @@ import {
   type AchievementUnlockWire,
   type MatchEndParticipantInput,
   getPublicAchievementSummary,
+  countAchievementSeenWithPrefix,
 } from "./achievementStore.js";
+import { hueBucketFromColorRgb, terrainShapeKindFromPrism } from "./worldcraftAchievementEvaluator.js";
 import { recordLoginStreakForWallet } from "./loginStreakStore.js";
 import {
   isRushHourFieldGoal,
   isUnderdogCountryAtGoalTime,
 } from "./fieldGoalAchievementEvaluator.js";
-import { isKnockKnockEligibleVisit } from "./explorationAchievementEvaluator.js";
+import { explorationRoomSeenKey, isKnockKnockEligibleVisit } from "./explorationAchievementEvaluator.js";
 import {
   isBetweenUsEligibleWhisper,
   isComeOnInHostEligible,
@@ -279,8 +291,11 @@ import {
   markPixelImplicitFloorMigration,
   markPixelNeutralFloorMigration,
   schedulePersistWorldState,
-  scheduleRoomSave,
+  scheduleRoomSave as persistRoomSave,
 } from "./worldPersistence.js";
+// atlas: the world map (`connected/atlas.ts`)
+import { connectedDb } from "./connected/database.js";
+import { Atlas, type AtlasActivity, type AtlasSource } from "./connected/atlas.js";
 import {
   enqueueBlockClaimPayIntent,
   enqueuePayIntent,
@@ -324,6 +339,7 @@ import {
   getEffectivePlayerDisplayName,
   getRecentAliases,
   findWalletByCustomUsername,
+  getEffectivePlayerDisplayNames,
 } from "./playerProfileStore.js";
 import { isChannelMuted } from "./moderationStore.js";
 import {
@@ -423,7 +439,8 @@ import {
   type WildsZoneDef,
 } from "./wilds/index.js";
 // land: shared map of player-owned zones (feature-flagged pilot - grep "land")
-import { getLandDefaults } from "./adminRuntimeSettingsStore.js";
+import { getConnectedModeSetting, getLandDefaults, isPlayerBlocksEnabled } from "./adminRuntimeSettingsStore.js";
+import { PlayerBlocks } from "./playerBlocks.js";
 import {
   canEnterLand,
   LAND_ROOM_ID,
@@ -557,6 +574,19 @@ import {
   decideAndCommitGameplayEarn,
 } from "./dailyEarnAllowance.js";
 import { playerLevelFromPoints, canBeginClaimableBlockEarn } from "./playerLevel.js";
+import {
+  addUndoStep,
+  buildUndoOpenTo,
+  endUndoStep,
+  keepPlacedCredit,
+  undoSteps,
+  undoStepsOnArrival,
+  undoStepsOnDisconnect,
+  type Levels,
+  type PlacedCredit,
+  type UndoKind,
+  type UndoTile,
+} from "./buildUndo.js";
 import { membershipOpenTo, noteVisit, roomLimitFor, visitsLeft } from "./membership/access.js";
 import { MEMBERSHIP_PERKS, type MembershipLevel } from "./membership/levels.js";
 import { memberDiscountPct, membershipLevelOf } from "./membership/store.js";
@@ -787,6 +817,7 @@ import {
 const landWorlds = new Map<string, LandWorld>();
 /** goldRoom: null until the land worlds stand. */
 let goldRooms: GoldRooms | null = null;
+let atlasNow: Atlas | null = null;
 
 function buildBillboardSlidesFromAdvertIds(
   ids: readonly string[]
@@ -1032,6 +1063,9 @@ type ChatBacklogLine = {
 
 const chatBacklogByNormalizedRoom = new Map<string, ChatBacklogLine[]>();
 
+/** The number (`chatSeq`) of the last line taken from each player, for `lastChatSeq` in `welcome`. */
+const lastChatSeqByAddress = new Map<string, number>();
+
 function appendChatBacklogLine(roomId: string, line: ChatBacklogLine): void {
   const key = normalizeRoomId(roomId);
   let buf = chatBacklogByNormalizedRoom.get(key);
@@ -1049,12 +1083,156 @@ function appendChatBacklogLine(roomId: string, line: ChatBacklogLine): void {
   }
 }
 
-function chatBacklogSnapshotForWelcome(roomId: string, now: number): ChatBacklogLine[] {
+function chatBacklogSnapshotForWelcome(roomId: string, conn: ClientConn, now: number): ChatBacklogLine[] {
   const key = normalizeRoomId(roomId);
   const buf = chatBacklogByNormalizedRoom.get(key);
   if (!buf?.length) return [];
   const cutoff = now - CHAT_BACKLOG_WINDOW_MS;
-  return buf.filter((l) => l.at >= cutoff);
+  return buf.filter((l) => l.at >= cutoff && hears(conn, l.fromAddress));
+}
+
+// ---- Block a person (`playerBlocks.ts`) ------------------------------------------------------
+// The person who is blocked must not be able to tell. Every answer they get is one they also get
+// from somebody who is in a private room, or who does not react.
+
+const playerBlocks = new PlayerBlocks();
+/** One tap after the other on a list is slower than this. */
+const RATE_BLOCK_MS = 200;
+
+/** `by` blocked `who`. Admins get through to everybody: they look after the place. */
+function hasBlocked(by: string, who: string): boolean {
+  return playerBlocks.has(by, who) && !isAdmin(who);
+}
+
+/** One of the two blocked the other: no games together, and no Go. */
+function keptApart(a: string, b: string): boolean {
+  return hasBlocked(a, b) || hasBlocked(b, a);
+}
+
+/** Friends and homes: they also reach people who are away. */
+function hasBlockedEvenAway(by: string, who: string): boolean {
+  return isPlayerBlocksEnabled() && !isAdmin(who) && playerBlocks.hasEvenAway(by, who);
+}
+
+/** How a speaker is written on the lists. Null for admins: they are heard by everybody. */
+const speakerKey = (fromAddress: string): string | null => (isAdmin(fromAddress) ? null : compactAddress(fromAddress));
+
+/** Whether this player blocked the speaker. System lines always arrive. */
+const isDeafTo = (listener: ClientConn, speaker: string | null): boolean =>
+  speaker !== null && listener.blocked !== null && listener.blocked.has(speaker);
+
+/** Whether a line under this name reaches this player. */
+function hears(listener: ClientConn, fromAddress: string): boolean {
+  return !listener.blocked?.size || !isDeafTo(listener, speakerKey(fromAddress));
+}
+
+/** Typing dots of somebody you blocked are not shown, and an open 1v1 is not offered either way. */
+function presenceBetweenBlocked(players: PlayerState[], viewer: ClientConn): PlayerState[] {
+  // Null also for admins, whom nobody can block.
+  if (!viewer.blocked) return players;
+  return players.map((p) => {
+    if ((!p.chatTyping && !p.challengeOpen) || p.address === viewer.address) return p;
+    const blockedThem = hasBlocked(viewer.address, p.address);
+    if (!blockedThem && !hasBlocked(p.address, viewer.address)) return p;
+    const { challengeOpen: _open, chatTyping, ...rest } = p;
+    return { ...rest, ...(chatTyping && !blockedThem ? { chatTyping } : {}) };
+  });
+}
+
+/** A Tag Call by somebody you blocked is not there for you, until the round starts for the room. */
+function tagWireFor<W extends MosquitoTagWire>(roomId: string, wire: W, viewer: ClientConn): W {
+  if (wire.phase !== "calling" || !wire.caller || !hasBlocked(viewer.address, wire.caller)) return wire;
+  if (isPlayerInTag(getMosquitoTag(roomId), viewer.address)) return wire;
+  return { ...wire, phase: "idle", caller: null, joiners: [] };
+}
+
+function sendBlockedPeople(conn: ClientConn): void {
+  const people = playerBlocks.people(conn.address).map((address) => ({
+    address,
+    name: address.startsWith("GUEST:")
+      ? (findConnByWallet(address)?.displayName ?? "")
+      : getEffectivePlayerDisplayName(address),
+  }));
+  wsSafeSend(conn.ws, { type: "blockedPeople", people } satisfies OutMsg);
+}
+
+/** On arrival, and when an admin switches it on. */
+function giveBlockList(conn: ClientConn): void {
+  conn.blocked = null;
+  if (!isPlayerBlocksEnabled() || conn.streamObserver || isAdmin(conn.address)) return;
+  try {
+    conn.blocked = playerBlocks.enter(conn.address);
+  } catch (err) {
+    // They come in without a list and without the button, instead of not at all.
+    console.error("[blocks] not read", err);
+  }
+}
+
+/** Their visit is over: guests are taken off every list. */
+function leaveBlockLists(conn: ClientConn): void {
+  if (!conn.blocked) return;
+  for (const owner of playerBlocks.leave(conn.address)) {
+    const c = findConnByWallet(owner);
+    if (c) sendBlockedPeople(c);
+  }
+}
+
+/** An admin switched it on or off. What was saved before counts again when it comes back on. */
+export function applyPlayerBlocksSetting(): void {
+  if (!isPlayerBlocksEnabled()) playerBlocks.clear();
+  for (const [roomId, room] of rooms) {
+    for (const conn of room.values()) {
+      const had = conn.blocked !== null;
+      giveBlockList(conn);
+      if (conn.blocked) sendBlockedPeople(conn);
+      else if (had) wsSafeSend(conn.ws, { type: "blockedPeople", people: null } satisfies OutMsg);
+    }
+    if (room.size === 0) continue;
+    broadcast(roomId, { type: "state", players: snapshotPlayers(roomId) });
+    if (MOSQUITO_TAG_ENABLED) broadcastMosquitoTag(roomId);
+    communityGames.publishRoom(roomId);
+  }
+}
+
+/** `blockPlayer`: put somebody on the list, or take them off it. Only the owner hears about it. */
+function changeBlock(conn: ClientConn, msg: Record<string, unknown>): void {
+  if (!conn.blocked) return;
+  const refuse = (code: string): void => wsSafeSend(conn.ws, { type: "error", code } satisfies OutMsg);
+  const who = String(msg.address ?? "");
+  const on = msg.on === true;
+  const now = Date.now();
+  if (now - (conn.lastBlockAt ?? 0) < RATE_BLOCK_MS) return refuse("block_failed");
+  conn.lastBlockAt = now;
+  if (on && isAdmin(who)) return refuse("block_admin");
+  const other = findConnByWallet(who);
+  // A guest who has left is nobody any more.
+  if (on && !other && /^guest:/i.test(who)) return refuse("block_failed");
+  let done: ReturnType<PlayerBlocks["set"]> | "failed" = "failed";
+  try {
+    done = playerBlocks.set(conn.address, who, on, now);
+  } catch (err) {
+    console.error("[blocks] not saved", err);
+  }
+  if (done !== "ok") return refuse(done === "full" ? "block_full" : "block_failed");
+  sendBlockedPeople(conn);
+  const roomId = findPlayerRoom(conn.address);
+  if (!roomId || !other || findPlayerRoom(other.address) !== roomId) return;
+  if (other.chatTyping || other.challengeOpen) sendPresenceOf(other, conn, roomId);
+  if (conn.challengeOpen) sendPresenceOf(conn, other, roomId);
+  const { mosquitoTag } = mosquitoTagWelcomeExtras(roomId);
+  if (mosquitoTag?.caller === other.address) {
+    wsSafeSend(conn.ws, { type: "mosquitoTag", roomId, ...tagWireFor(roomId, mosquitoTag, conn) } satisfies OutMsg);
+  }
+  communityGames.blockChanged(conn.address, other.address, roomId);
+}
+
+function sendPresenceOf(subject: ClientConn, viewer: ClientConn, roomId: string): void {
+  const msg = filterPresenceOutMsgForViewer(
+    roomId,
+    { type: "stateDelta", players: [playerToOutState(subject, roomId)] },
+    viewer
+  );
+  if (msg) wsSafeSend(viewer.ws, msg);
 }
 
 /** Recent chat lines from one wallet (server backlog, ~10 min window) for moderation reports. */
@@ -1088,6 +1266,8 @@ export function snapshotChatHistoryForWallet(
   return out;
 }
 const RATE_MOVE_TO_MS = 120;
+/** This many clicks to walk count one right after the other; then one per `RATE_MOVE_TO_MS`. */
+const MOVE_TO_BURST = 3;
 /** worldcup: pitch free-move (joystick / any-angle) needs faster heading updates than tap-to-walk. */
 const RATE_MOVE_TO_FIELD_MS = TICK_MS;
 /** Gate stays open for the opener to cross; then server clears `gateOpen`. */
@@ -1105,6 +1285,8 @@ const DEBUG_MOVEMENT =
   String(process.env.NSPACE_DEBUG_MOVEMENT ?? "").toLowerCase() === "true";
 const RATE_CHAT_MS = 800;
 const RATE_PLACE_MS = 200;
+/** This many edits may come in at once; over time it stays one per {@link RATE_PLACE_MS}. */
+const EDIT_BURST = 5;
 const VOXEL_TEXT_COMMAND_BURST = 24;
 const VOXEL_TEXT_COMMANDS_PER_SEC = 8;
 const RATE_PUBLISH_DESIGN_MS = 1200;
@@ -1355,7 +1537,12 @@ interface ClientConn {
   clientIp?: string | null;
   sessionStartedAt: number;
   lastMoveToAt: number;
-  lastPlaceAt: number;
+  /** Refilling allowance for clicks to walk. Not used on the pitch (`lastMoveToAt`). */
+  moveToBudget: { tokens: number; at: number };
+  /** The last edit came too soon and was not done. */
+  editTooSoon: boolean;
+  /** Undo: what became of the last edit, for `editDone`. */
+  undoStep?: number | null;
   /** Refilling allowance for voxel text commands (live edits send several a second). */
   voxelTextBudget: { tokens: number; at: number };
   /** land: last buy / link / go-to request, for rate limiting. */
@@ -1365,6 +1552,9 @@ interface ClientConn {
   lastDesignStampAt?: number;
   /** Whisper: normalized wallet of the last person this connection whispered with (send or receive); target for `/r`. */
   lastWhisperPartner?: string;
+  /** Compact addresses of everybody this player blocked. Null for those who can't: admins, streams, and while it is off. */
+  blocked: ReadonlySet<string> | null;
+  lastBlockAt?: number;
   player: PlayerState;
   pathQueue: { x: number; z: number; layer: 0 | 1 }[];
   /** Immutable path start for analytic pose (move-order rollout). */
@@ -1518,6 +1708,26 @@ function logAutoWalk(roomId: string, conn: ClientConn): void {
   logGameplayEvent(conn.sessionId, conn.address, roomId, REPLAY_EVENT_KINDS.auto, walk);
 }
 
+/** Edits each player may still do at once, as of `at`. Kept through a change of room. */
+const editTurns = new Map<string, { credit: number; at: number }>();
+const editCreditAt = (turn: { credit: number; at: number }, now: number): number =>
+  Math.min(EDIT_BURST, turn.credit + (now - turn.at) / RATE_PLACE_MS);
+
+/** Whether this edit may be done now: a few at once, then one per {@link RATE_PLACE_MS}. */
+function takeEditTurn(conn: ClientConn, now: number): boolean {
+  const key = compactAddress(conn.address);
+  const turn = editTurns.get(key) ?? { credit: EDIT_BURST, at: now };
+  const credit = editCreditAt(turn, now);
+  conn.editTooSoon = credit < 1;
+  if (conn.editTooSoon) return false;
+  if (editTurns.size >= 500 && !editTurns.has(key)) {
+    // Whoever has all their edits again needs no entry.
+    for (const [k, t] of editTurns) if (editCreditAt(t, now) === EDIT_BURST) editTurns.delete(k);
+  }
+  editTurns.set(key, { credit: credit - 1, at: now });
+  return true;
+}
+
 /** When each player last said something, in a room or as a whisper. Kept through a new connection. */
 const lastChatAt = new Map<string, number>();
 
@@ -1558,6 +1768,32 @@ function logBlockedClick(
     ...(stopped ? { stopped } : {}),
     ...(skipped > 0 ? { skipped } : {}),
   });
+}
+
+/** A build action the server refuses: tell the player why. Repeats of the same click are left out, as in {@link logBlockedClick}. */
+function refuseBuild(ws: WebSocket, conn: ClientConn, roomId: string, code: string, at: { x: number; z: number }): void {
+  if (!isPlausibleClick(at.x, at.z)) return;
+  if (noteBlockedClick(conn.blockedClickLog, `${code}:${roomId}:${at.x},${at.z}`, Date.now()).log) {
+    wsSafeSend(ws, { type: "error", code } satisfies OutMsg);
+  }
+}
+
+/** Refusal code when somebody stands on this tile or is walking to it, or null. */
+function playerInTheWay(
+  room: ReadonlyMap<string, ClientConn>,
+  self: ClientConn,
+  tile: { x: number; z: number }
+): string | null {
+  for (const c of room.values()) {
+    if (!standsOrWalksTo(c, tile)) continue;
+    const st = snapToTile(c.player.x, c.player.z);
+    const walks = st.x !== tile.x || st.z !== tile.z;
+    if (c === self) return walks ? "place_own_walk" : "place_own_tile";
+    // Someone who cannot be seen must not be given away.
+    if (c.adminInvisible || c.streamObserver) return "place_blocked";
+    return walks ? "place_player_walks" : "place_player";
+  }
+  return null;
 }
 
 /** Event Log: the player was put here without walking. */
@@ -1758,9 +1994,17 @@ function voxelTextActorFor(conn: ClientConn, roomId: string): VoxelTextActor {
   };
 }
 
-/** When a player last built, bought and so on: the pace belongs to the player, not to one connection. */
+function takeMoveToToken(conn: ClientConn, now: number): boolean {
+  const b = conn.moveToBudget;
+  b.tokens = Math.min(MOVE_TO_BURST, b.tokens + (now - b.at) / RATE_MOVE_TO_MS);
+  b.at = now;
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
+/** When a player last placed a prefab, bought and so on: the pace belongs to the player, not to one connection. */
 const PACE_KEYS = [
-  "lastPlaceAt",
   "voxelTextBudget",
   "lastLandActionAt",
   "lastGoldActionAt",
@@ -1895,6 +2139,8 @@ type OutMsg =
       type: "welcome";
       self: PlayerState;
       others: PlayerState[];
+      /** A `moveTo` with a `seq` gets a `moveAck`, so the client can walk before the answer. */
+      moveAck?: true;
       /** In-flight Path Playback orders so a joiner starts mid-path. */
       moveOrders?: Array<{
         type: "moveOrder";
@@ -2014,6 +2260,10 @@ type OutMsg =
       shopOpen?: boolean;
       /** The Shaper joinable (Shop open and SHAPER_ENABLED=1). */
       shaperReachable?: boolean;
+      /** This server answers a numbered edit (`editSeq`) with `editDone`. */
+      answersEdits: true;
+      /** Undo is on for this player: the steps they can still take back here, oldest first. */
+      undoSteps?: number[];
       /** Unlock Pad instance ids this wallet has already unlocked in this room. */
       unlockedPadInstanceIds?: string[];
       /** Dynamic rooms: owner may toggle deployables via `updateRoom`. */
@@ -2022,6 +2272,12 @@ type OutMsg =
       allowNoWalkFloorPaint?: boolean;
       /** Recent room chat (non-bubble); same order as live `chat` messages. */
       chatBacklog: ChatBacklogLine[];
+      /**
+       * This server answers a numbered line (`chatSeq`) with `chatDone`. The value is the last one
+       * it took from this player, 0 for none: after a lost connection the client knows what to say
+       * again.
+       */
+      lastChatSeq: number;
       /** Send the Pointer Trail and Player View (`playTrace`). Omitted while that is off. */
       playTrace?: true;
       // worldcup: current balls in this room (seasonal soccer)
@@ -2104,6 +2360,8 @@ type OutMsg =
       vz: number;
       walkId?: number;
     }
+  /** Only to the player who clicked. No `walkId`: the click started no walk. */
+  | { type: "moveAck"; seq: number; walkId?: number }
   | PoseHeartbeatOutMsg
   | MovementWatchOutMsg
   | { type: "onlineCount"; count: number }
@@ -2115,6 +2373,33 @@ type OutMsg =
   | import("./connected/courses.js").CoursesMessage
   | { type: "membershipChanged"; level: MembershipLevel | null; paid: boolean }
   | { type: "obstacles"; roomId: string; tiles: ObstacleTile[] }
+  /**
+   * Only to the editor, after everything their edit changed: the edit with this number is done or
+   * refused. `tooSoon`: it was not looked at, send it again.
+   */
+  | {
+      type: "editDone";
+      editSeq: number;
+      tooSoon?: true;
+      /**
+       * Undo is on: the step to take this edit back with. 0 = done, but such a thing cannot be
+       * taken back; null = it changed nothing; omitted = it was not done.
+       */
+      undoStep?: number | null;
+    }
+  /**
+   * Only to whoever asked for `undoBuild`. `restored` and `skipped` count tiles. `kept`: nothing
+   * happened, and the step can still be taken back later.
+   */
+  | {
+      type: "undoResult";
+      ok: boolean;
+      step: number;
+      restored: number;
+      skipped: number;
+      kept?: true;
+      code?: string;
+    }
   | {
       type: "obstaclesDelta";
       roomId: string;
@@ -2244,6 +2529,13 @@ type OutMsg =
       text: string;
       at: number;
     }
+  /**
+   * Only to the writer, after everything their line brought about: the line or whisper with this
+   * number was said or refused. `waitMs`: it came too soon and was not looked at, send it again.
+   */
+  | { type: "chatDone"; chatSeq: number; said: boolean; waitMs?: number }
+  /** Only to the owner: everybody they blocked, newest first. Null: nobody can block any more. */
+  | { type: "blockedPeople"; people: { address: string; name: string }[] | null }
   /** Opening player only: gate swung visually but they cannot walk onto exit/front (or no path). */
   | { type: "gateWalkBlocked"; x: number; z: number; y: number }
   | { type: "error"; code: string }
@@ -2302,11 +2594,9 @@ type OutMsg =
       /** Stack level of the mined block. */
       y?: number;
       amountNim?: string;
-      /** How big a show the payout gets (`mineTier.ts`). */
-      mineTier?: MineTier;
       /** True when Daily Earn Allowance partial-filled or zeroed this claim. */
       dailyEarnAllowanceBound?: boolean;
-      /** True when claim refused because Daily Earn remaining is 0 (hostage gate). */
+      /** Nothing remains today: the claim is refused (hostage gate), or this one was the last. */
       dailyEarnAllowanceExhausted?: boolean;
       /** After a successful capped earn: remaining NIM toward today's ceiling. */
       dailyEarnRemainingNim?: string;
@@ -2347,6 +2637,8 @@ type OutMsg =
         buildScore: number;
         thumbsUpCount: number;
         viewerThumbedUp: boolean;
+        /** Your own public rooms, unless `ROOM_LIKE_NEWS_ENABLED=0`: likes on top of this are new to you. */
+        likesSeen?: { count: number; agoMs?: number };
       }>;
     }
   | {
@@ -2462,6 +2754,7 @@ type OutMsg =
     }
   | ({ type: "mosquitoTag"; roomId: string } & MosquitoTagWire)
   | GamesMsg
+  | import("./connected/atlas.js").AtlasMessage
   | {
       type: "worldcupLeaderboard";
       roomId: string;
@@ -2494,6 +2787,8 @@ type OutMsg =
     }
   /** Echo for RTT / latency HUD (see `clientPing` inbound). */
   | { type: "clientPong"; id: number }
+  /** The next message is this long. A browser cannot see it coming in, and may think the line is dead. */
+  | { type: "bigMessageNext"; chars: number }
   | {
       /** Something in the forum concerns this player: refetch `GET /api/forum/summary`. */
       type: "forumActivity";
@@ -2525,13 +2820,26 @@ type OutMsg =
       dayNight: DayNightState | null;
     }
   | {
-      /** Someone else in the room mined a big payout. The amount is never sent. */
+      /** Someone else in the room mined a gold block. Nothing in here says how much it paid. */
       type: "mineBurst";
       x: number;
       z: number;
       y: number;
-      tier: MineTier;
       minerAddress: string;
+    }
+  | {
+      /** Somebody likes this room. Who it was stays between them and the server. */
+      type: "roomLiked";
+      x: number;
+      z: number;
+    }
+  | {
+      type: "wave";
+      fromAddress: string;
+      /** Who they wave at. Missing when that player wants no waves from them. */
+      toAddress?: string;
+      /** An answer to a wave. */
+      back: boolean;
     }
   | {
       type: "shopAccess";
@@ -2687,6 +2995,7 @@ export function notifyMembershipChanged(wallet: string, paid = true): void {
 }
 
 const MEMBERSHIP_SWEEP_MS = 10_000;
+const PLACES_SAVE_MS = 30_000;
 const shownMembership = new WeakMap<ClientConn, MembershipLevel | null>();
 
 /** Paid time runs out by the clock, and someone standing still sends nothing that would drop their badge. */
@@ -2734,7 +3043,7 @@ function onPlayerEnteredRoom(
   } catch (e) {
     console.error("[login-streak]", e);
   }
-  evaluateLoginStreakAchievements(conn.player.address, onUnlock);
+  evaluateVisitDayAchievements(conn.player.address, onUnlock);
   if (normalizeRoomId(roomId) === HUB_ROOM_ID) {
     fireAchievementEvent(conn.player.address, "enter_commons", onUnlock);
   }
@@ -2742,6 +3051,7 @@ function onPlayerEnteredRoom(
     fireAchievementEvent(conn.player.address, "enter_the_shaper", onUnlock);
   }
   recordExplorationRoomEntry(conn.player.address, roomId, onUnlock);
+  atlas().entered(conn.player.address, normalizeRoomId(roomId));
   noteSeasonalPresence(conn, normalizeRoomId(roomId));
   if (opts?.doorSpawn && opts.spawnHint) {
     recordExplorationDoorFromSpawn(
@@ -2862,14 +3172,16 @@ function humanCompactAddressesInRoom(roomId: string): Set<string> {
   return out;
 }
 
-/** Human wallets present for chat audience (excludes stream observers and NPC labels). */
-function liveChatAudienceInRoom(roomId: string): string[] {
+/** Human wallets a line of `from` reaches (excludes stream observers and NPC labels). */
+function liveChatAudienceInRoom(roomId: string, from: string): string[] {
   const r = rooms.get(normalizeRoomId(roomId));
   const out: string[] = [];
   if (!r) return out;
+  const speaker = speakerKey(from);
   for (const c of r.values()) {
     if (c.streamObserver) continue;
     if (String(c.displayName || "").trimStart().startsWith("[NPC]")) continue;
+    if (isDeafTo(c, speaker)) continue;
     out.push(compactAddress(c.address));
   }
   return out.sort();
@@ -3538,25 +3850,6 @@ export function extractBuildShellForPlaySpaceTemplate(
   return buildShellFromLayoutSnapshot(snap, joinSpawn);
 }
 
-const STACK_MAX_LEVEL = 2;
-
-function stackEntriesAt(
-  placed: ReadonlyMap<string, PlacedProps>,
-  x: number,
-  z: number
-): Array<{ y: number; key: string; props: PlacedProps }> {
-  const out: Array<{ y: number; key: string; props: PlacedProps }> = [];
-  for (const [k, props] of placed) {
-    const [bx, bz, byRaw] = k.split(",").map(Number);
-    const by = Number.isFinite(byRaw) ? Math.floor(byRaw) : 0;
-    if (bx === x && bz === z && by >= 0 && by <= STACK_MAX_LEVEL) {
-      out.push({ y: by, key: k, props });
-    }
-  }
-  out.sort((a, b) => a.y - b.y);
-  return out;
-}
-
 /**
  * Resolve a block at (x,z,y). Floor level (y=0) may be stored as legacy `tileKey(x,z)` or `blockKey(x,z,0)`.
  */
@@ -3795,8 +4088,9 @@ function claimableCooldownMs(props: PlacedProps): number {
 function tickClaimableBlockReactivations(now: number): void {
   for (const [roomId, placed] of roomPlaced) {
     let changed = false;
-    for (const [tileKeyStr, props] of placed) {
-      if (!props.claimable || props.active !== false) continue;
+    for (const tileKeyStr of timedBlockKeys(placed)) {
+      const props = placed.get(tileKeyStr);
+      if (!props?.claimable || props.active !== false) continue;
       let due: number;
       if (
         typeof props.claimReactivateAtMs === "number" &&
@@ -3968,12 +4262,36 @@ async function completeGoldClaim(
     ...at,
     y: s.tileY,
     amountNim: (Number(now.payLuna) / 100_000).toFixed(4),
-    mineTier: "great",
   } satisfies OutMsg);
   if (!conn.adminInvisible) {
-    broadcast(roomId, { type: "mineBurst", ...at, y: s.tileY, tier: "great", minerAddress: address }, address);
+    broadcast(roomId, { type: "mineBurst", ...at, y: s.tileY, minerAddress: address }, address);
   }
   recordBlockMined(address, achievementUnlockHandler(ws));
+}
+
+/** Likes that were shown since the server started: taking one back and giving it again is no news. */
+const likesShown = new Set<string>();
+
+/** Everybody in the room sees a like arrive, in the middle of those who are there. */
+function showRoomLike(roomId: string, liker: string): void {
+  const key = `${roomId}|${liker}`;
+  const here = [...(rooms.get(roomId)?.values() ?? [])].filter((c) => !c.streamObserver && !c.adminInvisible);
+  if (likesShown.has(key) || !here.length) return;
+  likesShown.add(key);
+  const middle = (axis: "x" | "z"): number =>
+    Math.round(here.reduce((sum, c) => sum + c.player[axis], 0) / here.length);
+  const [mx, mz] = [middle("x"), middle("z")];
+  // The nearest floor, and not on anybody's head.
+  for (let far = 0; far <= 4; far++) {
+    for (let x = mx - far; x <= mx + far; x++) {
+      for (let z = mz - far; z <= mz + far; z++) {
+        if (Math.max(Math.abs(x - mx), Math.abs(z - mz)) !== far || !tileHasFloorMesh(roomId, x, z)) continue;
+        if (here.some((c) => Math.abs(c.player.x - x) < 0.75 && Math.abs(c.player.z - z) < 0.75)) continue;
+        broadcast(roomId, { type: "roomLiked", x, z });
+        return;
+      }
+    }
+  }
 }
 
 function formatDailyEarnNimLabel(luna: bigint): string {
@@ -4506,6 +4824,7 @@ function roomCatalogSocialFields(
   buildScore: number;
   thumbsUpCount: number;
   viewerThumbedUp: boolean;
+  likesSeen?: { count: number; agoMs?: number };
 } {
   const buildScore = getRoomBuildScore(roomId);
   const thumbsUpCount = isPublic ? getRoomThumbsUpCount(roomId) : 0;
@@ -4514,7 +4833,9 @@ function roomCatalogSocialFields(
     isPublic &&
     ownerC !== viewerCompact &&
     viewerHasRoomThumbedUp(roomId, viewerCompact);
-  return { buildScore, thumbsUpCount, viewerThumbedUp };
+  const likesSeen =
+    isPublic && ownerC !== "" && ownerC === viewerCompact ? likesSeenByOwner(roomId) : null;
+  return { buildScore, thumbsUpCount, viewerThumbedUp, ...(likesSeen ? { likesSeen } : {}) };
 }
 
 function extraFloorMap(roomId: string): Map<string, number> {
@@ -4587,18 +4908,6 @@ function anyPlayerOnTile(
   for (const c of room.values()) {
     const st = snapToTile(c.player.x, c.player.z);
     if (st.x === tile.x && st.z === tile.z) return true;
-  }
-  return false;
-}
-
-function tileHasPlacedBlocks(
-  placed: ReadonlyMap<string, PlacedProps>,
-  x: number,
-  z: number
-): boolean {
-  const prefix = `${x},${z},`;
-  for (const key of placed.keys()) {
-    if (key.startsWith(prefix)) return true;
   }
   return false;
 }
@@ -4890,7 +5199,8 @@ function connPathSpeedForRoom(
 }
 
 function mosquitoTagWelcomeExtras(
-  roomId: string
+  roomId: string,
+  viewer?: ClientConn
 ): { mosquitoTag?: MosquitoTagWire } {
   if (!MOSQUITO_TAG_ENABLED) return {};
   const s = getMosquitoTag(roomId);
@@ -4898,7 +5208,8 @@ function mosquitoTagWelcomeExtras(
   if (s.phase === "idle" && !(s.stungPlayerId && now < s.stungUntilMs)) {
     return {};
   }
-  return { mosquitoTag: tagWireSnapshot(s, now) };
+  const wire = tagWireSnapshot(s, now);
+  return { mosquitoTag: viewer ? tagWireFor(roomId, wire, viewer) : wire };
 }
 
 function broadcastMosquitoTag(roomId: string): void {
@@ -5074,6 +5385,7 @@ export const communityGames = createCommunityGames(
       if (c) wsSafeSend(c.ws, msg);
     },
     broadcast: (roomId, msg) => broadcast(roomId, msg),
+    blocked: hasBlocked,
     log: ({ address, roomId, event, ...rest }) => {
       const c = rooms.get(roomId)?.get(address);
       if (c) logGameplayEvent(c.sessionId, address, roomId, `community_game_${event}`, rest);
@@ -5098,6 +5410,7 @@ const homesHost: HomesHost = {
   isAdmin,
   isMuted: isChannelMuted,
   areFriends,
+  blocked: hasBlockedEvenAway,
   name: getEffectivePlayerDisplayName,
   isOnline: (address) => {
     const c = playingConn(address);
@@ -5994,9 +6307,12 @@ function filterPresenceOutMsgForViewer(
     const filtered = playersVisibleToViewer(viewerOpts, msg.players);
     const players = isGameAdmin
       ? filtered
-      : filtered.map(stripAdminOnlyPresenceCues);
+      : presenceBetweenBlocked(filtered.map(stripAdminOnlyPresenceCues), viewer);
     return { ...msg, players };
   }
+
+  if (msg.type === "mosquitoTag") return tagWireFor(roomId, msg, viewer);
+  if (msg.type === "addonRoom") return { ...msg, games: communityGames.offersFor(viewer.address, msg.games) };
 
   if (msg.type === "playerJoined") {
     const subject = {
@@ -6147,6 +6463,8 @@ function recordingAlso(roomId: string, now: number): RecordedMsg[] {
   return out;
 }
 
+const waves = new Waves();
+
 function broadcast(roomId: string, msg: OutMsg, except?: string): void {
   roomRecorder.message(roomId, msg);
   for (const deed of roomDeedsOf(msg)) logDeed(deed);
@@ -6182,11 +6500,13 @@ function broadcast(roomId: string, msg: OutMsg, except?: string): void {
     return;
   }
   const r = roomOf(roomId);
+  const speaker = msg.type === "chat" || msg.type === "wave" ? speakerKey(msg.fromAddress) : null;
   let recipients = 0;
   const payloads: Array<{ c: ClientConn; payload: string; type: string }> = [];
   for (const [addr, c] of r) {
     if (except && addr === except) continue;
     if (c.ws.readyState !== 1) continue;
+    if (isDeafTo(c, speaker)) continue;
     const forViewer = filterPresenceOutMsgForViewer(roomId, msg, c);
     if (!forViewer) continue;
     const payload = JSON.stringify(withPrivateTargetsFor(c, roomId, forViewer));
@@ -6537,6 +6857,7 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
     buildScore: number;
     thumbsUpCount: number;
     viewerThumbedUp: boolean;
+    likesSeen?: { count: number; agoMs?: number };
   }> = [];
   for (const d of defs) {
     if (tutorialRoomHiddenFromCatalog(d.id)) {
@@ -6636,6 +6957,7 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
 }
 
 function broadcastRoomCatalogToAll(): void {
+  atlasNow?.catalogChanged();
   for (const room of rooms.values()) {
     for (const c of room.values()) {
       if (c.ws.readyState === 1) {
@@ -6660,6 +6982,124 @@ function broadcastRoomCatalogSoon(): void {
 
 function sendRoomCatalog(ws: WebSocket, address: string): void {
   wsSafeSend(ws, roomCatalogMessage(address));
+}
+
+/** atlas: every change of a room is saved through here, so the map knows where somebody built. */
+function scheduleRoomSave(roomId: string, reason: Parameters<typeof persistRoomSave>[1]): void {
+  persistRoomSave(roomId, reason);
+  // Rooms are saved while this module loads too, before the data file may be opened.
+  if (atlasNow && getConnectedModeSetting("atlasMode") !== "off") atlasNow.roomSaved(normalizeRoomId(roomId), reason);
+}
+
+function atlas(): Atlas {
+  return (atlasNow ??= new Atlas(connectedDb(), {
+    now: Date.now,
+    open: (address) => featureOpen("atlas", address),
+    rooms: atlasRooms,
+    isListed: (roomId) => listRoomDefinitions().some((d) => d.id === roomId && atlasLists(d)),
+    mayFind: (roomId, address) => !isClosedLand(roomId, address),
+    exists: hasRoom,
+    linksFrom: atlasLinks,
+    players: countRealPlayersInRoom,
+    activities: atlasActivities,
+    wasIn: (address, roomId) => countAchievementSeenWithPrefix(address, explorationRoomSeenKey(roomId)) > 0,
+    whereIs: (address) => {
+      const roomId = findPlayerRoom(address);
+      const c = roomId && rooms.get(roomId)?.get(address);
+      return c ? { roomId: normalizeRoomId(roomId), session: c.ws } : null;
+    },
+    send: (address, msg) => {
+      const roomId = findPlayerRoom(address);
+      const c = roomId && rooms.get(roomId)?.get(address);
+      if (c) wsSafeSend(c.ws, msg);
+    },
+  }));
+}
+
+/**
+ * Rooms for the map: what the room list shows to somebody who owns nothing, for admins too, plus the
+ * Hub and the Commons, which everyone passes through (the same rule as `onlineRoomAccess`).
+ */
+function atlasLists(d: RoomDefinition): boolean {
+  if (d.id === CHAMBER_ROOM_ID || d.id === HUB_ROOM_ID) return true;
+  return (
+    d.isPublic &&
+    !tutorialRoomHiddenFromCatalog(d.id) &&
+    !isWildsRoomId(d.id) &&
+    !isOverspaceRoomId(d.id) &&
+    !isClosedPublicRoomsHall(d.id)
+  );
+}
+
+function atlasRooms(): AtlasSource[] {
+  const order = { core: 0, official: 1, player: 2 };
+  const defs = listRoomDefinitions().filter(atlasLists);
+  const owners = getEffectivePlayerDisplayNames(defs.map((d) => d.ownerAddress ?? ""));
+  return defs
+    .map((d, i): AtlasSource => {
+      const bg = d.isBuiltin ? getBuiltinRoomBackgroundState(d.id) : getDynamicRoomBackgroundState(d.id);
+      return {
+        id: d.id,
+        name: d.displayName.trim(),
+        kind: d.isBuiltin ? "core" : d.isOfficial ? "official" : "player",
+        ownerAddress: d.isOfficial ? null : d.ownerAddress,
+        ownerName: d.isOfficial ? "" : owners[i]!,
+        width: d.bounds.maxX - d.bounds.minX + 1,
+        depth: d.bounds.maxZ - d.bounds.minZ + 1,
+        hueDeg: bg.hueDeg,
+        neutral: bg.neutral,
+        likes: getRoomThumbsUpCount(d.id),
+        preview: d.isPublic,
+      };
+    })
+    .sort((a, b) => order[a.kind] - order[b.kind] || b.likes - a.likes || (a.id < b.id ? -1 : 1));
+}
+
+/** Rooms you can walk to from here. The hall of public rooms leads to all of them, which says nothing. */
+function* atlasLinks(roomId: string): Generator<string> {
+  for (const door of getDoorsForRoom(roomId)) yield normalizeRoomId(door.targetRoomId);
+  if (roomId === PUBLIC_DIRECTORY_ROOM_ID) return;
+  for (const { teleporter } of roomPlaced.get(roomId)?.values() ?? []) {
+    if (teleporter && "targetRoomId" in teleporter) yield normalizeRoomId(teleporter.targetRoomId);
+  }
+}
+
+/** Games in a room that anybody who walks in can see. Personal invitations are not among them. */
+function atlasActivities(roomId: string): AtlasActivity[] {
+  const out: AtlasActivity[] = [];
+  const add = (a: AtlasActivity): void => {
+    const same = out.find((o) => o.kind === a.kind && o.phase === a.phase && o.titles?.en === a.titles?.en);
+    if (same) same.players += a.players;
+    else out.push(a);
+  };
+  const tag = getMosquitoTag(roomId);
+  if (tag.phase === "calling" || tag.phase === "countdown" || tag.phase === "playing") {
+    const players = [...(rooms.get(roomId)?.keys() ?? [])].filter((a) => isPlayerInTag(tag, a)).length;
+    add({ kind: "tag", phase: tag.phase === "calling" ? "open" : "live", players });
+  }
+  for (const _match of worldcupPortalsForRoom(roomId)) add({ kind: "soccer", phase: "live", players: 2 });
+  // One map for all: experiences are on it once they are open to everybody.
+  const experience = getConnectedModeSetting("coursesMode") === "on" ? courses.activity(roomId) : null;
+  if (experience) add({ kind: "event", phase: experience.phase, players: experience.players, titles: { en: experience.name } });
+  for (const msg of communityGames.recording(roomId)) {
+    if (msg.type !== "addonRoom") continue;
+    const known = communityGames.list(roomId);
+    for (const g of msg.games) {
+      const addon = known.find((a) => a.id === g.addonId);
+      if (!addon || g.phase === "result") continue;
+      add({
+        kind: "community",
+        phase: g.phase === "inviting" ? "open" : "live",
+        players: g.players.length,
+        icon: addon.icon,
+        titles: addon.titles,
+      });
+    }
+  }
+  if (roomId === CANVAS_ROOM_ID && canvasTimerActive) add({ kind: "maze", phase: "live", players: countRealPlayersInRoom(roomId) });
+  const gold = goldRooms?.publicView();
+  if (gold?.roomId === roomId) add({ kind: "gold", phase: gold.phase === "soon" ? "open" : "live", players: gold.players });
+  return out;
 }
 
 /** Re-send the room catalog to every connected client (e.g. after admin edits a room). */
@@ -6890,6 +7330,7 @@ const friends = createFriendsService({
     return canJoin && isPublic ? roomName : null;
   },
   connected: (wallet) => playingConn(wallet) !== null,
+  blocked: hasBlockedEvenAway,
   send(wallet, msg) {
     const c = playingConn(wallet);
     if (c) wsSafeSend(c.ws, msg);
@@ -6897,20 +7338,63 @@ const friends = createFriendsService({
 });
 setInterval(() => friends.sweep(), 5000).unref();
 
-/** A switch for friends, homes or experiences was changed: everybody here gets or loses them now. */
+/** A switch for friends, homes, experiences or the World map was changed: everybody here gets or loses them now. */
 export function connectedFeaturesChanged(): void {
   courses.accessChanged();
   homes.accessChanged();
   friends.accessChanged();
+  atlas().accessChanged();
   for (const [roomId, room] of rooms) {
     for (const c of [...room.values()]) {
       if (c.streamObserver) continue;
       wsSafeSend(c.ws, featuresFor(c.address));
+      atlas().entered(c.address, normalizeRoomId(roomId));
       homes.entered(c.address, normalizeRoomId(roomId));
       if (!courses.isPlaying(c.address)) courses.arrive(c.address, roomId);
       friends.refresh(c.address);
     }
   }
+}
+
+/**
+ * `usual`, or the nearest free tile if a player stands there. Only for a room's usual arrival tile,
+ * never for a door, a teleporter or a saved place. Games and lessons keep their one start.
+ */
+function arrivalSpot(
+  roomId: string,
+  visitor: string,
+  usual: { x: number; z: number }
+): { x: number; z: number } {
+  const id = normalizeRoomId(roomId);
+  const meetingPlace =
+    id === CHAMBER_ROOM_ID ||
+    id === HUB_ROOM_ID ||
+    id === PUBLIC_DIRECTORY_ROOM_ID ||
+    isInviteLobbyRoomId(id) ||
+    (isPlayerCreatedRoom(id) && !isLandRoomId(id));
+  if (!meetingPlace) return usual;
+  const now = Date.now();
+  const placed = placedMap(id);
+  const taken = new Set<string>();
+  for (const c of rooms.get(id)?.values() ?? []) {
+    if (c.address === visitor || c.streamObserver || c.adminInvisible) continue;
+    const at = playerPoseNow(c, now, id, placed);
+    const t = snapToTile(at.x, at.z);
+    taken.add(tileKey(t.x, t.z));
+  }
+  if (taken.size === 0) return usual;
+  const doors = new Set(getDoorsForRoom(id).map((d) => tileKey(d.x, d.z)));
+  for (const p of worldcupPortalsForRoom(id)) doors.add(tileKey(p.x, p.z));
+  return pickArrivalTile(
+    usual,
+    (x, z) =>
+      isWalkableForRoom(id, x, z) &&
+      !doors.has(tileKey(x, z)) &&
+      !getPlacedAtLevel(placed, x, z, 0) &&
+      !getPlacedAtLevel(placed, x, z, 1) &&
+      !getPlacedAtLevel(placed, x, z, 2),
+    (x, z) => taken.has(tileKey(x, z))
+  );
 }
 
 /** Next to `target`, or where visitors normally arrive if there is no way to walk there. */
@@ -7370,6 +7854,7 @@ const WORLD_MUTATION_BLOCKED_MSG_TYPES: ReadonlySet<string> = new Set([
   "placeTeleporterBidirectionalPair",
   "setObstacleProps",
   "removeObstacle",
+  "undoBuild",
   "placeExtraFloor",
   "removeExtraFloor",
   "paintNoWalkFloor",
@@ -8033,6 +8518,196 @@ function broadcastAfterTakeOut(roomId: string, taken: readonly TakenOut[]): void
   }
 }
 
+/** Undo: a block that is only a block. Everything else is never taken back or brought back. */
+function isPlainBlock(p: PlacedProps): boolean {
+  return !(
+    p.locked ||
+    p.claimable ||
+    p.tutorialMineSlot ||
+    p.teleporter ||
+    p.gate ||
+    p.gateOpen ||
+    p.unlockPad ||
+    p.saleDisplayId ||
+    p.die
+  );
+}
+
+const UNDO_LEVELS = [0, 1, 2] as const;
+
+function levelsAt(roomId: string, x: number, z: number): Levels {
+  const placed = placedMap(roomId);
+  return UNDO_LEVELS.map((y) => getPlacedAtLevel(placed, x, z, y)?.props ?? null);
+}
+
+/** A sign or a billboard belongs to the block on the ground. */
+function groundBlockCarriesText(roomId: string, x: number, z: number): boolean {
+  return Boolean(getSignboardAt(roomId, x, z) || getBillboardAtTile(roomId, x, z));
+}
+
+/** Players see no difference between these two. */
+function sameBlocksShown(a: Levels, b: Levels): boolean {
+  const look = (p: PlacedProps | null): string =>
+    p ? JSON.stringify(obstacleTileFromEntry("0,0,0", p, new Map())) : "";
+  return UNDO_LEVELS.every((y) => a[y] === b[y] || look(a[y]!) === look(b[y]!));
+}
+
+/** Makes one tile what it was. Returns what to tell the room. */
+function putLevels(
+  roomId: string,
+  { x, z }: { x: number; z: number },
+  levels: Levels
+): { add: ObstacleTile[]; remove: string[] } {
+  const placed = placedMap(roomId);
+  const add: ObstacleTile[] = [];
+  const remove: string[] = [];
+  for (const y of UNDO_LEVELS) {
+    const now = getPlacedAtLevel(placed, x, z, y);
+    const then = levels[y]!;
+    if ((now?.props ?? null) === then) continue;
+    const key = blockKey(x, z, y);
+    if (now) {
+      placed.delete(now.key);
+      remove.push(...obstacleRemovalKeysForPlacedKey(now.key).filter((k) => !then || k !== key));
+    }
+    if (!then) continue;
+    placed.set(key, then);
+    const tile = obstacleTileFromPlaced(roomId, key);
+    if (tile) add.push(tile);
+  }
+  return { add, remove };
+}
+
+type UndoWatch = (kind: UndoKind, o?: { credit?: PlacedCredit; goesOn?: boolean }) => void;
+
+/**
+ * Undo: how these tiles are before an edit. Call the result once the edit is done to write the
+ * step down. Null while undo is off for this player: then nothing is kept.
+ */
+function watchForUndo(
+  conn: ClientConn,
+  roomId: string,
+  at: readonly { x: number; z: number }[]
+): UndoWatch | null {
+  const address = conn.address;
+  if (!buildUndoOpenTo(address)) return null;
+  const here = normalizeRoomId(roomId);
+  const tiles = [...new Map(at.map((t) => [tileKey(t.x, t.z), t])).values()].map(({ x, z }) => {
+    const before = levelsAt(roomId, x, z);
+    const text = groundBlockCarriesText(roomId, x, z);
+    const special = before.map((p, y) => (p ? !isPlainBlock(p) : false) || (y === 0 && text));
+    return { x, z, before, special };
+  });
+  return (kind, { credit, goesOn } = {}) => {
+    const changed: UndoTile[] = [];
+    let leftOut = 0;
+    for (const { x, z, before, special } of tiles) {
+      const after = levelsAt(roomId, x, z);
+      const levels = UNDO_LEVELS.filter((y) => after[y] !== before[y]);
+      if (levels.length === 0) continue;
+      if (levels.some((y) => special[y] || (after[y] && !isPlainBlock(after[y])))) leftOut += 1;
+      else changed.push({ x, z, before, after });
+    }
+    if (changed.length === 0 || (kind === "move" && leftOut > 0)) {
+      if (credit) keepPlacedCredit(address, here, credit);
+      conn.undoStep = leftOut > 0 ? 0 : null;
+      return;
+    }
+    if (kind === "restyle") {
+      const [tile] = changed;
+      // The next colour of the same drag belongs to the step the drag began.
+      const begun = !goesOn
+        ? undefined
+        : undoSteps(address, here).find(
+            (s) =>
+              s.kind === "restyle" &&
+              s.tiles[0]!.x === tile!.x &&
+              s.tiles[0]!.z === tile!.z &&
+              UNDO_LEVELS.every((y) => s.tiles[0]!.after[y] === tile!.before[y])
+          );
+      const before = begun?.tiles[0]!.before ?? tile!.before;
+      if (sameBlocksShown(before, tile!.after)) {
+        // Back to how it was. With the block itself put back, older steps know it again.
+        putLevels(roomId, tile!, before);
+        if (begun) endUndoStep(address, begun, true);
+        conn.undoStep = null;
+        return;
+      }
+      if (begun) {
+        begun.tiles = [{ ...tile!, before }];
+        conn.undoStep = begun.id;
+        return;
+      }
+    }
+    conn.undoStep = addUndoStep(address, here, { kind, tiles: changed, leftOut, credit });
+  };
+}
+
+/** The steps this player can still take back in the room they arrive in; nothing while undo is off. */
+function undoWelcomeExtras(address: string, roomId: string): { undoSteps?: number[] } {
+  if (!buildUndoOpenTo(address)) return {};
+  return { undoSteps: undoStepsOnArrival(address, normalizeRoomId(roomId)) };
+}
+
+/**
+ * Takes one of the player's own steps back. Only tiles that are still exactly as the player left
+ * them change; rights, land and floor count as they are now. Blocks do not count as placed again.
+ */
+function undoBuildStep(
+  conn: ClientConn,
+  room: ReadonlyMap<string, ClientConn>,
+  roomId: string,
+  id: number
+): void {
+  const address = conn.address;
+  const answer = (o: { ok: boolean; restored?: number; skipped?: number; kept?: true; code?: string }): void =>
+    wsSafeSend(conn.ws, { type: "undoResult", step: id, restored: 0, skipped: 0, ...o } satisfies OutMsg);
+  const step = undoSteps(address, normalizeRoomId(roomId)).find((s) => s.id === id);
+  if (!step) return answer({ ok: false, code: "undo_gone" });
+  const all = step.tiles.length + step.leftOut;
+  const drop = (code: string): void => {
+    endUndoStep(address, step, false);
+    answer({ ok: false, skipped: all, code });
+  };
+  if (!canPlaceBlocksInRoom(roomId, address)) return drop("undo_no_right");
+  let why = "undo_changed";
+  const back = step.tiles.filter(({ x, z, before, after }) => {
+    const now = levelsAt(roomId, x, z);
+    if (UNDO_LEVELS.some((y) => now[y] !== after[y])) return false;
+    if (before[0] !== after[0] && groundBlockCarriesText(roomId, x, z)) return false;
+    if (isLandRoomId(roomId) && landWorld(roomId)?.editProblem(address, x, z)) {
+      why = "undo_not_here";
+      return false;
+    }
+    if (UNDO_LEVELS.some((y) => before[y] && !after[y]) && !isWalkableForRoom(roomId, x, z)) {
+      why = "undo_no_floor";
+      return false;
+    }
+    return true;
+  });
+  // Half a move would lose the block or make two of it.
+  if (back.length === 0 || (step.kind === "move" && back.length < step.tiles.length)) return drop(why);
+  const solid = (p: PlacedProps | null | undefined): boolean => Boolean(p && !p.passable);
+  for (const tile of back) {
+    if (!UNDO_LEVELS.some((y) => solid(tile.before[y]) && !solid(tile.after[y]))) continue;
+    const taken = playerInTheWay(room, conn, tile);
+    if (taken) return answer({ ok: false, kept: true, code: taken });
+  }
+  const news = back.map((tile) => putLevels(roomId, tile, tile.before));
+  broadcast(roomId, {
+    type: "obstaclesDelta",
+    roomId,
+    add: news.flatMap((n) => n.add),
+    remove: news.flatMap((n) => n.remove),
+  });
+  const credit = endUndoStep(address, step, true);
+  if (credit) uncountPlacedBlock(address, roomId, credit);
+  scheduleRoomSave(roomId, "undoBuild");
+  const done = { restored: back.length, skipped: all - back.length };
+  logGameplayEvent(conn.sessionId, address, roomId, "undo_build", { step: step.kind, ...done });
+  answer({ ok: true, ...done });
+}
+
 function teleporterMoveTargetValid(
   roomId: string,
   room: Map<string, ClientConn>,
@@ -8045,11 +8720,9 @@ function teleporterMoveTargetValid(
   const atDest = getPlacedAtLevel(placed, toX, toZ, toY);
   if (atDest && !vacatingKeys.has(atDest.key)) return false;
   if (toY > 1) return false;
-  const prefix = `${toX},${toZ},`;
-  for (const [key, props] of placed) {
-    if (!key.startsWith(prefix)) continue;
-    if (vacatingKeys.has(key)) continue;
-    if (props.teleporter) return false;
+  for (let y = 0; y <= STACK_MAX_LEVEL; y++) {
+    const key = blockKey(toX, toZ, y);
+    if (!vacatingKeys.has(key) && placed.get(key)?.teleporter) return false;
   }
   if (toY === 1) {
     const belowKey = blockKey(toX, toZ, 0);
@@ -8846,8 +9519,9 @@ function tickExpiredGatesForRoom(roomId: string, now: number): boolean {
   const placed = roomPlaced.get(roomId);
   if (!placed) return false;
   const addTiles: ObstacleTile[] = [];
-  for (const [k, v] of placed) {
-    if (!v.gateOpen || now < v.gateOpen.untilMs) continue;
+  for (const k of timedBlockKeys(placed)) {
+    const v = placed.get(k);
+    if (!v?.gateOpen || now < v.gateOpen.untilMs) continue;
     const { gateOpen: _go, ...rest } = v;
     placed.set(k, rest as PlacedProps);
     const d = obstacleTileFromPlaced(roomId, k);
@@ -9025,7 +9699,14 @@ function wsSafeSend(ws: WebSocket, msg: OutMsg): void {
   sendPayload(ws, msg.type, JSON.stringify(msg));
 }
 
+/** Takes over 2 s at 100 kbit/s, or much less where it is compressed. */
+const BIG_MESSAGE_CHARS = 32 * 1024;
+
 function sendPayload(ws: WebSocket, type: OutMsg["type"], payload: string): void {
+  // Every `welcome`, so that a client knows from the start that this server announces them.
+  if (type === "welcome" || payload.length >= BIG_MESSAGE_CHARS) {
+    wsSafeSend(ws, { type: "bigMessageNext", chars: payload.length });
+  }
   recordGameWsOutbound(type, Buffer.byteLength(payload, "utf8"), 1);
   ws.send(payload);
 }
@@ -9549,6 +10230,18 @@ function seedOverspaceLayout(): void {
 }
 
 /**
+ * What is left to walk of a route that starts on the player's own tile. When that tile is the whole
+ * route (a click on the tile being crossed), it is the way to its middle, or nothing from there.
+ */
+function walkAlongRoute(
+  p: Pick<PlayerState, "x" | "z">,
+  route: { x: number; z: number; layer: 0 | 1 }[]
+): { x: number; z: number; layer: 0 | 1 }[] {
+  if (route.length > 1) return route.slice(1);
+  return route.filter((t) => Math.hypot(t.x - p.x, t.z - p.z) > ARRIVE_EPS);
+}
+
+/**
  * Start a server-side grid walk (same pathfinding as `moveTo`, without the client-intent
  * bookkeeping). Used by Wilds to walk players into range of what they tapped.
  */
@@ -9582,8 +10275,12 @@ function startServerWalk(
     noWalkReadonly(roomId)
   );
   if (!full || full.length === 0) return false;
-  conn.pathQueue = full.slice(1);
-  if (conn.pathQueue.length === 0) return true;
+  const walk = walkAlongRoute(conn.player, full);
+  if (walk.length === 0) {
+    clearConnPathQueue(roomId, address, conn);
+    return true;
+  }
+  conn.pathQueue = walk;
   beginConnPathMove(conn, now, connPathSpeedForRoom(roomId, address, now));
   logAutoWalk(roomId, conn);
   maybeBroadcastMoveOrder(roomId, address, conn, now);
@@ -9927,8 +10624,9 @@ const LAND_HARMLESS_MSG_TYPES: ReadonlySet<string> = new Set([
   "achievementSignal",
   "deleteDesign",
   "updateDesignVisibility",
-  // Checked tile by tile while the stamp is planned.
+  // Checked tile by tile while the stamp is planned or the step taken back.
   "placeDesignInRoom",
+  "undoBuild",
   "openGate",
   "updateRoom",
   // Only go on with a claim that `beginBlockClaim` let through.
@@ -10110,11 +10808,13 @@ const landHostFor = (landRoomId: string): LandHost => ({
     const room = roomOf(landRoomId);
     // Zones and orders name their owner in compact form.
     const c = room.get(address) ?? [...room.values()].find((o) => compactAddress(o.address) === address);
-    if (c) wsSafeSend(c.ws, msg satisfies OutMsg);
+    if (!c) return;
+    const own = msg.type === "landChat" ? { ...msg, lines: msg.lines.filter((l) => hears(c, l.fromAddress)) } : msg;
+    wsSafeSend(c.ws, own satisfies OutMsg);
   },
   chatShown: (address, lines) => {
     const c = landConn(landRoomId, address);
-    if (c) logChatBacklogDelivered(c.sessionId, address, landRoomId, lines);
+    if (c) logChatBacklogDelivered(c.sessionId, address, landRoomId, lines.filter((l) => hears(c, l.fromAddress)));
   },
   isAdmin,
   position: (address) => {
@@ -10495,10 +11195,10 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   
   // Send welcome message for new room
   const welcomeStarted = performance.now();
-  const others = playersVisibleToViewer(
+  const others = presenceBetweenBlocked(playersVisibleToViewer(
     { isGameAdmin: isAdmin(address) },
     snapshotPlayers(targetRoomId).filter(p => p.address !== address)
-  ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p)));
+  ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p))), conn);
   ensureShaperAtelierLayout(targetRoomId);
   const rb = getRoomBaseBounds(targetRoomId);
   const doors = welcomeDoorsForRoom(targetRoomId, address);
@@ -10534,7 +11234,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
   const teleportSpatialWelcome = roomUsesSpatialInterest(rb)
     ? welcomeSpatialLists(targetRoomId, conn)
     : null;
-  const chatBacklog = chatBacklogSnapshotForWelcome(targetRoomId, Date.now());
+  const chatBacklog = chatBacklogSnapshotForWelcome(targetRoomId, conn, Date.now());
   const tutorialWelcome = tutorialWelcomeForAddress(
     address,
     targetRoomId,
@@ -10550,6 +11250,7 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
       type: "welcome",
       self: playerToOutState(conn, targetRoomId),
       others,
+      moveAck: MOVE_ORDER_BROADCAST || undefined,
       moveOrders: collectInFlightMoveOrders(targetRoomId, address),
       roomId: targetRoomId,
       canReturnToLastRoom: canReturnToLastTeleporterRoom(conn, targetRoomId),
@@ -10582,15 +11283,18 @@ function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: nu
         isAdmin: isAdmin(address),
       }),
       ...miningClaimWelcomeExtras(address),
+      answersEdits: true,
+      ...undoWelcomeExtras(address, targetRoomId),
       ...(isPlayTraceEnabled() ? { playTrace: true as const } : {}),
       chatBacklog,
+      lastChatSeq: lastChatSeqByAddress.get(address) ?? 0,
       // worldcup: include any balls in this room
       balls:
         WORLDCUP_ENABLED && worldcupRoomHasBalls(targetRoomId)
           ? worldcupBallsToWire(targetRoomId)
           : undefined,
       ...worldcupWelcomeExtras(targetRoomId, address),
-      ...mosquitoTagWelcomeExtras(targetRoomId),
+      ...mosquitoTagWelcomeExtras(targetRoomId, conn),
       addons: communityGames.arrive(address, targetRoomId),
       worldcupPortals: WORLDCUP_ENABLED
         ? worldcupPortalsForRoom(targetRoomId)
@@ -11725,6 +12429,7 @@ function worldcupTeardownMatch(m: WorldcupMatchRuntime): void {
   worldcupMatches.delete(m.pitchRoomId);
   const room = rooms.get(m.pitchRoomId);
   if (room && room.size === 0) rooms.delete(m.pitchRoomId);
+  lastSpawnByRoom.delete(m.pitchRoomId);
 }
 
 /** Per-interval: advance live Match clocks, end them on time, and reclaim finished pitches. */
@@ -12114,6 +12819,8 @@ export function startRoomTick(): void {
   startLandWorlds();
   startGoldRooms();
   setInterval(sweepEndedMemberships, MEMBERSHIP_SWEEP_MS);
+  // For a crash or a hard kill, which cannot save anything on the way out.
+  setInterval(rememberEveryPlace, PLACES_SAVE_MS);
   setInterval(() => {
     const tickStart = performance.now();
     const now = Date.now();
@@ -12435,6 +13142,20 @@ export function getHostDisplayNameForInvite(wallet: string): string {
   return getEffectivePlayerDisplayName(compactAddress(wallet));
 }
 
+/** Where this player comes back to, see {@link resolveResumeLogin}. */
+function rememberPlace(conn: ClientConn, roomId: string): void {
+  if (conn.streamObserver) return;
+  const { x, y, z } = conn.player;
+  setPlayerLastSession(compactAddress(conn.address), { roomId, x, z, y, disconnectedAt: Date.now() });
+}
+
+/** Before a restart, which ends the process without anybody leaving first. */
+export function rememberEveryPlace(): void {
+  for (const [roomId, room] of rooms) {
+    for (const conn of room.values()) rememberPlace(conn, roomId);
+  }
+}
+
 /** Where the player last was, while that still counts as coming back. */
 function recentPlace(address: string): PlayerLastSession | null {
   const last = getPlayerLastSession(compactAddress(address));
@@ -12468,9 +13189,12 @@ export function arrivesThroughDoor(
 export function resolveResumeLogin(address: string): {
   roomId: string;
   spawn: { x: number; z: number; y?: number };
+  /** No last place: they arrive in the Hub like everybody else. */
+  fresh?: boolean;
 } {
   const fallback = {
     roomId: CHAMBER_ROOM_ID,
+    fresh: true,
     spawn: {
       x: CHAMBER_DEFAULT_SPAWN.x,
       z: CHAMBER_DEFAULT_SPAWN.z,
@@ -12482,8 +13206,12 @@ export function resolveResumeLogin(address: string): {
   if (!hasRoom(roomId)) return fallback;
   if (isCosmeticGalleryRoom(roomId) && !canEnterShaper(address)) return fallback;
   if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address)) return fallback;
+  // The maze is a race: whoever dropped out of it is outside again, at its door.
+  if (roomId === CANVAS_ROOM_ID) return { roomId: HUB_ROOM_ID, spawn: { ...HUB_MAZE_EXIT_SPAWN } };
   const t = snapToTile(last.x, last.z);
-  if (!isWalkableForRoom(roomId, t.x, t.z)) return fallback;
+  if (!isWalkableForRoom(roomId, t.x, t.z)) {
+    return { roomId, spawn: resolveStandardJoinSpawn(roomId) };
+  }
   return {
     roomId,
     spawn: {
@@ -12665,6 +13393,8 @@ export function addClient(
 
   let placedSpawn = false;
   let resolvedSpawnTile = false;
+  /** Their own last place, or a tile the way in points to: they stand exactly there. */
+  let ownSpawnTile = false;
   const isCanvasRoom = normalizeRoomId(roomId) === CANVAS_ROOM_ID;
   const isChamberRoom = normalizeRoomId(roomId) === CHAMBER_ROOM_ID;
   const isPixelRoomConnect = normalizeRoomId(roomId) === PIXEL_ROOM_ID;
@@ -12684,6 +13414,7 @@ export function addClient(
     player.z = t.z;
     placedSpawn = true;
     resolvedSpawnTile = true;
+    ownSpawnTile = true;
     return true;
   };
 
@@ -12776,6 +13507,7 @@ export function addClient(
           player.y = saved.y;
         }
         resolvedSpawnTile = true;
+        ownSpawnTile = true;
       }
     }
   }
@@ -12798,6 +13530,9 @@ export function addClient(
     }
   }
 
+  if (!ownSpawnTile) {
+    ({ x: player.x, z: player.z } = arrivalSpot(roomId, address, player));
+  }
   if (resolvedSpawnTile) {
     reconcileSpawnY(player, roomId);
   }
@@ -12822,7 +13557,9 @@ export function addClient(
     sessionId,
     sessionStartedAt,
     lastMoveToAt: 0,
-    lastPlaceAt: 0,
+    moveToBudget: { tokens: MOVE_TO_BURST, at: Date.now() },
+    blocked: null,
+    editTooSoon: false,
     voxelTextBudget: { tokens: VOXEL_TEXT_COMMAND_BURST, at: Date.now() },
     ...takePaceBack(address),
     player,
@@ -12865,6 +13602,7 @@ export function addClient(
       : {}),
   };
   initClientViewInterest(conn, player.x, player.z);
+  giveBlockList(conn);
 
   syncWanderers(roomId, Date.now());
   room.set(address, conn);
@@ -12875,10 +13613,10 @@ export function addClient(
   );
 
   const welcomeStarted = performance.now();
-  const others = playersVisibleToViewer(
+  const others = presenceBetweenBlocked(playersVisibleToViewer(
     { isGameAdmin: isAdmin(address) },
     snapshotPlayers(roomId).filter((p) => p.address !== address)
-  ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p)));
+  ).map((p) => (isAdmin(address) ? p : stripAdminOnlyPresenceCues(p))), conn);
   const selfOut = playerToOutState(conn, roomId);
 
   ensureShaperAtelierLayout(roomId);
@@ -12943,7 +13681,7 @@ export function addClient(
   const spatialWelcome = roomUsesSpatialInterest(rb)
     ? welcomeSpatialLists(roomId, conn)
     : null;
-  const chatBacklog = chatBacklogSnapshotForWelcome(roomId, Date.now());
+  const chatBacklog = chatBacklogSnapshotForWelcome(roomId, conn, Date.now());
   const tutorialWelcome = tutorialWelcomeForAddress(
     address,
     roomId,
@@ -12956,6 +13694,7 @@ export function addClient(
       type: "welcome",
       self: selfOut,
       others,
+      moveAck: MOVE_ORDER_BROADCAST || undefined,
       moveOrders: collectInFlightMoveOrders(roomId, address),
       roomId,
       canReturnToLastRoom: canReturnToLastTeleporterRoom(conn, roomId),
@@ -12989,15 +13728,18 @@ export function addClient(
         isAdmin: isAdmin(address),
       }),
       ...miningClaimWelcomeExtras(address),
+      answersEdits: true,
+      ...(streamObserver ? {} : undoWelcomeExtras(address, roomId)),
       ...(isPlayTraceEnabled() ? { playTrace: true as const } : {}),
       chatBacklog,
+      lastChatSeq: lastChatSeqByAddress.get(address) ?? 0,
       // worldcup: include any balls in this room
       balls:
         WORLDCUP_ENABLED && worldcupRoomHasBalls(roomId)
           ? worldcupBallsToWire(roomId)
           : undefined,
       ...worldcupWelcomeExtras(roomId, address),
-      ...mosquitoTagWelcomeExtras(roomId),
+      ...mosquitoTagWelcomeExtras(roomId, conn),
       addons: communityGames.arrive(address, roomId),
       worldcupPortals: WORLDCUP_ENABLED
         ? worldcupPortalsForRoom(roomId)
@@ -13010,6 +13752,7 @@ export function addClient(
     });
   observeWork("welcome", performance.now() - welcomeStarted);
   logChatBacklogDelivered(conn.sessionId, address, roomId, chatBacklog);
+  if (conn.blocked) sendBlockedPeople(conn);
   communityGames.resume(address);
   if (!streamObserver) wsSafeSend(ws, featuresFor(address));
   courses.arrive(address, roomId);
@@ -13069,6 +13812,10 @@ export function addClient(
 
   /** Names slow work by message type. Types come from the client, so only plain words are used. */
   let messageLabel = "WS message";
+  /** Set while an edit is handled that its editor already sees. */
+  let editSeqToAnswer: number | null = null;
+  /** Set while a line of chat is handled that its writer already sees. */
+  let chatToAnswer: { seq: number; said: boolean; waitMs?: number } | null = null;
   const onMessage = async (raw: RawData): Promise<void> => {
     // Everything below finds the player by address: that is another window's by now.
     if (left) return;
@@ -13088,6 +13835,7 @@ export function addClient(
     const inType = typeof msg.type === "string" ? msg.type : "unknown";
     recordGameWsInbound(inType, rawInBytes);
     if (/^[A-Za-z]{1,40}$/.test(inType)) messageLabel = "WS " + inType;
+    if (typeof msg.chatSeq === "number") chatToAnswer = { seq: msg.chatSeq, said: false };
 
     if (msg.type === "clientPing") {
       const id = Number((msg as { id?: unknown }).id);
@@ -13262,6 +14010,13 @@ export function addClient(
     // Hub/Chamber after a later join, which made Pixel Collaborator (and tile
     // occupancy) miss everyone standing in Pixel.
     const room = roomOf(currentRoomId);
+    if (typeof msg.editSeq === "number") {
+      editSeqToAnswer = msg.editSeq;
+      conn.editTooSoon = false;
+      conn.undoStep = undefined;
+      // On its way while the player changed rooms: it was meant for the room they saw.
+      if (normalizeRoomId(String(msg.editRoom)) !== normalizeRoomId(currentRoomId)) return;
+    }
     // Stream cinema is observation-only. Admin Invisibility does not block world-mutating intents.
     if (
       connBlocksWorldEdit(conn) &&
@@ -13274,6 +14029,11 @@ export function addClient(
       if (conn.streamObserver || goldNow - (conn.lastGoldActionAt ?? 0) < RATE_GOLD_MS) return;
       conn.lastGoldActionAt = goldNow;
       goldRooms?.handleMessage(address, msg);
+      return;
+    }
+    if (msg.type === "blockPlayer") return changeBlock(conn, msg);
+    if (String(msg.type).startsWith("atlas")) {
+      if (!conn.streamObserver) atlas().handle(address, msg);
       return;
     }
     if (isLandRoomId(currentRoomId)) {
@@ -13297,8 +14057,12 @@ export function addClient(
         type: "onlinePlayers",
         players: friends.screenOnline(
           address,
-          listOnlinePlayersFor(address, currentRoomId, listOnlineRealPlayers(), (roomId) =>
-            onlineRoomAccess(roomId, address)
+          listOnlinePlayersFor(
+            address,
+            currentRoomId,
+            listOnlineRealPlayers(),
+            (roomId) => onlineRoomAccess(roomId, address),
+            (other) => keptApart(address, other)
           )
         ),
         ...(left === null ? {} : { visitsLeft: left }),
@@ -13358,6 +14122,18 @@ export function addClient(
         viewerThumbedUp: toggled.viewerThumbedUp,
       } satisfies OutMsg);
       broadcastRoomCatalogSoon();
+      if (toggled.viewerThumbedUp) showRoomLike(roomId, compactAddress(address));
+      return;
+    }
+
+    if (msg.type === "roomLikesSeen") {
+      const looks = (Array.isArray(msg.rooms) ? msg.rooms.slice(0, 256) : [])
+        .map((r: { roomId?: unknown; count?: unknown } | null) => ({
+          roomId: normalizeJoinRoomId(String(r?.roomId ?? "")),
+          count: Number(r?.count),
+        }))
+        .filter((r) => isWalletOwnedRoomOwner(r.roomId, address));
+      if (noteLikesSeen(looks)) sendRoomCatalog(ws, address);
       return;
     }
 
@@ -13434,6 +14210,7 @@ export function addClient(
       if (!challenger.challengeOpen || challenger.matchId || challenger.pendingMatchId) {
         return;
       }
+      if (keptApart(address, challenger.address)) return;
       worldcupBeginMatch(challenger, conn, currentRoomId);
       fireAchievementEvent(
         address,
@@ -13478,6 +14255,12 @@ export function addClient(
       const nowMs = Date.now();
       let event: TagEvent | null = null;
       if (action === "raise") {
+        const { phase, callerId } = getMosquitoTag(currentRoomId);
+        if (phase === "calling" && callerId && hasBlocked(address, callerId)) {
+          // They don't see the call that is in the way.
+          wsSafeSend(ws, { type: "error", code: "tag_call_taken" } satisfies OutMsg);
+          return;
+        }
         event = { type: "raise", playerId: address };
       } else if (action === "cancel") {
         event = { type: "cancel", playerId: address };
@@ -13603,12 +14386,12 @@ export function addClient(
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
       const t = snapToTile(tx, tz);
       if (!isWalkableForRoom(currentRoomId, t.x, t.z)) {
-        wsSafeSend(ws, { type: "error", code: "ball_place_blocked" } satisfies OutMsg);
+        refuseBuild(ws, conn, currentRoomId, "ball_place_blocked", t);
         return;
       }
       const ball = worldcupAddPlacedBall(currentRoomId, t.x, t.z, address);
       if (!ball) {
-        wsSafeSend(ws, { type: "error", code: "ball_limit_reached" } satisfies OutMsg);
+        refuseBuild(ws, conn, currentRoomId, "ball_limit_reached", t);
         return;
       }
       broadcast(currentRoomId, {
@@ -14407,7 +15190,14 @@ export function addClient(
           : undefined;
         // friends: they decide who may come to them.
         const closed = target ? friends.visitProblem(target.address, address) : null;
-        if (!target || closed || !onlineRoomAccess(target.roomId, address).canJoin) {
+        const here = !!target && normalizeRoomId(target.roomId) === normalizeRoomId(currentRoomId);
+        // Blocked: the answer for a private room. In one room they see each other, and Go moves nobody.
+        if (
+          !target ||
+          closed ||
+          !onlineRoomAccess(target.roomId, address).canJoin ||
+          (!here && keptApart(address, target.address))
+        ) {
           wsSafeSend(ws, {
             type: "joinRoomFailed",
             roomId: "",
@@ -14599,7 +15389,7 @@ export function addClient(
             address,
             playerPoseNow(followed, Date.now(), targetRoomId, placedMap(targetRoomId))
           )
-        : resolveStandardJoinSpawn(targetRoomId);
+        : arrivalSpot(targetRoomId, address, resolveStandardJoinSpawn(targetRoomId));
       conn.lastTeleporterOrigin = undefined;
       if (msg.type === "joinPlayer") noteVisit(address);
       // worldcup: navigating to another room mid-Match forfeits to the opponent (same as
@@ -14677,6 +15467,15 @@ export function addClient(
     }
 
     if (msg.type === "moveTo") {
+      const seq = msg.seq;
+      if (typeof seq === "number") {
+        // Sent when this message is dealt with, so after the `moveOrder` of the walk it started.
+        const before = conn.walkId;
+        queueMicrotask(() => {
+          const walkId = conn.walkId === before ? undefined : conn.walkId;
+          wsSafeSend(ws, { type: "moveAck", seq, walkId } satisfies OutMsg);
+        });
+      }
       if (conn.streamObserver) return;
       if (conn.spectatingMatchId) return; // worldcup: Spectators are fixed in the stands
       // Admin Freeze: silent locomotion reject (no error payload / toast).
@@ -14721,11 +15520,13 @@ export function addClient(
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
       const fieldFreeMove = worldcupIsFieldLikeRoom(currentRoomId);
-      const moveRateMs = fieldFreeMove ? RATE_MOVE_TO_FIELD_MS : RATE_MOVE_TO_MS;
       const glEarly = msg.layer;
       const goalLayerEarly: 0 | 1 =
         glEarly === 1 || glEarly === "1" ? 1 : 0;
-      if (now - conn.lastMoveToAt < moveRateMs) {
+      const tooSoon = fieldFreeMove
+        ? now - conn.lastMoveToAt < RATE_MOVE_TO_FIELD_MS
+        : !takeMoveToToken(conn, now);
+      if (tooSoon) {
         emitMovementWatchRejected(currentRoomId, address, conn, {
           x: fieldFreeMove ? tx : snapToTile(tx, tz).x,
           z: fieldFreeMove ? tz : snapToTile(tx, tz).z,
@@ -14835,6 +15636,7 @@ export function addClient(
         const shut = inCourse?.gates.filter((k) => k !== `${x},${z}`) ?? [];
         return (shut.length ? find(new Set([...(noWalk ?? []), ...shut])) : null) ?? find(noWalk);
       };
+      const hadPathQueue = conn.pathQueue.length > 0;
       let full: ReturnType<typeof routeTo>;
       if (nearest) {
         const found = findMapWalk(
@@ -14883,7 +15685,6 @@ export function addClient(
             goalLayer,
           });
           snapPlayerToTerrainGrid(p, placed, currentRoomId, moverCtx);
-          const hadPathQueue = conn.pathQueue.length > 0;
           haltConnPath(conn);
           maybeBroadcastMoveAbort(currentRoomId, address, conn, {
             hadPathQueue,
@@ -14931,9 +15732,15 @@ export function addClient(
           fullPath: full.map(formatTerrainPathWaypoint),
           queueRemaining: full.length - 1,
         });
-        conn.pathQueue = full.slice(1);
+        conn.pathQueue = walkAlongRoute(p, full);
       }
-      beginConnPathMove(conn, now, connPathSpeedForRoom(currentRoomId, address, now));
+      if (conn.pathQueue.length > 0) {
+        beginConnPathMove(conn, now, connPathSpeedForRoom(currentRoomId, address, now));
+      } else {
+        // In the middle of that tile already: the walk ends here, and everybody hears it.
+        haltConnPath(conn);
+        maybeBroadcastMoveAbort(currentRoomId, address, conn, { hadPathQueue });
+      }
       if (nearest) fireAchievementEvent(address, "minimap_walk", achievementUnlockHandler(ws));
       logGameplayEvent(conn.sessionId, address, currentRoomId, "move_to", {
         fromX: startNode.x,
@@ -15065,21 +15872,26 @@ export function addClient(
       }
       
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
       const tile = snapToTile(tx, tz);
-      if (!withinBlockActionRangeNow(conn, currentRoomId, tile.x, tile.z)) return;
-      if (!isWalkableForRoom(currentRoomId, tile.x, tile.z)) return;
+      const refuse = (code: string): void => refuseBuild(ws, conn, currentRoomId, code, tile);
+      if (!takeEditTurn(conn, now)) {
+        // A numbered edit gets `tooSoon` and comes again.
+        if (editSeqToAnswer === null) refuse("place_too_fast");
+        return;
+      }
+      if (!withinBlockActionRangeNow(conn, currentRoomId, tile.x, tile.z)) {
+        return refuse("place_too_far");
+      }
+      if (!isWalkableForRoom(currentRoomId, tile.x, tile.z)) return refuse("place_blocked");
       const placed = placedMap(currentRoomId);
       const yLevel = nextOpenStackLevel(placed, tile.x, tile.z);
-      if (yLevel === null) return;
+      if (yLevel === null) return refuse("place_blocked");
       const k = blockKey(tile.x, tile.z, yLevel);
-      for (const c of room.values()) {
-        if (standsOrWalksTo(c, tile)) return;
-      }
+      const taken = playerInTheWay(room, conn, tile);
+      if (taken) return refuse(taken);
       const quarter = Boolean(msg.quarter);
       let half = Boolean(msg.half);
       if (quarter) half = false;
@@ -15120,7 +15932,7 @@ export function addClient(
             at: now,
           } satisfies OutMsg);
       }
-      
+      const undo = watchForUndo(conn, currentRoomId, [tile]);
       placed.set(k, {
         passable: false,
         half,
@@ -15166,14 +15978,9 @@ export function addClient(
         rampDir: prism.ramp ? rampDir : 0,
         colorRgb,
       });
-      recordTerrainShapePlaced(
+      const firstOfShape = recordTerrainShapePlaced(
         address,
-        {
-          hex: prism.hex,
-          pyramid: prism.pyramid,
-          sphere: prism.sphere,
-          ramp: prism.ramp,
-        },
+        prism,
         achievementUnlockHandler(ws)
       );
       recordBlockPlaced(
@@ -15181,14 +15988,22 @@ export function addClient(
         currentRoomId,
         achievementUnlockHandler(ws)
       );
-      if (isWalletOwnedRoomOwner(currentRoomId, address)) {
+      const inOwnRoom = isWalletOwnedRoomOwner(currentRoomId, address);
+      const firstOfHue =
+        inOwnRoom &&
         recordOwnedRoomBlockPlaced(
           address,
           currentRoomId,
           colorRgb,
           achievementUnlockHandler(ws)
         );
-      }
+      undo?.("place", {
+        credit: {
+          inOwnRoom,
+          shape: { key: terrainShapeKindFromPrism(prism), first: firstOfShape },
+          hue: { key: hueBucketFromColorRgb(colorRgb), first: firstOfHue },
+        },
+      });
       return;
     }
 
@@ -15375,6 +16190,10 @@ export function addClient(
         } satisfies OutMsg);
         return;
       }
+      const undo = watchForUndo(conn, currentRoomId, [
+        ...plan.placements,
+        ...plan.removals.flatMap((key) => storedBlock(currentRoomId, key) ?? []),
+      ]);
       const taken: TakenOut[] = [];
       for (const key of plan.removals) {
         const block = storedBlock(currentRoomId, key);
@@ -15397,6 +16216,7 @@ export function addClient(
         });
       }
       broadcastAfterTakeOut(currentRoomId, taken);
+      undo?.("prefab");
       scheduleRoomSave(currentRoomId, "design");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "design_stamped", {
         designId: plan.design.id,
@@ -15428,8 +16248,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -15459,8 +16278,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const exitDir = Number(msg.exitDir ?? 0);
@@ -15500,8 +16318,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -15560,8 +16377,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -15600,8 +16416,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -15658,8 +16473,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const id = String(msg.id ?? "").trim();
       if (!id) return;
       const existing = getSaleDisplayById(id);
@@ -15781,8 +16595,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -15820,8 +16633,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const fx = Number(msg.fromX);
       const fz = Number(msg.fromZ);
       const tx = Number(msg.toX);
@@ -15855,8 +16667,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -15872,8 +16683,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const ty = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
@@ -16115,8 +16925,7 @@ export function addClient(
     if (msg.type === "setGateAuthorizedAddresses") {
       if (!canPlaceBlocksInRoom(currentRoomId, address)) return;
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const ty = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
@@ -16128,7 +16937,7 @@ export function addClient(
       if (!entry?.props.gate) return;
       const existing = entry.props;
       if (existing.locked && !isAdmin(address)) {
-        wsSafeSend(ws, { type: "error", code: "object_locked" });
+        refuseBuild(ws, conn, currentRoomId, "object_locked", tile);
         return;
       }
       const gateRaw = existing.gate;
@@ -16231,8 +17040,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const ty = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
@@ -16290,8 +17098,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const ty = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
@@ -16332,8 +17139,7 @@ export function addClient(
       }
       
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const ty = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
@@ -16386,6 +17192,7 @@ export function addClient(
         ...(msg as TerrainProps),
       });
       const canonicalKey = blockKey(tile.x, tile.z, ty);
+      const undo = watchForUndo(conn, currentRoomId, [tile]);
       if (storageKey !== canonicalKey) {
         // Old saves name a block on the ground by its tile only. It stays, also when the change is refused.
         placed.delete(storageKey);
@@ -16407,6 +17214,7 @@ export function addClient(
               remove: storageKey !== canonicalKey ? [storageKey] : [],
             });
           }
+          undo?.("restyle");
           scheduleRoomSave(currentRoomId, "blockProps");
           logGameplayEvent(
             conn.sessionId,
@@ -16417,7 +17225,7 @@ export function addClient(
           );
           return;
         }
-        wsSafeSend(ws, { type: "error", code: "object_locked" });
+        refuseBuild(ws, conn, currentRoomId, "object_locked", tile);
         return;
       }
       
@@ -16517,6 +17325,7 @@ export function addClient(
             remove: storageKey !== canonicalKey ? [storageKey] : [],
           });
         }
+        undo?.("restyle");
         scheduleRoomSave(currentRoomId, "blockProps");
         logGameplayEvent(conn.sessionId, address, currentRoomId, "set_gate_props", {
           x: tile.x,
@@ -16599,6 +17408,7 @@ export function addClient(
           remove: storageKey !== canonicalKey ? [storageKey] : [],
         });
       }
+      undo?.("restyle", { goesOn: msg.sameStep === true });
       scheduleRoomSave(currentRoomId, "blockProps");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "set_obstacle_props", {
         x: tile.x,
@@ -16623,8 +17433,7 @@ export function addClient(
       }
       
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const ty = Math.max(0, Math.min(2, Math.floor(Number(msg.y ?? 0))));
@@ -16637,9 +17446,10 @@ export function addClient(
       const block = { ...entry, x: tile.x, z: tile.z, y: ty };
       const problem = blockRemovalProblem(currentRoomId, address, block);
       if (problem) {
-        wsSafeSend(ws, { type: "error", code: problem });
+        refuseBuild(ws, conn, currentRoomId, problem, tile);
         return;
       }
+      const undo = watchForUndo(conn, currentRoomId, [tile]);
       const taken = takeOutBlock(currentRoomId, block);
       broadcast(currentRoomId, {
         type: "obstaclesDelta",
@@ -16648,6 +17458,7 @@ export function addClient(
         remove: taken.keys,
       });
       broadcastAfterTakeOut(currentRoomId, [taken]);
+      undo?.("remove");
       scheduleRoomSave(currentRoomId, "removeObstacle");
       if (taken.billboardId !== null) {
         logGameplayEvent(conn.sessionId, address, currentRoomId, "remove_billboard", {
@@ -16674,8 +17485,7 @@ export function addClient(
       }
 
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const fx = Number(msg.fromX);
       const fz = Number(msg.fromZ);
       const fy = Math.max(0, Math.min(2, Math.floor(Number(msg.fromY ?? 0))));
@@ -16992,7 +17802,7 @@ export function addClient(
 
       // Locked objects are admin-only to move, except teleporters (room editors may reposition).
       if (props.locked && !isAdmin(address) && !props.teleporter) {
-        wsSafeSend(ws, { type: "error", code: "object_locked" });
+        refuseBuild(ws, conn, currentRoomId, "object_locked", from);
         return;
       }
 
@@ -17036,9 +17846,9 @@ export function addClient(
       ) {
         return;
       }
-      for (const c of room.values()) {
-        if (standsOrWalksTo(c, to)) return;
-      }
+      const taken = playerInTheWay(room, conn, to);
+      if (taken) return refuseBuild(ws, conn, currentRoomId, taken, to);
+      const undo = watchForUndo(conn, currentRoomId, [from, to]);
       placed.delete(fk);
       let movedProps: PlacedProps = { ...props };
       if (movedProps.gate) {
@@ -17102,6 +17912,7 @@ export function addClient(
         add: deltaTile ? [withDieRoll(deltaTile, movedProps)] : [],
         remove: fk !== fromClientKey ? [fk, fromClientKey] : [fromClientKey],
       });
+      undo?.("move");
       scheduleRoomSave(currentRoomId, "moveObstacle");
       logGameplayEvent(conn.sessionId, address, currentRoomId, "move_obstacle", {
         fromX: from.x,
@@ -17120,6 +17931,12 @@ export function addClient(
       return;
     }
 
+    if (msg.type === "undoBuild") {
+      if (!buildUndoOpenTo(address) || !takeEditTurn(conn, Date.now())) return;
+      undoBuildStep(conn, room, currentRoomId, Number(msg.step));
+      return;
+    }
+
     if (msg.type === "placeExtraFloor") {
       if (connBlocksWorldEdit(conn)) return;
       if (!canRecolorFloorInRoom(currentRoomId, address)) {
@@ -17127,8 +17944,7 @@ export function addClient(
       }
 
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -17315,8 +18131,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -17397,8 +18212,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -17444,10 +18258,16 @@ export function addClient(
 
     if (msg.type === "chat") {
       if (msg.bubbleOnly) return;
+      // On its way while the player changed rooms: it was meant for the room they saw.
+      if (chatToAnswer && normalizeRoomId(String(msg.chatRoom)) !== normalizeRoomId(currentRoomId)) return;
       if (conn.tutorialSuppressSocial) return;
       const now = Date.now();
       const waitMs = takeChatTurn(address, now);
-      if (waitMs > 0) return sayLater(raw, waitMs, currentRoomId);
+      if (waitMs > 0) {
+        if (!chatToAnswer) return sayLater(raw, waitMs, currentRoomId);
+        chatToAnswer.waitMs = waitMs;
+        return;
+      }
       mayWait = false;
       if (isChannelMuted(compactAddress(address))) {
         wsSafeSend(ws, { type: "error", code: "channel_muted" } satisfies OutMsg);
@@ -17467,7 +18287,7 @@ export function addClient(
       text = censored.censored;
       const hadTyping = conn.chatTyping;
       conn.chatTyping = false;
-      let audienceLive = liveChatAudienceInRoom(currentRoomId);
+      let audienceLive = liveChatAudienceInRoom(currentRoomId, address);
       const suppressBubble = shouldSuppressChatBubble(
         Boolean(conn.adminInvisible)
       );
@@ -17482,17 +18302,16 @@ export function addClient(
       // land: said inside a zone, so only the players in it get it
       const landZoneId = isLandRoomId(currentRoomId) && msg.landZoneId !== undefined ? Number(msg.landZoneId) : 0;
       if (landZoneId) {
-        const heardBy = landWorld(currentRoomId)?.say(address, landZoneId, said) ?? "leftSpace";
-        if (typeof heardBy === "string") {
-          wsSafeSend(ws, { type: "landNotice", key: heardBy, tone: "warn" } satisfies OutMsg);
+        const inZone = landWorld(currentRoomId)?.say(address, landZoneId, said) ?? "leftSpace";
+        if (typeof inZone === "string") {
+          wsSafeSend(ws, { type: "landNotice", key: inZone, tone: "warn" } satisfies OutMsg);
           return;
         }
-        for (const who of heardBy) {
-          const c = room.get(who);
-          if (c) wsSafeSend(c.ws, { ...said, landZoneId } satisfies OutMsg);
-        }
-        audienceLive = heardBy.map(compactAddress).sort();
+        const heardBy = inZone.flatMap((who) => room.get(who) ?? []).filter((c) => hears(c, address));
+        for (const c of heardBy) wsSafeSend(c.ws, { ...said, landZoneId } satisfies OutMsg);
+        audienceLive = heardBy.map((c) => compactAddress(c.address)).sort();
       } else broadcast(currentRoomId, said);
+      if (chatToAnswer) chatToAnswer.said = true;
       if (hadTyping) {
         broadcastPresenceStateDelta(currentRoomId, [conn]);
       }
@@ -17512,11 +18331,44 @@ export function addClient(
       return;
     }
 
+    if (msg.type === "wave") {
+      if (conn.tutorialSuppressSocial || conn.adminInvisible) return;
+      const me = compactAddress(address);
+      const them = compactAddress(String(msg.toAddress ?? ""));
+      const to = [...roomOf(currentRoomId).values()].find((c) => compactAddress(c.address) === them);
+      if (!to || to === conn || to.streamObserver || to.adminInvisible || to.tutorialSuppressSocial) return;
+      if (hasBlocked(address, to.address)) return;
+      const now = Date.now();
+      if (msg.noMore === true) return waves.noMore(me, them, now);
+      if (isChannelMuted(me)) {
+        wsSafeSend(ws, { type: "error", code: "channel_muted" } satisfies OutMsg);
+        return;
+      }
+      if (isWildsRoomId(currentRoomId) || isOverspaceRoomId(currentRoomId)) return;
+      const how = waves.wave(me, them, now);
+      if (how === "soon") {
+        wsSafeSend(ws, { type: "error", code: "wave_soon" } satisfies OutMsg);
+        return;
+      }
+      broadcast(currentRoomId, {
+        type: "wave",
+        fromAddress: address,
+        ...(how !== "aside" && { toAddress: to.address }),
+        back: how === "back",
+      });
+      logGameplayEvent(conn.sessionId, address, currentRoomId, "wave", { toAddress: them, back: how === "back" });
+      return;
+    }
+
     if (msg.type === "whisper") {
       const now = Date.now();
       // Whispers share the public-chat rate limit so they cannot be used to bypass it.
       const waitMs = takeChatTurn(address, now);
-      if (waitMs > 0) return sayLater(raw, waitMs, currentRoomId);
+      if (waitMs > 0) {
+        if (!chatToAnswer) return sayLater(raw, waitMs, currentRoomId);
+        chatToAnswer.waitMs = waitMs;
+        return;
+      }
       mayWait = false;
       // Guests have no durable wallet identity, so they cannot whisper or be whispered.
       if (address.startsWith("guest:")) {
@@ -17572,6 +18424,11 @@ export function addClient(
         wsSafeSend(ws, { type: "error", code: "whisper_offline" } satisfies OutMsg);
         return;
       }
+      // Their answer would never arrive, and that would tell them.
+      if (hasBlocked(address, targetConn.address)) {
+        wsSafeSend(ws, { type: "error", code: "whisper_blocked" } satisfies OutMsg);
+        return;
+      }
 
       const censored = censorChat(text);
       if (isEmptyAfterCensor(censored.censored)) {
@@ -17589,17 +18446,19 @@ export function addClient(
 
       // Track partners on both sides so `/r` can reply in either direction.
       conn.lastWhisperPartner = targetAddress;
-      targetConn.lastWhisperPartner = senderAddress;
-
-      // Recipient sees an incoming whisper (partner = sender).
-      wsSafeSend(targetConn.ws, {
-        type: "whisper",
-        direction: "in",
-        partnerAddress: senderAddress,
-        partnerName: senderName,
-        text,
-        at: now,
-      } satisfies OutMsg);
+      // Somebody who blocked the sender gets nothing. For the sender it is as if they did not react.
+      if (!hasBlocked(targetConn.address, address)) {
+        targetConn.lastWhisperPartner = senderAddress;
+        // Recipient sees an incoming whisper (partner = sender).
+        wsSafeSend(targetConn.ws, {
+          type: "whisper",
+          direction: "in",
+          partnerAddress: senderAddress,
+          partnerName: senderName,
+          text,
+          at: now,
+        } satisfies OutMsg);
+      }
       // Sender sees an echo of what they sent (partner = recipient).
       wsSafeSend(ws, {
         type: "whisper",
@@ -17609,6 +18468,7 @@ export function addClient(
         text,
         at: now,
       } satisfies OutMsg);
+      if (chatToAnswer) chatToAnswer.said = true;
 
       logGameplayEvent(
         conn.sessionId,
@@ -18160,7 +19020,6 @@ export function addClient(
           z: s.tileZ,
           y: s.tileY,
           amountNim: (Number(tutorialClaim.rewardLuna) / 100_000).toFixed(4),
-          mineTier: mineTierForLuna(tutorialClaim.rewardLuna),
           tutorialMineComplete: true,
         } satisfies OutMsg);
         scheduleRoomSave(currentRoomId, "tutorialClaim");
@@ -18219,9 +19078,9 @@ export function addClient(
         conn.sessionId,
         claimId
       );
-      const mineTier = mineTierForLuna(claim.rewardLuna);
       const earnExtras: {
         dailyEarnAllowanceBound?: boolean;
+        dailyEarnAllowanceExhausted?: boolean;
         dailyEarnRemainingNim?: string;
         dailyEarnCeilingNim?: string;
       } = {};
@@ -18232,6 +19091,7 @@ export function addClient(
         claim.ceilingLuna !== null &&
         claim.remainingAfterLuna !== null
       ) {
+        if (claim.remainingAfterLuna <= 0n) earnExtras.dailyEarnAllowanceExhausted = true;
         earnExtras.dailyEarnRemainingNim = formatDailyEarnNimLabel(
           claim.remainingAfterLuna
         );
@@ -18246,18 +19106,17 @@ export function addClient(
           z: s.tileZ,
           y: s.tileY,
           amountNim: (Number(claim.rewardLuna) / 100_000).toFixed(4),
-          mineTier,
           ...earnExtras,
         } satisfies OutMsg);
-      if (mineTierIsShared(mineTier) && !conn.adminInvisible) {
+      if (!conn.adminInvisible) {
         broadcast(
           currentRoomId,
-          { type: "mineBurst", x: s.tileX, z: s.tileZ, y: s.tileY, tier: mineTier, minerAddress: address },
+          { type: "mineBurst", x: s.tileX, z: s.tileZ, y: s.tileY, minerAddress: address },
           address
         );
       }
       recordBlockMined(address, achievementUnlockHandler(ws));
-      if (mineTier === "jackpot") {
+      if (isJackpot(claim.rewardLuna)) {
         // An invisible admin mines unseen: nobody watched that.
         const witnesses = conn.adminInvisible
           ? []
@@ -18275,9 +19134,7 @@ export function addClient(
 
     if (msg.type === "placeDie") {
       if (!canPlaceBlocksInRoom(currentRoomId, address)) return;
-      const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, Date.now())) return;
       const tile = snapToTile(Number(msg.x), Number(msg.z));
       if (!Number.isFinite(tile.x) || !Number.isFinite(tile.z)) return;
       if (!withinBlockActionRangeNow(conn, currentRoomId, tile.x, tile.z)) return;
@@ -18293,8 +19150,7 @@ export function addClient(
       }
       // Anyone can place a signboard/signpost
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       const message = String(msg.message ?? "").trim();
@@ -18385,8 +19241,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const tx = Number(msg.x);
       const tz = Number(msg.z);
       if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
@@ -18637,8 +19492,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const billboardId = String(msg.billboardId ?? "").trim();
       if (!billboardId) return;
       const bb = getBillboardById(billboardId);
@@ -19069,8 +19923,7 @@ export function addClient(
         return;
       }
       const now = Date.now();
-      if (now - conn.lastPlaceAt < RATE_PLACE_MS) return;
-      conn.lastPlaceAt = now;
+      if (!takeEditTurn(conn, now)) return;
       const signboardId = String(msg.signboardId ?? "");
       if (!signboardId) return;
       
@@ -19118,6 +19971,21 @@ export function addClient(
     const started = performance.now();
     messageLabel = "WS message";
     onMessage(raw).catch((err) => console.error(`[rooms] ${messageLabel} failed:`, err));
+    if (editSeqToAnswer !== null) {
+      wsSafeSend(ws, {
+        type: "editDone",
+        editSeq: editSeqToAnswer,
+        ...(conn.editTooSoon ? { tooSoon: true } : {}),
+        ...(conn.undoStep === undefined ? {} : { undoStep: conn.undoStep }),
+      });
+      editSeqToAnswer = null;
+    }
+    if (chatToAnswer) {
+      const { seq, said, waitMs } = chatToAnswer;
+      chatToAnswer = null;
+      if (said) lastChatSeqByAddress.set(address, seq);
+      wsSafeSend(ws, { type: "chatDone", chatSeq: seq, said, waitMs });
+    }
     reportSlowWork(messageLabel, started);
   });
 
@@ -19150,22 +20018,12 @@ export function addClient(
       // Before the place is remembered: a platform may have left them where there is no way back.
       courses.disconnect(address);
       endSession(conn.sessionId, address, playerCurrentRoom, conn.sessionStartedAt);
-      if (!conn.streamObserver) {
-        setPlayerLastSession(compactAddress(address), {
-          roomId: playerCurrentRoom,
-          x: conn.player.x,
-          z: conn.player.z,
-          y: conn.player.y,
-          disconnectedAt: Date.now(),
-        });
-        if (normalizeRoomId(playerCurrentRoom) !== CHAMBER_ROOM_ID) {
-          spawnMap(playerCurrentRoom).set(address, {
-            x: conn.player.x,
-            z: conn.player.z,
-            y: conn.player.y,
-          });
-          schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns", reason: "disconnect" });
-        }
+      rememberPlace(conn, playerCurrentRoom);
+      if (!conn.streamObserver) undoStepsOnDisconnect(address);
+      if (!conn.streamObserver && normalizeRoomId(playerCurrentRoom) !== CHAMBER_ROOM_ID) {
+        const { x, y, z } = conn.player;
+        spawnMap(playerCurrentRoom).set(address, { x, z, y });
+        schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns", reason: "disconnect" });
       }
       const room = roomOf(playerCurrentRoom);
       const wasWatching = Boolean(conn.movementWatch);
@@ -19177,6 +20035,8 @@ export function addClient(
       wildsEngineFor(playerCurrentRoom)?.onLeave(address);
       if (isOverspaceRoomId(playerCurrentRoom)) wildsOverspace?.onDisconnect(address);
       room.delete(address);
+      // A guest who goes on in another window is still on the same visit.
+      if (!o?.keepPlaySpace || !address.startsWith("guest:")) leaveBlockLists(conn);
       clearRoomClickInterval(playerCurrentRoom, address);
       console.log(
         `[rooms] disconnect ${address.slice(0, 12)}… room=${playerCurrentRoom}${conn.streamObserver ? " streamObserver" : ""}`

@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { bufferedRows } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 const STORE_FILE = process.env.PLAYER_LAST_SESSION_STORE_FILE
   ? path.resolve(process.env.PLAYER_LAST_SESSION_STORE_FILE)
-  : path.join(__dirname, "..", "data", "player-last-sessions.json");
+  : path.join(DATA_FOLDER, "player-last-sessions.json");
 
 /** Reconnect within this window restores last room + tile (see `resolveResumeLogin`). */
 export const PLAYER_RECONNECT_GRACE_MS = 10 * 60 * 1000;

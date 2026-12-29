@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -b",
     "start": "node dist/index.js",
-    "test": "tsx --test test/**/*.test.ts",
+    "test": "tsx --test --import ./test/ownDataFolder.mjs test/**/*.test.ts",
     "land:agents": "tsx scripts/land-agents.ts",
     "bench:world-state": "tsx scripts/benchmark-world-state.ts",
     "bench:server": "tsx scripts/benchmark-server.ts"

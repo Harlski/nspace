@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   MIN_BUILDS_FOR_PUBLIC,
   canEnablePublicVisibility,
 } from "./roomBuildScore.js";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const MIGRATION_FLAG = path.join(DATA_DIR, ".room-public-build-gate-v1");
 const NOTICES_FILE = path.join(DATA_DIR, "room-public-demotion-notices.json");
 

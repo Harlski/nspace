@@ -2,8 +2,7 @@
  * Main-site shell (client). Keep in sync with `server/src/mainSiteShell.ts` and
  * `server/src/mainSiteTypography.ts` (Nimiq Style fonts).
  */
-@import url("https://fonts.googleapis.com/css2?family=Muli:wght@400;600;700;800&family=Mulish:wght@400;600;700;800&display=swap");
-@import url("https://fonts.googleapis.com/css?family=Fira+Mono&text=0123456789ABCDEFGHJKLMNPQRSTUVXY%20");
+@import "../public/fonts/main-site.css";
 
 :root {
   --ms-bg: #0f1419;

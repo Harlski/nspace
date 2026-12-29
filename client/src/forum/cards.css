@@ -158,3 +158,28 @@
   color: #9fb0c7;
   font-size: 13px;
 }
+/* In the game a card with its reactions has to fit on one page. */
+html.nspace-mobile-portrait .gw .cl__card--overview > .cl__pic {
+  justify-self: center;
+  width: auto;
+}
+html.nspace-mobile-portrait .gw .cl__card--overview > .cl__pic img {
+  width: auto;
+  height: calc(var(--gw-height) * 0.5 - 240px);
+}
+html.nspace-mobile-landscape .gw .cl__card--overview > .cl__pic {
+  justify-self: start;
+  width: auto;
+}
+html.nspace-mobile-landscape .gw .cl__card--overview > .cl__pic img {
+  width: auto;
+  max-width: 100%;
+  max-height: calc(var(--gw-height) - 230px);
+}
+html.nspace-mobile-landscape .gw .cl .cr {
+  gap: 4px;
+}
+html.nspace-mobile-landscape .gw .cl .cr__btn {
+  min-width: 38px;
+  padding: 0 7px;
+}

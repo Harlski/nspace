@@ -4,6 +4,13 @@ import { applySessionShopAccess, resetSessionShopAccess } from "./shopAccess.js"
 import { shopPriceNim, shopRefreshLabel, shopRotatesDaily } from "./shopShelf.js";
 import { mountWardrobePanel } from "./wardrobePanel.js";
 
+let known: WardrobeResponse;
+vi.mock("./api.js", () => ({
+  lastKnownWardrobe: () => ({ data: known, fresh: true }),
+  fetchWardrobe: async () => known,
+  updateLoadoutSlot: vi.fn(),
+}));
+
 function entry(sku: string, over: Partial<ShopEntry> = {}): ShopEntry {
   return {
     cosmeticSku: sku,
@@ -63,12 +70,13 @@ describe("shop tab", () => {
   });
   afterEach(() => resetSessionShopAccess());
 
-  const action = () => host.querySelector<HTMLButtonElement>(".wardrobe-shop__action");
+  const action = () => host.querySelector<HTMLButtonElement>(".wardrobe-look__side .gw__btn");
+  const shaper = () => host.querySelector<HTMLButtonElement>(".wardrobe-panel__actions .gw__btn");
 
   it("tries on the first unowned item and swaps try-ons between slots", () => {
     const onPreviewSlot = vi.fn();
+    known = wardrobe([owned, bubble]);
     const panel = mountWardrobePanel(host, "NQ", {
-      initialData: wardrobe([owned, bubble]),
       onPreviewSlot,
     });
     panel.setView("shop");
@@ -84,9 +92,8 @@ describe("shop tab", () => {
   });
 
   it("shows the daily deal on its tile and strikes the old price", () => {
-    const panel = mountWardrobePanel(host, "NQ", {
-      initialData: wardrobe([{ ...bubble, dealPct: 50, listPriceLuna: "500000" }]),
-    });
+    known = wardrobe([{ ...bubble, dealPct: 50, listPriceLuna: "500000" }]);
+    const panel = mountWardrobePanel(host, "NQ");
     panel.setView("shop");
     expect(host.querySelector(".wardrobe-shop__deal")?.textContent).toBe("-50%");
     expect(host.querySelector(".wardrobe-shop__slot s")?.textContent).toBe("5 NIM");
@@ -95,8 +102,8 @@ describe("shop tab", () => {
 
   it("does not dress the in-world avatar while the panel is hidden", () => {
     const onPreviewSlot = vi.fn();
+    known = wardrobe([bubble]);
     const panel = mountWardrobePanel(host, "NQ", {
-      initialData: wardrobe([bubble]),
       onPreviewSlot,
     });
     host.hidden = true;
@@ -106,22 +113,22 @@ describe("shop tab", () => {
 
   it("shows the Shaper link only while it can be joined", () => {
     const onVisitCosmeticShop = vi.fn();
+    known = wardrobe([bubble]);
     const panel = mountWardrobePanel(host, "NQ", {
-      initialData: wardrobe([bubble]),
       onVisitCosmeticShop,
     });
     panel.setView("shop");
-    expect(host.querySelector(".wardrobe-shop__shaper")).toBeNull();
+    expect(shaper()).toBeNull();
     applySessionShopAccess({ shaperReachable: true });
     panel.notifyShopAccessChanged();
-    host.querySelector<HTMLButtonElement>(".wardrobe-shop__shaper")!.click();
+    shaper()!.click();
     expect(onVisitCosmeticShop).toHaveBeenCalledOnce();
   });
 
   it("points to Achievements when nothing is on sale or the shop is closed", () => {
     const onOpenAchievements = vi.fn();
+    known = wardrobe([]);
     const panel = mountWardrobePanel(host, "NQ", {
-      initialData: wardrobe([]),
       onOpenAchievements,
     });
     panel.setView("shop");

@@ -7,7 +7,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { normalizeRoomId } from "../roomLayouts.js";
 import {
@@ -15,9 +14,9 @@ import {
   FIELD_ROOM_ID,
   MAX_PLACED_BALLS_PER_ROOM,
 } from "./config.js";
+import { DATA_FOLDER } from "../dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const BALLS_FILE = path.join(DATA_DIR, "worldcup-balls.json");
 
 export interface Ball {

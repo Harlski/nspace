@@ -1,4 +1,6 @@
 import { apiUrl } from "../net/apiBase.js";
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameWindow } from "../ui/window.js";
 
 export type PlaySpaceTemplateOption = {
   id: string;
@@ -24,16 +26,10 @@ export async function fetchActivePlaySpaceTemplates(
   return (body.templates ?? []).filter((t) => !t.archived);
 }
 
-function escHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/"/g, "&quot;");
-}
-
 /** Admin-only: pick an active template when more than one exists; `null` = cancelled. */
 export async function pickPlaySpaceTemplateId(
-  token: string
+  token: string,
+  parent: HTMLElement
 ): Promise<string | undefined | null> {
   const templates = await fetchActivePlaySpaceTemplates(token);
   if (templates.length <= 1) return undefined;
@@ -45,50 +41,32 @@ export async function pickPlaySpaceTemplateId(
     templates[0]!.id;
 
   return new Promise((resolve) => {
-    const backdrop = document.createElement("div");
-    backdrop.className = "play-space-template-picker-backdrop";
-    const options = templates
-      .map(
-        (t) =>
-          `<label class="play-space-template-picker-option"><input type="radio" name="pst" value="${escHtml(t.id)}"${
-            t.id === defaultId ? " checked" : ""
-          }/> ${escHtml(t.displayName)}${t.isDefault ? " (default)" : ""}</label>`
-      )
-      .join("");
-    backdrop.innerHTML =
-      "<div class='play-space-template-picker' role='dialog' aria-labelledby='pst-title'>" +
-      "<h3 id='pst-title'>Choose Play Space template</h3>" +
-      "<div class='play-space-template-picker-list'>" +
-      options +
-      "</div>" +
-      "<div class='play-space-template-picker-actions'>" +
-      "<button type='button' data-pst-cancel>Cancel</button>" +
-      "<button type='button' data-pst-confirm>Use template</button>" +
-      "</div></div>";
-    document.body.appendChild(backdrop);
-
-    const close = (picked: string | undefined | null): void => {
-      backdrop.remove();
-      document.removeEventListener("keydown", onKey);
+    const done = (picked: string | null): void => {
+      if (w.root.hidden) return;
+      w.root.hidden = true;
+      windowClosed("play-space-template");
+      w.pages.destroy();
+      w.root.remove();
+      if (picked) sessionStorage.setItem(ADMIN_PICK_STORAGE_KEY, picked);
       resolve(picked);
     };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") close(null);
-    };
-    document.addEventListener("keydown", onKey);
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) close(null);
+    const w = gameWindow({
+      parent,
+      id: "play-space-template",
+      className: "play-space-template",
+      onClose: () => done(null),
     });
-    backdrop.querySelector("[data-pst-cancel]")?.addEventListener("click", () => {
-      close(null);
-    });
-    backdrop.querySelector("[data-pst-confirm]")?.addEventListener("click", () => {
-      const checked = backdrop.querySelector<HTMLInputElement>(
-        "input[name=pst]:checked"
-      );
-      const id = checked?.value?.trim();
-      if (id) sessionStorage.setItem(ADMIN_PICK_STORAGE_KEY, id);
-      close(id || undefined);
-    });
+    w.head.title.textContent = "Play space template";
+    for (const template of templates) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "gw__btn play-space-template__option";
+      b.textContent = `${template.displayName}${template.isDefault ? " (default)" : ""}`;
+      b.setAttribute("aria-pressed", String(template.id === defaultId));
+      b.addEventListener("click", () => done(template.id));
+      w.body.append(b);
+    }
+    windowOpened("play-space-template", () => done(null));
+    w.root.hidden = false;
   });
 }

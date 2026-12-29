@@ -3,10 +3,14 @@
  * compact panel to read, reply and open a topic. Anything bigger opens `/forum` in a new tab, so
  * the game keeps running.
  *
- * Non-modal on desktop: the player can keep walking and chatting with it open. On phones it is a
- * bottom sheet that rides above the keyboard (CSS in `forum.css`).
+ * Not modal: the player can keep walking and chatting with it open. It sits in the frame that all
+ * windows share (`ui/window.css`), at the right edge on desktop.
  */
+import { createAccountMemory } from "../auth/accountMemory.js";
 import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { quietRefresh } from "../ui/quietRefresh.js";
+import { paged } from "../ui/pages.js";
+import { watchLayer, windowHead } from "../ui/window.js";
 import "./forum.css";
 import { getSharedTranslator, t } from "@nspace/i18n";
 import {
@@ -41,7 +45,6 @@ import {
   type Composer,
 } from "./view.js";
 import { quoteForReply } from "./text.js";
-import type { OverlayBackStack } from "../ui/overlayBackStack.js";
 import { updateSummary, type GameUpdate, type UpdateCard } from "../updates/collect.js";
 import { GAME_UPDATES } from "../updates/data.js";
 import { isUpdateNew, markUpdateSeen, onUpdateSeen } from "../updates/seen.js";
@@ -52,15 +55,34 @@ const POLL_MS = 180_000;
 const NUDGE_MS = 8_000;
 /** A new topic reaches every client at once; spread their refetches over this window. */
 const SPREAD_MS = 8_000;
+/** An answer this young, or still on its way, will do for a player who opens the panel. */
+const FRESH_MS = 5_000;
+
+const summaries = createAccountMemory((token) => createForumApi(() => token).summary());
+/** The "Latest" tab. */
+const latestThreads = createAccountMemory((token) => createForumApi(() => token).threads({ sort: "active" }));
 
 type HomeTab = "you" | "latest" | "updates";
 type View = { name: "home"; tab: HomeTab } | { name: "thread"; id: number; post?: number; about?: UpdateCard } | { name: "new" };
+
+/** New likes on the player's own rooms, for For you. They come with the room list, not from the forum. */
+export type ForumRoomLikes = {
+  rows: () => { id: string; name: string; line: string; unread: boolean }[];
+  /** Counts as seen as soon as `row` is on the screen. */
+  watch: (row: HTMLElement, id: string) => void;
+  unwatch: () => void;
+  /** The panel closed: what was seen has no row next time. */
+  closed: () => void;
+  open: (id: string) => void;
+};
 
 export type ForumPanel = {
   button: HTMLButtonElement;
   open: () => void;
   close: () => void;
   isOpen: () => boolean;
+  /** The player is about to open it. */
+  soon: () => void;
   /** Signed-in session token, or "" for guests: the button hides and nothing is fetched. */
   setToken: (token: string) => void;
   /** Socket nudge that something here concerns this player. */
@@ -69,6 +91,9 @@ export type ForumPanel = {
   setPrivateUnread: (unread: boolean) => void;
   /** For the cards of a release shown outside the panel: react as this player, comment in the panel. */
   feedback: CardFeedback;
+  setRoomLikes: (source: ForumRoomLikes) => void;
+  /** Their rows may have changed. */
+  onRoomLikes: () => void;
   /** Total worth showing outside the panel, e.g. on the Player Menu row. */
   onUnreadChange: (fn: (unread: boolean) => void) => void;
   destroy: () => void;
@@ -83,8 +108,8 @@ export function createForumPanel(o: {
   openUpdate: (update: GameUpdate, start?: number) => void;
   /** Shows a player's profile card on top of the panel. */
   openProfile: (address: string, name: string) => void;
-  /** Lets the phone back button step back and close instead of leaving the game. */
-  overlayBack?: OverlayBackStack;
+  /** What was known stays up, and a newer answer could not be had. */
+  onRefreshFailed?: () => void;
 }): ForumPanel {
   let token = "";
   const api = createForumApi(() => token);
@@ -98,15 +123,25 @@ export function createForumPanel(o: {
   const slot = h("div.fm-hud", null, nudge, button);
   o.buttonSlot.append(slot);
 
-  const root = h("section.fm-panel.fm-scope", { hidden: true, role: "dialog", "aria-label": t("forum.title") });
-  const backBtn = h("button.fm-iconbtn", { onclick: () => goBack() }, icon("back"));
-  const heading = h("h2.fm-panel__title");
+  const head = windowHead({ id: "forum-window-title", onClose: () => close(), onBack: () => void goBack() });
+  const heading = head.title;
+  const privateBtn = h("button.fm-iconbtn", {
+    onclick: () => {
+      close();
+      o.openPrivate();
+    },
+  }, icon("mail"));
   const fullLink = h("a.fm-iconbtn", { target: "_blank", rel: "noopener" }, icon("expand"));
-  const closeBtn = h("button.fm-iconbtn", { onclick: () => close() }, icon("close"));
-  const header = h("header.fm-panel__head", null, backBtn, heading, fullLink, closeBtn);
-  const main = h("div.fm-panel__main");
-  const foot = h("footer.fm-panel__foot");
-  root.append(header, main, foot);
+  head.close.before(privateBtn, fullLink);
+  const tabs = h("div.gw__tabs", { role: "tablist" });
+  const main = h("div.gw__body.fm-panel__main");
+  const foot = h("footer.gw__foot");
+  /** What is beside the page buttons, or below them: made anew by every view. */
+  const footView = h("div.fm-panel__foot");
+  foot.append(footView);
+  const panel = h("section.gw__panel.fm-panel.fm-scope", { role: "dialog", "aria-labelledby": head.title.id }, head.root, tabs, main, foot);
+  const root = h("div.gw.gw--dock.fm-window", { hidden: true }, panel);
+  const pages = paged(main, { slot: foot, keep: ".fm-post__acts, .fm-post__head, .cl__card", heading: ".fm-post__head, .fm-section, .fm-newline" });
   o.parent.append(root);
 
   let summary: ForumSummary | null = null;
@@ -134,6 +169,14 @@ export function createForumPanel(o: {
       openAt({ name: "thread", id: threadId, about: card });
     },
   };
+  let roomLikes: ForumRoomLikes | null = null;
+  /** For you while it is open, and what it says about rooms. */
+  let forYou: { list: HTMLElement; likes: string } | null = null;
+
+  const likeRows = (): ReturnType<ForumRoomLikes["rows"]> => (token && roomLikes ? roomLikes.rows() : []);
+  const likesSaid = (): string => JSON.stringify(likeRows().map((r) => [r.id, r.name, r.line]));
+  /** What is about this player: answers, and rooms with new likes. */
+  const unreadAboutYou = (): number => (summary?.unread ?? 0) + likeRows().filter((r) => r.unread).length;
 
   const isOpen = (): boolean => !root.hidden;
   /** The newest release, while this player has not looked at it. */
@@ -143,7 +186,7 @@ export function createForumPanel(o: {
   };
 
   function syncBadge(): void {
-    const count = (summary?.unread ?? 0) + (privateUnread ? 1 : 0);
+    const count = unreadAboutYou() + (privateUnread ? 1 : 0);
     const fresh = summary?.newThreads.count ?? 0;
     const update = newUpdate();
     badge.hidden = !count && !fresh && !update;
@@ -161,7 +204,11 @@ export function createForumPanel(o: {
     button.title = label;
     buttonLabel.textContent = t("forum.title");
     unreadChanged(count > 0 || fresh > 0 || update !== null);
-    root.querySelector(".fm-tab--updates")?.toggleAttribute("data-unread", update !== null);
+    tabs.querySelector(".fm-tab--updates")?.toggleAttribute("data-unread", update !== null);
+    const mail = t(privateUnread ? "forum.private.reply" : "forum.private.open");
+    privateBtn.title = mail;
+    privateBtn.setAttribute("aria-label", mail);
+    privateBtn.toggleAttribute("data-unread", privateUnread);
   }
 
   function showNudge(text: string, topic: string | null, go: () => void): void {
@@ -196,14 +243,17 @@ export function createForumPanel(o: {
     }
   }
 
-  async function refresh(opts: { nudge: boolean }): Promise<void> {
-    if (!token) return;
+  /** Without `maxAgeMs` something may have just changed: older answers do not count. */
+  async function refresh(opts: { nudge: boolean; maxAgeMs?: number }): Promise<boolean> {
+    if (!token) return false;
     const asked = token;
-    const next = await api.summary().catch(() => null);
-    if (!next || asked !== token) return;
+    if (!opts.maxAgeMs) summaries.changed();
+    const next = await summaries.get(token, opts.maxAgeMs ?? 0).catch(() => null);
+    if (!next || asked !== token) return false;
     summary = next;
     syncBadge();
     if (opts.nudge) maybeNudge();
+    return true;
   }
 
   // --- navigation ----------------------------------------------------------------------------
@@ -211,65 +261,77 @@ export function createForumPanel(o: {
   function openAt(v: View): void {
     windowOpened("forum", close);
     root.hidden = false;
-    o.overlayBack?.push("forum", () => {
-      if (view.name === "home") {
-        close(true);
-        return false;
-      }
-      goBack();
-      return true;
-    });
     button.setAttribute("aria-expanded", "true");
     hideNudge();
-    syncKeyboard();
     void show(v);
   }
 
-  function open(): void {
-    const quiet = summary && !summary.unread && !summary.suggested.length;
-    openAt({ name: "home", tab: newUpdate() && !summary?.unread ? "updates" : quiet ? "latest" : "you" });
+  function firstTab(): HomeTab {
+    const about = unreadAboutYou();
+    const quiet = summary && !about && !summary.suggested.length;
+    return newUpdate() && !about ? "updates" : quiet ? "latest" : "you";
   }
 
-  function close(fromHistory = false): void {
+  function open(): void {
+    openAt({ name: "home", tab: firstTab() });
+  }
+
+  function soon(): void {
+    if (!token || isOpen()) return;
+    const tab = firstTab();
+    if (tab === "latest") void latestThreads.get(token, FRESH_MS).catch(() => {});
+    else if (tab === "you") void refresh({ nudge: false, maxAgeMs: FRESH_MS });
+  }
+
+  function close(): void {
     if (!isOpen()) return;
-    if (!fromHistory) o.overlayBack?.dismiss("forum");
     const hadFocus = root.contains(document.activeElement);
     root.hidden = true;
     windowClosed("forum");
+    latestThreads.changed();
     seq++;
     openThread = null;
+    leaveForYou();
+    roomLikes?.closed();
     main.replaceChildren();
-    foot.replaceChildren();
+    footView.replaceChildren();
     button.setAttribute("aria-expanded", "false");
     if (hadFocus) button.focus({ preventScroll: true });
     void refresh({ nudge: false });
   }
 
-  function goBack(): void {
-    void show(view.name === "home" ? { name: "home", tab: "latest" } : backTo);
+  /** One step back; false at the first one. */
+  function goBack(): boolean {
+    if (view.name === "home") return false;
+    void show(backTo);
+    return true;
   }
+  watchLayer(root, "forum", () => goBack() || close());
 
   async function show(next: View): Promise<void> {
     if (view.name === "home") backTo = view;
     view = next;
+    // What they read or write there changes the list.
+    if (next.name !== "home") latestThreads.changed();
     openThread = null;
+    leaveForYou();
     const mine = ++seq;
     const stale = (): boolean => mine !== seq || !isOpen();
-    backBtn.hidden = next.name === "home";
-    backBtn.setAttribute("aria-label", t("forum.back"));
-    closeBtn.setAttribute("aria-label", t("common.close"));
+    head.back.hidden = next.name === "home";
+    tabs.hidden = next.name !== "home";
+    privateBtn.hidden = next.name !== "home";
     fullLink.title = t("forum.openFull");
     fullLink.setAttribute("aria-label", t("forum.openFull"));
     fullLink.href = next.name === "thread" ? forumThreadPath(next.id) : next.name === "new" ? "/forum/new" : next.tab === "updates" ? "/patchnotes" : "/forum";
     heading.textContent = next.name === "new" ? t("forum.newTopic") : next.name === "home" ? t("forum.title") : "";
-    main.scrollTop = 0;
+    pages.first();
     try {
       if (next.name === "home") await showHome(next.tab, stale);
       else if (next.name === "thread") await showThread(next, stale);
       else showNew();
     } catch (err) {
       if (stale()) return;
-      foot.replaceChildren();
+      footView.replaceChildren();
       main.replaceChildren(
         emptyState(errorText(err), h("button.fm-btn", { onclick: () => void show(next) }, t("forum.retry")))
       );
@@ -282,7 +344,7 @@ export function createForumPanel(o: {
     const flag = threadFlag(th);
     return h(
       "button.fm-row",
-      { onclick: () => void show({ name: "thread", id: th.id }), "data-unread": Boolean(th.unread || th.isNew) },
+      { "data-key": `topic-${th.id}`, onclick: () => void show({ name: "thread", id: th.id }), "data-unread": Boolean(th.unread || th.isNew) },
       h("span.fm-row__title", null, ...threadTitle(th), flag),
       h("span.fm-meta", null, ...threadMeta(th), statusTag(th.status), why ? h("span", null, why) : null)
     );
@@ -291,10 +353,44 @@ export function createForumPanel(o: {
   function noticeRow(n: ForumNotice): HTMLElement {
     return h(
       "button.fm-row.fm-row--notice",
-      { onclick: () => void show({ name: "thread", id: n.threadId, post: n.postId ?? undefined }), "data-unread": !n.read },
+      {
+        "data-key": `notice-${n.id}-${n.postId}`,
+        onclick: () => void show({ name: "thread", id: n.threadId, post: n.postId ?? undefined }),
+        "data-unread": !n.read,
+      },
       h("span.fm-row__title", null, h("span", null, noticeText(n))),
       h("span.fm-meta", null, h("span.fm-row__in", null, n.title), timeEl(n.at))
     );
+  }
+
+  function roomLikesRow(r: ReturnType<ForumRoomLikes["rows"]>[number]): HTMLElement {
+    return h(
+      "button.fm-row.fm-row--notice",
+      {
+        "data-key": `room-likes-${r.id}`,
+        "data-room-likes": r.id,
+        onclick: () => {
+          close();
+          roomLikes?.open(r.id);
+        },
+        // It keeps its mark until the next visit; the number on the button goes now.
+        "data-unread": true,
+      },
+      h("span.fm-row__title", null, h("span", null, r.line)),
+      h("span.fm-meta", null, h("span.fm-row__in", null, t("rooms.newLikes.room", { name: r.name })))
+    );
+  }
+
+  /** For you is up in `list`: what it says about rooms counts as seen once it is on the screen. */
+  function forYouDrawn(list: HTMLElement): void {
+    if (!roomLikes) return;
+    forYou = { list, likes: likesSaid() };
+    roomLikes.unwatch();
+    for (const row of list.querySelectorAll<HTMLElement>("[data-room-likes]")) roomLikes.watch(row, row.dataset.roomLikes!);
+  }
+  function leaveForYou(): void {
+    if (forYou) roomLikes?.unwatch();
+    forYou = null;
   }
 
   /** A release of the game: opens its topic, or only its cards when the server cannot be asked. */
@@ -328,7 +424,7 @@ export function createForumPanel(o: {
   async function showHome(tab: HomeTab, stale: () => boolean): Promise<void> {
     const tabBtn = (id: HomeTab, label: string): HTMLElement =>
       h(
-        `button.fm-tab.fm-tab--${id}`,
+        `button.gw__tab.fm-tab--${id}`,
         {
           role: "tab",
           "aria-selected": String(id === tab),
@@ -337,35 +433,15 @@ export function createForumPanel(o: {
         },
         label
       );
-    const tabs = h(
-      "div.fm-tabs",
-      { role: "tablist" },
+    tabs.replaceChildren(
       tabBtn("you", t("forum.tab.forYou")),
       tabBtn("latest", t("forum.tab.latest")),
-      GAME_UPDATES.length > 0 && tabBtn("updates", t("forum.tab.updates"))
+      ...(GAME_UPDATES.length > 0 ? [tabBtn("updates", t("forum.tab.updates"))] : [])
     );
     const list = h("div.fm-list", null, skeleton(5));
-    main.replaceChildren(tabs, list);
-
-    const privateBtn = h(
-      "button.fm-linkbtn",
-      {
-        onclick: () => {
-          close();
-          o.openPrivate();
-        },
-        "data-unread": privateUnread,
-      },
-      icon("mail", 16),
-      t(privateUnread ? "forum.private.reply" : "forum.private.open")
-    );
-    foot.replaceChildren(
-      h(
-        "div.fm-panel__actions",
-        null,
-        privateBtn,
-        h("button.fm-btn.fm-btn--primary", { onclick: () => void show({ name: "new" }) }, icon("plus", 16), t("forum.newTopic"))
-      )
+    main.replaceChildren(list);
+    footView.replaceChildren(
+      h("button.fm-btn.fm-btn--primary", { onclick: () => void show({ name: "new" }) }, icon("plus", 16), t("forum.newTopic"))
     );
 
     if (tab === "updates") {
@@ -379,33 +455,54 @@ export function createForumPanel(o: {
       return;
     }
 
-    const latest = tab === "latest" ? await api.threads({ sort: "active" }) : null;
-    if (!latest) await refresh({ nudge: false });
+    // What they saw last stays up while the answer is on its way.
+    const known = tab === "latest" ? latestThreads.known(token)?.data : summary;
+    const rows = (): HTMLElement[] => (tab === "latest" ? latestRows() : forYouRows(list));
+    if (known) {
+      list.replaceChildren(...rows());
+      if (tab === "you") forYouDrawn(list);
+    }
+    const failed =
+      tab === "latest"
+        ? await latestThreads.get(token, FRESH_MS).then(() => null, (err: unknown) => err)
+        : (await refresh({ nudge: false, maxAgeMs: FRESH_MS }))
+          ? null
+          : new Error("forum_summary");
     if (stale()) return;
-    if (latest) {
-      list.replaceChildren(...latest.threads.map((th) => row(th)));
-      if (!latest.threads.length) list.append(emptyState(t("forum.empty.all")));
-      if (latest.pages > 1) list.append(h("a.fm-more", { href: "/forum", target: "_blank", rel: "noopener" }, t("forum.moreFull")));
-    } else {
-      renderForYou(list);
-    }
-    // They have now seen what is new, so the dot has done its job.
-    if (summary?.newThreads.count) {
-      summary.newThreads = { count: 0, latest: null };
-      syncBadge();
-      void api.markSeen().catch(() => {});
-    }
-  }
-
-  function renderForYou(list: HTMLElement): void {
-    if (!summary) {
-      list.replaceChildren(emptyState(t("forum.error.internal")));
+    if (failed) {
+      if (!known) throw failed;
+      o.onRefreshFailed?.();
       return;
     }
+    quietRefresh(list, rows(), {
+      scroller: main,
+      drawn: () => {
+        if (tab === "you") forYouDrawn(list);
+        // They have now seen what is new, so the dot has done its job.
+        if (!summary?.newThreads.count) return;
+        summary.newThreads = { count: 0, latest: null };
+        syncBadge();
+        void api.markSeen().catch(() => {});
+      },
+    });
+  }
+
+  function latestRows(): HTMLElement[] {
+    const latest = latestThreads.known(token)?.data;
+    if (!latest) return [];
+    const rows: HTMLElement[] = latest.threads.map((th) => row(th));
+    if (!rows.length) rows.push(emptyState(t("forum.empty.all")));
+    if (latest.pages > 1) rows.push(h("a.fm-more", { href: "/forum", target: "_blank", rel: "noopener" }, t("forum.moreFull")));
+    return rows;
+  }
+
+  function forYouRows(list: HTMLElement): HTMLElement[] {
+    if (!summary) return [emptyState(t("forum.error.internal"))];
     const unread = summary.notices.filter((n) => !n.read);
     const notices = [...unread, ...summary.notices.filter((n) => n.read)].slice(0, Math.max(unread.length, 5));
+    const likes = likeRows().map(roomLikesRow);
     const parts: HTMLElement[] = [];
-    if (notices.length) {
+    if (notices.length || likes.length) {
       parts.push(
         h(
           "div.fm-section",
@@ -418,12 +515,15 @@ export function createForumPanel(o: {
                 onclick: async () => {
                   await api.markSeen(true).catch(() => {});
                   await refresh({ nudge: false });
-                  if (list.isConnected) renderForYou(list);
+                  if (!list.isConnected) return;
+                  list.replaceChildren(...forYouRows(list));
+                  forYouDrawn(list);
                 },
               },
               t("forum.markAllRead")
             )
         ),
+        ...likes,
         ...notices.map(noticeRow)
       );
     }
@@ -433,7 +533,7 @@ export function createForumPanel(o: {
         ...summary.suggested.map((th) => row(th, th.why === "popular" ? t("forum.why.popular") : undefined))
       );
     }
-    list.replaceChildren(...(parts.length ? parts : [emptyState(t("forum.empty.forYou"))]));
+    return parts.length ? parts : [emptyState(t("forum.empty.forYou"))];
   }
 
   // --- thread --------------------------------------------------------------------------------
@@ -443,7 +543,7 @@ export function createForumPanel(o: {
     stale: () => boolean
   ): Promise<void> {
     main.replaceChildren(skeleton(4));
-    foot.replaceChildren();
+    footView.replaceChildren();
     const first = await api.thread(v.id, v.post ? { post: v.post } : undefined);
     if (stale()) return;
 
@@ -457,6 +557,18 @@ export function createForumPanel(o: {
     const drawn = new Set<number>();
     const posts = h("div.fm-posts");
     let composer: Composer | null = null;
+    // The box to write in takes a third of a phone held sideways, so it is there on request.
+    const replyBtn = h("button.fm-btn.fm-btn--primary", { onclick: () => showReply(true) }, icon("reply", 16), t(update ? "updates.comment" : "forum.reply"));
+    const showReply = (on: boolean): void => {
+      if (!composer) return;
+      replyBtn.hidden = on;
+      composer.root.hidden = !on;
+      if (on) composer.focus();
+    };
+    const showPost = (id: number): void => {
+      const post = document.getElementById(`fm-post-${id}`);
+      if (post) pages.show(post);
+    };
 
     const postNode = (p: ForumPost): HTMLElement => {
       drawn.add(p.id);
@@ -500,7 +612,12 @@ export function createForumPanel(o: {
               signedIn: api.signedIn(),
               set: (on) => api.like(p.id, on),
             }),
-            composer && h("button.fm-act", { onclick: () => composer!.insert(quoteForReply(p.author.name, p.body)) }, icon("reply", 16), t("forum.quote"))
+            composer && h("button.fm-act", {
+              onclick: () => {
+                showReply(true);
+                composer!.insert(quoteForReply(p.author.name, p.body));
+              },
+            }, icon("reply", 16), t("forum.quote"))
           )
       );
     };
@@ -511,8 +628,8 @@ export function createForumPanel(o: {
         .flatMap((p) => (markNew && p.id === pg.firstUnread ? [newLine(), postNode(p)] : [postNode(p)]));
 
     const blocked = summary?.blocked ?? null;
-    if (th.locked && !summary?.admin) foot.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
-    else if (blocked) foot.replaceChildren(h("p.fm-notice", null, t(`forum.error.${blocked}`)));
+    if (th.locked && !summary?.admin) footView.replaceChildren(h("p.fm-notice", null, t("forum.lockedNote")));
+    else if (blocked) footView.replaceChildren(h("p.fm-notice", null, t(`forum.error.${blocked}`)));
     else if (th.state === "ok") {
       composer = createComposer({
         draft: `reply-${th.id}`,
@@ -532,10 +649,12 @@ export function createForumPanel(o: {
           posts.append(...nodesFor(latest, false));
           syncPager();
           setFollowing(true);
-          document.getElementById(`fm-post-${w.postId}`)?.scrollIntoView({ block: "end" });
+          showReply(false);
+          showPost(w.postId);
         },
       });
-      foot.replaceChildren(composer.root);
+      footView.replaceChildren(replyBtn, composer.root);
+      showReply(false);
     }
 
     // Loaded range is [low, page.page]; older pages load upwards, newer ones downwards.
@@ -551,11 +670,11 @@ export function createForumPanel(o: {
     earlier.addEventListener("click", async () => {
       const older = await api.thread(th.id, { page: low - 1 }).catch(() => null);
       if (!older || stale()) return;
-      const fromBottom = main.scrollHeight - main.scrollTop;
       posts.prepend(...nodesFor(older, false));
       low = older.page;
       syncPager();
-      main.scrollTop = main.scrollHeight - fromBottom;
+      const last = older.posts.at(-1);
+      if (last) showPost(last.id);
     });
     later.addEventListener("click", async () => {
       const newer = await api.thread(th.id, { page: page.page + 1 }).catch(() => null);
@@ -563,6 +682,7 @@ export function createForumPanel(o: {
       page = newer;
       posts.append(...nodesFor(newer, false));
       syncPager();
+      if (newer.posts[0]) showPost(newer.posts[0].id);
       markRead();
     });
 
@@ -619,10 +739,12 @@ export function createForumPanel(o: {
     );
     syncPager();
     const target = v.post ? document.getElementById(`fm-post-${v.post}`) : posts.querySelector(".fm-newline");
-    if (target) target.scrollIntoView({ block: "start" });
+    if (target) pages.show(target);
     markRead();
     const about = (card: UpdateCard): void => {
-      if (update && composer) writeAbout(composer, update, card);
+      if (!update || !composer) return;
+      showReply(true);
+      writeAbout(composer, update, card);
     };
     if (v.about) about(v.about);
 
@@ -633,11 +755,11 @@ export function createForumPanel(o: {
         if (page.page < page.pages) return;
         const latest = await api.thread(th.id, { page: page.page }).catch(() => null);
         if (!latest || stale()) return;
-        const atEnd = main.scrollHeight - main.scrollTop - main.clientHeight < 60;
+        const atEnd = pages.page() === pages.count() - 1;
         page = latest;
         posts.append(...nodesFor(latest, false));
         syncPager();
-        if (atEnd) main.scrollTop = main.scrollHeight;
+        if (atEnd && latest.posts.length) showPost(latest.posts.at(-1)!.id);
         markRead();
       },
     };
@@ -646,7 +768,7 @@ export function createForumPanel(o: {
   // --- new topic -----------------------------------------------------------------------------
 
   function showNew(): void {
-    foot.replaceChildren();
+    footView.replaceChildren();
     if (summary?.blocked) {
       main.replaceChildren(emptyState(t(`forum.error.${summary.blocked}`)));
       return;
@@ -662,7 +784,7 @@ export function createForumPanel(o: {
     );
   }
 
-  // --- input, keyboard, lifetime ---------------------------------------------------------------
+  // --- input, lifetime ---------------------------------------------------------------
 
   button.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -673,24 +795,7 @@ export function createForumPanel(o: {
   for (const type of ["pointerdown", "pointerup", "click", "dblclick", "wheel", "keyup", "contextmenu"] as const) {
     root.addEventListener(type, (e) => e.stopPropagation());
   }
-  root.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    if (view.name === "home") close();
-    else goBack();
-  });
-
-  /** How much of the game frame the on-screen keyboard covers, so the sheet can sit above it. */
-  function syncKeyboard(): void {
-    const vv = window.visualViewport;
-    if (!vv || !isOpen()) return;
-    const covered = Math.max(0, o.parent.getBoundingClientRect().bottom - (vv.offsetTop + vv.height));
-    root.style.setProperty("--fm-keyboard", `${Math.round(covered)}px`);
-    root.classList.toggle("fm-panel--typing", covered > 80);
-  }
-  window.visualViewport?.addEventListener("resize", syncKeyboard);
-  window.visualViewport?.addEventListener("scroll", syncKeyboard);
+  root.addEventListener("keydown", (e) => e.stopPropagation());
 
   const poll = setInterval(() => {
     if (!document.hidden) void refresh({ nudge: true });
@@ -700,7 +805,6 @@ export function createForumPanel(o: {
   };
   document.addEventListener("visibilitychange", onVisible);
   const unsubscribe = getSharedTranslator().subscribe(() => {
-    root.setAttribute("aria-label", t("forum.title"));
     syncBadge();
     if (isOpen()) void show(view);
   });
@@ -713,6 +817,7 @@ export function createForumPanel(o: {
     close: () => close(),
     isOpen,
     feedback,
+    soon,
     setToken(next) {
       if (next === token) return;
       token = next;
@@ -727,6 +832,7 @@ export function createForumPanel(o: {
     },
     onActivity({ newThread }) {
       if (!token) return;
+      latestThreads.changed();
       if (!newThread) {
         void refresh({ nudge: true });
         void openThread?.refresh();
@@ -740,6 +846,16 @@ export function createForumPanel(o: {
       privateUnread = unread;
       syncBadge();
     },
+    setRoomLikes(source) {
+      roomLikes = source;
+    },
+    onRoomLikes() {
+      syncBadge();
+      if (!forYou) return;
+      const { list, likes } = forYou;
+      if (likes === likesSaid()) return;
+      quietRefresh(list, forYouRows(list), { scroller: main, drawn: () => forYouDrawn(list) });
+    },
     onUnreadChange(fn) {
       unreadChanged = fn;
       syncBadge();
@@ -751,8 +867,6 @@ export function createForumPanel(o: {
       unsubscribe();
       stopSeen();
       document.removeEventListener("visibilitychange", onVisible);
-      window.visualViewport?.removeEventListener("resize", syncKeyboard);
-      window.visualViewport?.removeEventListener("scroll", syncKeyboard);
       root.remove();
       slot.remove();
     },

@@ -1,12 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { checkStoreFile } from "./storeGuard.js";
 import { getAdminRuntimeSettings } from "./adminRuntimeSettingsStore.js";
 import { isAdmin } from "./config.js";
 import { isMiningBanned, setMiningBanned } from "./moderationStore.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { DATA_FOLDER } from "./dataFolder.js";
 
 export const MINING_CHALLENGE_WINDOW_MS = 15 * 60 * 1000;
 export const MINING_CHALLENGE_IMMUNITY_MS = 30 * 60 * 1000;
@@ -54,7 +52,7 @@ function storeFile(): string {
   const override = process.env.MINING_CHALLENGE_STORE_FILE;
   return override
     ? path.resolve(override)
-    : path.join(__dirname, "..", "data", "mining-challenges.json");
+    : path.join(DATA_FOLDER, "mining-challenges.json");
 }
 
 function normalizeWallet(address: string): string {

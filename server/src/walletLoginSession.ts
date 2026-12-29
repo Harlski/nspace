@@ -1,6 +1,5 @@
 import {
   evaluateCosmeticsCatchUpAchievements,
-  evaluateLoginStreakAchievements,
   evaluateOwnedRoomStateAchievements,
   evaluatePlayerLevelAchievements,
 } from "./achievementStore.js";
@@ -168,7 +167,7 @@ export async function issueWalletSessionFromSignedLogin(opts: {
   const token = signSession(sessionAddress, jwtSecret, { nimiqPay });
   try {
     recordLoginStreakForWallet(normAddr);
-    evaluateLoginStreakAchievements(normAddr);
+    // What the days have earned is looked at on entering a room, where the player can be told.
     evaluatePlayerLevelAchievements(normAddr);
     evaluateOwnedRoomStateAchievements(normAddr);
     evaluateCosmeticsCatchUpAchievements(normAddr);

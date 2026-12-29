@@ -5,7 +5,7 @@ vi.mock("../game/identiconTexture.js", () => ({
   identiconDataUrl: async () => "",
 }));
 
-import { GameCallCards, gameCallButtons, type GameCall } from "./gameCallCards.js";
+import { GameCallCards, cardShift, gameCallButtons, type GameCall } from "./gameCallCards.js";
 
 function call(over: Partial<GameCall> = {}): GameCall {
   return {
@@ -38,6 +38,13 @@ describe("gameCallButtons", () => {
     expect(actions(call())).toEqual(["join"]);
     expect(actions(call({ joined: true, party: ["NQ01", "NQ02"] }))).toEqual([]);
   });
+
+  it("answers a wave with one tap", () => {
+    const [back, away] = gameCallButtons(call({ kind: "wave", party: [], waving: "Ada" }));
+    expect(back).toMatchObject({ action: "accept", label: "Wave back", tone: "go", disabled: false });
+    expect(away).toMatchObject({ action: "decline", tone: "quiet" });
+    expect(away!.ariaLabel).toContain("Ada");
+  });
 });
 
 describe("GameCallCards", () => {
@@ -66,5 +73,28 @@ describe("GameCallCards", () => {
     );
     cards.sync([]);
     expect(cards.root.childElementCount).toBe(0);
+  });
+});
+
+describe("cardShift", () => {
+  const room = { width: 390, top: 44, bottom: 690, corner: { left: 334, top: 636 } };
+  const card = { half: 60, height: 90 };
+
+  it("leaves a card alone where all of it can be reached", () => {
+    expect(cardShift(room, card, 200, 300)).toEqual({ x: 0, y: 0 });
+  });
+
+  it("keeps it below the top bar, above the bottom bar and off the sides", () => {
+    expect(cardShift(room, card, 10, 60)).toEqual({ x: 56, y: 44 + 6 + 90 - 48 });
+    expect(cardShift(room, card, 200, 740)).toEqual({ x: 0, y: 684 - 728 });
+    expect(cardShift(room, card, 380, 300).x).toBe(390 - 66 - 380);
+  });
+
+  it("stays beside the round buttons in the corner", () => {
+    expect(cardShift(room, card, 380, 690).x).toBe(334 - 66 - 380);
+  });
+
+  it("moves one that hangs below a player up", () => {
+    expect(cardShift(room, { half: 40, height: 40 }, 200, 660, true).y).toBe(684 - 728);
   });
 });

@@ -4,10 +4,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_FOLDER } from "./dataFolder.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = DATA_FOLDER;
 const CANVAS_FILE = path.join(DATA_DIR, "canvas-claims.json");
 
 /** Map of "x,z" => wallet address */
@@ -169,7 +168,7 @@ export function clearAllClaims(): void {
   console.log("[canvas] All claims cleared");
 }
 
-// Auto-save every 10 seconds if dirty
+// Auto-save every 10 seconds if dirty. unref: a test that loads this file must be able to end.
 setInterval(() => {
   if (dirty) saveCanvasClaims();
-}, 10_000);
+}, 10_000).unref();

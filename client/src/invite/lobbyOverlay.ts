@@ -1,5 +1,7 @@
+import { t } from "@nspace/i18n";
 import xIconUrl from "../assets/social/x.svg?url";
-import { nimiqIconUseMarkup } from "../ui/nimiqIcons.js";
+import { windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameWindow } from "../ui/window.js";
 import { copyTextToClipboard } from "../util/copyText.js";
 import { buildPlaySpaceXShareUrl, resolvePlaySpaceShareUrl } from "./shareUrl.js";
 
@@ -16,17 +18,10 @@ export type DirectInviteLobbyState = {
 };
 
 export type DirectInviteLobbyHandlers = {
+  /** Leave the play space. */
   onCancel?: () => void;
   onCopyUrl?: (url: string) => void;
-  /** Dismiss the share panel (it can be re-opened from the persistent HUD button). */
-  onClose?: () => void;
 };
-
-const COPY_ICON = nimiqIconUseMarkup("nq-copy", {
-  width: 14,
-  height: 14,
-  class: "direct-invite-lobby__copy-icon",
-});
 
 /** Extract the short room code from a share URL (the `/join/{slug}` tail), or fall back. */
 function roomCodeFromShareUrl(shareUrl: string, slug: string): string {
@@ -34,246 +29,97 @@ function roomCodeFromShareUrl(shareUrl: string, slug: string): string {
   return m?.[1] ?? slug;
 }
 
-function flashCopyLabel(btn: HTMLButtonElement, ok: boolean): void {
-  const prev = btn.innerHTML;
-  btn.innerHTML = `<span>${ok ? "Copied!" : "Copy failed"}</span>`;
-  setTimeout(() => {
-    btn.innerHTML = prev;
-  }, ok ? 1200 : 1800);
-}
-
+/** How to bring others into a private play space: a code, a link and a QR code. */
 export function createDirectInviteLobbyOverlay(
-  hostEl: HTMLElement,
+  parent: HTMLElement,
   handlers: DirectInviteLobbyHandlers
 ): {
   show: (state: DirectInviteLobbyState) => void;
   hide: () => void;
   isOpen: () => boolean;
-  showError: (message: string) => void;
 } {
-  const overlay = document.createElement("div");
-  overlay.className = "direct-invite-lobby";
-  overlay.hidden = true;
-  const panelScaler = document.createElement("div");
-  panelScaler.className = "direct-invite-lobby__panel-scaler";
-  const panel = document.createElement("div");
-  panel.className = "direct-invite-lobby__panel";
-  panel.innerHTML = `
-      <button type="button" class="direct-invite-lobby__close" aria-label="Close">✕</button>
-      <h2 class="direct-invite-lobby__title">Join private play space</h2>
-      <p class="direct-invite-lobby__status">Enter the room code or scan the QR code to join.</p>
-      <div class="direct-invite-lobby__body">
-        <div class="direct-invite-lobby__fields">
-          <div class="direct-invite-lobby__field">
-            <span class="direct-invite-lobby__field-label">Room code</span>
-            <div class="direct-invite-lobby__code-row">
-              <input type="text" class="direct-invite-lobby__value direct-invite-lobby__code-value" readonly aria-label="Room code" />
-              <button type="button" class="direct-invite-lobby__copy-btn direct-invite-lobby__copy-code" aria-label="Copy room code">${COPY_ICON}<span>Copy</span></button>
-            </div>
-          </div>
-          <div class="direct-invite-lobby__field">
-            <span class="direct-invite-lobby__field-label">Join link</span>
-            <div class="direct-invite-lobby__link-row">
-              <input type="text" class="direct-invite-lobby__value direct-invite-lobby__url" readonly aria-label="Join link" />
-              <button type="button" class="direct-invite-lobby__copy-btn direct-invite-lobby__copy-link" aria-label="Copy join link">${COPY_ICON}<span>Copy</span></button>
-            </div>
-          </div>
-          <ul class="direct-invite-lobby__roster" hidden></ul>
-        </div>
-        <div class="direct-invite-lobby__qr-col">
-          <p class="direct-invite-lobby__qr-hint">Scan the QR code to join</p>
-          <div class="direct-invite-lobby__qr"></div>
-        </div>
+  const w = gameWindow({ parent, id: "play-space", className: "play-space-window", onClose: hide });
+  w.head.title.textContent = "Private play space";
+  w.body.innerHTML = `
+    <div class="play-space-window__row" data-page-keep>
+      <div class="play-space-window__qr" aria-hidden="true"></div>
+      <div class="play-space-window__side">
+        <span class="gw__text">Room code</span>
+        <b class="play-space-window__code"></b>
+        <p class="gw__text play-space-window__who"></p>
       </div>
-      <div class="direct-invite-lobby__share-row">
-        <button type="button" class="direct-invite-lobby__share-btn direct-invite-lobby__share-copy" aria-label="Copy join link to clipboard">${COPY_ICON}<span>Copy link</span></button>
-        <button type="button" class="direct-invite-lobby__share-btn direct-invite-lobby__share-x" aria-label="Share join link on X"><img class="direct-invite-lobby__share-x-icon" src="${xIconUrl}" alt="" width="16" height="16" aria-hidden="true" /><span>Share on X</span></button>
-      </div>
-      <div class="direct-invite-lobby__footer">
-        <button type="button" class="direct-invite-lobby__dismiss">Close</button>
-        <button type="button" class="direct-invite-lobby__leave">Leave play space</button>
-      </div>
-      <p class="direct-invite-lobby__error" hidden></p>
-  `;
-  panelScaler.appendChild(panel);
-  overlay.appendChild(panelScaler);
-  hostEl.appendChild(overlay);
+    </div>
+    <p class="gw__detail" hidden></p>`;
+  const part = <T extends HTMLElement>(cls: string): T => w.body.querySelector<T>(cls)!;
+  const qrHost = part(".play-space-window__qr");
+  const codeEl = part(".play-space-window__code");
+  const whoEl = part(".play-space-window__who");
+  const linkEl = part(".gw__detail");
 
-  const statusEl = panel.querySelector<HTMLElement>(".direct-invite-lobby__status")!;
-  const codeEl = panel.querySelector<HTMLInputElement>(".direct-invite-lobby__code-value")!;
-  const rosterEl = panel.querySelector<HTMLElement>(".direct-invite-lobby__roster")!;
-  const urlEl = panel.querySelector<HTMLInputElement>(".direct-invite-lobby__url")!;
-  const copyCodeBtn = panel.querySelector<HTMLButtonElement>(
-    ".direct-invite-lobby__copy-code"
-  )!;
-  const copyLinkBtn = panel.querySelector<HTMLButtonElement>(
-    ".direct-invite-lobby__copy-link"
-  )!;
-  const shareCopyBtn = panel.querySelector<HTMLButtonElement>(
-    ".direct-invite-lobby__share-copy"
-  )!;
-  const shareXBtn = panel.querySelector<HTMLButtonElement>(".direct-invite-lobby__share-x")!;
-  const qrHost = panel.querySelector<HTMLElement>(".direct-invite-lobby__qr")!;
-  const leaveBtn = panel.querySelector<HTMLButtonElement>(".direct-invite-lobby__leave")!;
-  const dismissBtn = panel.querySelector<HTMLButtonElement>(".direct-invite-lobby__dismiss")!;
-  const closeBtn = panel.querySelector<HTMLButtonElement>(".direct-invite-lobby__close")!;
-  const errEl = panel.querySelector<HTMLElement>(".direct-invite-lobby__error")!;
-
-  const fitPanelToViewport = (): void => {
-    if (overlay.hidden) return;
-    panel.style.transform = "";
-    panelScaler.style.width = "";
-    panelScaler.style.height = "";
-    const overlayStyle = getComputedStyle(overlay);
-    const padX =
-      parseFloat(overlayStyle.paddingLeft) + parseFloat(overlayStyle.paddingRight);
-    const padY =
-      parseFloat(overlayStyle.paddingTop) + parseFloat(overlayStyle.paddingBottom);
-    const availW = Math.max(0, overlay.clientWidth - padX);
-    const availH = Math.max(0, overlay.clientHeight - padY);
-    const naturalW = panel.offsetWidth;
-    const naturalH = panel.offsetHeight;
-    if (naturalW <= 0 || naturalH <= 0) return;
-    const scale = Math.min(1, availW / naturalW, availH / naturalH);
-    if (scale < 1) {
-      panel.style.transform = `scale(${scale})`;
-      panel.style.transformOrigin = "top left";
-      panelScaler.style.width = `${naturalW * scale}px`;
-      panelScaler.style.height = `${naturalH * scale}px`;
-    } else {
-      panelScaler.style.width = `${naturalW}px`;
-      panelScaler.style.height = `${naturalH}px`;
-    }
+  const button = (cls: string, label: string, run: () => void): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `gw__btn ${cls}`.trim();
+    b.textContent = label;
+    b.addEventListener("click", run);
+    w.foot.append(b);
+    return b;
   };
-
-  const refitPanel = (): void => {
-    requestAnimationFrame(() => {
-      fitPanelToViewport();
-    });
-  };
-
-  const panelFitObserver = new ResizeObserver(() => refitPanel());
-  panelFitObserver.observe(overlay);
-  panelFitObserver.observe(panel);
-
-  let lastShareUrl = "";
-  let lastRoomCode = "";
+  let shareUrl = "";
   let renderedQrUrl = "";
 
-  copyLinkBtn.addEventListener("click", () => {
-    void (async () => {
-      const ok = await copyTextToClipboard(lastShareUrl);
-      if (!ok && lastShareUrl) {
-        urlEl.focus();
-        urlEl.select();
-      }
-      if (ok) handlers.onCopyUrl?.(lastShareUrl);
-      flashCopyLabel(copyLinkBtn, ok);
-    })();
+  button("gw__btn--danger play-space-window__leave", "Leave", () => handlers.onCancel?.());
+  const shareX = button("play-space-window__x", "", () => {
+    if (shareUrl) window.open(buildPlaySpaceXShareUrl(shareUrl), "_blank", "noopener,noreferrer");
   });
-
-  copyCodeBtn.addEventListener("click", () => {
-    void (async () => {
-      if (!lastRoomCode) return;
-      const ok = await copyTextToClipboard(lastRoomCode);
-      if (!ok) {
-        codeEl.focus();
-        codeEl.select();
-      }
-      flashCopyLabel(copyCodeBtn, ok);
-    })();
+  shareX.innerHTML = `<img src="${xIconUrl}" alt="" width="16" height="16" />`;
+  shareX.setAttribute("aria-label", "Share on X");
+  shareX.title = "Share on X";
+  const copy = button("gw__btn--primary", "Copy link", () => {
+    void copyTextToClipboard(shareUrl).then((ok) => {
+      // Without it, the link is there to copy by hand.
+      linkEl.hidden = ok;
+      copy.textContent = ok ? t("qrPayLogin.copied") : "Copy failed";
+      setTimeout(() => (copy.textContent = "Copy link"), 1500);
+      if (ok) handlers.onCopyUrl?.(shareUrl);
+    });
   });
-
-  shareCopyBtn.addEventListener("click", () => {
-    void (async () => {
-      const ok = await copyTextToClipboard(lastShareUrl);
-      if (!ok && lastShareUrl) {
-        urlEl.focus();
-        urlEl.select();
-      }
-      if (ok) handlers.onCopyUrl?.(lastShareUrl);
-      flashCopyLabel(shareCopyBtn, ok);
-    })();
-  });
-
-  shareXBtn.addEventListener("click", () => {
-    if (!lastShareUrl) return;
-    window.open(buildPlaySpaceXShareUrl(lastShareUrl), "_blank", "noopener,noreferrer");
-  });
-
-  const dismiss = (): void => handlers.onClose?.();
-  closeBtn.addEventListener("click", dismiss);
-  dismissBtn.addEventListener("click", dismiss);
-  leaveBtn.addEventListener("click", () => handlers.onCancel?.());
 
   async function renderQr(url: string): Promise<void> {
     qrHost.replaceChildren();
     if (!url) return;
     try {
       const { default: QrCreator } = await import("qr-creator");
-      QrCreator.render(
-        { text: url, radius: 0.4, ecLevel: "M", fill: "#111", background: "#fff", size: 168 },
-        qrHost
-      );
-      refitPanel();
+      QrCreator.render({ text: url, radius: 0.4, ecLevel: "M", fill: "#111", background: "#fff", size: 288 }, qrHost);
     } catch {
       /* QR optional */
     }
   }
 
-  function renderRoster(state: DirectInviteLobbyState): void {
-    rosterEl.replaceChildren();
-    const names = state.roster.map((p) => p.displayName);
-    if (names.length === 0) {
-      rosterEl.hidden = true;
-      return;
-    }
-    rosterEl.hidden = false;
-    for (const name of names) {
-      const li = document.createElement("li");
-      li.className = "direct-invite-lobby__roster-item";
-      li.textContent = name;
-      rosterEl.appendChild(li);
-    }
+  function hide(): void {
+    if (w.root.hidden) return;
+    w.root.hidden = true;
+    windowClosed("play-space");
   }
 
   return {
-    show(state: DirectInviteLobbyState) {
-      overlay.hidden = false;
-      errEl.hidden = true;
-      if (state.occupancy > 1) {
-        statusEl.textContent = `${state.occupancy}/${state.capacity} in the space - enter the room code or scan the QR code to join.`;
-      } else {
-        statusEl.textContent =
-          "Enter the room code or scan the QR code to join.";
-      }
-      renderRoster(state);
-      const shareUrl = resolvePlaySpaceShareUrl(state.shareUrl, state.slug);
-      lastShareUrl = shareUrl;
-      lastRoomCode = roomCodeFromShareUrl(shareUrl, state.slug);
-      codeEl.value = lastRoomCode;
-      urlEl.value = shareUrl;
-      leaveBtn.hidden = false;
-      if (shareUrl && shareUrl !== renderedQrUrl) {
+    show(state) {
+      shareUrl = resolvePlaySpaceShareUrl(state.shareUrl, state.slug);
+      codeEl.textContent = roomCodeFromShareUrl(shareUrl, state.slug);
+      linkEl.textContent = shareUrl;
+      const names = state.roster.map((p) => p.displayName).join(", ");
+      whoEl.textContent = `${state.occupancy} of ${state.capacity} here${names ? `: ${names}` : ""}`;
+      if (shareUrl !== renderedQrUrl) {
         renderedQrUrl = shareUrl;
         void renderQr(shareUrl);
       }
-      refitPanel();
+      if (!w.root.hidden) return;
+      linkEl.hidden = true;
+      windowOpened("play-space", hide);
+      w.root.hidden = false;
+      w.pages.first();
     },
-    hide() {
-      overlay.hidden = true;
-      panel.style.transform = "";
-      panelScaler.style.width = "";
-      panelScaler.style.height = "";
-    },
-    isOpen() {
-      return !overlay.hidden;
-    },
-    showError(message: string) {
-      errEl.textContent = message;
-      errEl.hidden = false;
-      overlay.hidden = false;
-      refitPanel();
-    },
+    hide,
+    isOpen: () => !w.root.hidden,
   };
 }
