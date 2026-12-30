@@ -323,6 +323,7 @@ import {
   registerClientRoomBounds,
 } from "./roomLayouts.js";
 import { bakeRoomModel } from "../land/roomModel.js";
+import { isArcadeRoom } from "../guest/session.js";
 import { LAND_MAX_ZOOM_FRUSTUM, isLandRoomId } from "../land/types.js";
 import { isOverspaceRoomId } from "../wilds/overspace/layout.js";
 import { isWildsRoomId } from "../wilds/types.js";
@@ -1709,6 +1710,15 @@ export type StreamPanDebugInfo = {
   tune: StreamPanTune;
 };
 
+/** See `Game.setDoors`. */
+export type ScreenDoors = {
+  tileAt(clientX: number, clientY: number): { x: number; z: number } | null;
+  /** Only a click on a door leads into it, not one on the sky behind it. */
+  isDoor(x: number, z: number): boolean;
+  /** The one was clicked in which they stand already. */
+  here(): void;
+};
+
 export type GameOverlayView = {
   roomId: string;
   scene: THREE.Scene;
@@ -2219,6 +2229,7 @@ export class Game {
   /** Soft-blocked floor tiles — mesh stays, walk rejects (ADR 0011). */
   private readonly noWalkFloorKeys = new Set<string>();
   private runWalls: ReadonlySet<string> | null = null;
+  private screenDoors: ScreenDoors | null = null;
   /** A game of the Experience Hall keeps everybody where they are (`setWalkHeld`). */
   private walkHeld = false;
   private stage: StageView | null = null;
@@ -3479,7 +3490,12 @@ export class Game {
     this.prefabReplaceRule = rule;
   }
 
-  /** Session Replay: other players whose name tag stays off, by address. */
+  /** Everybody else in the room, and where they are drawn now. */
+  otherPlayerSpots(): Array<{ address: string; x: number; z: number }> {
+    return [...this.others].map(([address, g]) => ({ address, x: g.position.x, z: g.position.z }));
+  }
+
+  /** Other players whose name tag stays off, by address: in a session replay, and in a full Arcade. */
   setPlayersWithoutNameTag(addresses: ReadonlySet<string>): void {
     this.playersWithoutNameTag = addresses;
     this.refreshAllNameLabelScales();
@@ -6051,7 +6067,7 @@ export class Game {
     return { x: at.x + ahead.x, y: at.y + ahead.y, z: at.z + ahead.z, yaw: this.cameraOrbitYawRad, left, right, top, bottom };
   }
 
-  /** Layout previews only: aim the camera yourself (the Hub behind the login screen). */
+  /** Aim the camera yourself, from now on: the room behind the login screen, or a game that is about to go. */
   setSceneView(v: SceneView): void {
     this.previewView = v;
     this.applyOrthographicFrustum();
@@ -6473,7 +6489,7 @@ export class Game {
   }
 
   private applyOrthographicFrustum(): void {
-    if (this.roomLayoutPreviewActive) {
+    if (this.roomLayoutPreviewActive || this.previewView) {
       this.applyLayoutPreviewFrustum();
       return;
     }
@@ -12183,7 +12199,25 @@ export class Game {
 
   /** The server refuses to walk now, so a click does not even look like it did something. */
   setWalkHeld(on: boolean): void {
+    if (on && !this.walkHeld) this.forgetWalkGoal();
     this.walkHeld = on;
+  }
+
+  /** The mark of a walk that leads nowhere any more. */
+  forgetWalkGoal(): void {
+    this.pathGoal = this.pathPreviewGoal = null;
+    this.refreshPathLine();
+  }
+
+  /** As if this tile had been clicked. */
+  walkToTile(x: number, z: number): boolean {
+    if (this.buildMode || this.streamObserverMode) return false;
+    return this.commitResolvedWalkGoal({ ft: { x, y: z }, layer: 0, suppressCantMoveMessage: true }) !== "failed";
+  }
+
+  /** Doors that are not made of blocks: the tile they stand on, for a point on the screen. */
+  setDoors(doors: ScreenDoors | null): void {
+    this.screenDoors = doors;
   }
 
   /** Walls of the experience this player is in, which nobody else walks into. Only for showing the way: the server decides. */
@@ -13190,6 +13224,9 @@ export class Game {
       return { ft: dest, layer: 0 };
     }
 
+    const door = this.screenDoors?.tileAt(clientX, clientY);
+    if (door) return { ft: { x: door.x, y: door.z }, layer: 0 };
+
     const blockForWalk = this.pickBlockKey(clientX, clientY, true);
     if (blockForWalk) {
       const onto = this.walkOntoTileOf(blockForWalk);
@@ -13253,7 +13290,7 @@ export class Game {
           const tx = c.x + dx;
           const tz = c.y + dz;
           const t: FloorTile = { x: tx, y: tz };
-          if (!this.tileWalkable(t)) continue;
+          if (!this.tileWalkable(t) || this.screenDoors?.isDoor(tx, tz)) continue;
           const k = tileKey(tx, tz);
           if (
             this.blockingTileKeys.has(k) &&
@@ -13811,7 +13848,7 @@ export class Game {
       this.refreshPathLine();
       return;
     }
-    void this.commitResolvedWalkGoal(goal);
+    if (this.commitResolvedWalkGoal(goal) === "at_goal" && this.screenDoors?.tileAt(clientX, clientY)) this.screenDoors.here();
   }
 
   /** worldcup: true when the current room is the pitch (field or Match Pitch) with free movement. */
@@ -15426,7 +15463,7 @@ export class Game {
     // tiles, so the walkable-tile gate below would drop a tap on their base before the
     // interceptor sees it. Defer every tap to pointerup; the interceptor decides, and a miss
     // falls back to the normal walk resolution.
-    if ((this.worldTapInterceptor || this.patronsBoardAt(e.clientX, e.clientY) || this.gameBannerAt(e.clientX, e.clientY)) && this.tileClickHandler) {
+    if ((this.worldTapInterceptor || this.patronsBoardAt(e.clientX, e.clientY) || this.gameBannerAt(e.clientX, e.clientY) || this.screenDoors?.tileAt(e.clientX, e.clientY)) && this.tileClickHandler) {
       this.pendingPrimaryWalk = {
         pointerId: e.pointerId,
         startX: e.clientX,
@@ -16086,6 +16123,11 @@ export class Game {
     return "ok";
   }
 
+  /** All door tiles of the room on screen. */
+  getDoorTiles(): ReadonlyArray<{ x: number; z: number }> {
+    return this.doors;
+  }
+
   /** Door tile currently under the local player, if any. */
   getStandingDoor(): {
     x: number;
@@ -16528,7 +16570,8 @@ export class Game {
     const wz = z!;
     const isExtra = !isBaseTile(wx, wz, this.roomId);
     const isDoor = this.doorTileKeys.has(k);
-    let isPortalGlow = isDoor;
+    // The gateway of the Arcade lights its own tiles (`guest/swirl.ts`).
+    let isPortalGlow = isDoor && !isArcadeRoom(this.roomId);
     if (!isPortalGlow) {
       for (const key of this.placedObjects.teleporterKeysAtTile(wx, wz)) {
         if (this.isActiveTeleporterPortal(this.placedObjects.get(key)?.teleporter)) {
@@ -16567,7 +16610,8 @@ export class Game {
     }
 
     const marker = this.doorMarkerMeshes.get(k);
-    if (isDoor) {
+    // The gateway of the Arcade is drawn as one (`guest/gateway.ts`).
+    if (isDoor && !isArcadeRoom(this.roomId)) {
       if (!marker) {
         const door = this.doors.find((d) => d.x === Math.floor(wx) && d.z === Math.floor(wz));
         const toShaper = door ? isCosmeticShopRoomId(door.targetRoomId) : false;
@@ -20191,7 +20235,7 @@ export class Game {
 
   /** Pans only when the local player nears the edge of the dead zone (soft follow). */
   private updateCameraFollow(dt: number): void {
-    if (!this.selfMesh || !this.cameraFollowReady) return;
+    if (!this.selfMesh || !this.cameraFollowReady || this.previewView) return;
     if (this.stage) return this.followStage(this.stage, dt);
     // worldcup: a Spectator's camera centers on the pitch (not their stand seat) so the locked
     // frame shows the whole field.
@@ -20818,7 +20862,7 @@ export class Game {
     this.layoutTypingSprite(g, entry);
   }
 
-  private clearAchievementCelebrations(): void {
+  clearAchievementCelebrations(): void {
     for (const timer of this.achievementCelebrationStaggerTimers) {
       clearTimeout(timer);
     }

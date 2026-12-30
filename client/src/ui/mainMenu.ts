@@ -14,13 +14,14 @@ import { runQrPayLoginDesktop } from "../auth/qrPayLoginDesktop.js";
 import { isTokenExpired } from "../auth/session.js";
 import { hasTermsPrivacyAckCachedLocally } from "../auth/termsPrivacyAckLocal.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
-import { formatWalletAddressGap4 } from "../formatWalletAddress.js";
+import { accountName } from "../auth/accountNames.js";
+import { sentence } from "../guest/front.js";
 import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import { APP_DISPLAY_VERSION } from "../appVersion.js";
 import { TELEGRAM_URL, X_URL } from "../socialLinks.js";
 import { nimiqLogosHexOutlineMonoPlusMarkup } from "./nimiqIcons.js";
-import { mountAmbientCast } from "../ambientCast/mountAmbientCast.js";
 import { mountServerStatusDot } from "./serverStatusDot.js";
+import "./front.css";
 
 type CachedSessionMenuEntry = {
   address: string;
@@ -30,19 +31,6 @@ type CachedSessionMenuEntry = {
   isExpired: boolean;
   nimiqPay?: boolean;
 };
-
-function formatRelativeExpiry(expiresAtMs: number | null): string {
-  if (!expiresAtMs) return "No expiry";
-  const deltaMs = expiresAtMs - Date.now();
-  if (deltaMs <= 0) return "Expired";
-  const min = Math.round(deltaMs / 60000);
-  if (min < 1) return "Expires in <1m";
-  if (min < 60) return `Expires in ${min}m`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `Expires in ${hr}h ${min % 60}m`;
-  const d = Math.floor(hr / 24);
-  return `Expires in ${d}d ${hr % 24}h`;
-}
 
 export type MainMenuOptions = {
   app: HTMLElement;
@@ -61,10 +49,13 @@ export type MainMenuOptions = {
     needsTutorial?: boolean
   ) => void | Promise<void>;
   onLogout: (address?: string) => void;
+  /** Gets what puts "Play without an account" on the card, once it is known that this is open. */
+  canOfferGuest?: (show: (play: () => void) => void) => void;
 };
 
 /**
- * Full-screen lobby: title, floating hexes, identicon continue / Nimiq wallet entry, social tiles (Telegram / X).
+ * The front page for whoever has an account, or wants one: the Hub as it is right now, and a card like that of guests
+ * (`guest/front.ts`, `front.css`). Whoever has been here before sees who they are, and goes in with one press.
  */
 export function mountMainMenu(opts: MainMenuOptions): () => void {
   const {
@@ -80,103 +71,64 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
 
 
   const root = document.createElement("div");
-  root.className = "main-menu";
+  root.className = "main-menu front front--login";
   root.innerHTML = `
     <div class="main-menu__scene-host" aria-hidden="true"></div>
     <div class="main-menu__backdrop" aria-hidden="true"></div>
-    <div class="main-menu__ambient-host" aria-hidden="true"></div>
-    <div class="main-menu__content">
-      <div class="main-menu__card" role="presentation">
-        <div class="main-menu__card-rim" aria-hidden="true"></div>
-        <div class="main-menu__card-inner">
-          <header class="main-menu__header">
-            <h1 class="main-menu__title">
-              <span class="main-menu__title-nimiq">NIMIQ</span>
-              <span class="main-menu__title-space">SPACE</span>
-            </h1>
-            <p class="main-menu__welcome" id="main-menu-welcome" hidden>Welcome back!</p>
-          </header>
-          <div class="main-menu__cached" id="main-menu-cached" hidden>
-            <div class="main-menu__cached-list" id="main-menu-cached-list"></div>
-          </div>
+    <div class="main-menu__content front__content">
+      <h1 class="main-menu__title front__title"><span class="main-menu__title-nimiq">NIMIQ</span><span class="main-menu__title-space">SPACE</span></h1>
+      <div class="front__side">
+        <div class="front__card">
           <p class="main-menu__notice" id="main-menu-notice" role="status" hidden></p>
-          <div class="main-menu__err" id="main-menu-err" hidden></div>
-          <div class="main-menu__actions" id="main-menu-actions">
-            <div class="main-menu__actions-swap">
-            <div class="main-menu__actions-default" id="main-menu-actions-default">
-              <button type="button" class="nq-button light-blue main-menu__nq-btn main-menu__nq-btn--pill main-menu__wallet-signin" id="main-menu-wallet-signin">${nimiqLogosHexOutlineMonoPlusMarkup()}<span></span></button>
-              <button type="button" class="nq-button-s light-blue main-menu__nq-btn main-menu__nq-btn--pill main-menu__qr-pay-login" id="main-menu-qr-pay-login" hidden></button>
-              <div class="main-menu__terms-privacy-host" id="main-menu-terms-privacy-host-default"></div>
-              ${
-                devBypass
-                  ? `<button type="button" class="nq-button light-blue main-menu__nq-btn main-menu__nq-btn--pill" id="btn-dev-login">Dev login</button>`
-                  : ""
-              }
-            </div>
-            <div class="main-menu__actions-account main-menu__actions-pane--hidden" id="main-menu-actions-account">
-              <p class="main-menu__actions-account__addr" id="main-menu-actions-account-addr"></p>
-              <p class="main-menu__actions-account__expiry" id="main-menu-actions-account-expiry"></p>
-              <div class="main-menu__terms-privacy-host main-menu__terms-privacy-host--account" id="main-menu-terms-privacy-host-account"></div>
-              <div class="main-menu__actions-account__row">
-                <button type="button" class="main-menu__actions-account__pill main-menu__actions-account__pill--forget" id="main-menu-actions-forget">Forget</button>
-                <div class="main-menu__actions-account__cluster">
-                  <a class="main-menu__actions-account__pill main-menu__actions-account__pill--payouts" id="main-menu-actions-payouts" href="/stats" target="_blank" rel="noopener noreferrer">My Stats</a>
-                  <button type="button" class="main-menu__actions-account__pill main-menu__actions-account__pill--enter" id="main-menu-actions-enter">Enter</button>
-                </div>
-              </div>
-            </div>
+          <div class="main-menu__err" id="main-menu-err" role="alert" hidden></div>
+          <div class="front__accounts" id="main-menu-cached-list" hidden></div>
+          <div class="front__pane" id="main-menu-actions-account" hidden>
+            <p class="front__terms" id="main-menu-actions-account-expiry" hidden></p>
+            <button type="button" class="front__play" id="main-menu-actions-enter"></button>
+            <div id="main-menu-terms-privacy-host-account"></div>
+            <div class="front__links">
+              <a class="front__link" id="main-menu-actions-payouts" href="/stats" target="_blank" rel="noopener noreferrer"></a>
+              <button type="button" class="front__link" id="main-menu-actions-forget"></button>
             </div>
           </div>
-          <footer class="main-menu__footer">
-            <p class="main-menu__footer-social-lead">Community</p>
-            <div class="main-menu__social">
-              <a class="main-menu__social-tile" href="${TELEGRAM_URL}" target="_blank" rel="noopener noreferrer">
-                <img class="main-menu__social-icon" src="${telegramIconUrl}" alt="" width="22" height="22" aria-hidden="true" />
-                <span class="main-menu__social-label">Telegram</span>
-              </a>
-              <a class="main-menu__social-tile" href="${X_URL}" target="_blank" rel="noopener noreferrer">
-                <img class="main-menu__social-icon" src="${xIconUrl}" alt="" width="22" height="22" aria-hidden="true" />
-                <span class="main-menu__social-label">X</span>
-              </a>
-            </div>
-            <div class="main-menu__legal-version-row">
-              <a class="main-menu__legal-foot-link" href="/tacs">Terms</a>
-              <a class="main-menu__version" href="/patchnotes">${APP_DISPLAY_VERSION}</a>
-              <a class="main-menu__legal-foot-link" href="/privacy">Privacy</a>
-            </div>
-          </footer>
+          <div class="front__pane" id="main-menu-actions-default">
+            <button type="button" class="front__play" id="main-menu-wallet-signin">${nimiqLogosHexOutlineMonoPlusMarkup()}<span></span></button>
+            <button type="button" class="front__second" id="main-menu-qr-pay-login" hidden></button>
+            ${devBypass ? `<button type="button" class="front__second" id="btn-dev-login">Dev login</button>` : ""}
+            <div id="main-menu-terms-privacy-host-default"></div>
+          </div>
+          <button type="button" class="front__link" id="main-menu-guest" hidden></button>
         </div>
+        <footer class="front__foot">
+          <a class="front__icon" href="${TELEGRAM_URL}" target="_blank" rel="noopener noreferrer" aria-label="Telegram"><img src="${telegramIconUrl}" alt="" width="22" height="22" /></a>
+          <a class="front__icon" href="${X_URL}" target="_blank" rel="noopener noreferrer" aria-label="X"><img src="${xIconUrl}" alt="" width="22" height="22" /></a>
+          <a href="/tacs"></a>
+          <a href="/privacy"></a>
+          <a href="/patchnotes">${APP_DISPLAY_VERSION}</a>
+          <span id="main-menu-server-status-host"></span>
+        </footer>
       </div>
-      <div class="main-menu__server-status-host" id="main-menu-server-status-host"></div>
     </div>
   `;
+  root.querySelector(".front__foot [href='/tacs']")!.textContent = t("guest.terms.terms");
+  root.querySelector(".front__foot [href='/privacy']")!.textContent = t("guest.terms.privacy");
   app.appendChild(root);
 
   const termsPrivacyRow = document.createElement("div");
-  const ambientHost = root.querySelector(
-    ".main-menu__ambient-host"
-  ) as HTMLElement;
-  const loginCard = root.querySelector(".main-menu__card") as HTMLElement;
-  const disposeAmbientCast = mountAmbientCast({
-    host: ambientHost,
-    around: loginCard,
-  });
-
   termsPrivacyRow.className = "main-menu__terms-privacy";
   termsPrivacyRow.id = "main-menu-terms-privacy-row";
   termsPrivacyRow.hidden = true;
   termsPrivacyRow.innerHTML = `
-    <label class="main-menu__terms-privacy-label"><input type="checkbox" id="main-menu-terms-privacy-cb" autocomplete="off" /><span id="main-menu-terms-privacy-text">I have read and agree to the <a href="/tacs" target="_blank" rel="noopener noreferrer">Terms</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span><span class="main-menu__terms-privacy-required" aria-hidden="true">*</span></label>
+    <label class="main-menu__terms-privacy-label"><input type="checkbox" id="main-menu-terms-privacy-cb" autocomplete="off" /><span id="main-menu-terms-privacy-text"></span><span class="main-menu__terms-privacy-required" aria-hidden="true">*</span></label>
   `;
+  termsPrivacyRow.querySelector("#main-menu-terms-privacy-text")!.append(...sentence(t("mainMenu.agree"), {
+    terms: ["/tacs", t("guest.terms.terms")],
+    privacy: ["/privacy", t("guest.terms.privacy")],
+  }));
   const defaultTermsHost = root.querySelector(
     "#main-menu-terms-privacy-host-default"
   ) as HTMLElement;
   defaultTermsHost.appendChild(termsPrivacyRow);
-
-  /** Logged-out-only control; omit entirely when the account picker row is shown. */
-  if (cachedSessions.length > 0) {
-    root.querySelector("#main-menu-wallet-signin")?.remove();
-  }
 
   const errEl = root.querySelector("#main-menu-err") as HTMLElement;
   const noticeEl = root.querySelector("#main-menu-notice") as HTMLElement;
@@ -192,15 +144,9 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     errEl.textContent = s;
   };
 
-  const welcomeEl = root.querySelector("#main-menu-welcome") as HTMLElement;
-  const cachedWrap = root.querySelector("#main-menu-cached") as HTMLElement;
   const cachedList = root.querySelector("#main-menu-cached-list") as HTMLElement;
-  const walletSigninBtn = root.querySelector(
-    "#main-menu-wallet-signin"
-  ) as HTMLButtonElement | null;
-  if (walletSigninBtn) {
-    walletSigninBtn.querySelector("span")!.textContent = t("mainMenu.signInWallet");
-  }
+  const walletSigninBtn = root.querySelector("#main-menu-wallet-signin") as HTMLButtonElement;
+  walletSigninBtn.querySelector("span")!.textContent = t("mainMenu.signInWallet");
   const qrPayLoginBtn = root.querySelector(
     "#main-menu-qr-pay-login"
   ) as HTMLButtonElement | null;
@@ -210,6 +156,13 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     /** Desktop cafe flow only - inside Pay use the normal wallet sign-in. */
     qrPayLoginBtn.hidden = isNimiqPayMiniApp();
   }
+
+  const guestBtn = root.querySelector("#main-menu-guest") as HTMLButtonElement;
+  opts.canOfferGuest?.((play) => {
+    guestBtn.textContent = t("mainMenu.playAsGuest");
+    guestBtn.onclick = play;
+    guestBtn.hidden = false;
+  });
 
   const accountTermsHost = root.querySelector(
     "#main-menu-terms-privacy-host-account"
@@ -302,11 +255,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     if (termsPrivacyCb.checked) clearTermsRequiredIndication();
   });
 
-  welcomeEl.hidden = cachedSessions.length === 0;
-  cachedWrap.hidden = cachedSessions.length === 0;
-
-  /** Present when cached sessions exist - Nimiq-sign-in (+ hex) beside identicons only. */
-  let cachedAddWalletBtn: HTMLButtonElement | null = null;
+  cachedList.hidden = cachedSessions.length === 0;
 
   const perAccountButtons = new Set<HTMLButtonElement>();
   const registerAccountButton = (el: Element | null): void => {
@@ -315,16 +264,17 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
 
   const actionsDefaultEl = root.querySelector("#main-menu-actions-default") as HTMLElement;
   const actionsAccountEl = root.querySelector("#main-menu-actions-account") as HTMLElement;
-  const actionsAccountAddrEl = root.querySelector(
-    "#main-menu-actions-account-addr"
-  ) as HTMLElement;
   const actionsAccountExpiryEl = root.querySelector(
     "#main-menu-actions-account-expiry"
   ) as HTMLElement;
   const actionsEnterBtn = root.querySelector("#main-menu-actions-enter") as HTMLButtonElement;
   const actionsForgetBtn = root.querySelector("#main-menu-actions-forget") as HTMLButtonElement;
 
-  let selectedCachedSession: CachedSessionMenuEntry | null = null;
+  root.querySelector("#main-menu-actions-payouts")!.textContent = t("mainMenu.stats");
+  actionsForgetBtn.textContent = t("mainMenu.forget");
+  actionsAccountExpiryEl.textContent = t("mainMenu.signInAgain.why");
+  /** Who they were last time. Null while they sign in with another account. */
+  let selectedCachedSession: CachedSessionMenuEntry | null = cachedSessions[0] ?? null;
   /** User clicked Re-login on an expired cached session - swap expiry copy for terms. */
   let expiredReloginTermsPrompt = false;
 
@@ -337,14 +287,12 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     const showInAccount = shouldShowExpiredAccountTerms();
     if (showInAccount) {
       mountTermsPrivacyRowIn(accountTermsHost);
-      actionsAccountExpiryEl.hidden = true;
       termsCheckboxRowDisclosed = true;
       termsPrivacyRow.hidden = false;
       termsPrivacyRow.classList.add("main-menu__terms-privacy--disclosed");
       return true;
     }
     mountTermsPrivacyRowIn(defaultTermsHost);
-    actionsAccountExpiryEl.hidden = false;
     if (!termsCheckboxRowDisclosed) {
       hideTermsPrivacyRowImmediate();
     }
@@ -370,63 +318,17 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     if (selectedCachedSession && isTokenExpired(selectedCachedSession.token)) {
       selectedCachedSession.isExpired = true;
     }
-    for (const el of cachedList.querySelectorAll(
-      ".main-menu__cached-item:not(.main-menu__cached-item--add)"
-    )) {
-      const item = el as HTMLElement;
-      const addr = item.dataset.address ?? "";
-      const open =
-        selectedCachedSession !== null && addr === selectedCachedSession.address;
-      const btn = item.querySelector(".main-menu__cached-avatar") as HTMLButtonElement | null;
-      btn?.setAttribute("aria-expanded", open ? "true" : "false");
+    for (const item of cachedList.querySelectorAll<HTMLElement>(".front__account")) {
+      const open = selectedCachedSession !== null && item.dataset.address === selectedCachedSession.address;
+      item.classList.toggle("is-you", open);
+      item.setAttribute("aria-pressed", String(open));
     }
-    const hasCache = cachedSessions.length > 0;
-    /* No stacked panes needed - account markup must not reserve row height. */
-    actionsAccountEl.hidden = !hasCache;
-    if (!hasCache) {
-      actionsDefaultEl.classList.remove("main-menu__actions-pane--hidden");
-      actionsAccountEl.classList.add("main-menu__actions-pane--hidden");
-      actionsDefaultEl.setAttribute("aria-hidden", "false");
-      actionsAccountEl.setAttribute("aria-hidden", "true");
-      return;
-    }
-
-    const showAccountPanel = selectedCachedSession !== null;
-    actionsDefaultEl.classList.toggle(
-      "main-menu__actions-pane--hidden",
-      showAccountPanel
-    );
-    actionsAccountEl.classList.toggle(
-      "main-menu__actions-pane--hidden",
-      !showAccountPanel
-    );
-    actionsDefaultEl.setAttribute(
-      "aria-hidden",
-      showAccountPanel ? "true" : "false"
-    );
-    actionsAccountEl.setAttribute(
-      "aria-hidden",
-      showAccountPanel ? "false" : "true"
-    );
-    if (showAccountPanel && selectedCachedSession) {
-      actionsAccountAddrEl.textContent = formatWalletAddressGap4(
-        selectedCachedSession.address
-      );
-      if (!syncExpiredAccountTermsUi()) {
-        actionsAccountExpiryEl.textContent = formatRelativeExpiry(
-          selectedCachedSession.expiresAtMs
-        );
-        actionsAccountExpiryEl.classList.toggle(
-          "main-menu__actions-account__expiry--expired",
-          selectedCachedSession.isExpired
-        );
-      }
-      actionsEnterBtn.textContent = selectedCachedSession.isExpired
-        ? "Re-login"
-        : "Enter";
-    } else {
-      syncExpiredAccountTermsUi();
-    }
+    const account = selectedCachedSession !== null;
+    actionsDefaultEl.hidden = account;
+    actionsAccountEl.hidden = !account;
+    const terms = syncExpiredAccountTermsUi();
+    actionsAccountExpiryEl.hidden = !selectedCachedSession?.isExpired || terms;
+    actionsEnterBtn.textContent = t(selectedCachedSession?.isExpired ? "mainMenu.signInAgain" : "guest.play");
   };
 
   /**
@@ -453,81 +355,47 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     discloseTermsCheckboxRow();
   };
 
-  const renderCachedAccounts = (): void => {
-    cachedList.replaceChildren();
-    cachedAddWalletBtn = null;
-    if (cachedSessions.length === 0) return;
-    for (const entry of cachedSessions) {
-      const item = document.createElement("div");
-      item.className = "main-menu__cached-item";
-      item.dataset.address = entry.address;
-
-      const avatarBtn = document.createElement("button");
-      avatarBtn.type = "button";
-      avatarBtn.className = "main-menu__cached-avatar";
-      avatarBtn.setAttribute("aria-expanded", "false");
-      avatarBtn.setAttribute("aria-haspopup", "dialog");
-      avatarBtn.setAttribute("aria-controls", "main-menu-actions-account");
-      avatarBtn.setAttribute(
-        "aria-label",
-        `Account ${formatWalletAddressGap4(entry.address)} - show account actions`
-      );
-      avatarBtn.title = entry.address;
-
-      const icon = document.createElement("img");
-      icon.className = "main-menu__cached-identicon";
-      icon.alt = "";
-      icon.width = 48;
-      icon.height = 48;
-      avatarBtn.appendChild(icon);
-      void identiconDataUrl(entry.address)
-        .then((url) => {
-          icon.src = url;
-        })
-        .catch(() => {
-          icon.hidden = true;
-        });
-
-      avatarBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (selectedCachedSession?.address === entry.address) {
-          clearCachedAccountSelection();
-          return;
-        }
-        expiredReloginTermsPrompt = false;
-        selectedCachedSession = entry;
-        syncCachedSelectionUi();
-        if (!entry.isExpired) onPicked(entry.token);
-      });
-
-      item.appendChild(avatarBtn);
-      cachedList.appendChild(item);
-    }
-
-    const addItem = document.createElement("div");
-    addItem.className = "main-menu__cached-item main-menu__cached-item--add";
-    addItem.setAttribute("role", "presentation");
-    const addWrap = document.createElement("div");
-    addWrap.className =
-      "main-menu__wallet-signin-hex-wrap main-menu__wallet-signin-hex-wrap--cached-add";
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.id = "main-menu-cached-add-wallet";
-    addBtn.className = "main-menu__cached-add-hex";
-    addBtn.setAttribute(
-      "aria-label",
-      "Add another Nimiq wallet account - sign in to link it"
-    );
-    addBtn.innerHTML = nimiqLogosHexOutlineMonoPlusMarkup();
-    addWrap.appendChild(addBtn);
-    addItem.appendChild(addWrap);
-    cachedList.appendChild(addItem);
-    cachedAddWalletBtn = addBtn;
-  };
-  renderCachedAccounts();
-  if (cachedAddWalletBtn) registerAccountButton(cachedAddWalletBtn);
+  for (const entry of cachedSessions) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "front__account";
+    b.dataset.address = entry.address;
+    b.title = entry.address;
+    b.innerHTML = `<img class="front__face" alt="" width="64" height="64" /><span class="front__who"><span class="front__lead"></span><strong class="front__name"></strong></span>`;
+    const face = b.querySelector("img")!;
+    void identiconDataUrl(entry.address).then((url) => (face.src = url), () => (face.hidden = true));
+    b.querySelector(".front__lead")!.textContent = t("mainMenu.welcomeBack");
+    b.querySelector(".front__name")!.textContent = accountName(entry.address);
+    b.addEventListener("click", () => {
+      expiredReloginTermsPrompt = false;
+      selectedCachedSession = entry;
+      syncCachedSelectionUi();
+      if (!entry.isExpired) onPicked(entry.token);
+    });
+    registerAccountButton(b);
+    cachedList.append(b);
+  }
+  if (cachedSessions.length > 0) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.id = "main-menu-cached-add-wallet";
+    add.className = "front__add";
+    add.setAttribute("aria-label", t("mainMenu.addAccount"));
+    add.title = t("mainMenu.addAccount");
+    add.innerHTML = nimiqLogosHexOutlineMonoPlusMarkup();
+    add.addEventListener("click", clearCachedAccountSelection);
+    registerAccountButton(add);
+    cachedList.append(add);
+  }
   syncTermsPrivacyRowAfterAckState();
   syncCachedSelectionUi();
+
+  // On the way to the button: what Enter needs from the server is then already here.
+  actionsEnterBtn.addEventListener("pointerenter", () => {
+    if (selectedCachedSession && !selectedCachedSession.isExpired && !actionsEnterBtn.disabled) onPicked(selectedCachedSession.token);
+  });
+  // Only for whoever plays with a keyboard: on a phone nothing should look pressed.
+  if (selectedCachedSession && matchMedia("(pointer: fine)").matches) actionsEnterBtn.focus({ preventScroll: true });
 
   registerAccountButton(actionsForgetBtn);
   registerAccountButton(actionsEnterBtn);
@@ -572,19 +440,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   disposeCachedMenuListeners.push(
     mountServerStatusDot(root.querySelector("#main-menu-server-status-host") as HTMLElement)
   );
-  if (cachedSessions.length > 0) {
-    const onDocKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        clearTermsRequiredIndication();
-        clearCachedAccountSelection();
-      }
-    };
-    document.addEventListener("keydown", onDocKeyDown, true);
-    disposeCachedMenuListeners.push(() =>
-      document.removeEventListener("keydown", onDocKeyDown, true)
-    );
-  }
-
   const runNimiqWalletSignIn = async (): Promise<void> => {
     if (!requireTermsChecked()) {
       setBusy(false);
@@ -613,7 +468,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   };
 
   const setBusy = (busy: boolean): void => {
-    if (walletSigninBtn) walletSigninBtn.disabled = busy;
+    walletSigninBtn.disabled = busy;
     if (qrPayLoginBtn) qrPayLoginBtn.disabled = busy;
     perAccountButtons.forEach((b) => {
       b.disabled = busy;
@@ -623,6 +478,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
       | undefined;
     if (devBtn) devBtn.disabled = busy;
     actionsForgetBtn.disabled = busy;
+    guestBtn.disabled = busy;
     actionsEnterBtn.disabled = busy;
   };
 
@@ -657,13 +513,11 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     }
   };
 
-  if (walletSigninBtn) {
-    walletSigninBtn.addEventListener("click", () => {
-      primeTermsConsentUiForWalletAttempt();
-      if (!requireTermsChecked()) return;
-      void invokePrimaryWalletLogin();
-    });
-  }
+  walletSigninBtn.addEventListener("click", () => {
+    primeTermsConsentUiForWalletAttempt();
+    if (!requireTermsChecked()) return;
+    void invokePrimaryWalletLogin();
+  });
 
   qrPayLoginBtn?.addEventListener("click", () => {
     primeTermsConsentUiForWalletAttempt();
@@ -683,18 +537,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
         setBusy(false);
       }
     })();
-  });
-
-  root.querySelector("#main-menu-cached-add-wallet")?.addEventListener("click", () => {
-    primeTermsConsentUiForWalletAttempt();
-    if (
-      cachedSessions.length > 0 &&
-      actionsDefaultEl.classList.contains("main-menu__actions-pane--hidden")
-    ) {
-      clearCachedAccountSelection();
-    }
-    if (!requireTermsChecked()) return;
-    void invokePrimaryWalletLogin();
   });
 
   root.querySelector("#btn-dev-login")?.addEventListener("click", async () => {
@@ -743,7 +585,6 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
   });
 
   return () => {
-    disposeAmbientCast();
     clearTermsRequiredIndication();
     clearCachedAccountSelection();
     for (const d of disposeCachedMenuListeners) d();

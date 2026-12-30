@@ -28,7 +28,7 @@ export function redraw(box: HTMLElement, ...children: Child[]): void {
   if (id) box.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 
-const PATHS: Record<CoursePartKind | "undo" | "share" | "run" | "guide" | "people", string> = {
+const PATHS: Record<CoursePartKind | "undo" | "share" | "run" | "guide" | "people" | "lock", string> = {
   spawn: '<circle cx="12" cy="12" r="8"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/>',
   checkpoint: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
   finish: '<path d="M5 21V4h14v9H5M9.7 4v9M14.3 4v9M5 8.5h14"/>',
@@ -45,6 +45,7 @@ const PATHS: Record<CoursePartKind | "undo" | "share" | "run" | "guide" | "peopl
   undo: '<path d="M9 7H15a5 5 0 0 1 0 10H8M9 3 5 7l4 4"/>',
   share: '<path d="M12 15V4m-4 4 4-4 4 4M5 13v7h14v-7"/>',
   guide: '<path d="M12 6.500C10 5 7 4.500 3.500 5v13c3.500-.5 6.500 0 8.500 1.500 2-1.500 5-2 8.500-1.500V5C17 4.500 14 5 12 6.500zM12 6.500v13"/>',
+  lock: '<path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/>',
   run: '<path d="M7 5v14l12-7z" fill="currentColor"/>',
   people: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.500-6.500 6.500-6.500s6.500 2.500 6.500 6.500M16 5a3.500 3.500 0 0 1 0 6.500M18 14.300c2.200.9 3.500 2.900 3.500 5.700"/>',
 };

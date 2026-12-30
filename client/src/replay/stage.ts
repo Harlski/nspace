@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Game } from "../game/Game.js";
 import { terrainObstacleHeight } from "../game/grid.js";
+import { stageCamera, type StageView } from "../game/stageView.js";
 import type { PlayerState } from "../types.js";
 import type { Look, MarkKind, RoomLayout, Walk } from "./api.js";
 import { drawBanners } from "./banners.js";
@@ -263,6 +264,8 @@ export class ReplayStage {
   private targetYaw = 0;
   private targetTilt = GAME_TILT;
   private gliding = false;
+  /** All of a floor that is played on, as it was in view for the players. And how much was in view before that. */
+  private field: { view: StageView; before: number; fresh: boolean } | null = null;
   private readonly root = new THREE.Group();
   private readonly dim = makeDim();
   private readonly trail = new Trail(ORDER.trail);
@@ -432,6 +435,11 @@ export class ReplayStage {
     this.applyView();
   }
 
+  /** Of one picture: without the ring below whoever this replay is about. */
+  withoutRing(): void {
+    this.ring.visible = this.ghost.visible = false;
+  }
+
   /** Everything that is not part of the room itself, for a Clip. */
   setOverlays(on: boolean): void {
     this.root.visible = on;
@@ -546,8 +554,31 @@ export class ReplayStage {
     this.applyView();
   }
 
+  /** Instead of following one player, for as long as nobody moves the view by hand. */
+  setField(view: StageView | null): void {
+    if (view && this.field) this.field.view = view;
+    else if (view) this.field = { view, before: this.view.size, fresh: true };
+    else if (this.field) {
+      if (this.follow) this.view.size = this.field.before;
+      this.field = null;
+    }
+  }
+
+  private frameField(dtSec: number): void {
+    const { view, fresh } = this.field!;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height) return;
+    const goal = stageCamera(view, { width, height, yaw: this.view.yaw });
+    const f = fresh ? 1 : 1 - Math.exp(-FOLLOW_RATE * dtSec);
+    this.view.x += (goal.x - this.view.x) * f;
+    this.view.z += (goal.z - this.view.z) * f;
+    this.view.size += (goal.frustum - this.view.size) * f;
+    this.field!.fresh = false;
+  }
+
   frame(dtSec: number): void {
-    const at = this.follow ? this.targetAt() : null;
+    if (this.field && this.follow) this.frameField(dtSec);
+    const at = this.follow && !this.field ? this.targetAt() : null;
     if (at) {
       const dx = at.x - this.view.x;
       const dz = at.z - this.view.z;
@@ -697,6 +728,7 @@ export class ReplayStage {
   }
 
   private zoom(by: number, clientX: number, clientY: number): void {
+    if (this.field) this.setFollow(false);
     const size = Math.min(MAX_VIEW, Math.max(MIN_VIEW, this.view.size * by));
     const before = this.follow ? null : this.groundAt(clientX, clientY);
     this.view.size = size;

@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-30",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.18.0",
+      "line": ""
+    },
+    {
+      "file": "guests.webp",
+      "title": "Play without an account",
+      "line": "Press Play, and you are in"
+    },
+    {
+      "file": "sign-in-and-stay.webp",
+      "title": "Sign in and stay",
+      "line": "Your face turns over to your own"
+    },
+    {
+      "file": "how-to-play.webp",
+      "title": "How to play",
+      "line": "From Play to your first game"
+    },
+    {
+      "file": "seven-games.webp",
+      "title": "Seven new games",
+      "line": "Each is a small world of its own"
+    },
+    {
+      "file": "crossfire.webp",
+      "title": "Crossfire",
+      "line": "Leave the line as late as you dare"
+    },
+    {
+      "file": "long-run.webp",
+      "title": "The Long Run",
+      "line": "The short way is the hard one"
+    },
+    {
+      "file": "vault.webp",
+      "title": "The Vault",
+      "line": "Take the gems when no lamp is near"
+    },
+    {
+      "file": "slide.webp",
+      "title": "Slide",
+      "line": "Find the way before you push off"
+    },
+    {
+      "file": "hidden-path.webp",
+      "title": "Hidden Path",
+      "line": "The stones light up, then go dark"
+    },
+    {
+      "file": "paint-rush.webp",
+      "title": "Paint Rush",
+      "line": "What is inside your line is yours"
+    },
+    {
+      "file": "blend-in.webp",
+      "title": "Blend In",
+      "line": "Everybody walks alike. One does not"
+    },
+    {
+      "file": "lobby.webp",
+      "title": "Lobbies",
+      "line": "Invite others, watch and cheer"
+    },
+    {
+      "file": "login.webp",
+      "title": "A new login",
+      "line": "It knows you, and one press brings you in"
+    },
+    {
+      "file": "set-up.webp",
+      "title": "Open the new games",
+      "line": "All in Settings, under Together",
+      "in": "patchnotes"
+    }
+  ]
+}

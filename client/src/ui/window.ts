@@ -247,6 +247,9 @@ export function layerOpened(id: string, onBack: () => boolean | void): () => voi
   };
 }
 
+/** Something is open that hears the keys before the game does. */
+export const isLayerOpen = (): boolean => layers.length > 0 || !!backStack?.top();
+
 /** Escape does what the back button does, before anything else hears of it. */
 function onEscape(e: KeyboardEvent): void {
   if (e.key !== "Escape" || e.defaultPrevented) return;

@@ -5,6 +5,7 @@ import type { Scene } from "../scenes.js";
 import { ClipCamera } from "./camera.js";
 import { Disguise } from "./disguise.js";
 import { mp4 } from "./mp4.js";
+import { drawTitle } from "./title.js";
 
 const MIRA = "NQ11 MIRA";
 const BOB = "NQ22 BOB";
@@ -50,6 +51,19 @@ describe("who is in a Clip", () => {
     expect(JSON.stringify([out.shown, [...out.people.keys()]])).not.toMatch(/mira/i);
     expect(d.scene(all)).toBe(out);
     expect([...d.withoutName]).toEqual(["guest:clip-1"]);
+  });
+
+  it("keeps every line of a game in the Experience Hall, for each one is about the one before", () => {
+    const room = scene([person(MIRA, "Mira 2001"), person(BOB, "BobTheOak", { inVideos: true }), person(ADMIN, "Boss", { hidden: true })], [
+      [1, { type: "hallRun", n: 0, run: { players: [{ address: MIRA }, { address: BOB }, { address: ADMIN }], view: { lost: { [MIRA]: 2 } } } }],
+      [2, { type: "hallNews", n: 1, news: { players: { 2: { address: [ADMIN] } }, view: { lost: { [MIRA]: [1], [ADMIN]: [3] } } } }],
+      [3, { type: "hallAct", address: ADMIN, act: { a: "want", d: 1 } }],
+    ] as Change[]);
+    expect(new Disguise().scene(room).shown).toEqual([
+      [1, { type: "hallRun", n: 0, run: { players: [{ address: "guest:clip-1" }, { address: BOB }, { address: "guest:clip-2" }], view: { lost: { "guest:clip-1": 2 } } } }],
+      [2, { type: "hallNews", n: 1, news: { players: { 2: { address: ["guest:clip-2"] } }, view: { lost: { "guest:clip-1": [1], "guest:clip-2": [3] } } } }],
+      [3, { type: "hallAct", address: "guest:clip-2", act: { a: "want", d: 1 } }],
+    ]);
   });
 
   it("also takes out who is only named inside a line, in the room or not", () => {
@@ -115,5 +129,19 @@ describe("the video file", () => {
     const offset = view.getUint32(at["stco"]![0] + 8);
     expect([...bytes.slice(offset)]).toEqual([1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3]);
     expect(at["stsz"]![1] - at["stsz"]![0]).toBe(12 + 3 * 4);
+  });
+});
+
+describe("the title of a Clip", () => {
+  const linesOf = (text: string, below: boolean): number[] => {
+    const at: number[] = [];
+    const g = { save() {}, restore() {}, strokeText() {}, fillText: (_: string, __: number, y: number) => at.push(y), measureText: (s: string) => ({ width: s.length * 45 }) };
+    drawTitle(g as unknown as CanvasRenderingContext2D, text, below);
+    return at;
+  };
+  it("is at the top, and in a game of the hall below what is played", () => {
+    expect([linesOf("A good run", false), linesOf("A good run", true)]).toEqual([[250], [1660]]);
+    const long = "Nobody thought that this would still work out in the end";
+    expect([linesOf(long, false), linesOf(long, true)]).toEqual([[250, 350, 450], [1540, 1640, 1740]]);
   });
 });

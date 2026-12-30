@@ -78,6 +78,9 @@ const CHAMBER_BOUNDS: RoomBounds = {
 
 /** Max orthographic half-height when zoomed out in the chamber (world units). */
 export const CHAMBER_MAX_ZOOM_FRUSTUM = 18.9;
+/** Far enough out for a phone held upright to show the games on both sides of the way. */
+export const ARCADE_MAX_ZOOM_FRUSTUM = 22.9;
+export const ARCADE_MAX_ZOOM_FRUSTUM_PORTRAIT = 31;
 /**
  * Player rooms use this fixed zoom-out instead of scaling with the floor.
  * A wide expanded room used to reach a frustum around 67.

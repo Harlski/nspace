@@ -54,6 +54,7 @@ import { LAND_DISPLAY_NAME, LAND_HUB_DOOR, LAND_ROOM_ID } from "./land/config.js
 import { LAND_PLAZA } from "./land/rules.js";
 import { WILDS_BOUNDS, WILDS_HUB_DOOR, ZONES as WILDS_ZONES } from "./wilds/layout.js";
 import { OVERSPACE_BOUNDS, OVERSPACE_ROOM_ID } from "./wilds/overspace.js";
+import { ARCADE_ROOM_ID, ARCADE_ROOM_IDS, arcadePlan, isArcadeRoomId } from "./guests/arcadeRoom.js";
 import { EXPERIENCE_HALL_ROOM_ID, HALL_EXIT, hallBounds } from "./hall/rooms.js";
 
 const WILDS_ZONE_ROOM_IDS: ReadonlySet<string> = new Set(WILDS_ZONES.map((z) => z.roomId));
@@ -278,6 +279,7 @@ const BUILTIN_ROOM_IDS = new Set([
   // land: reserved even when disabled, for the same reason
   LAND_ROOM_ID,
   EXPERIENCE_HALL_ROOM_ID,
+  ...ARCADE_ROOM_IDS,
 ]);
 loadRoomRegistry(BUILTIN_ROOM_IDS);
 
@@ -331,7 +333,7 @@ export function getRoomBaseBounds(roomId: string): RoomBounds {
       if (isCosmeticGalleryRoom(id)) {
         return { ...COSMETIC_GALLERY_BOUNDS };
       }
-      // hall: the Experience Hall, and the room of a run in there
+      // hall: the Experience Hall, the room of a run in there, and the Arcade
       const hall = hallBounds(id);
       if (hall) return hall;
       // worldcup: field room + ephemeral 1v1 Match Pitches reuse the field bounds when enabled
@@ -438,6 +440,10 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
   if (id === EXPERIENCE_HALL_ROOM_ID) {
     return [{ ...HALL_EXIT, targetRoomId: CHAMBER_ROOM_ID, spawnX: CHAMBER_DEFAULT_SPAWN.x, spawnZ: CHAMBER_DEFAULT_SPAWN.z }];
   }
+  // guests: the gateway. Whoever has no account is asked to sign in there instead.
+  if (isArcadeRoomId(id)) {
+    return arcadePlan().gateway.map((t) => ({ ...t, targetRoomId: CHAMBER_ROOM_ID, spawnX: CHAMBER_DEFAULT_SPAWN.x, spawnZ: CHAMBER_DEFAULT_SPAWN.z }));
+  }
   // worldcup: field room door back to the hub
   if (WORLDCUP_ENABLED && id === WORLDCUP_FIELD_ROOM_ID) {
     return [WORLDCUP_FIELD_HUB_DOOR];
@@ -447,10 +453,13 @@ export function getDoorsForRoom(roomId: string): DoorDef[] {
 
 /** hall: there is one while its switch is not off. Who may enter: `isClosedHall`. */
 const hallExists = (): boolean => getConnectedModeSetting("hallMode") !== "off";
+/** guests: the same for the Arcade. Who may enter: `arcadeOpen`. */
+const arcadeExists = (): boolean => getConnectedModeSetting("guestMode") !== "off";
 
 export function hasRoom(roomId: string): boolean {
   const id = normalizeRoomId(roomId);
   if (id === EXPERIENCE_HALL_ROOM_ID) return hallExists();
+  if (isArcadeRoomId(id)) return arcadeExists();
   if (WILDS_ZONE_ROOM_IDS.has(id) || id === OVERSPACE_ROOM_ID) return WILDS_ENABLED;
   if (id === LAND_ROOM_ID) return landExists();
   if (BUILTIN_ROOM_IDS.has(id)) return true;
@@ -599,6 +608,19 @@ export function listRoomDefinitions(): RoomDefinition[] {
             ownerAddress: null,
             displayName: getBuiltinRoomDisplayName(EXPERIENCE_HALL_ROOM_ID, "Experience Hall"),
             isPublic: getBuiltinRoomIsPublic(EXPERIENCE_HALL_ROOM_ID),
+            isBuiltin: true as const,
+          },
+        ]
+      : []),
+    // guests: the others open when the first one is full, and nobody has to choose between them
+    ...(arcadeExists()
+      ? [
+          {
+            id: ARCADE_ROOM_ID,
+            bounds: hallBounds(ARCADE_ROOM_ID)!,
+            ownerAddress: null,
+            displayName: getBuiltinRoomDisplayName(ARCADE_ROOM_ID, "Arcade"),
+            isPublic: getBuiltinRoomIsPublic(ARCADE_ROOM_ID),
             isBuiltin: true as const,
           },
         ]

@@ -3,12 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import express, { type Express, type RequestHandler } from "express";
 import { CommunityGames, type AddonListEntry, type GamesHost } from "./engine.js";
+import { isPlaceKind } from "./kinds/types.js";
 import { ADDONS_DIR, loadAddons } from "./manifest.js";
 import { PlaceBook } from "./placeBook.js";
 import { placeStore } from "./placeStore.js";
 import { GameSwitches, parseSwitch } from "./switches.js";
 
-export type { GamesHost, GamesMsg, GamesWelcome, LeapMsg } from "./engine.js";
+export type { AddonListEntry, GamesHost, GamesMsg, GamesWelcome, LeapMsg } from "./engine.js";
 export { flushPlaceStore } from "./placeStore.js";
 
 /** Largest `addonCall` message. A move is a few dozen bytes. */
@@ -17,13 +18,17 @@ export const ADDON_CALL_MAX_BYTES = 2048;
 const envFlag = (v: string | undefined): boolean => !/^(0|false|off|no)$/i.test(v?.trim() ?? "");
 
 const addons = envFlag(process.env.COMMUNITY_GAMES_ENABLED) ? loadAddons() : new Map();
+const hasWorld = (id: string): boolean => {
+  const game = addons.get(id)?.game;
+  return !!game && isPlaceKind(game);
+};
 const switches = new GameSwitches(process.env.NODE_ENV === "production" ? "off" : "all");
 
 let games: CommunityGames | null = null;
 
-/** `inThisRoom`: whether the room is one where players may start a game at all. */
-export function createCommunityGames(host: Omit<GamesHost, "allowed">, inThisRoom: (roomId: string) => boolean): CommunityGames {
-  games = new CommunityGames({ ...host, allowed: (id, roomId) => addons.size > 0 && inThisRoom(roomId) && switches.allows(id, roomId) }, addons, new PlaceBook(placeStore));
+/** `inThisRoom`: whether the room is one where players may start such a game at all. `hasWorld`: it has a world of its own, and people come in one by one. */
+export function createCommunityGames(host: Omit<GamesHost, "allowed">, inThisRoom: (roomId: string, hasWorld: boolean) => boolean): CommunityGames {
+  games = new CommunityGames({ ...host, allowed: (id, roomId) => addons.size > 0 && inThisRoom(roomId, hasWorld(id)) && switches.allows(id, roomId) }, addons, new PlaceBook(placeStore));
   return games;
 }
 

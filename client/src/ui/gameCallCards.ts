@@ -2,15 +2,15 @@ import { t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconTexture.js";
 import { MOSQUITO_EMOJI, mosquitoAssetUrl, mosquitoNeedsTwemoji } from "./flags.js";
 
-/** An open soccer Challenge, Mosquito Tag Call, community game or wave, anchored at the player who raised it. */
+/** An open soccer Challenge, Mosquito Tag Call, community game, invite in a lobby of the Experience Hall or wave, anchored at the player who raised it. */
 export type GameCall = {
-  kind: "soccer" | "tag" | "community" | "wave";
+  kind: "soccer" | "tag" | "community" | "hall" | "wave";
   /** Player who raised it. */
   address: string;
   isSelf: boolean;
-  /** Tag Call only: Caller first, then everyone who Joined. */
+  /** Tag Call and lobby only: Caller first, then everyone who Joined. */
   party: string[];
-  /** This client already Joined the Tag Call. */
+  /** This client already Joined. */
   joined: boolean;
   /** Canvas-local pixel the tail of the card points at. */
   x: number;
@@ -28,6 +28,8 @@ export type GameCall = {
     note: string;
     noteAddress: string;
   };
+  /** `ready`: there are enough to start. */
+  hall?: { id: number; title: string; count: string; ready: boolean; full: boolean };
   /** Name of the player who waves at this one. */
   waving?: string;
 };
@@ -36,7 +38,7 @@ export type GameCallAction = "accept" | "decline" | "join" | "start" | "cancel" 
 
 export type GameCallHandler = (
   action: GameCallAction,
-  call: Pick<GameCall, "kind" | "address" | "community">
+  call: Pick<GameCall, "kind" | "address" | "community" | "hall">
 ) => void;
 
 export type GameCallButton = {
@@ -49,7 +51,7 @@ export type GameCallButton = {
 
 /** Buttons for one card. Start keeps its place while disabled so Cancel never moves. */
 export function gameCallButtons(
-  call: Pick<GameCall, "kind" | "isSelf" | "party" | "joined" | "community" | "waving">
+  call: Pick<GameCall, "kind" | "isSelf" | "party" | "joined" | "community" | "hall" | "waving">
 ): GameCallButton[] {
   if (call.kind === "wave") {
     const name = call.waving ?? "";
@@ -72,6 +74,12 @@ export function gameCallButtons(
     if (call.isSelf) return [make("cancel", "gameCall.cancel", "quiet")];
     const accept = make("accept", "gameCall.accept", "go");
     return mode === "asked" ? [accept, make("decline", "games.decline", "quiet")] : [accept];
+  }
+  if (call.hall) {
+    const { title, ready, full } = call.hall;
+    const make = (action: GameCallAction, key: string, disabled: boolean): GameCallButton => ({ action, label: t(key), ariaLabel: `${title}: ${t(key)}`, tone: "go", disabled });
+    if (call.isSelf) return [make("start", "hall.invite.start", !ready)];
+    return call.joined ? [] : [make("join", "hall.invite.join", full)];
   }
   const soccer = call.kind === "soccer";
   if (call.isSelf) {
@@ -123,6 +131,8 @@ const hangs = (call: GameCall): boolean => call.community?.mode === "watch" || c
 type Card = { el: HTMLDivElement; sig: string; half: number; height: number };
 
 export const WAVE_EMOJI = "👋";
+/** A card is no wider than for this many of them. */
+const PARTY_FACES = 5;
 
 /** Space between a card and the side of the screen, or the bars and buttons there. */
 const EDGE = 6;
@@ -177,7 +187,7 @@ export class GameCallCards {
         card = { el, sig: "", half: 0, height: 0 };
         this.cards.set(key, card);
       }
-      const sig = `${call.isSelf}|${call.joined}|${call.party.join(",")}|${call.community?.mode}|${call.community?.note}`;
+      const sig = `${call.isSelf}|${call.joined}|${call.party.join(",")}|${call.community?.mode}|${call.community?.note}|${call.hall?.count}`;
       if (card.sig !== sig) {
         card.sig = sig;
         this.fill(card.el, call);
@@ -205,13 +215,15 @@ export class GameCallCards {
     const hud = this.root.parentElement;
     const own = this.root.getBoundingClientRect();
     const seen = (query: string): DOMRect | null => {
-      const r = hud?.querySelector(query)?.getBoundingClientRect();
-      return r && r.width > 0 && r.height > 0 ? r : null;
+      const el = hud?.querySelector(query);
+      const r = el?.getBoundingClientRect();
+      // In a lobby of the Experience Hall the bars are still there, but not on screen.
+      return el && r && r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" ? r : null;
     };
     const tools = seen(".player-menu__tools");
     this.room = {
       width: own.width,
-      top: (seen(".hud-top-wrap")?.bottom ?? own.top) - own.top,
+      top: ((seen(".hud-top-wrap") ?? seen(".cwx-task"))?.bottom ?? own.top) - own.top,
       bottom: (seen(".hud-bar")?.top ?? own.bottom) - own.top,
       corner: tools && { left: tools.left - own.left, top: tools.top - own.top },
     };
@@ -233,15 +245,17 @@ export class GameCallCards {
       img.alt = "";
       icon.appendChild(img);
     } else {
-      icon.textContent = call.community?.icon ?? { tag: MOSQUITO_EMOJI, wave: WAVE_EMOJI, soccer: "⚽", community: "" }[call.kind];
+      icon.textContent = call.community?.icon ?? { tag: MOSQUITO_EMOJI, wave: WAVE_EMOJI, soccer: "⚽", community: "", hall: "" }[call.kind];
     }
     const title = document.createElement("span");
     title.className = "game-call__title";
     title.textContent = call.waving ?? call.community?.title ?? t(call.kind === "tag" ? "mosquitoTag.name" : "gameCall.soccer");
     head.append(icon, title);
-    body.appendChild(head);
+    // In a lobby everybody knows what it is for.
+    if (!call.hall) body.appendChild(head);
 
     if (call.kind === "tag") body.appendChild(this.partyRow(call.party));
+    if (call.hall) body.appendChild(this.partyRow(call.party.slice(0, PARTY_FACES), call.hall.count));
     if (call.community?.note) body.appendChild(this.partyRow([call.community.noteAddress].filter(Boolean), call.community.note));
 
     const buttons = gameCallButtons(call);

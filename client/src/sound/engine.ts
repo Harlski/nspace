@@ -165,6 +165,12 @@ export class SoundEngine {
     return this.ctx.currentTime - this.clockZero;
   }
 
+  /** Where a game can put sounds of its own: as loud as all other effects. */
+  desk(): { ctx: AudioContext; out: AudioNode } | null {
+    const { ctx, effectsGain } = this;
+    return ctx && effectsGain && this.effectsAudible() ? { ctx, out: effectsGain } : null;
+  }
+
   /** `delayMs`: for something that touches down a moment later. */
   async play(id: ClipId, opts: { gain?: number; rate?: number; delayMs?: number } = {}): Promise<void> {
     const { ctx, effectsGain } = this;

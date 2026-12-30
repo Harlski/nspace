@@ -2,16 +2,21 @@
 import "./openConnected.js";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import type { WebSocket } from "ws";
 import { patchAdminRuntimeSettings } from "../src/adminRuntimeSettingsStore.js";
 import { ADMIN_ADDRESSES } from "../src/config.js";
 import { SIDE, colorCall } from "../src/hall/colorCall.js";
-import { HALL_GAMES } from "../src/hall/catalog.js";
+import { HALL_GAMES, hallGameSwitch } from "../src/hall/catalog.js";
 import { EXPERIENCE_HALL_ROOM_ID, HALL_DOORWAYS, HALL_EXIT, hallWith } from "../src/hall/rooms.js";
-import type { HallMessage } from "../src/hall/wire.js";
+import type { HallMessage, HallRun } from "../src/hall/wire.js";
+import { getRecordedSegment } from "../../analytics-service/src/replay/recording.js";
+import { withNews, type Kept, type State } from "../src/hall/shared/news.js";
 import { CHAMBER_ROOM_ID } from "../src/roomLayouts.js";
-import { addClient, connectedFeaturesChanged, liveRoomIds, resolveResumeLogin, startRoomTick } from "../src/rooms.js";
+import { addClient, connectedFeaturesChanged, liveRoomIds, resolveResumeLogin, roomRecorder, startRoomTick } from "../src/rooms.js";
 
 test.after(() => void setTimeout(() => process.exit(), 100));
 
@@ -135,6 +140,41 @@ test("alone: into a room of its own, off the floor, and back to the same tile", 
   ada.close();
 });
 
+test("what is played in the hall is kept for session replay, although rooms are not recorded", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hall-recorded-"));
+  process.env.EVENT_LOG_DIR = dir;
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  patchAdminRuntimeSettings({ roomRecordingEnabled: false, [hallGameSwitch("crossfire")]: "on" });
+  const fay = player(8);
+  assert.equal(roomRecorder.isRecording(CHAMBER_ROOM_ID), false);
+  await fay.say({ ...PLAY, game: "crossfire", mode: "alone" }, 60);
+  const { room } = fay;
+  assert.match(room, /^xp-/);
+  assert.ok(roomRecorder.isRecording(room));
+  await fay.say({ type: "hall", op: "ready" });
+  await fay.until(() => fay.hall("run")!.run!.phase === "go");
+  await fay.say({ type: "hall", op: "act", a: "hop", d: 0, n: 1 }, 400);
+  const during = Date.now();
+  const mine = fay.hall("run")!.run!;
+  await fay.say({ type: "hall", op: "leave" }, 60);
+  fay.close();
+  assert.equal(roomRecorder.isRecording(room), false);
+  await roomRecorder.closeAll();
+  assert.deepEqual(fs.readdirSync(path.join(dir, "recordings")).flatMap((d) => fs.readdirSync(path.join(dir, "recordings", d)).map((f) => f.split("~")[0])), [room], "and only that");
+  const seg = (await getRecordedSegment(room, during))!;
+  let is: State<HallRun> | null = null;
+  const phases = new Set<string>();
+  for (const [at, m] of seg.shown as unknown as Array<[number, Kept<HallRun>]>) {
+    if (at > during || !/^hall(Run|News)$/.test(m.type)) continue;
+    if (m.type === "hallRun") is = m;
+    else if (m.type === "hallNews") is = withNews(is, m.news) as State<HallRun>;
+    phases.add(is!.run.phase);
+  }
+  assert.deepEqual([...phases], ["gather", "ready", "go"], "from the first moment");
+  assert.deepEqual([is!.run.id, (is!.run.view as unknown as { who: unknown }).who], [mine.id, (mine.view as unknown as { who: unknown }).who]);
+  assert.ok(JSON.stringify(is!.run.view).includes(fay.address));
+});
+
 test("a lost connection leads back into the run, and later to where they were", async () => {
   const bob = player(3);
   await bob.say({ ...PLAY, mode: "alone" }, 60);
@@ -215,7 +255,7 @@ test("a game that breaks sends its players back, and the world goes on", async (
 test("nothing in the hall stands in the way, and only a doorway that is open has lamps", () => {
   const open = hallWith(new Set(HALL_GAMES.map((g) => g.id)));
   const taken = new Set(open.blocks.map((b) => `${b.x},${b.z}`));
-  for (const t of [open.spawn, HALL_EXIT, ...HALL_DOORWAYS.flatMap((d) => [d.at, d.front, ...[1, 2, 3].map((z) => ({ x: d.at.x, z }))])]) {
+  for (const t of [open.spawn, HALL_EXIT, ...HALL_DOORWAYS.flatMap((d) => [d.at, d.front, ...[2, 3].map((k) => ({ x: d.at.x + k * (d.front.x - d.at.x), z: d.at.z + k * (d.front.z - d.at.z) }))])]) {
     assert.ok(!taken.has(`${t.x},${t.z}`), `${t.x},${t.z}`);
   }
   const lamps = (l: typeof open): number => l.blocks.filter((b) => b.y === 2).length;
@@ -234,19 +274,19 @@ test("the hall is a room to walk into, nobody builds there, and closing it empti
   await cat.walk(doorways[0]!.at);
   assert.ok((cat.last("welcome")!.doors as Array<{ x: number; z: number }>).some((d) => d.x === HALL_EXIT.x && d.z === HALL_EXIT.z));
 
-  // Its game for admins only: others have nothing to play here, and for the admin the doorway is wall.
+  // Its games for admins only: others have nothing to play here, and for the admin the doorways are wall.
   const admin = new Player([...ADMIN_ADDRESSES][0]!, EXPERIENCE_HALL_ROOM_ID);
   const switchTo = async (mode: "admin" | "on"): Promise<void> => {
-    patchAdminRuntimeSettings({ "hall:color-call": mode });
+    patchAdminRuntimeSettings(Object.fromEntries(HALL_GAMES.map((g) => [hallGameSwitch(g.id), mode])));
     connectedFeaturesChanged();
     await wait(40);
   };
   const isWall = (): boolean => (admin.last("obstacles")!.tiles as Array<{ x: number; z: number }>).some((o) => o.x === doorways[0]!.at.x && o.z === doorways[0]!.at.z);
   await switchTo("admin");
   assert.deepEqual([cat.room, cat.last("connectedFeatures")!.hall], [CHAMBER_ROOM_ID, false]);
-  assert.deepEqual([admin.room, isWall(), admin.hall("games")!.games.length, admin.hall("games")!.doorways], [EXPERIENCE_HALL_ROOM_ID, true, 1, []]);
+  assert.deepEqual([admin.room, isWall(), admin.hall("games")!.games.length, admin.hall("games")!.doorways], [EXPERIENCE_HALL_ROOM_ID, true, HALL_GAMES.length, []]);
   await switchTo("on");
-  assert.deepEqual([isWall(), admin.hall("games")!.doorways], [false, doorways]);
+  assert.deepEqual([isWall(), admin.hall("games")!.doorways], [false, HALL_DOORWAYS.map(({ game, at, front }) => ({ game, at, front }))]);
   admin.close();
   await cat.say({ type: "joinRoom", roomId: EXPERIENCE_HALL_ROOM_ID }, 80);
   assert.equal(cat.room, EXPERIENCE_HALL_ROOM_ID);

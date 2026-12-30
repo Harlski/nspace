@@ -1,3 +1,4 @@
+import { isHallRunRoom } from "../../connected/hallTypes.js";
 import { $, el } from "../dom.js";
 import { field, openPanel, RangeField } from "../panel.js";
 import type { Person } from "../people.js";
@@ -49,14 +50,14 @@ export function openClipPanel(w: Watching, title: string): void {
   const drawWords = (): void => {
     const g = words.getContext("2d")!;
     g.clearRect(0, 0, words.width, words.height);
-    drawTitle(g, text.value);
+    drawTitle(g, text.value, isHallRunRoom(timeline.partAt(w.time())?.roomId ?? ""));
   };
 
   // --- controls
   const text = el("input", { maxLength: 90, value: title, oninput: drawWords });
   const range = new RangeField({ t0: timeline.start, t1: timeline.end }, { start: timeline.start, now: w.time, seek: w.seek, maxMs: MAX_MS });
   const move = el("select", { onchange: () => (camera.move = move.value as Move) }, ...Object.entries(MOVES).map(([value, name]) => el("option", { value, textContent: name })));
-  const faster = el("select", { onchange: () => w.setSpeed((speed = Number(faster.value))) }, ...[1, 2, 4, 8].map((n) => el("option", { value: String(n), textContent: `${n}×` })));
+  const faster = el("select", { onchange: () => w.setSpeed((speed = Number(faster.value))) }, ...[0.25, 0.5, 1, 2, 4, 8].map((n) => el("option", { value: String(n), textContent: `${n}×`, selected: n === 1 })));
   const follow = el("input", { type: "checkbox", checked: following, onchange: () => stage.setFollow(follow.checked) });
   const agreed = el("input", { type: "checkbox", checked: true, onchange: () => disguise.setShowAgreed(agreed.checked) });
   const agreedText = el("span", {});

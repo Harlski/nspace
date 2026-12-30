@@ -3,6 +3,7 @@ import path from "node:path";
 import { bufferedRows } from "./jsonFileCache.js";
 import { checkStoreFile } from "./storeGuard.js";
 import { DATA_FOLDER } from "./dataFolder.js";
+import { isArcadeGuest } from "./guests/ids.js";
 
 const STORE_FILE = process.env.PLAYER_LAST_SESSION_STORE_FILE
   ? path.resolve(process.env.PLAYER_LAST_SESSION_STORE_FILE)
@@ -55,6 +56,10 @@ const store = bufferedRows<PlayerLastSession>(
   (sessions) => writeStore({ sessions })
 );
 
+/** Guests of the Arcade come once and by the hundred: only for a lost connection, and not in the file. */
+const guests = new Map<string, PlayerLastSession>();
+const GUESTS_KEPT = 500;
+
 export function flushPlayerLastSessionSync(): void {
   store.flush();
 }
@@ -64,7 +69,7 @@ export function getPlayerLastSession(
 ): PlayerLastSession | null {
   const key = normalizedAddress.trim().toUpperCase();
   if (!key) return null;
-  const row = store.all()[key];
+  const row = isArcadeGuest(key) ? guests.get(key) : store.all()[key];
   if (!row || typeof row !== "object") return null;
   const roomId = String(row.roomId ?? "").trim();
   const x = Number(row.x);
@@ -110,11 +115,18 @@ export function setPlayerLastSession(
     typeof session.y === "number" && Number.isFinite(session.y)
       ? session.y
       : undefined;
-  store.set(key, {
+  const row = {
     roomId,
     x,
     z,
     ...(y !== undefined ? { y } : {}),
     disconnectedAt: session.disconnectedAt ?? Date.now(),
-  });
+  };
+  if (!isArcadeGuest(key)) return store.set(key, row);
+  guests.delete(key);
+  guests.set(key, row);
+  for (const oldest of guests.keys()) {
+    if (guests.size <= GUESTS_KEPT) break;
+    guests.delete(oldest);
+  }
 }

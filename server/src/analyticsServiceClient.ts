@@ -217,6 +217,8 @@ export type ActivityDigest = {
   uniquePlayers: number;
   newPlayers: number;
   guestPlayers: number;
+  /** Missing from a sidecar of an older version. */
+  arcadeGuests?: number;
   nimiqPayPlayers: number;
   activePlayMsTotal: number;
   nimEarnedLuna: string;

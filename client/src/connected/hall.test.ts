@@ -4,16 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import * as server from "../../../server/src/hall/colorCall.js";
 import { HALL_GAMES } from "../../../server/src/hall/catalog.js";
-import { EXPERIENCE_HALL_ROOM_ID as SERVER_HALL, hallRunRoomId } from "../../../server/src/hall/rooms.js";
-import type { HallMessage as ServerHallMessage } from "../../../server/src/hall/wire.js";
+import { EXPERIENCE_HALL_ROOM_ID as SERVER_HALL, hallRunRoomId, lobbyFloor, standOf } from "../../../server/src/hall/rooms.js";
+import { HALL_CHEERS as SERVER_CHEERS, type HallMessage as ServerHallMessage } from "../../../server/src/hall/wire.js";
 import en from "../../../packages/i18n/src/locales/en.json";
 import type { Game } from "../game/Game.js";
 import type { ServerMessage } from "../net/ws.js";
 import { closeWindows } from "../ui/oneWindow.js";
-import { createHall } from "./hall.js";
-import { SIDE, cracked, halfOf } from "./hallColorCall.js";
+import { LOBBY_AREA, createHall } from "./hall.js";
+import { GAMES } from "./hallGames.js";
+import { SIDE, STAND, cracked, halfOf } from "./hallColorCall.js";
+import { endingOf } from "./hallOver.js";
 import { COLORS } from "./hallColorCallDraw.js";
-import { EXPERIENCE_HALL_ROOM_ID, GAME_COLORS, HALL_MODES, isHallRunRoom, type HallCard, type HallMessage, type HallResultRow, type HallRun } from "./hallTypes.js";
+import { EXPERIENCE_HALL_ROOM_ID, GAME_COLORS, HALL_CHEERS, HALL_MODES, isHallRunRoom, type HallCard, type HallInvite, type HallLobby, type HallMessage, type HallResultRow, type HallRun } from "./hallTypes.js";
 
 vi.mock("@nspace/i18n", () => ({
   t: (k: string, v?: object) => (v ? `${k} ${JSON.stringify(v)}` : k),
@@ -22,7 +24,7 @@ vi.mock("@nspace/i18n", () => ({
 
 const cells = (c = "n"): string => c.repeat(SIDE * SIDE);
 const card = (more: Partial<HallCard> = {}): HallCard => ({
-  id: "color-call", waiting: 0, startsInMs: null, playing: 0, min: 2, max: 8, best: null, today: null, wins: null, dailyDone: false, leader: null, ...more,
+  id: "color-call", waiting: 0, playing: 0, min: 2, max: 8, best: null, today: null, wins: null, dailyDone: false, leader: null, ...more,
 });
 const run = (more: Partial<HallRun> = {}, view: Partial<HallRun["view"]> = {}): HallRun => ({
   id: 1, game: "color-call", mode: "together", phase: "go", leftMs: 0,
@@ -30,6 +32,11 @@ const run = (more: Partial<HallRun> = {}, view: Partial<HallRun["view"]> = {}): 
   view: { round: 1, kind: "call", step: "move", leftMs: 3000, totalMs: 3000, call: 1, cells: cells("1"), fell: [], again: false, ...view },
   ...more,
 });
+/** The floor of a lobby while nobody plays on it. */
+const bare = (more: Partial<HallRun> = {}): HallRun => run({ id: 0, phase: "choose", players: [], watching: true, ...more }, { cells: cells() });
+const invite = (...players: string[]): HallInvite => ({ id: 5, players: players.map((a) => ({ address: a, name: a.toLowerCase() })), joined: players.includes("ADA"), mine: players[0] === "ADA" });
+const lobby = (more: Partial<HallLobby> = {}): { kind: "lobby"; lobby: HallLobby } => ({ kind: "lobby", lobby: { game: "color-call", min: 2, max: 8, invites: [], runs: [], ...more } });
+const results = { dropped: false, record: false, trail: [], standing: null };
 
 const row = (address: string, more: Partial<HallResultRow> = {}): HallResultRow => ({ address, name: address, place: 1, points: 0, left: false, me: address === "ADA", steps: 0, tile: null, ...more });
 
@@ -47,8 +54,9 @@ function setup() {
   }));
   const game = {
     getRoomId: () => room, getSelfPosition: () => ({ ...tile, y: 0 }), isRoomHeld: () => false, isRoomChangePending: () => false,
-    requestRenderFor: vi.fn(), overlayView: () => ({ scene, bufferHeight: 900, camera: { top: 9, bottom: -9, zoom: 1 }, requestAmbientFrame }), setWalkHeld: vi.fn(), setStageView: vi.fn(),
+    requestRenderFor: vi.fn(), overlayView: () => ({ scene, bufferHeight: 900, camera: { top: 9, bottom: -9, zoom: 1 }, requestAmbientFrame }), setWalkHeld: vi.fn(), forgetWalkGoal: vi.fn(), walkToTile: vi.fn((_x: number, _z: number) => true), getWalkGoal: () => null, setDoors: vi.fn((_: unknown) => {}), setStageView: vi.fn(),
     getAvatarIdenticonSprite: (a: string) => bodies.get(a) ?? null, avatarIdenticonDiameter: () => 1, getWorldScreenPosition: () => null,
+    playerCardAnchor: (a: string) => (bodies.has(a) ? { x: 100, y: 50 } : null),
   };
   const sent: Array<Record<string, unknown>> = [];
   const host = {
@@ -57,9 +65,9 @@ function setup() {
     toast: vi.fn(), join: vi.fn(), follow: vi.fn(), opened: vi.fn(), closed: vi.fn(), playerMade: vi.fn(), cue: vi.fn(), countIn: vi.fn(),
     outOf: vi.fn(), covered: vi.fn(() => false),
   };
-  const ui = createHall(host);
+  const ui = (hall = createHall(host));
   const get = (m: object): void => ui.receive({ type: "hall", ...m } as ServerMessage);
-  const games = (more: Partial<HallCard> = {}): void => get({ kind: "games", games: [card(more)], dayEndsInMs: 3_600_000, doorways: [{ game: "color-call", at: { x: 0, z: 0 } }] });
+  const games = (more: Partial<HallCard> = {}): void => get({ kind: "games", games: [card(more)], dayEndsInMs: 3_600_000, doorways: [{ game: "color-call", at: { x: 0, z: 0 }, front: { x: 0, z: 1 } }] });
   return {
     ui, game, host, sent, get, games, bodies, scene, requestAmbientFrame,
     ops: () => sent.map((m) => m["op"]),
@@ -80,10 +88,16 @@ function setup() {
 }
 
 beforeEach(() => {
+  // They know the games already. What happens before the first time has a test of its own.
+  localStorage.setItem("nspace_hall_known", JSON.stringify(HALL_GAMES.map((g) => g.id)));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
 });
+/** What a test leaves open would hear the keys of the next one. */
+let hall: ReturnType<typeof createHall> | null = null;
 afterEach(() => {
+  hall?.dispose();
+  hall = null;
   closeWindows();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -93,6 +107,9 @@ describe("what both sides have to agree on", () => {
   it("is the same", () => {
     expect([SIDE, [...COLORS]]).toEqual([server.SIDE, [...server.COLORS]]);
     expect(EXPERIENCE_HALL_ROOM_ID).toBe(SERVER_HALL);
+    expect(HALL_CHEERS).toEqual(SERVER_CHEERS);
+    expect(LOBBY_AREA).toEqual(lobbyFloor(0).bounds);
+    expect(Math.min(...standOf(server.colorCall.layout(true)).map((s) => Math.min(s.x, s.z)))).toBe(-STAND);
     expect(isHallRunRoom(hallRunRoomId("a1"))).toBe(true);
     for (const g of HALL_GAMES) expect(Number.parseInt(GAME_COLORS[g.id].slice(1), 16)).toBe(g.rgb);
     // Checked by the compiler: a message of the server is one that the client understands, and back.
@@ -107,9 +124,11 @@ describe("what both sides have to agree on", () => {
     const texts = [
       ...notes.map((n) => `hall.note.${n}`),
       ...HALL_MODES.flatMap((m) => [`hall.mode.${m}`, `hall.board.${m}`]),
-      ...HALL_GAMES.flatMap((g) => [`hall.game.${g.id}`, `hall.about.${g.id}`]),
+      ...HALL_GAMES.flatMap((g) => [`hall.game.${g.id}`, `hall.about.${g.id}`, ...[1, 2, 3].flatMap((n) => [`hall.how.${g.id}.${n}`, ...(GAMES[g.id].info.together ? [`hall.how.${g.id}.together.${n}`] : [])])]),
+      ...["walk", "push", "point"].flatMap((k) => [`hall.how.${k}.keys`, `hall.how.${k}.touch`]),
       ...COLORS.map((_, i) => `hall.cc.color.${i}`),
-      ...["call", "memory", "cracks", "luck"].map((k) => `hall.cc.next.${k}`),
+      ...["call", "memory", "cracks"].map((k) => `hall.cc.next.${k}`),
+      ...["wait", "look", "safe"].map((k) => `hall.cc.cracks.${k}`),
     ];
     expect(texts.filter((k) => !(k in en))).toEqual([]);
   });
@@ -136,7 +155,7 @@ describe("choosing a game", () => {
     expect(ops()).toEqual(["look", "away"]);
   });
 
-  it("starts alone, the challenge of the day, or a line", () => {
+  it("starts alone, the challenge of the day, or goes to the others", () => {
     const { ui, games, press, sent, has } = setup();
     ui.open();
     games();
@@ -144,16 +163,54 @@ describe("choosing a game", () => {
     press("play");
     expect(sent.at(-1)).toMatchObject({ op: "play", game: "color-call", mode: "alone" });
     press("mode-daily");
+    press("play");
+    expect(has("go"), "there is only one try, so it asks first").toBe(true);
+    press("close");
     games({ dailyDone: true });
     expect(document.querySelector<HTMLButtonElement>('[data-id="play"]')!.disabled).toBe(true);
     press("mode-together");
+    expect(document.querySelector('[data-id="play"]')!.textContent).toBe("hall.invite.ask");
+    games({ waiting: 2 });
+    expect(document.querySelector('[data-id="play"]')!.textContent).toBe("hall.invite.join");
     press("play");
     expect(sent.filter((m) => m["op"] === "play").at(-1)).toMatchObject({ mode: "together" });
     expect(has("play"), "the window made room").toBe(false);
   });
 
-  it("shows how a game goes instead of telling it, also to those who wait", () => {
-    const { ui, games, press, get } = setup();
+  it("says how a game goes before the first time, and then not again", () => {
+    localStorage.clear();
+    const { ui, games, press, sent, text, has } = setup();
+    ui.open();
+    games();
+    press("game-color-call");
+    press("play");
+    expect(sent.some((m) => m["op"] === "play"), "not yet").toBe(false);
+    expect(text(".cwx-info li").split("|")).toEqual([1, 2, 3].map((n) => `hall.how.color-call.${n}`));
+    press("go");
+    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "alone" });
+    expect(has("go")).toBe(false);
+    press("play");
+    expect(has("go"), "they know it now").toBe(false);
+    expect(sent.filter((m) => m["op"] === "play")).toHaveLength(2);
+  });
+
+  it("answers Enter while it says how a game goes, and the room behind it hears nothing", () => {
+    localStorage.clear();
+    const { ui, games, press, sent } = setup();
+    const heard = vi.fn();
+    window.addEventListener("keydown", heard);
+    ui.open();
+    games();
+    press("game-color-call");
+    press("play");
+    for (const code of ["KeyW", "Enter"]) document.body.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true, cancelable: true }));
+    window.removeEventListener("keydown", heard);
+    expect(sent.at(-1)).toMatchObject({ op: "play" });
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("shows how a game goes instead of telling it", () => {
+    const { ui, games, press } = setup();
     const label = (): Array<string | null> => [...document.querySelectorAll(".cwx-demo:not([aria-hidden])")].map((e) => e.getAttribute("aria-label"));
     ui.open();
     games();
@@ -162,15 +219,12 @@ describe("choosing a game", () => {
     const picture = document.querySelector(".cwx-win button.cwx-demo");
     games({ playing: 3 });
     expect(document.querySelector(".cwx-win button.cwx-demo"), "goes on where it was").toBe(picture);
-    ui.close();
-    get({ kind: "line", line: { game: "color-call", names: ["Ada"], min: 2, max: 8, startsInMs: null, joined: true } });
-    expect(document.querySelector(".cwc-chip .cwx-demo")).not.toBeNull();
   });
 
   it("goes straight to the others when somebody waits", () => {
     const { ui, games, press, text } = setup();
     ui.open();
-    games({ waiting: 1, startsInMs: null });
+    games({ waiting: 1 });
     press("game-color-call");
     expect(text('[aria-selected="true"]')).toBe("hall.mode.together");
   });
@@ -190,6 +244,21 @@ describe("choosing a game", () => {
     expect(host.opened).toHaveBeenCalledTimes(1);
   });
 
+  it("opens again when they click the door they stand in", () => {
+    const { ui, games, goTo, stand, has, game } = setup();
+    goTo(EXPERIENCE_HALL_ROOM_ID);
+    games();
+    stand(0, 0);
+    ui.frame(0);
+    ui.close();
+    const doors = game.setDoors.mock.lastCall![0] as { here(): void };
+    doors.here();
+    expect(has("play")).toBe(true);
+    goTo("chamber");
+    ui.frame(0);
+    expect(game.setDoors, "no doors anywhere else").toHaveBeenLastCalledWith(null);
+  });
+
   it("has light that moves, but not for people who ask for less motion, and none of it in other rooms", () => {
     const { ui, games, goTo, scene, requestAmbientFrame } = setup();
     const less = vi.fn(() => ({ matches: true }));
@@ -207,28 +276,186 @@ describe("choosing a game", () => {
   });
 });
 
-describe("the line", () => {
-  const line = { game: "color-call", names: ["Bob"], min: 2, max: 8, startsInMs: null, joined: false } as const;
+describe("the lobby", () => {
+  const away = { ...invite("BOB", "CY"), game: "color-call", max: 8 } as const;
+  const face = (address: string) => ({ address, name: address.toLowerCase() });
+  /** In the lobby of the game, with its floor. */
+  function inside() {
+    const s = setup();
+    s.games();
+    s.goTo("xp-1");
+    s.get(lobby());
+    s.get({ kind: "run", run: bare() });
+    s.ui.frame(0);
+    return s;
+  }
 
-  it("asks others in the room, who can say no", () => {
-    const { get, press, has, sent } = setup();
-    get({ kind: "line", line });
+  it("is known in the room they left, where everybody can come after them or say no", () => {
+    const { get, press, has, sent, text, goTo } = setup();
+    get({ kind: "invite", invite: away });
+    expect(text(".cwc-chip")).toContain('hall.invite.from {"name":"bob","game":"hall.game.color-call"}');
     press("join");
-    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "together" });
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 5 });
     press("hide");
-    get({ kind: "line", line: { ...line, names: ["Bob", "Cy"], startsInMs: 9000 } });
-    expect(has("join"), "not again for the same line").toBe(false);
-    get({ kind: "line", line: null });
-    get({ kind: "line", line });
+    get({ kind: "invite", invite: { ...away, ...invite("BOB", "CY", "DI") } });
+    expect(has("join"), "not again for the same invite").toBe(false);
+    get({ kind: "invite", invite: { ...away, id: 6 } });
     expect(has("join")).toBe(true);
+    goTo("r1");
+    expect(has("join"), "gone in another room until the server says it again").toBe(false);
   });
 
-  it("is gone in another room until the server says it again", () => {
-    const { get, goTo, has } = setup();
-    get({ kind: "line", line: { ...line, joined: true } });
-    expect(has("leaveLine")).toBe(true);
-    goTo("r1");
-    expect(has("leaveLine")).toBe(false);
+  it("lets them walk about and chat next to the ways to play", () => {
+    const { game, text, press, sent, get, has, games } = inside();
+    expect([document.body.className, text(".cwx-way strong")]).toEqual(["hud--game hud--lobby", "hall.mode.alone|hall.mode.daily|hall.mode.together2–8"]);
+    expect(game.setWalkHeld).toHaveBeenLastCalledWith(false);
+    expect(game.setStageView).toHaveBeenLastCalledWith(expect.objectContaining({ area: { minX: -STAND, maxX: 4, minZ: -STAND, maxZ: 4 } }));
+    expect(text(".cwx-alone:not([hidden])"), "there is no game yet").toBe("");
+    press("way-together");
+    expect(sent.at(-1)).toMatchObject({ op: "play", game: "color-call", mode: "together" });
+    games({ dailyDone: true, today: { points: 40, place: 2, of: 5 } });
+    const daily = document.querySelector<HTMLButtonElement>('[data-id="way-daily"]')!;
+    expect([daily.disabled, daily.textContent]).toEqual([true, expect.stringContaining('hall.yourToday {"points":"40"}')]);
+    press("way-alone");
+    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "alone" });
+    get(lobby({ invites: [invite("BOB")] }));
+    expect(has("way-together"), "there is an invite already").toBe(false);
+  });
+
+  it("asks a guest to sign in for what takes an account, and lets them come along where they may", () => {
+    const signIn = vi.fn();
+    const s = setup();
+    hall?.dispose();
+    hall = null;
+    const ui = createHall({ ...s.host, signIn });
+    try {
+      const get = (m: object): void => ui.receive({ type: "hall", ...m } as ServerMessage);
+      get({ kind: "games", games: [card()], dayEndsInMs: 3_600_000, doorways: [] });
+      s.goTo("xp-1");
+      ui.receive({ type: "welcome", roomId: "xp-1" } as ServerMessage);
+      get(lobby());
+      get({ kind: "run", run: bare() });
+      ui.frame(0);
+      expect(s.text(".cwx-way.is-locked strong")).toBe("hall.mode.daily|hall.mode.together");
+      s.press("way-daily");
+      s.press("way-together");
+      expect([signIn.mock.calls.length, s.ops()]).toEqual([2, expect.not.arrayContaining(["play"])]);
+      localStorage.setItem("nspace_guest_bests_v1", '{"color-call":300}');
+      s.press("way-alone");
+      expect(s.sent.at(-1), "the server is told what there is to beat").toMatchObject({ op: "play", mode: "alone", best: 300 });
+      get(lobby({ invites: [{ ...invite("BOB"), guests: true }] }));
+      expect([s.text(".cwx-lobby__guests"), s.has("join")], "to them it is just a game").toEqual(["", true]);
+    } finally {
+      ui.dispose();
+    }
+  });
+
+  it("keeps games with guests apart, and lets whoever invites open theirs", () => {
+    const { get, text, sent } = inside();
+    get(lobby({ guests: true, invites: [{ ...invite("BOB"), guests: true }, { ...invite("CY"), id: 6 }] }));
+    expect(text(".cwx-lobby__guests")).toBe("hall.guests");
+    const order = [...document.querySelectorAll(".cwx-invite, .cwx-lobby__guests")].map((e) => (e.matches("h3") ? "guests" : e.textContent!.includes("cy") ? "cy" : "bob"));
+    expect(order).toEqual(["cy", "guests", "bob"]);
+    get(lobby({ guests: true, invites: [invite("ADA")] }));
+    const box = document.querySelector<HTMLInputElement>(".cwx-in__guests input")!;
+    expect(box.checked, "nobody has said yes yet").toBe(false);
+    box.click();
+    expect(sent.at(-1)).toMatchObject({ op: "guests", on: true });
+    get(lobby({ invites: [invite("ADA")] }));
+    expect(document.querySelector(".cwx-in__guests"), "not while guests cannot play at all").toBeNull();
+  });
+
+  it("says how a game goes to whoever joins as well, until the game begins, and once more where it goes differently with others", () => {
+    localStorage.setItem("nspace_hall_known", JSON.stringify(["hidden-path"]));
+    const { ui, get, sent, text } = inside();
+    get(lobby({ game: "hidden-path", invites: [invite("BOB")] }));
+    ui.called("join", 5);
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 5 });
+    // The server answers that they are in it, and that there is no run yet.
+    get(lobby({ game: "hidden-path", invites: [invite("BOB", "ADA")] }));
+    get({ kind: "run", run: null });
+    expect(text(".cwx-info:not([hidden]) li").split("|")).toEqual([1, 2, 3].map((n) => `hall.how.hidden-path.together.${n}`));
+    get({ kind: "run", run: run({ phase: "ready" }) });
+    expect(text(".cwx-info:not([hidden]) li")).toBe("");
+  });
+
+  it("shows an invite over the head of whoever raised it, and who is in", () => {
+    const { ui, get, text, press, sent, has } = inside();
+    get(lobby({ invites: [invite("BOB", "CY")] }));
+    expect(ui.calls()).toEqual([expect.objectContaining({ kind: "hall", address: "BOB", isSelf: false, joined: false, party: ["BOB", "CY"], x: 100, hall: expect.objectContaining({ id: 5, ready: true, full: false }) })]);
+    ui.called("join", 5);
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 5 });
+    const join = document.querySelector('.cwx-invite [data-id="join"]');
+    get(lobby({ invites: [invite("BOB", "CY", "DI")] }));
+    expect(document.querySelector('.cwx-invite [data-id="join"]'), "a press on it does not get lost").toBe(join);
+
+    get(lobby({ invites: [invite("BOB", "ADA")] }));
+    expect([text(".cwx-in__people li"), has("start"), has("way-alone")]).toEqual(["bob|ada", false, false]);
+    expect(text(".cwx-in .cwx-live")).toContain('hall.invite.owner {"name":"bob"}');
+    press("quit");
+    expect(sent.at(-1)).toMatchObject({ op: "quit" });
+
+    // Bob has gone: now it is theirs, and it takes one more.
+    get(lobby({ invites: [invite("ADA")] }));
+    const start = document.querySelector<HTMLButtonElement>('[data-id="start"]')!;
+    expect([start.disabled, text(".cwx-in .cwx-live"), document.querySelectorAll(".cwx-in .is-free").length]).toEqual([true, expect.stringContaining('hall.invite.more {"n":1}'), 1]);
+    get(lobby({ invites: [invite("ADA", "CY")] }));
+    expect([document.querySelector('[data-id="start"]'), start.disabled]).toEqual([start, false]);
+    expect(text(".cwx-in .cwx-live")).toContain("hall.invite.you");
+    press("start");
+    expect(sent.at(-1)).toMatchObject({ op: "start" });
+  });
+
+  it("is where a game of others is watched and cheered for, and says who won", () => {
+    const { ui, get, text, press, sent, game, has } = inside();
+    const others = [{ address: "BOB", name: "Bob", me: false, out: false, points: 0, gained: 0 }, { address: "CY", name: "Cy", me: false, out: false, points: 0, gained: 0 }];
+    get({ kind: "run", run: run({ watching: true, players: others }) });
+    ui.frame(0);
+    expect([text(".cwx-task"), document.body.className, has("way-alone")]).toEqual([expect.stringContaining("hall.cc.color.1"), "hud--game hud--lobby", true]);
+    expect(game.setWalkHeld).toHaveBeenLastCalledWith(false);
+    expect(ui.playing()).toBe(false);
+    press("cheer-1");
+    press("cheer-1");
+    expect(sent.filter((m) => m["op"] === "cheer")).toEqual([{ type: "hall", op: "cheer", cheer: 1 }]);
+    get({ kind: "run", run: run({ watching: true, phase: "over", players: others, results: { ...results, rows: [row("BOB"), row("CY", { place: 2 })] } }) });
+    expect([text(".cwx-task"), document.querySelector<HTMLElement>(".cwx-over")!.hidden]).toEqual(['hall.won {"name":"BOB"}', true]);
+    get({ kind: "run", run: bare() });
+    expect(text(".cwx-alone:not([hidden])")).toBe("");
+  });
+
+  it("takes in whoever is out while the others go on", () => {
+    const { ui, get, text, has, game } = inside();
+    get({ kind: "run", run: run() });
+    ui.frame(0);
+    expect([document.body.className, has("cheer-0"), ui.playing()]).toEqual(["hud--game", false, true]);
+    const [ada, bob] = run().players;
+    const cy = { ...bob!, address: "CY" };
+    get({ kind: "run", run: run({ players: [{ ...ada!, out: true }, bob!, cy] }) });
+    ui.frame(0);
+    expect([document.body.className, has("cheer-0"), has("way-alone")], "there is nothing to choose until it is over").toEqual(["hud--game hud--lobby", true, false]);
+    expect(text(".cwx-task")).toContain("hall.cc.color.1");
+    expect(game.setStageView).toHaveBeenLastCalledWith(expect.objectContaining({ area: expect.objectContaining({ minX: -STAND }) }));
+  });
+
+  it("lets those who play see who cheers, but not too much of it", () => {
+    const { ui, get, goTo } = setup();
+    goTo("xp-1");
+    get({ kind: "run", run: run() });
+    ui.frame(0);
+    for (let i = 0; i < 20; i++) get({ kind: "cheer", cheer: 2, ...face("BOB") });
+    get({ kind: "cheer", cheer: 99, ...face("BOB") });
+    const seen = [...document.querySelectorAll(".cwx-rain > span")];
+    expect([seen.length < 10, seen[0]!.textContent, !!seen[0]!.querySelector("img")]).toEqual([true, HALL_CHEERS[2], true]);
+  });
+
+  it("lists games in worlds of their own to watch, and leads back from there", () => {
+    const { ui, get, goTo, games, press, sent } = setup();
+    games();
+    goTo("xp-1");
+    get(lobby({ game: "crossfire", runs: [{ id: 9, players: [face("BOB"), face("CY")] }] }));
+    ui.frame(0);
+    press("watch");
+    expect(sent.at(-1)).toMatchObject({ op: "watch", id: 9 });
   });
 });
 
@@ -244,32 +471,113 @@ describe("a run", () => {
   });
 
   it("shows the colors, asks for one, and nobody walks while the floor falls", () => {
-    const { ui, get, goTo, text, game, host, bodies } = setup();
+    const { ui, get, goTo, text, game, bodies } = setup();
     goTo("xp-1");
-    const ask = (): HTMLElement => document.querySelector<HTMLElement>(".cwx-ask")!;
     get({ kind: "run", run: run({}, { step: "look", call: -1 }) });
     ui.frame(0);
-    expect([text(".cwx-task"), ask().hidden]).toEqual(["hall.cc.memory.look", true]);
+    expect(text(".cwx-task")).toBe("hall.cc.memory.look");
     get({ kind: "run", run: run({}, { cells: cells() }) });
     ui.frame(0);
-    expect([text(".cwx-task"), ask().hidden]).toEqual(["hall.cc.color.1", false]);
-    expect(ask().textContent).toContain("hall.cc.color.1");
+    expect(text(".cwx-task")).toContain("hall.cc.color.1");
+    const card = document.querySelector(".cwx-task");
+    get({ kind: "run", run: run({}, { cells: cells(), leftMs: 700 }) });
+    expect(document.querySelector(".cwx-task"), "the card stands still while it says the same").toBe(card);
     expect(game.setWalkHeld).toHaveBeenLastCalledWith(false);
-    expect(host.cue.mock.calls.map(([c]) => c)).toEqual(["call"]);
-    host.cue.mockClear();
     get({ kind: "run", run: run({}, { step: "show" }) });
-    expect(ask().hidden).toBe(true);
     expect(game.setWalkHeld).toHaveBeenLastCalledWith(true);
     get({ kind: "run", run: run({ players: [{ address: "ADA", name: "Ada", me: true, out: false, points: 120, gained: 120 }, { address: "BOB", name: "Bob", me: false, out: true, points: 0, gained: 0 }] }, { step: "drop", cells: cells("."), fell: ["BOB"] }) });
-    expect(text(".cwx-task")).toBe("+120");
+    expect([text(".cwx-task"), !!document.querySelector(".cwx-task.is-wordless canvas")]).toEqual(["+120", true]);
     expect(game.setWalkHeld).toHaveBeenLastCalledWith(true);
-    expect(host.cue.mock.calls.map(([c]) => c)).toEqual(["fall", "held"]);
     vi.spyOn(performance, "now").mockReturnValue(performance.now() + 700);
     ui.frame(0);
     expect(bodies.get("BOB")!.position.y).toBeLessThan(-1);
     expect(bodies.get("ADA")!.position.y).toBe(0);
     get({ kind: "run", run: run({}, { step: "back", cells: cells() }) });
     expect(bodies.get("BOB")!.position.y, "stands again").toBe(0.5);
+  });
+
+  it("walks with the keys, but not while the floor falls", () => {
+    const { ui, get, goTo, game } = setup();
+    goTo("xp-1");
+    get({ kind: "run", run: run({}, { cells: cells() }) });
+    ui.frame(0);
+    const press = (code: string): boolean => window.dispatchEvent(new KeyboardEvent("keydown", { code, cancelable: true }));
+    press("KeyW");
+    expect(game.walkToTile.mock.calls).toEqual([[5, 4]]);
+    get({ kind: "run", run: run({}, { step: "show" }) });
+    press("KeyW");
+    expect(game.walkToTile).toHaveBeenCalledOnce();
+  });
+
+  it("walks with the keys in the lobby and in the hall, but not behind a window", () => {
+    const { ui, get, goTo, games, game, press: click } = setup();
+    const press = (code: string): boolean => window.dispatchEvent(new KeyboardEvent("keydown", { code, cancelable: true }));
+    press("KeyW");
+    expect(game.walkToTile, "nowhere else").not.toHaveBeenCalled();
+    goTo(EXPERIENCE_HALL_ROOM_ID);
+    games();
+    ui.frame(0);
+    press("KeyW");
+    expect(game.walkToTile).toHaveBeenCalledTimes(1);
+    ui.open();
+    press("KeyW");
+    ui.close();
+    expect(game.walkToTile).toHaveBeenCalledTimes(1);
+    goTo("xp-1");
+    get(lobby());
+    get({ kind: "run", run: bare() });
+    ui.frame(0);
+    press("KeyW");
+    expect(game.walkToTile).toHaveBeenCalledTimes(2);
+    // The only try of the day begins at once, so it asks first.
+    click("way-daily");
+    press("KeyW");
+    expect(game.walkToTile).toHaveBeenCalledTimes(2);
+  });
+
+  it("says why it goes on or ends when everybody falls, and which color it was to those who watch", () => {
+    const { ui, get, goTo, text } = setup();
+    goTo("xp-1");
+    const said = (more: Partial<HallRun>, view: Partial<HallRun["view"]>): string => {
+      get({ kind: "run", run: run(more, { step: "drop", cells: cells("."), ...view }) });
+      ui.frame(0);
+      return text(".cwx-task");
+    };
+    expect(said({}, { fell: ["ADA", "BOB"], again: true })).toBe("hall.cc.again");
+    expect(said({}, { fell: ["ADA", "BOB"] })).toBe("hall.cc.allFell");
+    expect(said({}, { fell: ["ADA"] })).toBe("hall.cc.fell");
+    expect(said({ mode: "alone", players: run().players.slice(0, 1) }, { fell: ["ADA"] })).toBe("hall.cc.fell");
+    get(lobby());
+    expect(said({ watching: true, players: run().players.map((p) => ({ ...p, me: false })) }, { fell: ["ADA"] })).toBe("hall.cc.color.1");
+  });
+
+  it("says whether the own tile stays when the floor cracks, also after a step", () => {
+    const { ui, get, goTo, text, bodies } = setup();
+    goTo("xp-1");
+    const floor = cells().split("");
+    floor[40] = "x";
+    get({ kind: "run", run: run({}, { kind: "cracks", call: -1, cells: cells() }) });
+    ui.frame(0);
+    expect(text(".cwx-task")).toBe("hall.cc.cracks.wait");
+    get({ kind: "run", run: run({}, { kind: "cracks", call: -1, cells: floor.join("") }) });
+    expect(text(".cwx-task.is-bad")).toBe("hall.cc.cracks.look");
+    bodies.get("ADA")!.parent!.position.x = 1;
+    ui.frame(0);
+    expect(text(".cwx-task.is-good")).toBe("hall.cc.cracks.safe");
+  });
+
+  it("says so when a run alone had no points", () => {
+    const { ui, get, goTo, text } = setup();
+    goTo("xp-1");
+    get({ kind: "run", run: run({ mode: "alone" }) });
+    ui.frame(0);
+    get({ kind: "run", run: run({ mode: "alone", phase: "over", results: { dropped: false, record: false, trail: [], standing: null, rows: [row("ADA", { tile: 7 })] } }) });
+    expect([text(".cwx-over__head strong"), text(".cwx-over .cwx-facts")]).toEqual(["hall.over.none", 'hall.round {"n":1}']);
+  });
+
+  it("says how many islands are behind them, once there is one", () => {
+    const facts = (steps: number): readonly string[] => endingOf(run({ game: "long-run", mode: "alone", phase: "over", results: { dropped: false, record: false, trail: [], standing: null, rows: [row("ADA", { points: 60, steps })] } })).facts;
+    expect([facts(0), facts(22)]).toEqual([[], ['hall.over.islands {"n":22}']]);
   });
 
   it("shows the results, and goes again or back", async () => {
@@ -279,7 +587,7 @@ describe("a run", () => {
     ui.frame(0);
     const results = { dropped: false, record: false, trail: [1, 2], standing: { points: 3, place: 1, of: 9 }, rows: [row("ADA", { place: 1, points: 900, steps: 2 }), row("BOB", { place: 2, points: 700, left: true })] };
     get({ kind: "run", run: run({ phase: "over", results }) });
-    expect([text(".cwx-hud"), text(".cwx-over__head strong")]).toEqual(["", "hall.over.won"]);
+    expect([text(".cwx-alone:not([hidden])"), text(".cwx-over__head strong")]).toEqual(["", "hall.over.won"]);
     // The picture has the names and the points. In words they are there as well.
     for (const part of ["hall.over.won. ", "1. ADA", "2. BOB", '"points":900']) expect(text(".cwx-over__said")).toContain(part);
     press("again");
@@ -290,7 +598,7 @@ describe("a run", () => {
     goTo("chamber");
     ui.frame(0);
     await vi.waitFor(() => expect(document.querySelector<HTMLElement>(".cwx-over")!.hidden).toBe(true));
-    expect(text(".cwx-hud")).toBe("");
+    expect(text(".cwx-alone:not([hidden])")).toBe("");
     expect(game.setStageView).toHaveBeenLastCalledWith(null);
   });
 
@@ -307,7 +615,7 @@ describe("a run", () => {
     const start = performance.now();
     vi.spyOn(performance, "now").mockReturnValue(start + 900);
     ui.frame(0);
-    expect([over.hidden, text(".cwx-hud"), text(".cwx-buttons")], "the server has not said yet how it went").toEqual([false, "", ""]);
+    expect([over.hidden, text(".cwx-alone:not([hidden])"), text(".cwx-buttons")], "the server has not said yet how it went").toEqual([false, "", ""]);
     const results = { dropped: false, record: false, trail: [1], standing: { points: 500, place: 4, of: 9 }, rows: [row("ADA", { place: 1, points: 120, steps: 1, tile: 7 })] };
     alone({ phase: "over", results });
     expect(over.dataset["how"]).toBe("landing");
@@ -318,62 +626,50 @@ describe("a run", () => {
     expect(text(".cwx-task"), "the bar is back at once").not.toBe("");
   });
 
-  it("behind a banner: asks on the floor how they want to play, once they have landed on it", () => {
-    const { ui, get, games, goTo, press, sent, text, has, host, game } = setup();
+  it("behind a banner: the lobby comes up once they have landed in it, and they go out the way they came", () => {
+    const { ui, get, games, goTo, press, sent, text, host } = setup();
     const DOOR = "banner-1";
-    const choose = document.querySelector<HTMLElement>(".cwx-choose")!;
-    const way = (mode: string): HTMLButtonElement => document.querySelector(`[data-id="way-${mode}"]`)!;
+    const panel = document.querySelector<HTMLElement>(".cwx-lobby")!;
     games();
     goTo("xp-1");
     host.covered.mockReturnValue(true);
-    get({ kind: "run", run: run({ phase: "choose", mode: "alone", door: DOOR }) });
+    get(lobby({ door: DOOR }));
+    get({ kind: "run", run: bare({ door: DOOR }) });
     ui.frame(0);
-    expect([choose.hidden, text(".cwx-hud")], "not while the way in covers it").toEqual([true, ""]);
-    expect(game.setWalkHeld).toHaveBeenLastCalledWith(true);
+    expect([panel.hidden, text(".cwx-alone:not([hidden])")], "not while the way in covers it").toEqual([true, ""]);
     host.covered.mockReturnValue(false);
     ui.frame(0);
-    expect([choose.hidden, text(".cwx-way strong")]).toEqual([false, "hall.mode.alone|hall.mode.daily|hall.mode.together"]);
-
-    const card = way("together");
-    get({ kind: "live", games: [{ id: "color-call", waiting: 1, playing: 0, startsInMs: null }] });
-    expect(card.textContent, "somebody waits in another room").toContain('hall.line.count {"n":1,"max":8}');
-    press("way-together");
-    expect(sent.at(-1)).toMatchObject({ op: "play", game: "color-call", mode: "together" });
-    get({ kind: "line", line: { game: "color-call", names: ["Ada"], min: 2, max: 8, startsInMs: null, joined: true } });
-    games({ waiting: 1, dailyDone: true, today: { points: 40, place: 2, of: 5 } });
-    expect(way("together"), "a press on it does not get lost").toBe(card);
-    expect(card.textContent).toContain("hall.line.leave");
-    expect(has("leaveLine"), "the card says it, not a note").toBe(false);
-    press("way-together");
-    expect(sent.at(-1)).toMatchObject({ op: "leaveLine" });
-    expect([way("daily").disabled, way("daily").textContent]).toEqual([true, expect.stringContaining('hall.yourToday {"points":"40"}')]);
-    press("way-alone");
-    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "alone" });
-
-    get({ kind: "run", run: run({ phase: "ready", mode: "alone", door: DOOR }) });
-    expect([choose.hidden, has("way-alone")]).toEqual([true, false]);
-    get({ kind: "run", run: run({ phase: "over", mode: "alone", door: DOOR, results: { dropped: false, record: false, trail: [], standing: null, rows: [row("ADA")] } }) });
-    press("choose");
-    expect(sent.at(-1)).toMatchObject({ op: "choose" });
-    get({ kind: "run", run: run({ id: 2, phase: "choose", mode: "alone", door: DOOR }) });
-    expect(choose.hidden).toBe(false);
+    expect(panel.hidden).toBe(false);
     press("leave");
     expect(sent.at(-1)).toMatchObject({ op: "leave" });
     expect(host.outOf).toHaveBeenCalledWith(DOOR, null);
   });
 
-  it("goes back out of the banner when the server sends them home, and not anywhere else", () => {
-    const { ui, get, games, goTo, host, has } = setup();
+  it("leads from the results back to the lobby, also after a run alone", () => {
+    const { ui, get, games, goTo, press, sent } = setup();
     games();
     goTo("xp-1");
-    get({ kind: "run", run: run({ phase: "choose", mode: "alone", door: "banner-1" }) });
+    get({ kind: "run", run: run({ phase: "over", mode: "alone", results: { ...results, rows: [row("ADA")] } }) });
+    ui.frame(0);
+    press("choose");
+    expect(sent.at(-1)).toMatchObject({ op: "choose" });
+  });
+
+  it("goes back out of the banner when the server sends them home, and not anywhere else", () => {
+    const { ui, get, games, goTo, host } = setup();
+    games();
+    goTo("xp-1");
+    get(lobby({ door: "banner-1" }));
+    get({ kind: "run", run: bare({ door: "banner-1" }) });
     ui.frame(0);
     get({ kind: "run", run: null });
+    expect(host.outOf, "only the game is over").not.toHaveBeenCalled();
+    get({ kind: "lobby", lobby: null });
     expect(host.outOf).toHaveBeenCalledOnce();
-    get({ kind: "run", run: run({ phase: "over", mode: "alone", results: { dropped: false, record: false, trail: [], standing: null, rows: [row("ADA")] } }) });
-    expect(has("choose"), "they came in from somewhere else").toBe(false);
+    get({ kind: "run", run: run({ phase: "over", mode: "alone", results: { ...results, rows: [row("ADA")] } }) });
+    get({ kind: "lobby", lobby: null });
     get({ kind: "run", run: null });
-    expect(host.outOf).toHaveBeenCalledOnce();
+    expect(host.outOf, "they came in from somewhere else").toHaveBeenCalledOnce();
   });
 
   it("leaves nothing behind when the switch goes off in the middle of it", () => {
@@ -382,7 +678,7 @@ describe("a run", () => {
     get({ kind: "run", run: run({}, { step: "drop", cells: cells(".") }) });
     ui.frame(0);
     ui.reset();
-    expect(text(".cwx-hud")).toBe("");
+    expect(text(".cwx-alone:not([hidden])")).toBe("");
     expect(game.setWalkHeld).toHaveBeenLastCalledWith(false);
     expect(game.setStageView).toHaveBeenLastCalledWith(null);
   });

@@ -125,6 +125,15 @@ describe("createPlayerMenu in the Bottom Bar", () => {
     cleanup();
   });
 
+  it("has only what a guest of the Arcade can use", () => {
+    const { menu, listed, inBar, cleanup } = mount();
+    menu.setGuestMode(true, true);
+    menu.open();
+    expect(listed().slice(0, 3)).toEqual(["get-wallet", "sound", "language"]);
+    expect([listed().includes("rooms"), listed().includes("logout"), inBar()]).toEqual([false, false, []]);
+    cleanup();
+  });
+
   it("keeps only the Bag in the bar when compact and lists everything else", () => {
     const { menu, listed, inBar, cleanup } = mount();
     menu.setDensity("compact");

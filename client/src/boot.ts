@@ -19,7 +19,7 @@ import { loadClientI18n } from "./i18n/bootstrap.js";
 import { parseJoinSlugFromPath } from "./invite/api.js";
 import { mountJoinGate } from "./invite/joinGate.js";
 import { mountGuestPlaySpaceClosedOnboarding } from "./invite/walletOnboarding.js";
-import { enterGame, loadGame, lobbyTouchDebugHooks, openMainMenu } from "./lobby.js";
+import { enterGame, loadGame, lobbyTouchDebugHooks, openFront, openMainMenu, showBackdrop } from "./lobby.js";
 import { closeEntrySocket, openEntrySocket } from "./net/entrySocket.js";
 import { enableMobileBrowserPlayLayout } from "./ui/mobileBrowserPlay.js";
 import { syncPayTouchDebug } from "./ui/payTouchDebug.js";
@@ -152,12 +152,6 @@ async function main(): Promise<void> {
   void bootstrapMainMenuOrResume();
 }
 
-/** The login screen without its card, until the game is there to go into. */
-function showBackdrop(): void {
-  const app = document.getElementById("app");
-  if (app) app.innerHTML = `<div class="main-menu"><div class="main-menu__backdrop"></div></div>`;
-}
-
 async function bootstrapMainMenuOrResume(): Promise<void> {
   const comingBack = consumeGameReturnResume();
   if (comingBack) {
@@ -188,7 +182,7 @@ async function bootstrapMainMenuOrResume(): Promise<void> {
       }
     }
   }
-  openMainMenu();
+  await openFront();
 }
 
 /** Client `measure` addon: loaded only with `?measure` in the address. */

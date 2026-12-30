@@ -85,6 +85,8 @@ export function beginSession(
     device?: string;
     /** `?stream=1` viewer, not someone playing. */
     streamObserver?: boolean;
+    /** The version of the terms a guest agreed to. With an account it is in the profile. */
+    terms?: string;
   }
 ): {
   sessionId: string;
@@ -97,6 +99,7 @@ export function beginSession(
     ...(opts?.spawn ? { x: opts.spawn.x, z: opts.spawn.z } : {}),
     ...(opts?.device ? { device: opts.device } : {}),
     ...(opts?.streamObserver ? { streamObserver: true } : {}),
+    ...(opts?.terms ? { terms: opts.terms } : {}),
   };
   appendRecord({
     ts: startedAt,

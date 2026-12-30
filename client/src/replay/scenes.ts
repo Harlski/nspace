@@ -180,7 +180,7 @@ export class Scenes {
           : "",
         isWildsRoomId(roomId) ? "Trees and enemies are only known where the room was recorded." : "",
         isGameWorldRoomId(roomId) ? "What happened in the game is only known where the room was recorded." : "",
-        isHallRunRoom(roomId) ? "What the game showed is only known where the room was recorded." : "",
+        isHallRunRoom(roomId) ? "This run was not recorded, so nobody knows what the game showed." : "",
         isFieldLikeRoomId(roomId) ? "Where the ball was is only known where the room was recorded." : "",
         !this.visit ? "Nobody else is shown where the room was not recorded." : this.aroundFailed ? "The other players could not be loaded." : !around ? "Loading the other players…" : around.around.truncated ? "Too many players for one replay: some are missing." : "",
       ].filter(Boolean),

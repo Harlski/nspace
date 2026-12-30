@@ -60,8 +60,9 @@ test("the Shaper is recorded with its floor, its door and what is on show", asyn
   process.env.SHAPER_ENABLED = "1";
   patchAdminRuntimeSettings({ roomRecordingEnabled: true, shaperMode: "on" });
   const socket = Object.assign(new EventEmitter(), { readyState: 1, send: () => {}, close: () => {} });
-  const at = Date.now();
   addClient(COSMETIC_GALLERY_ROOM_ID, socket as unknown as WebSocket, A);
+  // Building the room takes a while on a busy computer.
+  const at = Date.now();
   assert.ok(roomRecorder.isRecording(COSMETIC_GALLERY_ROOM_ID));
   await new Promise((r) => setTimeout(r, 50));
   socket.emit("close");
@@ -114,6 +115,8 @@ test("what players did is read from what they are told", () => {
   const hall = (kind: string, more: object): string | undefined => deedWords(kind, { game: "color-call", ...more })?.text;
   assert.equal(hall("hall_banner", {}), "Jumped into the banner of color call");
   assert.equal(hall("hall_line", {}), "Got in line for a game of color call");
+  assert.equal(hall("hall_invite", {}), "Invited others to a game of color call");
+  assert.equal(hall("hall_join", { waiting: 2 }), "Joined a game of color call");
   assert.equal(hall("hall_start", { mode: "alone", players: 1 }), "Began a game of color call alone");
   assert.equal(hall("hall_start", { mode: "together", players: 5 }), "Began a game of color call with 4 more");
   assert.equal(hall("hall_end", { mode: "alone", place: 1, points: 283 }), "Finished a game of color call with 283 points");
@@ -151,6 +154,13 @@ test("nobody can be found in an old recording or in a Moment they did not agree 
   const game = unnamed.line(JSON.stringify([T0, { type: "hallRun", run: { game: "color-call", players: [{ address: A, name: "", points: 140 }, { address: B, name: "", points: 0 }] } }]))!;
   assert.doesNotMatch(game, /NQ11/);
   assert.deepEqual((JSON.parse(game) as [number, { run: { players: object[] } }])[1].run.players, [{ address: out.players[0]!.address, name: "", points: 140 }, { address: B, name: "", points: 0 }]);
+
+  // The news of it, too. Some of it is under the wallet of a player.
+  const news = unnamed.line(JSON.stringify([T0, { type: "hallNews", n: 2, news: { run: { view: { lost: { [A]: [[3]], [B]: { "~": [1, 9] } }, back: [[A, B]] } }, own: [[{ a: A, view: { me: 1 } }]] } }]))!;
+  const { address: other } = out.players[0]!;
+  assert.deepEqual((JSON.parse(news) as [number, { news: unknown }])[1].news, { run: { view: { lost: { [other]: [[3]], [B]: { "~": [1, 9] } }, back: [[other, B]] } }, own: [[{ a: other, view: { me: 1 } }]] });
+  assert.deepEqual(JSON.parse(unnamed.line(JSON.stringify([T0, { type: "hallCheer", cheer: 1, address: A }]))!), [T0, { type: "hallCheer", cheer: 1, address: other }]);
+  assert.equal(worldOnly(JSON.stringify([T0, { type: "hallNews", n: 2, news: {} }]), false), null);
 
   // The rest of a block says nothing about anybody, but a die says who rolled it.
   const roll = { address: A, displayName: "Mira", leftMs: 6000, from: { x: 0, z: 0, ms: 1000 } };

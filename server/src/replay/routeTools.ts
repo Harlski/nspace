@@ -9,6 +9,8 @@ import { fetchReplayBytes, isAnalyticsServiceClientConfigured } from "../analyti
 import { COSMETIC_GALLERY_ROOM_ID } from "../cosmeticGallery.js";
 import { INVITE_LOBBY_PREFIX } from "../directInvite/config.js";
 import { isGameWorldRoomId } from "../gameWorlds.js";
+import { isArcadeGuest } from "../guests/ids.js";
+import { guestNameFor } from "../guests/names.js";
 import { isHallRunRoomId } from "../hall/rooms.js";
 import { playerChoices } from "../playerChoices.js";
 import { OVERSPACE_ROOM_ID } from "../wilds/overspace.js";
@@ -17,6 +19,7 @@ import { MATCH_PITCH_PREFIX } from "../worldcup/config.js";
 export type ReplayPlayer = { displayName: string; username: string | null; profilePath: string | null };
 
 export function playerFor(address: string): ReplayPlayer {
+  if (isArcadeGuest(address)) return { displayName: `${guestNameFor(address.slice("guest:".length))} (guest)`, username: null, profilePath: null };
   if (address.startsWith("guest:")) {
     return { displayName: `Guest ${address.slice(-4)}`, username: null, profilePath: null };
   }

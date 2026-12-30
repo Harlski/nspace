@@ -145,4 +145,11 @@ describe("buildOtherPlayerMenuModel", () => {
       "joinMosquitoTag",
     ]);
   });
+
+  it("has no profile, whisper or game for somebody without an account", () => {
+    const input = { username: "Swift Fox", challengeOpen: true, tagCallOpen: true, targetIsGameAdmin: false, targetFrozen: false, canWave: true, block: "can", brief: true, games: [{ id: "chess", icon: "", title: "Chess" }] } as const;
+    const { panels } = buildOtherPlayerMenuModel({ ...input, viewerIsGameAdmin: false });
+    expect([panels.root!.rows.map((r) => r.id), panels.actions, panels.play]).toEqual([["wave", "block"], undefined, undefined]);
+    expect(buildOtherPlayerMenuModel({ ...input, viewerIsGameAdmin: true }).panels.administrative, "staff can still act").toBeDefined();
+  });
 });

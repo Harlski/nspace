@@ -464,6 +464,9 @@ async function getLookbackFileSummary(filePath: string): Promise<LookbackFileSum
   return pending;
 }
 
+/** Somebody without an account, in the Arcade. They are not players in these numbers: everybody who has a look is one. */
+export const isArcadeGuest = (address: string): boolean => /^guest:arcade-/i.test(address);
+
 /** Every address that signed in on a UTC day before `day`. */
 export async function addressesSeenBefore(day: string): Promise<Set<string>> {
   const seen = new Set<string>();
@@ -619,6 +622,7 @@ export async function getDailyStatsAggregate(
     dayStartMs,
     (address) => seenBefore.add(address),
     (rec) => {
+      if (isArcadeGuest(rec.address)) return;
       if (rec.sessionId) {
         const live = liveSessions.get(rec.sessionId);
         if (live && !live.ended && kindContributesToActivePlay(rec.kind)) {
@@ -964,6 +968,7 @@ async function buildEventLogAnalyticsSnapshot(
     filterFromMs,
     (address) => seenBeforeWindow.add(address),
     (rec) => {
+      if (isArcadeGuest(rec.address)) return;
       // Single pass: collect pre-window session_starts for first-time detection, then filter.
       if (
         filterFromMs != null &&

@@ -137,19 +137,27 @@ function withWindows(marks: readonly Mark[], trace: Trace | null, roomAt: (t: nu
   return [...marks, ...opened].sort((a, b) => a.t - b.t);
 }
 
-/** From the start of each community game to its end: the log has nothing of what is done in it. */
+/** Games where the log has nothing of what is done in them, and how long there is something to see after their end. */
+const GAMES = [
+  { start: "community_game_start", end: "community_game_end", after: BUSY_AFTER_MS },
+  { start: "hall_start", end: "hall_end", after: 8000 },
+] as const;
+
+/** From the start of each of these games to its end. */
 function gamesIn(marks: readonly Mark[], end: number): { t0: number; t1: number }[] {
-  const out: { t0: number; t1: number }[] = [];
-  let began: number | null = null;
-  for (const m of marks) {
-    if (m.kind === "community_game_start") began ??= m.t;
-    else if (m.kind === "community_game_end" && began !== null) {
-      out.push({ t0: began, t1: m.t + BUSY_AFTER_MS });
-      began = null;
+  return GAMES.flatMap((game) => {
+    const out: { t0: number; t1: number }[] = [];
+    let began: number | null = null;
+    for (const m of marks) {
+      if (m.kind === game.start) began ??= m.t;
+      else if (m.kind === game.end && began !== null) {
+        out.push({ t0: began, t1: m.t + game.after });
+        began = null;
+      }
     }
-  }
-  // They are in it still.
-  return began === null ? out : [...out, { t0: began, t1: end }];
+    // They are in it still.
+    return began === null ? out : [...out, { t0: began, t1: end }];
+  });
 }
 
 /** One visit, by time. Everything here is a lookup, so any moment can be jumped to. */
@@ -216,6 +224,19 @@ export class Timeline {
       if (isWildsRoomId(roomId)) return Number(/-(\d+)$/.exec(roomId)?.[1] ?? 1);
     }
     return 0;
+  }
+
+  /** How often they had seen the end of this game of the Experience Hall in a row, up to `t`. */
+  hallEndsBefore(game: string, t: number): number {
+    const name = game.replace(/-/g, " ");
+    let n = 0;
+    for (let i = lastAt(this.marks, t, (m) => m.t); i >= 0; i--) {
+      const { kind, text } = this.marks[i]!;
+      if (kind !== "hall_start" && kind !== "hall_end") continue;
+      if (!text?.includes(name)) break;
+      if (kind === "hall_end") n++;
+    }
+    return n;
   }
 
   /** Walks begun in the room of `t` since entering it, up to `count`, oldest first. */

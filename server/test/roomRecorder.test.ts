@@ -124,6 +124,29 @@ test("a recording that was cut off still plays up to there", async () => {
   assert.equal(seg.tracks[0]!.marks[0]!.text, "last words");
 });
 
+test("some rooms are kept whatever the switch says", async () => {
+  let all = true;
+  const recorder = new RoomRecorder({
+    enabled: (roomId) => all || roomId === "xp-1",
+    occupied: () => ["street", "xp-1"],
+    keyframe: (roomId) => ({ layout: { roomId }, players: [], moveOrders: [] }),
+    now: () => T0,
+  });
+  const tick = (): void => (recorder as unknown as { tick(): void }).tick();
+  const which = (): boolean[] => ["street", "xp-1"].map((r) => recorder.isRecording(r));
+  for (const r of ["street", "xp-1"]) recorder.occupancyChanged(r, true);
+  assert.deepEqual(which(), [true, true]);
+  all = false;
+  tick();
+  assert.deepEqual(which(), [false, true], "the others stop when it is switched off");
+  recorder.occupancyChanged("street", true);
+  assert.deepEqual(which(), [false, true]);
+  all = true;
+  tick();
+  assert.deepEqual(which(), [true, true]);
+  await recorder.closeAll();
+});
+
 test("switched off, nothing is written", async () => {
   const { recorder, state } = fake("off");
   state.on = false;

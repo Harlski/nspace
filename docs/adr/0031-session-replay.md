@@ -29,7 +29,7 @@ We want to watch how people play so we can see where the game gets in their way.
 
 ## Consequences
 
-- Rooms are drawn **as they are now** where they were not recorded ([ADR 0032](0032-room-recording.md)). If a room was rebuilt since, a walk can pass through a wall.
+- Rooms are drawn **as they are now** where they were not recorded ([ADR 0032](0032-room-recording.md)). Games in the Experience Hall always are. If a room was rebuilt since, a walk can pass through a wall.
 - What happened in the world of a game is known only where it was recorded. It is drawn with the game **as it is now**, and the viewer says so when it has another version since. Best marks from before, earlier runs and the choice of a way to play are not shown.
 - Walks logged before this change have no route. They are drawn as a dashed best guess. Older visits also have no blocked clicks, arrivals or device type, so do not compare Snag counts across the change.
 - `session_start` keeps a coarse device type (`phone`, `tablet`, `desktop`). The User-Agent itself is not stored.

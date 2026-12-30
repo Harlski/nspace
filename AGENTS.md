@@ -45,6 +45,7 @@ You are working on **Nimiq Space**, an open multiplayer isometric social space f
 - **Room Recording, play traces, Moments, retention:** [server/src/replay/](server/src/replay/) — [docs/adr/0032-room-recording.md](docs/adr/0032-room-recording.md)
 - **AI hand-off** (the only way play data reaches an AI service): [server/src/ai/](server/src/ai/), player choices: [server/src/playerChoices.ts](server/src/playerChoices.ts) — [docs/adr/0033-ai-gets-play-without-the-player.md](docs/adr/0033-ai-gets-play-without-the-player.md)
 - **Experience Hall** (games of the server, one room per run): [server/src/hall/](server/src/hall/), [client/src/connected/hall.ts](client/src/connected/hall.ts) — [docs/experience-hall.md](docs/experience-hall.md)
+- **Playing without an account** (the Arcade; `guestMay` is the list of what guests may send): [server/src/guests/](server/src/guests/), [client/src/guest/](client/src/guest/) — [docs/guests.md](docs/guests.md)
 - **Analytics sidecar:** [analytics-service/src/index.ts](analytics-service/src/index.ts) — compose service `analytics` ([docker-compose.yml](docker-compose.yml)); game is a thin HTTP proxy ([server/src/analyticsServiceClient.ts](server/src/analyticsServiceClient.ts))
 - **Payment intents (optional sidecar):** [payment-intent-service/src/index.ts](payment-intent-service/src/index.ts) — quotes, SQLite ledger, Nimiq `getTransaction` verification; compose profile `payment` ([docker-compose.yml](docker-compose.yml)).
 

@@ -451,6 +451,19 @@ server-assigned display name (a fun nickname, editable at entry) and can partici
 invited activities (e.g. a Match); connecting or creating a wallet on the invite splash upgrades the session in place (same
 invite slot, richer identity); wallet is never required to finish that session.
 _Avoid_: anonymous user, temp user, visitor.
+There are two kinds. A guest of a **Play Space** came by a Direct Invite, as above. A **guest of
+the Arcade** came by the front page: their name and picture are made up by the server and cannot
+be changed, and they stay in the Arcade and its games. Say which one when it matters.
+
+**Arcade**:
+The room where people play without an account. A banner for every open game stands along its way,
+and the **gateway** at its top leads to the Hub, which takes an account. Players with an account
+can visit it.
+_Avoid_: guest lobby, guest hub.
+
+**Let guests in**:
+The switch on an invite of the Experience Hall with which whoever invites opens that one game to
+guests of the Arcade. Off by default.
 
 **Direct Invite**:
 A host-created share link at `nimiq.space/join/{slug}` (URL or QR) that reserves an

@@ -227,6 +227,11 @@ export class CommunityGames {
       }));
   }
 
+  /** Games with a world of their own that can be played from this room. */
+  placesIn(roomId: string): string[] {
+    return [...this.addons.values()].filter((a) => isPlaceKind(a.game) && this.host.allowed(a.id, roomId)).map((a) => a.id);
+  }
+
   /** A player came into a room, also after a lost connection. Call {@link resume} once the welcome is sent. */
   arrive(address: string, roomId: string): GamesWelcome {
     const g = this.gameOf(address);

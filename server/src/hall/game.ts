@@ -15,6 +15,8 @@ export type GameHost = {
   put(address: string, at: Tile): void;
   /** The tile a player is on, or null while they are away. */
   tile(address: string): Tile | null;
+  /** A free tile outside of the floor for somebody who is out, as close to this one as there is. */
+  seat(near: Tile): Tile;
 };
 
 export type GameSetup = {
@@ -22,6 +24,10 @@ export type GameSetup = {
   seed: string;
   /** Against each other, also when only one is left. */
   together: boolean;
+  /** The one layout of the day, which everybody gets. */
+  daily: boolean;
+  /** Alone: the most points they ever had, or null. */
+  best: number | null;
   players: readonly string[];
 };
 
@@ -44,6 +50,8 @@ export interface HallGame {
   /** Everybody may start. Called once, after the countdown. */
   go(now: number): void;
   tick(now: number): void;
+  /** Something a player did, for games that do not go by where they walk in the room. */
+  act?(address: string, msg: Record<string, unknown>, now: number): void;
   /** Tiles a player reached, in order. */
   walked(address: string, tiles: readonly Tile[], now: number): void;
   /** Gone for good, also in the middle of it. */
@@ -63,6 +71,7 @@ export interface HallGame {
 }
 
 export type GameMaker = {
-  layout(): HallLayout;
+  /** `together`: the floor with room for people beside it, who wait and watch. */
+  layout(together: boolean): HallLayout;
   create(setup: GameSetup): HallGame;
 };

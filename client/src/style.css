@@ -111,6 +111,19 @@ html.nspace-pseudo-fs #app {
   border-radius: 4px;
 }
 
+/* Coming in from the login: the room is there first, and the rest appears softly over it (main.ts). */
+.letterbox--arriving > :not(.canvas-host) {
+  animation: letterbox-arrive 0.9s 0.25s ease-out both paused;
+}
+.letterbox--here > :not(.canvas-host) {
+  animation-play-state: running;
+}
+@keyframes letterbox-arrive {
+  from {
+    opacity: 0;
+  }
+}
+
 .canvas-host {
   position: absolute;
   inset: 0;
@@ -3497,6 +3510,9 @@ button.hud-brand:focus-visible {
 }
 .game-call--community {
   --game-call-tint: 246, 174, 45;
+}
+.game-call--hall {
+  --game-call-tint: 255, 211, 103;
 }
 /* A game to watch: small, below the player, so that the show over their heads stays free. */
 .game-call--watch .game-call__card {
@@ -6959,24 +6975,6 @@ html:has(.wilds-buildbar.on) .admin-overlay-wrap {
   font-family: "Mulish", "Muli", system-ui, sans-serif;
 }
 
-/* Soft spotlight + cool floor (game title screen) */
-.main-menu__ambient-host {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.main-menu__ambient-cast,
-.main-menu__ambient-cast-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
 /* The Hub behind the card (loginScene.ts). It stays put when the login screen scrolls. */
 .main-menu__scene-host {
   position: fixed;
@@ -6997,6 +6995,18 @@ html:has(.wilds-buildbar.on) .admin-overlay-wrap {
   opacity: 1;
 }
 
+/* The game itself, on its way out (guest/stay.ts): in its frame, and with the bars beside it. */
+.login-scene--framed {
+  background: #000;
+  transition: none;
+}
+.login-scene__frame {
+  position: absolute;
+  overflow: clip;
+  box-shadow: 0 0 0 2px #2d3548;
+  border-radius: 4px;
+}
+
 .login-scene canvas {
   display: block;
   width: 100%;
@@ -7011,8 +7021,8 @@ html:has(.wilds-buildbar.on) .admin-overlay-wrap {
   opacity: 0.42;
 }
 
-/* On the way into the game: only the Hub stays (enterCurtain.ts). */
-.main-menu--entering :is(.main-menu__content, .main-menu__ambient-host) {
+/* On the way into the game: only the room stays (enterCurtain.ts). */
+.main-menu--entering .main-menu__content {
   opacity: 0;
   transition: opacity 0.28s ease;
 }
@@ -7166,83 +7176,16 @@ html:has(.wilds-buildbar.on) .admin-overlay-wrap {
     0 1px 0 rgba(0, 0, 0, 0.4);
 }
 
-.main-menu__footer {
-  margin-top: 1.35rem;
-  padding-top: 1.1rem;
-  border-top: 1px solid rgba(40, 50, 68, 0.85);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.main-menu__footer-social-lead {
-  margin: 0;
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--menu-muted);
-  user-select: none;
-}
-
-.main-menu__legal-version-row {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem 0.72rem;
-  margin: 0;
-}
-
-.main-menu__legal-foot-link {
-  margin: 0;
-  padding: 0;
-  font-family: "Fira Mono", ui-monospace, monospace;
-  font-size: 0.52rem;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  text-decoration: none;
-  color: var(--menu-muted);
-  line-height: 1;
-  border-bottom: 1px solid transparent;
-  white-space: nowrap;
-  transition:
-    color 0.15s ease,
-    border-color 0.15s ease;
-}
-
-a.main-menu__legal-foot-link:hover {
-  color: var(--menu-muted-bright);
-  border-bottom-color: rgba(121, 184, 255, 0.35);
-}
-
-a.main-menu__legal-foot-link:focus-visible {
-  outline: 2px solid var(--menu-link);
-  outline-offset: 3px;
-  border-radius: 2px;
-}
-
 /* Small to look at, large enough for a finger. */
 @media (pointer: coarse) {
-  a.main-menu__legal-foot-link,
   .privacy-modal__policy {
     position: relative;
   }
-  a.main-menu__legal-foot-link::after,
   .privacy-modal__policy::after {
     content: "";
     position: absolute;
     inset: -14px -9px;
   }
-}
-
-/* Server status pill under the login card (green = /api/health answers, red = not). */
-.main-menu__server-status-host {
-  display: flex;
-  justify-content: center;
-  margin-top: 0.7rem;
 }
 
 .main-menu__server-status {
@@ -7309,282 +7252,10 @@ a.main-menu__legal-foot-link:focus-visible {
   }
 }
 
-.main-menu__version {
-  margin: 0;
-  font-family: "Fira Mono", ui-monospace, monospace;
-  font-size: 0.62rem;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  color: var(--menu-muted);
-  text-transform: uppercase;
-  line-height: 1;
-}
-
-a.main-menu__version {
-  text-decoration: none;
-  cursor: pointer;
-  color: inherit;
-  border-bottom: 1px solid transparent;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-@media (pointer: coarse) {
-  a.main-menu__version {
-    display: inline-block;
-    margin-block: -12px;
-    padding-block: 12px;
-  }
-}
-
-a.main-menu__version:hover {
-  color: var(--menu-muted-bright);
-  border-bottom-color: rgba(121, 184, 255, 0.35);
-}
-
-a.main-menu__version:focus-visible {
-  outline: 2px solid var(--menu-link);
-  outline-offset: 3px;
-  border-radius: 2px;
-}
-
-.main-menu__welcome {
-  margin: 0.45rem 0 0;
-  font-size: clamp(0.68rem, 2vw, 0.78rem);
-  font-weight: 700;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  color: var(--menu-muted-bright);
-  line-height: 1.35;
-}
-
-/* Author `display: flex` beats `[hidden]`’s UA default (see .build-block-bar__swatches-all[hidden]). */
-.main-menu__cached[hidden],
-.main-menu__welcome[hidden] {
-  display: none !important;
-}
-
-.main-menu__cached {
-  margin: 0.75rem auto 0;
-  padding: 0.5rem 0 0.15rem;
-  width: 100%;
-}
-
-.main-menu__cached-list {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  max-width: 100%;
-  padding: 0.15rem 0.25rem 0.35rem;
-  overflow-x: auto;
-  overflow-y: visible;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-}
-
-.main-menu__cached-item {
-  position: relative;
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.main-menu__cached-item--add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* Official Nimiq outline mono hex (`nimiq-icons` / Iconify `logos-nimiq-hexagon-outline-mono`) + plus - tile size matches identicon row. */
-.main-menu__cached-add-hex {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: rgba(248, 250, 252, 0.88);
-  line-height: 0;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    color 0.18s ease,
-    filter 0.18s ease;
-}
-
-.main-menu__cached-add-hex:hover {
-  color: rgba(255, 255, 255, 0.98);
-  filter: drop-shadow(0 0 4px rgba(121, 184, 255, 0.35));
-}
-
-.main-menu__cached-add-hex:focus-visible {
-  outline: 2px solid var(--menu-link);
-  outline-offset: 4px;
-  border-radius: 4px;
-}
-
-.main-menu__cached-add-hex:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
 .main-menu__cached-add-hex__graphic {
   display: block;
   width: 44px;
   height: auto;
-}
-
-/* Wallet row: Nimiq `@nimiq/identicons` via `toDataUrl()` - one SVG data URL in `<img>` (see identiconTexture.ts). */
-.main-menu__cached-avatar {
-  display: block;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  line-height: 0;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.main-menu__cached-avatar:focus-visible {
-  outline: 2px solid var(--menu-link);
-  outline-offset: 2px;
-}
-
-.main-menu__cached-identicon {
-  display: block;
-  pointer-events: none;
-}
-
-/*
- * Selection ring: `filter: drop-shadow()` follows the rasterized alpha of the SVG
- * (including the background plate), so the stroke hugs the identicon silhouette.
- */
-.main-menu__cached-avatar[aria-expanded="true"] .main-menu__cached-identicon {
-  filter:
-    drop-shadow(0 0 0.5px #ffffff) drop-shadow(0 0 0.5px #ffffff) drop-shadow(0 0 1px #ffffff)
-    drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.9));
-}
-
-/*
- * Stack both panes in one grid cell. Only the visible pane stays in-flow so the
- * actions block height matches what you see; the inactive pane is absolutely
- * positioned in the same cell (`visibility` + `opacity`) so it does not leave
- * a blank band when the account panel is taller than Sign In / Dev login.
- */
-.main-menu__actions-swap {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  width: 100%;
-  justify-items: center;
-  align-items: start;
-}
-
-.main-menu__actions-swap > .main-menu__actions-default,
-.main-menu__actions-swap > .main-menu__actions-account {
-  grid-column: 1;
-  grid-row: 1;
-  width: 100%;
-  max-width: 22rem;
-  transition: opacity 0.22s ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .main-menu__actions-swap > .main-menu__actions-default,
-  .main-menu__actions-swap > .main-menu__actions-account {
-    transition: none;
-  }
-}
-
-.main-menu__actions-swap > .main-menu__actions-pane--hidden {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  margin-inline: auto;
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.main-menu__actions-swap > :not(.main-menu__actions-pane--hidden) {
-  position: relative;
-  z-index: 1;
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.main-menu__actions-default {
-  display: flex;
-  flex-direction: column;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-}
-
-.main-menu__actions-account {
-  margin: 0 auto;
-  text-align: center;
-}
-
-.main-menu__actions-account__addr {
-  margin: 0 0 0.3rem;
-  font-size: 0.72rem;
-  line-height: 1.35;
-  font-family: "Fira Mono", ui-monospace, monospace;
-  font-weight: 600;
-  color: var(--menu-text);
-  letter-spacing: 0.03em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.main-menu__actions-account__expiry {
-  margin: 0 0 0.55rem;
-  padding-bottom: 0.45rem;
-  border-bottom: 1px solid rgba(40, 50, 68, 0.9);
-  font-size: 0.7rem;
-  line-height: 1.4;
-  color: var(--menu-muted-bright);
-}
-
-.main-menu__actions-account__expiry--expired {
-  color: #fca5a5;
-}
-
-.main-menu__terms-privacy-host--account {
-  margin: 0 0 0.55rem;
-  padding-bottom: 0.45rem;
-  border-bottom: 1px solid rgba(40, 50, 68, 0.9);
-}
-
-/* Nothing to agree to: no second line. */
-.main-menu__terms-privacy-host--account:not(:has(.main-menu__terms-privacy:not([hidden]))) {
-  display: none;
-}
-
-.main-menu__terms-privacy-host--account .main-menu__terms-privacy:not([hidden]) {
-  margin: 0;
-  padding: 0;
-  border-bottom: none;
-}
-
-.main-menu__terms-privacy-host--account .main-menu__terms-privacy-label {
-  max-width: 100%;
-  justify-content: flex-start;
 }
 
 .main-menu__terms-privacy-required {
@@ -7608,218 +7279,6 @@ a.main-menu__version:focus-visible {
   input[type="checkbox"]:not(:checked) {
   border-color: #f87171;
   box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.45);
-}
-
-.main-menu__actions-account__row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 0.5rem 0.65rem;
-}
-
-.main-menu__actions-account__cluster {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.45rem;
-  margin-left: auto;
-}
-
-/* Same footprint as `.main-menu__nq-btn--pill` - solid pills, Forget left / Payouts+Enter right. */
-.main-menu__actions-account__pill {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.25rem;
-  padding: 0.28rem 0.9rem;
-  font-family: "Mulish", "Muli", system-ui, sans-serif;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  text-decoration: none;
-  line-height: 1.2;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    filter 0.15s ease;
-}
-
-/* All three in one row on a small phone. */
-@media (max-width: 380px) {
-  .main-menu__cached-list {
-    gap: 0.35rem;
-  }
-
-  .main-menu__actions-account__row {
-    gap: 0.45rem;
-  }
-
-  .main-menu__actions-account__pill {
-    padding-inline: 0.6rem;
-    letter-spacing: 0.02em;
-  }
-}
-
-.main-menu__actions-account__pill--forget {
-  border-color: rgba(248, 113, 113, 0.55);
-  background: rgba(127, 29, 29, 0.38);
-  color: #fecaca;
-}
-
-.main-menu__actions-account__pill--forget:hover:not(:disabled) {
-  background: rgba(153, 27, 27, 0.52);
-  border-color: rgba(248, 113, 113, 0.78);
-  color: #fff;
-}
-
-.main-menu__actions-account__pill--forget:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.main-menu__actions-account__pill--payouts {
-  border-color: rgba(77, 131, 208, 0.55);
-  background: rgba(43, 94, 167, 0.28);
-  color: #bfdbfe;
-}
-
-.main-menu__actions-account__pill--payouts:hover {
-  background: rgba(43, 94, 167, 0.45);
-  border-color: var(--menu-accent-border);
-  color: #fff;
-}
-
-.main-menu__actions-account__pill--payouts:focus-visible {
-  outline: 2px solid var(--menu-link);
-  outline-offset: 2px;
-}
-
-.main-menu__actions-account__pill--enter {
-  border-color: rgba(77, 131, 208, 0.5);
-  background:
-    linear-gradient(180deg, rgba(55, 92, 148, 0.95) 0%, rgba(32, 48, 82, 0.98) 100%),
-    rgba(22, 30, 48, 0.96);
-  color: #e8eef8;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-}
-
-.main-menu__actions-account__pill--enter:hover:not(:disabled) {
-  border-color: var(--menu-accent-border);
-  filter: brightness(1.07);
-}
-
-.main-menu__actions-account__pill--enter:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-/* Nimiq Style buttons - https://nimiq.github.io/nimiq-style/demo.html (root 16px; Mulish for labels) */
-.main-menu .nq-button.main-menu__nq-btn,
-.main-menu .nq-button-s.main-menu__nq-btn {
-  width: 100%;
-  max-width: none;
-  min-width: 0;
-  box-sizing: border-box;
-  margin: 0;
-  font-family: "Mulish", system-ui, sans-serif;
-}
-
-.main-menu .nq-button.main-menu__nq-btn {
-  height: auto;
-  min-height: 48px;
-  line-height: 1.2;
-  font-size: 14px;
-  padding: 12px 20px;
-  letter-spacing: 0.094em;
-  text-transform: uppercase;
-  font-weight: 700;
-  display: block;
-  text-align: center;
-}
-
-.main-menu .nq-button-s.main-menu__nq-btn {
-  display: block;
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.35;
-  height: auto;
-  min-height: 38px;
-  padding: 8px 14px;
-  font-weight: 700;
-  text-transform: none;
-  letter-spacing: normal;
-}
-
-/* Author `display: block` above beats the UA `[hidden]` rule. */
-.main-menu .main-menu__qr-pay-login[hidden] {
-  display: none;
-}
-
-/* Primary / dev login - match social pill size (not full Nimiq demo height). */
-.main-menu__actions .nq-button.main-menu__nq-btn.main-menu__nq-btn--pill {
-  width: auto;
-  max-width: min(100%, 14rem);
-  flex: 0 1 auto;
-  align-self: center;
-  min-height: 2.25rem;
-  height: auto;
-  padding: 0.28rem 0.85rem;
-  font-size: 0.72rem;
-  line-height: 1.25;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  font-weight: 700;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: normal;
-  text-align: center;
-  hyphens: auto;
-}
-
-/* First visit: the way in for most people, so it stands out from the QR button under it. */
-.main-menu__actions .nq-button.main-menu__nq-btn.main-menu__wallet-signin {
-  width: 100%;
-  max-width: none;
-  min-height: 44px;
-  margin: 0.65rem 0 0.45rem;
-  gap: 0.5rem;
-  font-size: 13px;
-  letter-spacing: normal;
-  text-transform: none;
-}
-
-.main-menu__wallet-signin .main-menu__cached-add-hex__graphic {
-  flex: none;
-  width: 22px;
-}
-
-/* The cached “add” hex lives in `.main-menu__wallet-signin-hex-wrap` (+ tooltip span). */
-.main-menu__wallet-signin-hex-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  margin-block: 0.2rem 0.45rem;
-}
-
-.main-menu__wallet-signin-hex-wrap--cached-add {
-  width: auto;
-  margin-block: 0;
 }
 
 /* `display: flex` alone overrides the HTML `hidden` attribute in some cascade orders - keep [hidden] authoritative. */
@@ -7937,26 +7396,6 @@ a.main-menu__version:focus-visible {
   color: var(--menu-muted-bright);
   line-height: 1.4;
   text-align: center;
-}
-
-.main-menu__actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  margin-top: 1rem;
-  width: 100%;
-}
-
-.main-menu__social {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  min-width: 0;
 }
 
 .main-menu__social-tile {
@@ -8539,89 +7978,6 @@ a.main-menu__version:focus-visible {
 
   .main-menu__title {
     font-size: clamp(1.2rem, 3.2vw + 0.85rem, 2.05rem);
-  }
-
-  .main-menu__welcome {
-    margin-top: 0.25rem;
-    letter-spacing: 0.2em;
-  }
-
-  .main-menu__cached {
-    margin-top: 0.45rem;
-    padding-top: 0.35rem;
-  }
-
-  .main-menu__actions {
-    margin-top: 0.5rem;
-    gap: 0.35rem 0.45rem;
-  }
-
-  .main-menu .nq-button-s.main-menu__nq-btn {
-    min-height: 34px;
-  }
-
-  .main-menu__footer {
-    margin-top: 0.6rem;
-    padding-top: 0.5rem;
-    gap: 0.45rem;
-  }
-
-  /* The name on the left, what to do on the right; the links share one line below. */
-  .main-menu:not(.patchnotes-page) .main-menu__card-inner:has(#main-menu-actions) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-    grid-template-rows: auto auto auto auto;
-    column-gap: 1rem;
-    row-gap: 0.35rem;
-    align-items: center;
-    text-align: left;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__header {
-    grid-area: 1 / 1 / 3 / 1;
-    align-self: center;
-    margin-bottom: 0;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__title {
-    justify-content: flex-start;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__welcome {
-    text-align: left;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__cached {
-    grid-area: 1 / 2;
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__actions {
-    grid-area: 2 / 2;
-    align-self: center;
-    margin-top: 0;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) :is(.main-menu__err, .main-menu__notice) {
-    grid-column: 1 / -1;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__footer {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem 1rem;
-  }
-
-  .main-menu__card-inner:has(#main-menu-actions) .main-menu__legal-version-row {
-    margin: 0;
-    margin-left: auto;
-    justify-content: flex-end;
   }
 }
 

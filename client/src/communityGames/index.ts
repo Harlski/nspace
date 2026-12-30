@@ -5,6 +5,7 @@
 import { getSharedTranslator, t } from "@nspace/i18n";
 import { Vector3 } from "three";
 import type { Game } from "../game/Game.js";
+import { isArcadeGuest, isArcadeRoom } from "../guest/session.js";
 import { identiconDataUrl } from "../game/identiconTexture.js";
 import type { RpsCue, RpsShowdown } from "../rps/showdown.js";
 import type { RpsChoice } from "../rps/voxelModels.js";
@@ -46,6 +47,8 @@ export const BOX_OPENS_MS = 900;
 const RINGS_MS = 420;
 /** So many tiles are in view from top to bottom when somebody goes through a banner: it, and the floor before it. */
 const CLOSE_TILES = 8.5;
+/** Nobody walks to a banner for longer than this. */
+const ON_THE_WAY_MS = 12_000;
 /** From so high above its floor they come into a room behind a banner. */
 const DROP_TILES = 7;
 
@@ -96,10 +99,29 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
   o.game.setGameBannerDrawer({
     mount: (id, gameId, root) => banners.mount(id, gameId, root),
     tapped: (id) => {
-      if (!banners.at(o.game.getSelfPosition(), id)) return false;
+      if (!banners.at(o.game.getSelfPosition(), id)) {
+        // The Arcade is there to play: one press leads to the banner and into it.
+        if (isArcadeRoom(o.game.getRoomId()) && playable(banners.gameOf(id))) queueMicrotask(() => (onTheWay = { id, until: performance.now() + ON_THE_WAY_MS }));
+        return false;
+      }
       void enterBanner(id);
       return true;
     },
+  });
+  /** The banner that they walk to and will go into. Whatever they do meanwhile means something else. */
+  let onTheWay: { id: string; until: number } | null = null;
+  const stay = (): void => void (onTheWay = null);
+  window.addEventListener("pointerdown", stay, true);
+  window.addEventListener("keydown", stay, true);
+  const unhookWay = o.game.addFrameHook((_dt, now) => {
+    if (!onTheWay) return false;
+    if (now > onTheWay.until || o.game.isRoomChangePending()) stay();
+    else if (banners.at(o.game.getSelfPosition(), onTheWay.id)) {
+      const { id } = onTheWay;
+      stay();
+      void enterBanner(id);
+    }
+    return false;
   });
   /** The game this player pressed to leave. */
   let leaving = "";
@@ -119,9 +141,9 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     const addon = entry(id);
     return addon && addonBanner(addon);
   }
-  /** Whoever only looks around has no Experience Hall. */
+  /** A guest of a Play Space has no Experience Hall. */
   function playable(id: string): boolean {
-    return !isHallBanner(id) || !o.self().startsWith("guest:");
+    return !isHallBanner(id) || !o.self().startsWith("guest:") || isArcadeGuest(o.self());
   }
   function title(id: string): string {
     if (isHallBanner(id)) return hallTitle(id);
@@ -625,6 +647,9 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     },
 
     dispose(): void {
+      unhookWay();
+      window.removeEventListener("pointerdown", stay, true);
+      window.removeEventListener("keydown", stay, true);
       closePanel();
       world?.destroy();
       door?.destroy();

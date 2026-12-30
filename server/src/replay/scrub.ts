@@ -61,6 +61,9 @@ const PLAYED: ReadonlySet<string> = new Set([
   "landZone",
   "goldRoom",
   "hallRun",
+  "hallNews",
+  "hallCheer",
+  "hallAct",
   "wildsZone",
   "wildsNodes",
   "wildsEnemies",
@@ -179,17 +182,22 @@ export class Unnamed {
     return out;
   }
 
+  /** The number of a player instead of their address, wherever that is all a text says. */
+  private who(v: string): string {
+    if (!/^guest:/i.test(v) && !(hasWallet(v) && v.replace(WALLET, "").trim() === "")) return v;
+    return this.mayShow(v) ? v : this.idOf(v).address;
+  }
+
   private walk(v: unknown): unknown {
-    if (typeof v === "string") {
-      if (/^guest:/i.test(v) || (hasWallet(v) && v.replace(WALLET, "").trim() === "")) return this.mayShow(v) ? v : this.idOf(v).address;
-      return v;
-    }
+    if (typeof v === "string") return this.who(v);
     if (Array.isArray(v)) return v.map((x) => this.walk(x));
     if (!v || typeof v !== "object" || isGallery(v)) return v;
     const out: Obj = {};
     const { address } = v as Obj;
     const hidden = typeof address === "string" && !this.mayShow(address) ? this.idOf(address) : null;
-    for (const [k, x] of Object.entries(v)) {
+    for (const [key, x] of Object.entries(v)) {
+      // Some lists have an entry for each player, under their address.
+      const k = this.who(key);
       if (WORDS.test(k) && typeof x === "string") out[k] = this.withoutNames(x);
       else if (!isName(k)) out[k] = this.walk(x);
       // A name beside its player. Any other cannot be told apart from one who did not agree.

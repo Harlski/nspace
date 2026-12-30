@@ -2,6 +2,7 @@ import {
   ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS,
   ANALYTICS_EVENT_KINDS,
   forEachEventWithLookbackIndex,
+  isArcadeGuest,
   kindContributesToActivePlay,
   type EventRecord,
 } from "./eventLogAnalytics.js";
@@ -42,6 +43,8 @@ export type ActivityDigest = {
   uniquePlayers: number;
   newPlayers: number;
   guestPlayers: number;
+  /** People without an account in the Arcade. In no other number here. */
+  arcadeGuests: number;
   nimiqPayPlayers: number;
   activePlayMsTotal: number;
   nimEarnedLuna: string;
@@ -219,7 +222,12 @@ export async function getActivityDigest(
   }
 
   const indexBeforeMs = windowStartMs - ANALYTICS_ACTIVE_PLAY_IDLE_CAP_MS;
+  const arcadeGuests = new Set<string>();
   const visit = (rec: EventRecord): void => {
+    if (isArcadeGuest(rec.address)) {
+      if (inWindow(rec.ts, windowStartMs, windowEndMs)) arcadeGuests.add(rec.address);
+      return;
+    }
     const key = rec.address ? addressKey(rec.address) : "";
     const payload = rec.payload;
 
@@ -311,6 +319,7 @@ export async function getActivityDigest(
         if (live) live.roomId = roomId;
       }
       for (const { sessionId, address, roomId } of carry.started) {
+        if (isArcadeGuest(address)) continue;
         sessions.set(sessionId, {
           address: addressKey(address),
           lastTs: indexBeforeMs,
@@ -386,6 +395,7 @@ export async function getActivityDigest(
     uniquePlayers: included.length,
     newPlayers,
     guestPlayers,
+    arcadeGuests: arcadeGuests.size,
     nimiqPayPlayers,
     activePlayMsTotal,
     nimEarnedLuna: nimEarned.toString(),

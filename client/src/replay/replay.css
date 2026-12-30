@@ -25,9 +25,30 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 
 .rp-stage { grid-area: stage; position: relative; overflow: hidden; min-height: 0; }
 .rp-canvas, .rp-input { position: absolute; inset: 0; }
-.rp-canvas canvas { display: block; width: 100%; height: 100%; }
-/* What lies over the room, such as the end of a game in the hall, stays below everything else. */
-.rp-canvas { isolation: isolate; --hud-below-top-wrap: 40px; --hud-above-bottom-band: 0px; }
+:where(.rp-canvas canvas) { display: block; width: 100%; height: 100%; }
+/* What lies over the room, such as a game in the hall or its end, stays in there and below everything else. */
+.rp-canvas { isolation: isolate; container-type: size; --hud-below-top-wrap: 0px; --hud-above-bottom-band: 13px; }
+/* What stands over a game of the Experience Hall is laid out for the picture, and not for the page around it. */
+.rp-canvas .cww { position: absolute; }
+/* The letters and boxes of the game's own page (`style.css`). */
+.rp-canvas { font: 600 18px/normal "Muli", "Mulish", system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; user-select: none; }
+:where(.rp-canvas *) { box-sizing: border-box; }
+/* What could be pressed at the end. A Clip keeps its place and leaves it out. */
+.rp-stage.is-clip .rp-canvas .cwx-buttons { visibility: hidden; }
+.rp-canvas :is(.cww, .cwx-alone) { contain: layout; }
+/* What goes by the window of whoever plays goes by the picture here. */
+@media (min-height: 481px) {
+  .rp-canvas .cwx-now { top: max(16px, 3.4cqh); }
+  .rp-canvas .cwx-over__head { top: max(12px, 4cqh); }
+  .rp-canvas .cww-count > b { font-size: min(34cqmin, 220px); }
+  .rp-canvas .cww-end__head { top: 3.5cqmin; }
+  .rp-canvas .cww-end__title { font-size: clamp(54px, 13cqmin, 104px); }
+  .rp-canvas .cww-end__title.is-word { font-size: clamp(38px, 8cqmin, 68px); }
+  .rp-canvas .cww-end__foot { bottom: calc(14px + 2.5cqmin); }
+}
+@container (max-width: 560px) and (orientation: portrait) {
+  .rp-canvas .cww-end .cww-end__head:has(> .is-word) { top: 56px; }
+}
 .rp-input { touch-action: none; cursor: grab; }
 .rp-input:active { cursor: grabbing; }
 .rp-game { position: absolute; inset: 0; background: #05080c; pointer-events: none; }
@@ -38,6 +59,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 .rp-view { position: absolute; top: 10px; right: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 60%; }
 .rp-now, .rp-legend, .rp-tip, .rp-status { position: absolute; border: 1px solid #2d3c52; border-radius: 9px; background: rgba(11, 17, 25, 0.88); }
 .rp-now { top: 10px; left: 10px; max-width: min(24rem, 60%); padding: 6px 10px; color: #9fb0c7; }
+/* The upper left corner is where a game of the Experience Hall counts. */
+.rp-stage.is-hall .rp-now { top: auto; bottom: 10px; }
+.rp-stage.is-covered :is(.rp-view > :not(#jump), .rp-legend, .rp-tip) { display: none; }
 .rp-now b { display: block; color: #e6edf7; }
 .rp-legend { right: 10px; bottom: 10px; width: 210px; padding: 8px 10px; color: #9fb0c7; }
 .rp-legend b { display: block; margin-bottom: 5px; color: #e6edf7; }
@@ -101,8 +125,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 .rp-stage.is-clip { background: #05080c; }
 .rp-stage.is-clip :is(.rp-canvas, .rp-input, .rp-words) { inset: auto; left: 50%; top: 50%; width: 540px; height: 960px; transform: translate(-50%, -50%) scale(var(--clip-k, 0.5)); }
 .rp-stage.is-clip :is(.rp-view, .rp-now, .rp-legend, .rp-tip, .rp-board, .rp-hint-line, .rp-over, .rp-game) { display: none; }
-/* Its words are not in the video. They still keep their room. */
-.rp-stage.is-clip .cwx-over__head { visibility: hidden; }
+/* As on a phone held upright. */
+.rp-stage.is-clip .cwm-says { top: 58px; font-size: 16px; }
+.rp-stage.is-clip .cwm:has(.cwm-people:not([hidden])) .cwm-says { top: 92px; }
+.rp-stage.is-clip .cwm:has(.cwm-people:not([hidden]) > :nth-child(5)) .cwm-says { top: 123px; }
+.rp-stage.is-clip .cwm-people { display: flex; flex-wrap: wrap; }
+.rp-stage.is-clip .cwm-people span { display: none; }
+.rp-stage.is-clip .cwx-now { top: 125px; }
+.rp-stage.is-clip .cwx-task { font-size: 30px; }
+.rp-stage.is-clip .cwx-alone .cwc-count-in { top: 31%; }
 .rp-words { position: absolute; pointer-events: none; }
 /* A Clip has a speed of its own. */
 .rp:has(.is-clip) .rp-speeds { display: none; }

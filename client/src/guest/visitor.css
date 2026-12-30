@@ -1,0 +1,202 @@
+/* The HUD of a guest in the Arcade (`hud.ts`): the room has the screen, and three things lie over it. */
+.hud--visitor {
+  --visitor-gap: max(12px, 1.6vmin);
+  --hud-below-top-wrap: env(safe-area-inset-top, 0px) !important;
+  --hud-above-bottom-band: calc(var(--visitor-gap) + 60px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+.hud.hud--visitor > :is(.hud-top, .hud-bar, .hud-bottom-left, .hud-left-stack, .hud-build-bottom-dock),
+.hud--visitor .hud-top-strip,
+.hud--visitor .player-menu :is(.player-menu__tools, .player-menu__bar),
+.hud--visitor .player-menu__name {
+  display: none !important;
+}
+
+/* What the button would do is not what they are doing now. */
+.letterbox:has(.visitor__emojis:not([hidden])) .hud-portal-enter,
+html:is(.nspace-window-open, .nspace-player-drawer-open) .letterbox:has(.hud--visitor) .hud-portal-enter {
+  visibility: hidden;
+}
+
+.visitor__signin,
+.visitor__emoji,
+.visitor__one {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  pointer-events: auto;
+}
+
+.visitor__signin {
+  position: absolute;
+  z-index: 11;
+  top: calc(env(safe-area-inset-top, 0px) + var(--visitor-gap));
+  right: calc(env(safe-area-inset-right, 0px) + var(--visitor-gap));
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  background: radial-gradient(100% 100% at 100% 100%, #fc8702, #ffa92e);
+  box-shadow: 0 4px 16px rgba(4, 6, 20, 0.35);
+  color: #20140a;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.visitor__signin:hover {
+  filter: brightness(1.07);
+}
+
+.visitor__emoji {
+  position: absolute;
+  z-index: 11;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--visitor-gap));
+  left: calc(env(safe-area-inset-left, 0px) + var(--visitor-gap));
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(16, 20, 44, 0.88);
+  box-shadow: 0 4px 16px rgba(4, 6, 20, 0.35);
+  font-size: 28px;
+  line-height: 1;
+}
+
+.visitor__emoji:hover,
+.visitor__emoji[aria-expanded="true"] {
+  background: #2b3566;
+}
+
+.visitor__emojis {
+  position: absolute;
+  z-index: 12;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--visitor-gap) + 62px);
+  left: calc(env(safe-area-inset-left, 0px) + var(--visitor-gap));
+  display: grid;
+  grid-template-columns: repeat(7, 46px);
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: rgba(16, 20, 44, 0.94);
+  box-shadow: 0 12px 34px rgba(4, 6, 20, 0.45);
+  pointer-events: auto;
+  animation: visitor-in 0.14s ease-out;
+}
+
+.visitor__emojis[hidden] {
+  display: none;
+}
+
+.visitor__one {
+  height: 46px;
+  padding: 0;
+  border-radius: 12px;
+  background: none;
+  font-size: 27px;
+  line-height: 1;
+}
+
+.visitor__one img {
+  width: 27px;
+  height: 27px;
+  vertical-align: middle;
+}
+
+.visitor__one:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.visitor__one:active {
+  transform: scale(0.88);
+}
+
+:is(.visitor__signin, .visitor__emoji, .visitor__one):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+@keyframes visitor-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* Their own picture stands across from the emojis, as large as those. */
+.hud--visitor .player-menu,
+html.nspace-mobile-play-host .hud--visitor .player-menu {
+  right: calc(env(safe-area-inset-right, 0px) + var(--visitor-gap));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--visitor-gap));
+  height: 52px;
+}
+
+.hud--visitor .player-menu .player-menu__trigger,
+html.nspace-mobile-landscape .hud--visitor .player-menu .player-menu__trigger {
+  width: 52px;
+  height: 52px;
+}
+
+/* No map to make room for, but the button. */
+.hud--visitor .hud-notes {
+  --notes-map: 150px;
+}
+
+@media (max-width: 360px) {
+  .visitor__emojis {
+    grid-template-columns: repeat(7, 42px);
+  }
+
+  .visitor__one {
+    height: 42px;
+  }
+}
+
+/* --- The window to sign in ------------------------------------------------------------------- */
+.gw.guest-signin {
+  --gw-panel: 430px;
+}
+
+.guest-signin__for {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+  margin: 4px 0 14px;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.guest-signin__for li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.guest-signin__for .hud-bar-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: #ffc45c;
+}
+
+.guest-signin__known {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.guest-signin__known img {
+  width: 32px;
+  height: 32px;
+}
+
+.guest-signin.is-busy :is(.gw__foot, .guest-signin__known) {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visitor__emojis {
+    animation: none;
+  }
+}

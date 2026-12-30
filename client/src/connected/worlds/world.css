@@ -1,0 +1,217 @@
+/* Games with a world of their own (`shell.ts`). Over all of the interface, under the way in and out (38). */
+.cww {
+  position: fixed;
+  inset: 0;
+  z-index: 37;
+  overflow: hidden;
+  color: #fff;
+  background: #0e1322;
+  font-family: inherit;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.cww[hidden] { display: none; }
+.cww[data-game="crossfire"] { background: #05060c; }
+.cww[data-game="long-run"] { background: #8fc7e8; }
+.cww[data-game="vault"] { background: #1a100b; }
+.cww[data-game="slide"] { background: #dcebf5; }
+.cww[data-game="hidden-path"] { background: #1d2b3a; }
+.cww[data-game="paint-rush"] { background: #ece7df; }
+.cww[data-game="blend-in"] { background: #e9cf9f; }
+.cww > canvas { position: absolute; inset: 0; width: 100%; height: 100%; outline: 0; touch-action: none; }
+.cww-exit {
+  position: absolute;
+  z-index: 2;
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(8, 10, 24, .5);
+  opacity: .5;
+  cursor: pointer;
+  transition: opacity .15s;
+}
+.cww-exit[hidden] { display: none; }
+.cww-exit svg { width: 18px; height: 18px; }
+.cww-exit:is(:hover, :focus-visible) { opacity: 1; }
+.cww-exit:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* --- 3, 2, 1 --------------------------------------------------------------------------------- */
+.cww-count { position: absolute; inset: 0 0 34%; display: grid; place-items: center; pointer-events: none; }
+.cww-count > b { font-size: min(34vmin, 220px); font-weight: 900; line-height: 1; color: #fff; text-shadow: 0 4px 30px rgba(8, 10, 24, .55); animation: cww-count var(--ms, 700ms) both; }
+@keyframes cww-count {
+  0% { opacity: 0; transform: scale(1.5); }
+  25% { opacity: 1; transform: none; }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: scale(.86); }
+}
+
+/* --- The end: the picture is in the world, this is the number and what to do now ----------------- */
+.cww-end { position: absolute; inset: 0; z-index: 1; pointer-events: none; transition: opacity .12s; }
+.cww-end[hidden] { display: none; }
+.cww-end.is-off { opacity: 0; }
+.cww-end__head {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 3.5vmin);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  text-align: center;
+  transform: translateX(-50%);
+}
+.cww-end__title { display: block; font-size: clamp(54px, 13vmin, 104px); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 2px 20px rgba(8, 10, 24, .5); opacity: 0; transform: translateY(8px); }
+.cww-end__title.is-word { font-size: clamp(38px, 8vmin, 68px); }
+.cww-end__facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; margin: 4px 0 0; font-size: 16px; font-weight: 700; text-shadow: 0 1px 8px rgba(8, 10, 24, .7); opacity: 0; }
+.cww-end__facts[hidden] { display: none; }
+.cww-end__facts > * { padding: 2px 12px; border-radius: 999px; background: rgba(8, 10, 24, .45); text-shadow: none; }
+.cww-end.is-best .cww-end__title { color: #ffd978; }
+.cww-end.is-on :is(.cww-end__title, .cww-end__facts, .cww-end__list) { opacity: 1; transform: none; transition: opacity .25s, transform .35s cubic-bezier(.2, .9, .3, 1); }
+.cww-end__list { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 720px; margin: 10px 0 0; padding: 0; list-style: none; opacity: 0; }
+.cww-end__list[hidden] { display: none; }
+.cww-end__list li { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 12px 4px 10px; border-radius: 999px; background: rgba(8, 10, 24, .55); font-size: 14px; }
+.cww-end__list .is-me { color: #14203a; background: #fff; }
+.cww-end__list .is-left { opacity: .55; }
+.cww-end__list i { font-style: normal; opacity: .6; }
+.cww-end__list span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cww-end__list b { font-variant-numeric: tabular-nums; }
+.cww-end__foot {
+  position: absolute;
+  bottom: calc(max(env(safe-area-inset-bottom, 0px), 14px) + 2.5vmin);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity .2s;
+}
+.cww-end.is-ready .cww-end__foot { opacity: 1; pointer-events: auto; }
+.cww-end .cwx-buttons { gap: 10px; }
+.cww-end .cwx-buttons .cw-btn { min-width: 92px; min-height: 48px; padding: 10px 22px; border: 0; border-radius: 24px; font-size: 16px; font-weight: 800; }
+.cww-end .cwx-buttons .cw-btn:not(.cw-btn--primary) { color: #fff; background: rgba(24, 28, 52, .9); }
+.cww-end .cwx-buttons .cw-btn--primary { color: #14203a; background: #fff; }
+.cww-end .cwx-live { width: fit-content; margin: 0 auto 8px; padding: 3px 12px; border-radius: 9px; color: #ffd978; background: rgba(8, 10, 24, .7); }
+html.nspace-mobile-portrait .cww-end__foot { bottom: calc(max(env(safe-area-inset-bottom, 0px), 22px) + 2.5vmin); }
+/* Words are wider than a number: on a narrow window they stand below the buttons in the corner. */
+@media (max-width: 560px) and (orientation: portrait) {
+  .cww-end .cww-end__head:has(> .is-word) { top: calc(env(safe-area-inset-top, 0px) + 56px); }
+}
+/* Held sideways: words at the left, and the picture beside them. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .cww-end__head { left: calc(env(safe-area-inset-left, 0px) + 18px); max-width: 44%; text-align: left; transform: none; }
+  .cww-end__title { font-size: 52px; }
+  .cww-end__title.is-word { font-size: 34px; }
+  .cww-end__facts, .cww-end__list { justify-content: flex-start; }
+  .cww-end__foot { left: calc(env(safe-area-inset-left, 0px) + 18px); bottom: 14px; transform: none; }
+  .cww-end .cwx-buttons { justify-content: flex-start; gap: 8px; }
+  .cww-end .cwx-buttons .cw-btn { min-width: 0; min-height: 44px; padding: 8px 16px; font-size: 15px; }
+  .cww-end .cwx-live { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cww-count > b { animation: none; }
+  .cww-end.is-on :is(.cww-end__title, .cww-end__facts, .cww-end__list) { transition: none; }
+}
+/* What is left of the time, along the upper edge. */
+.cww-time { position: absolute; z-index: 1; inset: 0 0 auto; height: calc(4px + env(safe-area-inset-top)); pointer-events: none; }
+.cww-time[hidden] { display: none; }
+.cww-time i { position: absolute; inset: auto 0 0; height: 4px; background: rgba(255, 255, 255, .75); box-shadow: 0 0 6px rgba(10, 14, 30, .35); transform: scaleX(var(--left, 1)); transform-origin: 0 50%; }
+.cww-time.is-soon i { background: #ffd45e; height: 6px; }
+
+/* Light worlds: dark words, without a shadow. */
+.cww[data-ink="dark"] :is(.cww-end__title, .cww-end__facts) { color: #2a2436; text-shadow: 0 1px 14px rgba(255, 255, 255, .8); }
+.cww[data-ink="dark"] .cww-end__facts > * { background: rgba(255, 255, 255, .72); }
+.cww[data-ink="dark"] .cww-end.is-best .cww-end__title { color: #b3541e; }
+.cww[data-ink="dark"] .cww-time i { background: rgba(42, 36, 54, .8); box-shadow: none; }
+.cww[data-ink="dark"] .cww-time.is-soon i { background: #e0483c; }
+.cww[data-ink="dark"] .cww-count > b { color: #2a2436; text-shadow: 0 2px 24px rgba(255, 255, 255, .8); }
+
+/* --- What is counted: points, lives, how far, and with others who is ahead (`hallMeter.ts`) ------- */
+.cwm { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top, 0px) + 10px); left: calc(env(safe-area-inset-left, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 112px); display: grid; justify-items: start; gap: 6px; color: #fff; font-weight: 800; pointer-events: none; }
+.cwm[hidden], .cwm [hidden] { display: none; }
+.cwm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; padding: 4px 16px; border-radius: 20px; background: rgba(8, 10, 24, .62); }
+.cwm-bar:not(:has(> :not([hidden]))) { display: none; }
+.cwm-count { position: relative; display: flex; align-items: center; }
+.cwm-count:has(> .cwm-points[hidden]) { display: none; }
+.cwm-points { font-size: 26px; line-height: 32px; font-variant-numeric: tabular-nums; }
+.cwm-points.is-up { animation: cwm-up .32s; }
+.cwm-plus { position: absolute; top: 100%; left: 0; margin-top: 6px; padding: 0 8px; border-radius: 9px; color: #14203a; background: #ffd978; font-size: 15px; line-height: 22px; white-space: nowrap; opacity: 0; }
+.cwm-plus.is-on { animation: cwm-plus 1.1s both; }
+.cwm-stage { font-size: 16px; line-height: 32px; white-space: nowrap; }
+.cwm-lives { display: flex; gap: 3px; }
+.cwm-lives svg { width: 26px; height: 26px; fill: #ff5a6e; stroke: #fff; stroke-width: 1.6; transition: fill .2s, stroke .2s, transform .3s; }
+.cwm-lives .is-gone { fill: rgba(255, 255, 255, .1); stroke: rgba(255, 255, 255, .45); transform: scale(.82); }
+.cwm-lives.is-hit { animation: cwm-hit .5s; }
+.cwm-lives.is-last svg:first-child { animation: cwm-beat .8s infinite; }
+.cwm-store { display: flex; align-items: center; gap: 5px; font-size: 20px; font-variant-numeric: tabular-nums; }
+.cwm-store svg { width: 24px; height: 24px; fill: none; stroke: #fff; stroke-width: 1.4; stroke-linejoin: round; }
+.cwm-store.is-low b { color: #ff9d8a; }
+.cwm-store.is-less { animation: cwm-hit .35s; }
+.cwm-store.is-more { animation: cwm-up .32s; }
+.cwm-goal { display: flex; flex-wrap: wrap; gap: 4px; }
+.cwm-goal i { width: 12px; height: 12px; border: 2px solid rgba(255, 255, 255, .7); border-radius: 50%; }
+.cwm-goal i.is-done { border-color: #ffd978; background: #ffd978; }
+.cwm-goal.is-line { width: min(110px, 26vw); height: 10px; overflow: hidden; border-radius: 5px; background: rgba(255, 255, 255, .25); }
+.cwm-goal.is-line i { width: 100%; height: 100%; border: 0; border-radius: 0; background: #ffd978; transform: scaleX(var(--done, 0)); transform-origin: 0 50%; transition: transform .25s; }
+.cwm-people { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.cwm-people li { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 10px 2px 3px; border-radius: 14px; background: rgba(8, 10, 24, .5); font-size: 14px; line-height: 24px; }
+.cwm-people span { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cwm-people b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.cwm-people .has-color b { min-width: 2.2em; margin-right: -6px; padding: 0 8px; border-radius: 11px; color: #fff; background: var(--of); text-align: center; line-height: 22px; }
+.cwm-people .cwx-face { width: 24px; height: 24px; }
+.cwm-people .is-me { color: #14203a; background: #fff; }
+.cwm-people .is-out { opacity: .5; }
+.cwm-people .is-up { animation: cwm-up .45s; transform-origin: left; }
+.cwm:has(.cwm-people:not([hidden])) .cwm-plus { display: none; }
+/* What to do now. In the middle, and only for a moment. */
+.cwm-says { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 50%; width: max-content; max-width: min(520px, calc(100% - 32px)); margin: 0; padding: 7px 18px; border-radius: 20px; background: rgba(8, 10, 24, .72); font-size: 17px; line-height: 1.35; text-align: center; text-wrap: balance; opacity: 0; transform: translateX(-50%); transition: opacity .25s; }
+.cwm-says.is-on { opacity: 1; animation: cwm-says .3s; }
+.cwm-says.is-good { color: #14203a; background: #a5f0b4; }
+.cwm-says.is-bad { background: #c93545; }
+@keyframes cwm-up { 40% { transform: scale(1.22); } }
+@keyframes cwm-plus { 0% { opacity: 0; transform: translateY(8px); } 15%, 65% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-6px); } }
+@keyframes cwm-hit { 20%, 60% { transform: translateX(-6px) scale(1.12); } 40%, 80% { transform: translateX(6px) scale(1.12); } }
+@keyframes cwm-beat { 30% { transform: scale(1.2); } }
+@keyframes cwm-says { from { transform: translateX(-50%) translateY(-8px); } }
+
+/* Beside the way out: how it goes. */
+.cww-info { right: calc(env(safe-area-inset-right, 0px) + 58px); opacity: .8; }
+.cww-info b { font-family: Georgia, "Times New Roman", serif; font-size: 22px; font-style: italic; font-weight: 700; line-height: 1; }
+
+/* Where a finger or the mouse came down. */
+.cww-touch { position: absolute; z-index: 1; width: 46px; height: 46px; margin: -23px 0 0 -23px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(8, 10, 24, .45), inset 0 0 0 1.5px rgba(8, 10, 24, .45); pointer-events: none; animation: cww-touch .38s ease-out both; }
+@keyframes cww-touch { from { opacity: .95; transform: scale(.35); } to { opacity: 0; transform: scale(1.15); } }
+
+/* A narrow phone held upright: the one line comes below what is counted. */
+@media (max-width: 760px) {
+  .cwm-bar { gap: 4px 10px; padding: 4px 12px; }
+  /* It would lie half under that line. The points still jump. */
+  /* Gone from the screen, but its time runs: it must not begin when the words are over. */
+  .cwm:has(.cwm-says.is-on) .cwm-plus { visibility: hidden; }
+  .cwm-goal { gap: 3px; }
+  .cwm-goal i { width: 10px; height: 10px; }
+  .cwm-lives svg { width: 21px; height: 21px; }
+  .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 58px); font-size: 16px; }
+  .cwm-people { display: flex; flex-wrap: wrap; margin-right: -100px; }
+  .cwm-people span { display: none; }
+  .cwm:has(.cwm-people:not([hidden])) .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 92px); }
+  .cwm:has(.cwm-people:not([hidden]) > :nth-child(5)) .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 123px); }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .cwm { top: calc(env(safe-area-inset-top, 0px) + 6px); right: 60%; }
+  .cwm-bar { gap: 2px 10px; min-height: 34px; padding: 2px 12px; }
+  .cwm-points { font-size: 22px; line-height: 28px; }
+  .cwm-stage { font-size: 14px; line-height: 26px; }
+  .cwm-lives svg { width: 21px; height: 21px; }
+  .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 6px); left: calc(70% - 56px); max-width: calc(60% - 128px); font-size: 14px; padding: 5px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cwm *, .cww-touch { animation-duration: .01s !important; }
+  .cwm-plus.is-on { animation-duration: 1.1s !important; }
+}

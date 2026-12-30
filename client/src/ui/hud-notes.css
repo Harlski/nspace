@@ -30,6 +30,11 @@
   margin: 0;
 }
 
+/* They are in the world of a game. */
+.hud-notes--elsewhere {
+  visibility: hidden;
+}
+
 .hud-notes > [hidden],
 .hud-notes .hud-notes__waits {
   display: none !important;

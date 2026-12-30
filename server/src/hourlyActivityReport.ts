@@ -9,7 +9,7 @@ import {
   getEffectivePlayerDisplayName,
   playerHasCustomUsername,
 } from "./playerProfileStore.js";
-import { listOnlineRealPlayers, type OnlineRealPlayer } from "./rooms.js";
+import { guestCounts, listOnlineRealPlayers, type OnlineRealPlayer } from "./rooms.js";
 import { isTelegramConfigured, sendTelegramPreformatted } from "./telegramNotify.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 
@@ -147,6 +147,8 @@ export type HourlyActivityView = {
   pendingLuna: bigint | null;
   pendingRecipients: number | null;
   topN?: number;
+  /** In the Arcade now. */
+  guestsNow?: number;
 };
 
 function playerLabel(address: string, onlineName: string | undefined): string {
@@ -234,6 +236,10 @@ export function formatHourlyActivityMessage(view: HourlyActivityView): string {
     `Active play: ${formatPlayedDuration(digest.activePlayMsTotal)}`,
     `NIM earned: ${formatNimHeader(lunaToBig(digest.nimEarnedLuna))}`,
   ];
+  // People without an account are a number here. Their names say nothing.
+  if (digest.arcadeGuests || view.guestsNow) {
+    lines.splice(5, 0, `Arcade guests: ${digest.arcadeGuests ?? 0} (${view.guestsNow ?? 0} now)`);
+  }
   if (view.pendingLuna == null) {
     lines.push("Pending payout: unavailable");
   } else {
@@ -339,6 +345,7 @@ export async function buildHourlyActivityReport(
     online,
     pendingLuna,
     pendingRecipients,
+    guestsNow: guestCounts().all,
   });
   return { digest: fetched.value, message };
 }

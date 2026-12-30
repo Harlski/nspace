@@ -2,7 +2,7 @@
 import { el } from "./coursesDom.js";
 
 /** The same as in `server/src/hall/colorCall.ts`. */
-export const COLORS = [0xe5484d, 0x3b82f6, 0x30a46c, 0xf5c518, 0x9b5de5, 0xf1f5f9] as const;
+export const COLORS = [0xc2262b, 0x60a5fa, 0x2f9e63, 0xf5c518, 0x6d2fd6, 0xf1f5f9] as const;
 const HOLDS = 0x4ade80;
 const PLAIN = 0x55638f;
 const CRACKED = 0x241a22;
@@ -14,7 +14,7 @@ const EDGE_PX = 3;
 type Glyph = "circle" | "square" | "triangle" | "star" | "diamond" | "cross";
 /** One for each color, for everybody who cannot tell them apart. */
 const GLYPHS: readonly Glyph[] = ["circle", "square", "triangle", "star", "diamond", "cross"];
-const ink = (color: number): string => (color === 3 || color === 5 ? "rgba(15, 23, 42, .62)" : "rgba(255, 255, 255, .85)");
+const ink = (color: number): string => (color === 1 || color === 3 || color === 5 ? "rgba(15, 23, 42, .62)" : "rgba(255, 255, 255, .85)");
 export const css = (rgb: number): string => `#${rgb.toString(16).padStart(6, "0")}`;
 
 /** Points of a symbol around 0,0 that fits into a circle with radius 1. */

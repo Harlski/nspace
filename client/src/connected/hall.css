@@ -64,7 +64,6 @@ html.nspace-mobile-portrait button.cwx-demo { height: clamp(100px, calc(var(--gw
 }
 .cwx-badge .cwc-icon { width: 18px; }
 .cwx-demo--card { flex: none; width: 92px; height: 60px; margin: 0 0 0 -4px; box-shadow: inset 0 -3px var(--cwx-color); }
-.cwx-demo--line { flex: none; width: 104px; height: 72px; }
 .cwx-live { margin: 6px 0 0; color: #ffd367; font-size: 13px; font-weight: 600; }
 .cwx-card .cwx-live { margin: 0; }
 .cwx-own { margin: 8px 0 0; font-weight: 700; color: #ffe08a; }
@@ -74,101 +73,88 @@ html.nspace-mobile-portrait button.cwx-demo { height: clamp(100px, calc(var(--gw
 
 .cwx-notes { font-family: inherit; }
 
-/* --- The line --------------------------------------------------------------------------------- */
+/* --- Faces, and an invite from somewhere else ---------------------------------------------------- */
+.cwx-face { flex: none; width: 28px; height: 28px; }
+.cwx-faces { display: flex; flex: none; }
+.cwx-faces > .cwx-face + .cwx-face { margin-left: -11px; }
 /* Beside the map of a phone there is room for the text, with the button below it. */
 @container notes (max-width: 340px) {
-  .cwx-notes .cwc-chip.cwc-chip { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 8px 8px 8px 12px; }
+  .cwx-notes .cwc-chip.cwc-chip { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; padding: 8px 8px 8px 12px; }
   .cwx-notes .cwc-chip__text.cwc-chip__text > * { white-space: normal; }
-  .cwx-notes .cwc-chip__text { grid-column: 1; }
-  .cwx-notes .cwc-chip:not(:has(.cwc-chip__x)) .cwc-chip__text { grid-column: 1 / -1; }
-  .cwx-notes .cwc-chip__x { grid-area: 1 / 2; align-self: start; }
+  .cwx-notes .cwc-chip__x { align-self: start; grid-area: 1 / 3; }
   .cwx-notes .cwc-chip .cw-btn { grid-column: 1 / -1; }
-  .cwx-notes .cwx-demo--line { grid-column: 1 / -1; width: auto; }
 }
 
-/* A run and what somebody waits for come first. */
-.hud-notes > .cwx-notes:has(> .cwx-hud:not([hidden]), > .cwx-chip--in:not([hidden])) { order: -1; }
+/* --- In a game: nothing of Space is on screen --------------------------------------------------- */
+.hud--game {
+  --hud-below-top-wrap: env(safe-area-inset-top, 0px) !important;
+  --hud-above-bottom-band: max(14px, env(safe-area-inset-bottom, 0px)) !important;
+}
+.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls),
+.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls) *,
+.hud--game:not(.hud--lobby) > :is(.hud-bottom-left, .game-calls),
+.hud--game:not(.hud--lobby) > :is(.hud-bottom-left, .game-calls) * { visibility: hidden !important; pointer-events: none !important; }
+/* The connection is gone, and the page is trying to get it back. If that does not work, there is the window for it. */
+.hud--game.hud--lost::after {
+  content: "";
+  position: fixed;
+  z-index: 39;
+  top: calc(env(safe-area-inset-top, 0px) + 22px);
+  left: calc(env(safe-area-inset-left, 0px) + 20px);
+  width: 22px;
+  height: 22px;
+  border: 3px solid rgba(255, 255, 255, .3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  background: rgba(16, 21, 42, .8);
+  box-shadow: 0 0 0 9px rgba(16, 21, 42, .8);
+  pointer-events: none;
+  animation: cwx-lost 1s linear infinite, cwx-in .3s .8s both;
+}
+@keyframes cwx-lost { to { transform: rotate(360deg); } }
+/* A game that is played in a room (`hall.ts`). Those with a world of their own have `worlds/world.css`. */
+.cwx-alone { position: absolute; z-index: 37; inset: 0; pointer-events: none; font-family: inherit; }
+.cwx-alone[hidden] { display: none; }
+.cwx-alone > .cww-exit { pointer-events: auto; }
+.cwx-veil { position: absolute; inset: 0; background: linear-gradient(#0b0f1d, #1e1740); }
+.cwx-veil.is-gone { opacity: 0; transition: opacity .3s; }
 
-/* --- The bar of a run ----------------------------------------------------------------------- */
-.cwx-hud { padding: 8px 10px 8px 14px; }
-.cwx-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.cwx-row .cw-btn { flex: none; min-height: 32px; padding: 4px 12px; }
+/* --- What to do now, next to the floor ---------------------------------------------------------- */
+/* Over the empty tiles at the back, and not over anybody. */
+.cwx-alone .cwc-count-in { top: 25%; font-size: 72px; }
+html.nspace-mobile-portrait .cwx-alone .cwc-count-in { top: 31%; font-size: 56px; }
+html.nspace-mobile-landscape .cwx-alone .cwc-count-in { top: 20%; left: calc(50% + 95px); font-size: 52px; }
+.cwx-now { position: absolute; top: calc(env(safe-area-inset-top, 0px) + max(16px, 3.4vh)); left: 50%; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); }
 .cwx-task {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 34px;
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: #fff;
-}
-.cwx-task:has(.cwx-swatch) { font-size: 24px; }
-.cwx-task.is-good { color: #86efac; }
-.cwx-task.is-bad { color: #fca5a5; }
-.cwx-swatch { flex: none; width: 36px; height: 36px; }
-.cwx-time {
-  display: block;
-  height: 8px;
-  margin: 6px 0 4px;
-  overflow: hidden;
-  border-radius: 4px;
-  background: rgba(148, 163, 184, .2);
-}
-.cwx-time > b { display: block; height: 100%; border-radius: 4px; background: #ffd367; transform-origin: left; }
-.cwx-time.is-low > b { background: #fb7185; }
-.cwx-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; font-size: 13px; color: #aabbd2; }
-
-/* --- What to do now, large for a moment (`ASK_MS`), and not where everybody walks ---------------- */
-.cwx-ask {
-  position: absolute;
-  z-index: 4;
-  top: 33%;
-  left: 50%;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-.cwx-ask > div {
-  display: flex;
-  align-items: center;
   gap: 14px;
-  padding: 12px 24px 12px 14px;
-  border: 1px solid rgba(255, 255, 255, .16);
-  border-radius: 18px;
-  background: rgba(14, 19, 34, .92);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, .45);
-  color: #fff;
+  min-height: 56px;
+  margin: 0;
   font-size: 34px;
   font-weight: 800;
-  line-height: 1.15;
-  animation: cwx-ask 1.3s both;
+  line-height: 1.1;
+  color: #fff;
+  text-shadow: 0 2px 12px rgba(8, 10, 26, .7);
+  animation: cwx-task .26s cubic-bezier(.2, 1.5, .4, 1) both;
 }
-.cwx-ask .cwx-swatch { width: 60px; height: 60px; }
-@keyframes cwx-ask {
-  0% { opacity: 0; transform: scale(.6); }
-  14% { opacity: 1; transform: scale(1.06); }
-  22%, 78% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: translateY(-40px) scale(.7); }
-}
-html.nspace-mobile-landscape .cwx-ask { top: 27%; left: calc(50% + 100px); max-width: calc(100% - 224px); }
-html.nspace-mobile-landscape .cwx-ask > div { gap: 10px; padding: 6px 16px 6px 8px; font-size: 22px; }
-html.nspace-mobile-landscape .cwx-ask .cwx-swatch { width: 36px; height: 36px; }
-@media (max-width: 420px) {
-  .cwx-ask > div { padding: 10px 18px 10px 12px; font-size: 28px; }
-  .cwx-ask .cwx-swatch { width: 50px; height: 50px; }
-}
+.cwx-task.is-bad { color: #ffd9c2; }
+.cwx-task.is-wordless > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cwx-swatch { flex: none; width: 56px; height: 56px; }
+@keyframes cwx-task { from { opacity: 0; transform: scale(.72); } }
+html.nspace-mobile-portrait .cwx-now { top: calc(env(safe-area-inset-top, 0px) + max(58px, 13vh)); }
+html.nspace-mobile-portrait .cwx-task { font-size: 30px; }
+/* Held sideways: at the left (`CARD_WIDTH`). */
+html.nspace-mobile-landscape .cwx-now { top: 50%; left: calc(env(safe-area-inset-left, 0px) + 16px); width: 168px; transform: translateY(-50%); }
+html.nspace-mobile-landscape .cwx-task { flex-direction: column; align-items: flex-start; gap: 8px; font-size: 24px; }
 @media (prefers-reduced-motion: reduce) {
-  .cwx-ask > div { animation: none; }
+  .cwx-task { animation: none; }
 }
 
 /* --- Results: a picture of their own over the room (`hallOver.ts`) ----------------------------- */
 .cwx-over {
   position: absolute;
-  z-index: 1;
+  z-index: 37;
   inset: 0;
   overflow: hidden;
   color: #fff;
@@ -191,7 +177,7 @@ html.nspace-mobile-landscape .cwx-ask .cwx-swatch { width: 36px; height: 36px; }
   text-align: center;
   transform: translateX(-50%);
 }
-.cwx-over__head { top: calc(var(--hud-below-top-wrap, 52px) + 12px); }
+.cwx-over__head { top: calc(var(--hud-below-top-wrap, 52px) + max(12px, 4vh)); }
 .cwx-over__foot { bottom: calc(var(--hud-above-bottom-band, 64px) + 10px); }
 .cwx-over__head > strong {
   display: block;
@@ -206,6 +192,10 @@ html.nspace-mobile-landscape .cwx-ask .cwx-swatch { width: 36px; height: 36px; }
 .cwx-over[data-how="towers"] .cwx-over__head > strong { font-size: 44px; }
 .cwx-over__head .is-best:is(strong) { color: #ffd367; }
 .cwx-over .cwx-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0;
   justify-content: center;
   margin-top: 2px;
   font-size: 15px;
@@ -224,8 +214,6 @@ html.nspace-mobile-landscape .cwx-ask .cwx-swatch { width: 36px; height: 36px; }
 .cwx-buttons { display: flex; justify-content: center; gap: 10px; }
 .cwx-buttons .cw-btn { min-width: 84px; min-height: 42px; padding: 8px 18px; border-radius: 10px; font-size: 15px; font-weight: 700; }
 .cwx-buttons .cw-btn:not(.cw-btn--primary) { color: #fff; background: rgba(28, 18, 62, .86); }
-/* The map is of no use behind it. */
-.hud:has(> .cwx-over:not([hidden])) :is(.room-minimap, .build-quick-control) { display: none !important; }
 html.nspace-mobile-portrait .cwx-over .cwx-facts { font-size: 14px; }
 /* Held sideways there is no height to spare: words and buttons go beside the picture. */
 html.nspace-mobile-landscape .cwx-over :is(.cwx-over__head, .cwx-over__foot) { left: 10px; width: 188px; max-width: none; text-align: left; transform: none; }
@@ -241,126 +229,231 @@ html.nspace-mobile-landscape .cwx-over .cwx-buttons .cw-btn { min-width: 0; min-
   .cwx-over__head.is-on > :is(strong, .cwx-facts) { transition: none; }
 }
 
-@media (pointer: coarse) {
-  .cwx-row .cw-btn { min-height: 40px; }
-}
-/* A phone held sideways: the bar is beside the floor (`frameStage`). */
-html.nspace-mobile-landscape .cwx-hud {
-  display: flex;
-  flex-direction: column;
-  width: 196px;
-  padding: 8px 10px;
-}
-html.nspace-mobile-landscape .cwx-notes:has(> .cwx-hud:not([hidden])) { align-self: flex-start; width: 196px; }
-html.nspace-mobile-landscape .cwx-hud .cwx-row { display: contents; }
-html.nspace-mobile-landscape .cwx-hud .cwx-task { order: 1; min-height: 40px; }
-html.nspace-mobile-landscape .cwx-hud .cwx-time { order: 2; flex: none; }
-html.nspace-mobile-landscape .cwx-hud .cwx-facts { order: 3; margin: 0 0 6px; }
-html.nspace-mobile-landscape .cwx-hud .cw-btn { order: 4; align-self: flex-start; }
-/* The rest of the picture is the floor. The Achievements window lists them too. */
-html:is(.nspace-mobile-landscape, .nspace-mobile-portrait) .hud-notes:has(.cwx-hud:not([hidden])) > .achievement-unlock-stack { visibility: hidden; }
-@media (max-width: 420px) {
-  .cwx-task { font-size: 15px; }
-  .cwx-task:has(.cwx-swatch) { font-size: 22px; }
-}
-
-/* --- The ways to play, over the floor (`hallChoose.ts`): for whoever came through a banner -------- */
-.cwx-choose {
+/* --- The lobby: beside the floor, where everybody walks about (`hallLobby.ts`) ----------------------- */
+/* So much of the window is beside the floor. */
+.hud--lobby { --cwx-side: 316px; }
+html.nspace-mobile-landscape .hud--lobby { --cwx-side: 252px; }
+.cwx-lobby { position: absolute; z-index: 38; inset: 0; color: #fff; pointer-events: none; user-select: none; -webkit-user-select: none; animation: cwx-in .2s both; }
+.cwx-lobby[hidden] { display: none; }
+.hud--stream-cinema .cwx-lobby { display: none; }
+.cwx-lobby > .cww-exit { pointer-events: auto; }
+.cwx-lobby__side {
   position: absolute;
-  z-index: 1;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
+  inset: 0 0 0 auto;
   box-sizing: border-box;
-  padding: calc(var(--hud-below-top-wrap, 52px) + 10px) 12px calc(var(--hud-above-bottom-band, 64px) + 10px);
-  color: #fff;
-  background: radial-gradient(circle, rgba(14, 19, 34, .35), rgba(10, 13, 26, .8));
-  pointer-events: auto;
-  user-select: none;
-  -webkit-user-select: none;
-  animation: cwx-choose .2s both;
-}
-.cwx-choose[hidden] { display: none; }
-.hud--stream-cinema .cwx-choose { display: none; }
-.cwx-choose h2 { margin: 0; font-size: 34px; font-weight: 900; line-height: 1.1; text-shadow: 0 3px 14px rgba(8, 10, 26, .8); }
-.cwx-ways { display: grid; grid-template-columns: repeat(3, minmax(0, 290px)); gap: 14px; justify-content: center; width: 100%; min-height: 0; }
-.cwx-way {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
+  justify-content: center;
+  gap: 12px;
+  width: calc(var(--cwx-side, 316px) + env(safe-area-inset-right, 0px));
+  padding: calc(env(safe-area-inset-top, 0px) + 56px) calc(env(safe-area-inset-right, 0px) + 14px) 14px 0;
+  pointer-events: none;
+}
+.cwx-lobby__side > * { pointer-events: auto; }
+.cwx-lobby h2 { margin: 0 0 2px; font-size: 30px; font-weight: 900; line-height: 1.1; text-shadow: 0 3px 14px rgba(8, 10, 26, .8); pointer-events: none; }
+.cwx-lobby.is-out h2 { display: none; }
+.cwx-lobby__list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+.cwx-lobby__list[hidden] { display: none; }
+.cwx-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 84px;
+  padding: 0 12px 0 0;
   overflow: hidden;
   border: 2px solid rgba(148, 163, 214, .38);
-  border-radius: 18px;
+  border-radius: 16px;
   color: inherit;
   background: #1b2340;
-  box-shadow: 0 10px 30px rgba(4, 6, 18, .5);
   font: inherit;
+  font-size: 13px;
   line-height: 1.25;
   text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: transform .12s, border-color .12s;
 }
+.cwx-way { cursor: pointer; touch-action: manipulation; transition: transform .12s, border-color .12s; }
 /* A press is never on something in it that has just been drawn anew. */
 .cwx-way > * { pointer-events: none; }
 @media (hover: hover) {
-  .cwx-way:hover:not(:disabled) { transform: translateY(-3px); border-color: #ffd367; }
+  .cwx-way:hover:not(:disabled) { border-color: #ffd367; }
 }
 .cwx-way:active:not(:disabled) { transform: scale(.98); }
-.cwx-way:focus-visible { outline: 3px solid #75d7fc; outline-offset: 2px; }
+.cwx-way:focus-visible { outline: 3px solid #75d7fc; outline-offset: -3px; }
 .cwx-way:disabled { cursor: default; }
 .cwx-way:disabled .cwx-demo { opacity: .4; }
-.cwx-way.is-in { border-color: #ffd367; }
-.cwx-way__picture { position: relative; flex: 1 1 auto; min-height: 0; }
-.cwx-demo--way { height: clamp(80px, 26vh, 200px); border-radius: 0; }
-/* The floor leaves the upper corners free. */
-.cwx-way .cwx-badge { top: 8px; right: 8px; bottom: auto; left: auto; }
-.cwx-way__text { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 2px; min-height: 80px; box-sizing: border-box; padding: 8px 52px 10px 14px; font-size: 13px; }
-.cwx-way__text strong { font-size: 19px; line-height: 1.15; }
-.cwx-way__text :is(.cwx-own, .cwx-live) { margin: 0; }
-.cwx-way__text > .cwc-icon { position: absolute; right: 10px; top: 50%; width: 22px; height: 22px; padding: 6px; border-radius: 50%; color: #14203a; background: #ffd367; transform: translateY(-50%); }
-.cwx-way:disabled .cwc-icon { display: none; }
-.cwx-way__stop { justify-self: start; margin-top: 4px; padding: 3px 10px; border-radius: 8px; background: rgba(148, 163, 214, .28); font-size: 13px; font-weight: 700; }
-.cwx-way.is-in .cwx-way__text { padding-right: 14px; }
+.cwx-way:disabled .cwc-icon { visibility: hidden; }
+.cwx-row__picture { align-self: stretch; flex: 0 0 38%; }
+.cwx-row__picture > .cwx-demo { height: 100%; border-radius: 0; }
+.cwx-row__text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.cwx-row__text strong { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; overflow: hidden; font-size: 18px; line-height: 1.15; overflow-wrap: anywhere; }
+.cwx-row :is(.cwx-own, .cwx-live) { margin: 0; }
+.cwx-people { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; color: #b9c4e6; }
+.cwx-people .cwc-icon { width: 16px; }
+.cwx-way > .cwc-icon { flex: none; width: 20px; height: 20px; padding: 6px; border-radius: 50%; color: #14203a; background: #ffd367; }
+/* Somebody asks. */
+.cwx-invite { border-color: #ffd367; cursor: pointer; }
+.cwx-row > .cwx-faces { padding-left: 12px; }
+.cwx-row > .cw-btn { flex: none; min-height: 42px; padding: 8px 16px; border-radius: 10px; font-size: 15px; font-weight: 700; }
+.cwx-invite .cwx-row__text strong { font-size: 15px; }
+/* Everybody who is in. */
+.cwx-in { display: grid; gap: 12px; padding: 14px; border: 2px solid #ffd367; border-radius: 16px; background: #1b2340; }
+.cwx-in__people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin: 0; padding: 0; list-style: none; font-size: 14px; font-weight: 600; }
+.cwx-in__people li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.cwx-in__people span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwx-in__people .is-first { color: #ffe08a; }
+.cwx-in__people .is-free i { width: 24px; height: 24px; border: 2px dashed rgba(148, 163, 214, .6); border-radius: 50%; }
+.cwx-in > .cwx-live { margin: 0; }
+.cwx-in__guests { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-size: 13px; line-height: 1.25; cursor: pointer; }
+.cwx-in__guests > span { display: grid; gap: 1px; }
+.cwx-in__guests strong { font-size: 15px; }
+.cwx-in__guests span span { color: #b9c4e6; }
+/* Below what they came for. */
+.cwx-lobby__guests { margin: 4px 0 -4px; color: #b9c4e6; font-size: 13px; font-weight: 700; pointer-events: none; }
+.cwx-lobby__guests ~ .cwx-row { border-color: rgba(148, 163, 214, .38); }
+/* It takes an account. */
+.cwx-way.is-locked { min-height: 58px; background: rgba(27, 35, 64, .82); }
+.cwx-way.is-locked .cwx-demo { opacity: .45; }
+.cwx-way.is-locked > .cwc-icon { color: #b9c4e6; background: rgba(148, 163, 214, .2); }
+.cwx-in__buttons { display: flex; gap: 8px; }
+.cwx-in__buttons .cw-btn { flex: 1; min-height: 46px; padding: 8px; border-radius: 10px; font-size: 15px; font-weight: 700; }
+.cwx-in__buttons .cw-btn--primary { flex: 1.4; font-size: 18px; }
+
+/* --- Emojis for those who play, and where they come up next to the game (`hallCheers.ts`) ------------ */
+.cwx-cheers { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 16px; background: rgba(16, 21, 42, .72); }
+.cwx-cheer { height: 42px; padding: 0; border: 0; border-radius: 12px; background: none; font-size: 24px; line-height: 1; cursor: pointer; touch-action: manipulation; }
+@media (hover: hover) {
+  .cwx-cheer:hover { background: rgba(148, 163, 214, .25); }
+}
+.cwx-cheer:focus-visible { outline: 2px solid #75d7fc; }
+.cwx-cheer.is-sent { animation: cwx-cheer .5s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes cwx-cheer { 30% { transform: translateY(-10px) scale(1.35); } }
+.cwx-watch { position: absolute; z-index: 38; bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) + 4px); left: 50%; width: min(300px, calc(100% - 24px)); transform: translateX(-50%); pointer-events: auto; }
+.cwx-watch[hidden] { display: none; }
+.cwx-rain { position: absolute; z-index: 39; inset: 0; overflow: hidden; pointer-events: none; }
+.cwx-rain > span { position: absolute; bottom: 16%; display: grid; justify-items: center; gap: 2px; font-size: 30px; line-height: 1; animation: cwx-rises 2.4s ease-out both; }
+.cwx-rain .cwx-face { width: 24px; height: 24px; }
+@keyframes cwx-rises {
+  0% { opacity: 0; transform: translateY(30px) scale(.4); }
+  12% { opacity: 1; transform: translateY(0) scale(1.15); }
+  20% { transform: translateY(-3vh); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-34vh); }
+}
+
+/* --- Around the lobby: the chat of Space, and what a game says to those who watch ---------------------- */
+.hud--lobby > .hud-bottom-left { bottom: max(12px, env(safe-area-inset-bottom, 0px)); max-width: calc(100% - var(--cwx-side) - 24px); }
+.hud--lobby > .cwx-alone { right: var(--cwx-side); }
+.hud--lobby > .cwx-alone > .cww-exit { display: none; }
+.hud--lobby .cwx-task { font-size: 28px; }
+/* On a phone what people say is over their heads, and there is no room to repeat it. */
+html.nspace-mobile-play-host .hud--lobby > .hud-bottom-left > :not(.chat-row),
+html.nspace-mobile-play-host .hud--lobby .chat-row__minimize { display: none; }
 /* They are seen to land first. */
-.cwx-choose.is-late { animation-delay: .3s; }
-.cwx-choose.is-late .cwx-ways { animation: cwx-way .32s .3s both; }
-@keyframes cwx-choose { from { opacity: 0; } }
-@keyframes cwx-way { from { opacity: 0; transform: translateY(36px); } }
-.hud:has(> .cwx-choose:not([hidden])) :is(.room-minimap, .build-quick-control) { display: none !important; }
-html:is(.nspace-mobile-landscape, .nspace-mobile-portrait) .hud:has(> .cwx-choose:not([hidden])) .achievement-unlock-stack { visibility: hidden; }
-/* Upright, one below the other, with the picture at the side. */
-@media (max-width: 700px) and (orientation: portrait) {
-  .cwx-ways { grid-template-columns: minmax(0, 460px); gap: 10px; }
-  .cwx-way { flex-direction: row; }
-  .cwx-way__picture { flex: 0 0 48%; }
-  .cwx-demo--way { height: clamp(84px, 17vh, 150px); }
-  .cwx-way__text { flex: 1; padding: 6px 46px 6px 12px; }
-  .cwx-way__text > .cwc-icon { right: 8px; }
+.cwx-lobby.is-late { animation-delay: .3s; }
+.cwx-lobby.is-late .cwx-lobby__side { animation: cwx-side .32s .3s both; }
+@keyframes cwx-in { from { opacity: 0; } }
+@keyframes cwx-side { from { opacity: 0; transform: translateX(36px); } }
+
+/* Upright: below the floor, over the chat. */
+html.nspace-mobile-portrait .hud--lobby { --cwx-side: 0px; }
+html.nspace-mobile-portrait .cwx-lobby__side { inset: auto 0 0; justify-content: flex-end; gap: 8px; width: auto; max-height: 62%; padding: 0 10px calc(max(env(safe-area-inset-bottom, 0px), 12px) + 54px); }
+html.nspace-mobile-portrait .cwx-lobby h2 { font-size: 24px; }
+html.nspace-mobile-portrait .cwx-lobby__list { gap: 8px; }
+html.nspace-mobile-portrait .cwx-row { min-height: 66px; }
+html.nspace-mobile-portrait .cwx-row__picture { flex-basis: 34%; }
+html.nspace-mobile-portrait .cwx-in { gap: 10px; padding: 12px; }
+html.nspace-mobile-portrait .cwx-lobby.is-late .cwx-lobby__side { animation-name: cwx-up; }
+@keyframes cwx-up { from { opacity: 0; transform: translateY(36px); } }
+html.nspace-mobile-portrait .hud--lobby .cwx-now { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+html.nspace-mobile-portrait .hud--lobby .cwx-task { font-size: 24px; }
+html.nspace-mobile-portrait .hud--lobby .cwx-swatch { width: 44px; height: 44px; }
+html.nspace-mobile-portrait .hud--lobby > .hud-bottom-left { right: 10px; left: 10px; width: auto; max-width: none; }
+
+@media (max-height: 660px) and (orientation: portrait) {
+  html.nspace-mobile-portrait .cwx-lobby__side { gap: 6px; max-height: 70%; }
+  html.nspace-mobile-portrait .cwx-lobby h2 { font-size: 20px; }
+  html.nspace-mobile-portrait .cwx-lobby__list { gap: 6px; }
+  html.nspace-mobile-portrait .cwx-row { min-height: 52px; }
+  html.nspace-mobile-portrait .cwx-row__text strong { font-size: 16px; }
+  html.nspace-mobile-portrait .cwx-in__people { gap: 5px 8px; font-size: 13px; }
+  html.nspace-mobile-portrait .cwx-in__people .cwx-face { width: 24px; height: 24px; }
+  html.nspace-mobile-portrait .cwx-in__buttons .cw-btn { min-height: 42px; }
+  html.nspace-mobile-portrait .cwx-cheer { height: 38px; }
 }
-@media (max-width: 700px) and (max-height: 660px) and (orientation: portrait) {
-  .cwx-way__picture { flex-basis: 43%; }
-  .cwx-way__text { padding-block: 4px; }
-  .cwx-way__text strong { font-size: 17px; }
-}
-@media (max-width: 380px) { .cwx-way__text strong { font-size: 17px; } }
-/* Held sideways: no height for a title, and the way back is beside the chat. */
-html.nspace-mobile-landscape .cwx-choose { justify-content: flex-start; padding-top: calc(var(--hud-below-top-wrap, 39px) + 4px); padding-bottom: calc(var(--hud-above-bottom-band, 64px) + 2px); }
-html.nspace-mobile-landscape .cwx-choose h2 { display: none; }
-html.nspace-mobile-landscape .cwx-ways { flex: 0 1 220px; grid-template-columns: repeat(3, minmax(0, 250px)); grid-template-rows: minmax(0, 1fr); gap: 10px; }
-html.nspace-mobile-landscape .cwx-way__picture { flex: 1 1 0; }
-html.nspace-mobile-landscape .cwx-demo--way { height: 100%; }
-html.nspace-mobile-landscape .cwx-way__text { min-height: 46px; padding: 4px 44px 6px 12px; }
-html.nspace-mobile-landscape .cwx-way.is-in .cwx-way__text { padding-right: 8px; }
-html.nspace-mobile-landscape .cwx-way__text strong { font-size: 16px; }
-html.nspace-mobile-landscape .cwx-way__stop { margin-top: 2px; padding: 3px 8px; font-size: 12px; }
-html.nspace-mobile-landscape .cwx-choose .cwx-buttons { position: absolute; right: 12px; bottom: calc(var(--hud-bar-height, 50px) + 6px); }
+
+/* Held sideways: beside the floor, and everything is lower. */
+html.nspace-mobile-landscape .cwx-lobby__side { gap: 7px; padding: 8px calc(env(safe-area-inset-right, 0px) + 10px) 8px 0; }
+html.nspace-mobile-landscape .cwx-lobby__head { padding-right: 50px; }
+html.nspace-mobile-landscape .cwx-lobby h2 { min-width: 0; font-size: 20px; line-height: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.nspace-mobile-landscape .cwx-lobby__list { gap: 7px; }
+html.nspace-mobile-landscape .cwx-row { min-height: 58px; gap: 9px; padding-right: 8px; border-radius: 13px; font-size: 12px; }
+html.nspace-mobile-landscape .cwx-row__picture { flex-basis: 34%; }
+html.nspace-mobile-landscape .cwx-lobby__list:has(> :nth-child(4)) { gap: 5px; }
+html.nspace-mobile-landscape .cwx-lobby__list:has(> :nth-child(4)) .cwx-row { min-height: 46px; }
+html.nspace-mobile-landscape .cwx-row > .cw-btn { min-height: 38px; padding: 6px 13px; }
+html.nspace-mobile-landscape .cwx-row__text strong { font-size: 15px; }
+html.nspace-mobile-landscape .cwx-way > .cwc-icon { width: 16px; height: 16px; }
+html.nspace-mobile-landscape .cwx-in { gap: 8px; padding: 10px; }
+html.nspace-mobile-landscape .cwx-in__people { gap: 5px 8px; font-size: 13px; }
+html.nspace-mobile-landscape .cwx-in__people .cwx-face { width: 22px; height: 22px; }
+html.nspace-mobile-landscape .cwx-in__buttons .cw-btn { min-height: 40px; }
+html.nspace-mobile-landscape .cwx-cheer { height: 36px; font-size: 21px; }
+html.nspace-mobile-landscape .hud--lobby .cwx-now { top: 10px; left: 50%; width: max-content; transform: translateX(-50%); }
+html.nspace-mobile-landscape .hud--lobby .cwx-task { flex-direction: row; align-items: center; min-height: 40px; font-size: 22px; }
+html.nspace-mobile-landscape .hud--lobby .cwx-swatch { width: 40px; height: 40px; }
 @media (prefers-reduced-motion: reduce) {
-  .cwx-choose, .cwx-choose.is-late, .cwx-choose.is-late .cwx-ways { animation: none; }
+  .cwx-lobby, .cwx-lobby.is-late, .cwx-lobby.is-late .cwx-lobby__side, .cwx-cheer.is-sent { animation: none; }
   .cwx-way { transition: none; }
+  .cwx-rain > span { animation: cwx-in .3s; }
+}
+
+/* --- How a game goes (`hallInfo.ts`): before the first time, and beside a game that goes on ------- */
+.cwx-info { position: absolute; z-index: 60; inset: 0; display: grid; place-items: center; padding: 12px; color: #fff; background: rgba(6, 8, 20, .62); font-family: inherit; pointer-events: auto; animation: cwx-in .16s both; }
+.cwx-info[hidden] { display: none; }
+.cwx-info__card { position: relative; box-sizing: border-box; width: min(440px, 100%); max-height: 100%; padding: 18px 20px 20px; overflow: auto; border-radius: 20px; background: #16203a; box-shadow: 0 18px 60px rgba(4, 6, 18, .6); scrollbar-width: none; }
+.cwx-info h2 { margin: 0 44px 12px 0; font-size: 24px; font-weight: 900; line-height: 1.15; }
+.cwx-info__x { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; color: #fff; background: none; opacity: .7; cursor: pointer; }
+.cwx-info__x:is(:hover, :focus-visible) { opacity: 1; }
+.cwx-info__x svg { width: 18px; height: 18px; }
+.cwx-info__picture button.cwx-demo { height: clamp(110px, 26vh, 210px); }
+.cwx-info ol { display: grid; gap: 9px; margin: 14px 0 0; padding: 0; list-style: none; counter-reset: line; }
+.cwx-info li { position: relative; padding-left: 36px; font-size: 16px; line-height: 1.4; counter-increment: line; }
+.cwx-info li::before { content: counter(line); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; color: #14203a; background: #ffd978; font-size: 14px; font-weight: 800; line-height: 24px; text-align: center; }
+.cwx-info__signs { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: -7px; }
+.cwx-info__signs svg { width: 31px; height: 26px; }
+.cwx-info__keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 14px 0 0; font-size: 15px; opacity: .85; }
+.cwx-keys { display: inline-flex; gap: 4px; }
+.cwx-keys kbd { min-width: 26px; box-sizing: border-box; padding: 3px 6px; border-radius: 6px; color: #14203a; background: #e7edf8; font: 800 13px/18px inherit; font-family: inherit; text-align: center; box-shadow: 0 2px 0 #9aa8c2; }
+.cwx-info__foot { display: flex; justify-content: center; margin-top: 18px; }
+.cwx-info__foot .cw-btn { min-width: 150px; min-height: 48px; border-radius: 24px; font-size: 17px; font-weight: 800; }
+/* The game goes on: nothing of it is covered that need not be. */
+.cwx-info.is-beside { inset: calc(env(safe-area-inset-top, 0px) + 60px) calc(env(safe-area-inset-right, 0px) + 10px) auto auto; display: block; width: min(320px, calc(100% - 20px)); padding: 0; background: none; }
+.cwx-info.is-beside .cwx-info__card { max-height: calc(100vh - 80px); padding: 14px 16px 16px; background: rgba(16, 24, 46, .94); }
+.cwx-info.is-beside .cwx-info__foot { display: none; }
+.cwx-info.is-beside li { font-size: 15px; }
+/* Upright, what to do and how far they are stands at the top, and the free place is at the bottom. */
+@media (max-width: 560px) and (orientation: portrait) {
+  .cwx-info.is-beside { inset: auto 10px calc(env(safe-area-inset-bottom, 0px) + 10px); width: auto; }
+  .cwx-info.is-beside h2 { margin-bottom: 8px; font-size: 18px; }
+  .cwx-info.is-beside ol { margin-top: 0; gap: 6px; }
+  .cwx-info.is-beside li { font-size: 14px; }
+}
+.cwx-lobby__head { display: flex; align-items: center; gap: 10px; pointer-events: none !important; }
+.cwx-lobby__head .cww-info { position: static; flex: none; width: 36px; height: 36px; pointer-events: auto; }
+.cwx-lobby.is-out .cwx-lobby__head { display: none; }
+@media (max-height: 480px) {
+  .cwx-info:not(.is-beside) .cwx-info__card { display: grid; grid-template-columns: 40% 1fr; gap: 0 18px; width: min(720px, 100%); padding: 12px 18px; }
+  .cwx-info:not(.is-beside) h2 { grid-column: 1 / -1; margin-bottom: 8px; font-size: 20px; }
+  .cwx-info:not(.is-beside) .cwx-info__picture { grid-row: 2 / span 3; }
+  .cwx-info:not(.is-beside) .cwx-info__picture button.cwx-demo { height: min(190px, 48vh); }
+  .cwx-info:not(.is-beside) ol { margin-top: 0; gap: 6px; }
+  .cwx-info.is-beside { width: min(430px, calc(100% - 20px)); }
+  .cwx-info.is-beside .cwx-info__card { max-height: calc(100vh - 70px); padding: 10px 14px 12px; }
+  .cwx-info.is-beside h2 { margin-bottom: 8px; font-size: 18px; }
+  .cwx-info.is-beside ol { margin-top: 0; gap: 6px; }
+  .cwx-info li, .cwx-info.is-beside li { font-size: 14px; }
+  .cwx-info__keys { margin-top: 8px; font-size: 13px; }
+  .cwx-info__foot { margin-top: 10px; }
+  .cwx-info__foot .cw-btn { min-height: 44px; }
 }

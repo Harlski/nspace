@@ -1,7 +1,7 @@
 import type { RoomLayoutSnapshot } from "./rooms.js";
 
 /**
- * What the login screen may know about the Hub it shows behind the card. Anyone can ask for it
+ * What the login screen may know about the room it shows behind the card. Anyone can ask for it
  * without signing in, so this lists what goes out instead of what stays in: no wallets, no
  * writing on signs, no ids of rooms that are not public (a private room's id is its join code).
  */
@@ -14,7 +14,7 @@ const BLOCK_LOOK = [
 ] as const;
 const BILLBOARD_LOOK = [
   "id", "anchorX", "anchorZ", "orientation", "yawSteps", "slides", "intervalMs", "advertId", "advertIds",
-  "slideshowEpochMs", "rotationSetId", "rotationRevision", "slideDurationsMs", "billboardKind", "liveChart",
+  "slideshowEpochMs", "rotationSetId", "rotationRevision", "slideDurationsMs", "billboardKind", "gameId", "liveChart",
 ] as const;
 const VOXEL_TEXT_PRIVATE: ReadonlySet<string> = new Set(["ownerAddress", "ownerName"]);
 

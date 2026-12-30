@@ -104,6 +104,11 @@ import {
   connectedFeaturesChanged,
   applyPlayerBlocksSetting,
   getLandLateOrders,
+  arcadeHasGames,
+  dayNightStateForRoom,
+  gamesIn,
+  guestCounts,
+  isClosedArcade,
   isClosedHall,
   isClosedLand,
   markLandOrderRefunded,
@@ -115,6 +120,7 @@ import {
   getWalletCurrentRoomId,
   canPreviewRoomLayout,
   rememberEveryPlace,
+  placeOfGuest,
   resolveResumeLogin,
   setDirectInvitePublicBaseUrl,
   liveRoomIds,
@@ -203,7 +209,6 @@ import {
 } from "./builtinRoomNames.js";
 import { buildRoomPreviewLayout } from "./roomPreviewLayout.js";
 import { publicRoomScene } from "./loginScene.js";
-import { currentDayNightState } from "./dayNight.js";
 import { currentHolidayState } from "./holidayCalendar.js";
 import { renderRoomThumbnailPng } from "./roomThumbnailImage.js";
 import { adminRoomsPageHtml } from "./adminRoomsPage.js";
@@ -525,6 +530,10 @@ import {
 } from "./moderationStore.js";
 import { listMiningPayoutHeldWalletKeys } from "./payoutMiningGate.js";
 import { clientIpFromProxyRequest } from "./miningChallenge.js";
+import { arcadeOpen } from "./connected/access.js";
+import { ARCADE_ROOM_ID } from "./guests/arcadeRoom.js";
+import { isArcadeGuest } from "./guests/ids.js";
+import { forgetGuestLogin, GUESTS_MAX, GUESTS_PER_IP, registerGuestRoutes } from "./guests/sessions.js";
 import {
   listChallengeGrants,
   listOpenMiningChallengeWallets,
@@ -628,6 +637,11 @@ const jsonBody = express.json({ limit: "64kb" });
 const campaignImageUploadRaw = express.raw({
   limit: CAMPAIGN_IMAGE_UPLOAD_MAX_BYTES,
   type: (req) => isCampaignImageUploadContentType(String(req.headers["content-type"] ?? "")),
+});
+// guests: before anything reads who is signed in.
+app.use((req, _res, next) => {
+  forgetGuestLogin(req);
+  next();
 });
 app.use((req, res, next) => {
   if (
@@ -759,28 +773,38 @@ app.get("/api/ambient-cast", async (_req, res) => {
 
 /** Everyone who opens the page asks for this, so one answer is shared for a few seconds. */
 const LOGIN_SCENE_TTL_MS = 10_000;
-let loginScene: { until: number; json: string; gzip: Promise<Buffer | null> } | null = null;
+const loginScenes = new Map<string, { until: number; json: string; gzip: Promise<Buffer | null> }>();
 
-/** The Hub as it is now, for the login screen. Public: see `loginScene.ts` for what may go out. */
+registerGuestRoutes(app, {
+  jwtSecret,
+  counts: guestCounts,
+  hasGames: arcadeHasGames,
+});
+
+/** The room behind the card as it is now: the Hub, or the Arcade for whoever has no account. Public: see `loginScene.ts` for what may go out. */
 app.get("/api/login-scene", async (req, res) => {
-  if (!loginScene || loginScene.until <= Date.now()) {
-    const snapshot = getRoomLayoutSnapshot(CHAMBER_ROOM_ID);
+  const roomId = req.query.room === ARCADE_ROOM_ID && arcadeHasGames() ? ARCADE_ROOM_ID : CHAMBER_ROOM_ID;
+  let body = loginScenes.get(roomId);
+  if (!body || body.until <= Date.now()) {
+    const snapshot = getRoomLayoutSnapshot(roomId);
     if (!snapshot) {
       res.status(404).json({ error: "room_not_found" });
       return;
     }
     const json = JSON.stringify({
-      room: publicRoomScene(snapshot, (id) => canPreviewRoomLayout(id, "")),
-      dayNight: currentDayNightState(),
-      holiday: currentHolidayState(),
+      // The Hub is on this page itself, so a door to it may show, also when it is not in the list of public rooms.
+      room: publicRoomScene(snapshot, (id) => normalizeRoomId(id) === CHAMBER_ROOM_ID || canPreviewRoomLayout(id, "")),
+      games: gamesIn(roomId),
+      dayNight: dayNightStateForRoom(roomId) ?? null,
+      holiday: roomId === CHAMBER_ROOM_ID ? currentHolidayState() : null,
     });
-    loginScene = {
+    body = {
       until: Date.now() + LOGIN_SCENE_TTL_MS,
       json,
       gzip: new Promise((resolve) => gzip(json, { level: 5 }, (err, zipped) => resolve(err ? null : zipped))),
     };
+    loginScenes.set(roomId, body);
   }
-  const body = loginScene;
   // The time of day is in it: never from a cache.
   res.setHeader("Cache-Control", "no-store");
   res.vary("Accept-Encoding");
@@ -4963,6 +4987,7 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
   let guestDisplayName: string | undefined;
   let guestId: string | undefined;
   let guestInviteSlug: string | undefined;
+  let guestTerms: string | undefined;
   try {
     const payload = verifySession(gameSocketLogin(req), jwtSecret);
     address = payload.sub;
@@ -4971,12 +4996,18 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
       guestDisplayName = payload.displayName;
       guestId = payload.guestId;
       guestInviteSlug = payload.inviteSlug;
+      guestTerms = payload.terms;
     }
   } catch {
     ws.close(4001, "unauthorized");
     return;
   }
 
+  const clientIp = clientIpFromProxyRequest({
+    peer: req.socket.remoteAddress,
+    xRealIp: headerValue(req.headers["x-real-ip"]),
+    xForwardedFor: headerValue(req.headers["x-forwarded-for"]),
+  });
   const roomIdParam = url.searchParams.get("room") || CHAMBER_ROOM_ID;
   const sx = url.searchParams.get("sx");
   const sz = url.searchParams.get("sz");
@@ -5020,9 +5051,27 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
     spawnHint = resolved.fresh ? undefined : { x: resolved.spawn.x, z: resolved.spawn.z };
     explorationDoorSpawn = false;
   }
+  // guests: they have just signed in, and stay in the room.
+  const was = url.searchParams.get("was");
+  if (was && isArcadeGuest(was) && guestId === undefined && !streamRequested && arcadeOpen(address)) {
+    const place = placeOfGuest(was);
+    roomId = place.roomId;
+    spawnHint = place.spawn;
+    explorationDoorSpawn = false;
+  }
   // Guest confinement: a guest may only ever connect into their own Play Space. Any other
   // requested/resumed room is forced back to it; a guest with no invite slug is rejected.
-  if (guestId !== undefined) {
+  const inArcade = isArcadeGuest(address);
+  if (inArcade) {
+    // guests: they are only ever in the Arcade and its games. Where exactly is up to `addClient`.
+    const counts = guestCounts();
+    const full = counts.all >= GUESTS_MAX || (clientIp !== null && counts.fromIp(clientIp) >= GUESTS_PER_IP);
+    if (full || !arcadeOpen(address)) {
+      ws.close(4012, full ? "guests_full" : "guests_closed");
+      return;
+    }
+    if (!resumeSession) roomId = ARCADE_ROOM_ID;
+  } else if (guestId !== undefined) {
     const allowedLobby = guestInviteSlug
       ? normalizeRoomId(makeInviteLobbyRoomId(guestInviteSlug))
       : null;
@@ -5067,7 +5116,7 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
     spawnHint = undefined;
     explorationDoorSpawn = false;
   }
-  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address) || isClosedHall(roomId, address)) {
+  if (isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address) || isClosedHall(roomId, address) || isClosedArcade(roomId, address)) {
     roomId = HUB_ROOM_ID;
     spawnHint = undefined;
     explorationDoorSpawn = false;
@@ -5077,17 +5126,14 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
     streamObserver: streamRequested,
     guestDisplayName,
     guestId,
+    guestTerms,
     explorationDoorSpawn,
     windowId,
     device: deviceFromUserAgent(headerValue(req.headers["user-agent"])),
     attempt,
     adminInvisible:
       url.searchParams.get("adminInvisible") === "1" && isAdmin(address),
-    clientIp: clientIpFromProxyRequest({
-      peer: req.socket.remoteAddress,
-      xRealIp: headerValue(req.headers["x-real-ip"]),
-      xForwardedFor: headerValue(req.headers["x-forwarded-for"]),
-    }),
+    clientIp,
   });
 }
 

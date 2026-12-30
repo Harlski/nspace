@@ -28,7 +28,7 @@ function session() {
   const toast = vi.fn();
   const game = {
     isRoomChangePending: pending, getRoomId: () => "chamber", getBuildMode: () => false,
-    requestRenderFor: vi.fn(), setRunWalls: vi.fn(), setWalkHeld: vi.fn(), setStageView: vi.fn(), addFrameHook: () => vi.fn(),
+    requestRenderFor: vi.fn(), setRunWalls: vi.fn(), setWalkHeld: vi.fn(), forgetWalkGoal: vi.fn(), walkToTile: vi.fn(() => true), getWalkGoal: () => null, setDoors: vi.fn(), setStageView: vi.fn(), addFrameHook: () => vi.fn(),
   } as unknown as Game;
   const world = mountConnectedWorld({
     parent, self, send, game, toast, token: () => "", join: vi.fn(), follow: vi.fn(),

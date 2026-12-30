@@ -43,6 +43,7 @@ export function adminSettingsPageHtml(): string {
         { key: "miningChallengeAdminSelfCheck", label: "Admin mining self-check", hint: "Try the captcha on yourself" }
       ]],
       ["Together", [
+        { key: "guestMode", label: "Guests", hint: "Play without an account, in the Arcade. The front page leads straight there. Admins: <a href='/?play=guest'>Try it</a>", options: MODES, read: readPlain("guestMode") },
         { key: "friendsMode", label: "Friends", hint: "Friend list, requests and parties", options: MODES, read: readPlain("friendsMode") },
         { key: "homesMode", label: "Homes", hint: "A home with a front door, one room extra per player", options: MODES, read: readPlain("homesMode") },
         { key: "coursesMode", label: "Experiences", hint: "Games that players build in their own rooms", options: MODES, read: readPlain("coursesMode") },
@@ -62,7 +63,7 @@ export function adminSettingsPageHtml(): string {
         { key: "membershipMode", label: "Membership", hint: "Sold for real NIM. On: 3 rooms and 3 visits a day without one", options: MODES, read: readPlain("membershipMode") }
       ]],
       ["Replay", [
-        { key: "roomRecordingEnabled", label: "Record rooms", hint: "Everything a room is told, for <a href='/admin/replay'>Session replay</a>. Kept 90 days" },
+        { key: "roomRecordingEnabled", label: "Record rooms", hint: "Everything a room is told, for <a href='/admin/replay'>Session replay</a>. Kept 90 days. Games in the Experience Hall are always recorded" },
         { key: "playTraceEnabled", label: "Record mouse and view", hint: "Mouse on desktop, size and zoom of the view on all devices. Kept 30 days" },
         { key: "aiReviewEnabled", label: "AI review", hint: "Sends what admins ask about to Anthropic. Players can keep their name and messages out", env: "aiKeyConfigured", envName: "ANTHROPIC_API_KEY", locked: "Needs a key" }
       ]]
@@ -80,6 +81,9 @@ export function adminSettingsPageHtml(): string {
       "aiReviewEnabled:true": "Let admins send play data to Anthropic? The Privacy Policy that says so has to be live.",
       "membershipMode:on": "Open membership to everyone? Players can pay with real NIM, and those without one get 3 rooms and 3 visits a day. Rooms they already have stay.",
       "membershipMode:off": "Close membership? Nobody can buy one. Members keep what they paid for.",
+      "guestMode:on": "Let everybody play without an account? The Terms and the Privacy Policy that say so have to be live.",
+      "guestMode:admin": "Limit guests to admins who try it? Guests who are playing are sent to the front page.",
+      "guestMode:off": "Close the Arcade? Guests are sent to the front page, players who are there to the Hub.",
       "friendsMode:admin": "Limit friends to admins? Parties of other players end. Friend lists are kept.",
       "friendsMode:off": "Close friends? Parties end. Friend lists are kept.",
       "homesMode:admin": "Limit homes to admins? Private homes of other players stay shut, also for people with the code.",

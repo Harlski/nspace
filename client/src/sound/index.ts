@@ -153,6 +153,8 @@ export function mountGameSound(opts: {
     elsewhere(yes: boolean): void {
       engine?.hold(yes ? "away" : "full");
     },
+    /** For the sounds that a game makes itself. Null while none can be heard. */
+    desk: () => engine?.desk() ?? null,
     /** A move in a community game. */
     gameMove(): void {
       cue("block-place", 120, { rate: nextPitch() });
@@ -160,14 +162,9 @@ export function mountGameSound(opts: {
     gameWon(): void {
       cue("goal", 1500);
     },
-    /** A game in the Experience Hall: a new round, the floor falls, and how that went for this player. */
-    hall(what: "call" | "fall" | "held" | "fell" | "won" | "step" | "land"): void {
-      if (what === "call") cue("countdown-1", 300, { gain: 0.5, rate: 1.2 });
-      else if (what === "fall") cue("block-remove", 300, { rate: 0.6 });
-      else if (what === "held") cue("block-place", 300, { rate: nextPitch(), delayMs: 180 });
-      else if (what === "fell") cue("portal-pull", 300, { rate: 0.7, delayMs: 120 });
-      // The results: a tile on a tower or on a head, and a cloud that catches somebody.
-      else if (what === "step") cue("block-place", 60, { gain: 0.6, rate: nextPitch() });
+    /** The results in the Experience Hall: a tile on a tower or on a head, a cloud that catches somebody, and a win. */
+    hall(what: "won" | "step" | "land"): void {
+      if (what === "step") cue("block-place", 60, { gain: 0.6, rate: nextPitch() });
       else if (what === "land") cue("ball-kick", 300, { gain: 0.6, rate: 0.7 });
       else cue("goal", 1500);
     },

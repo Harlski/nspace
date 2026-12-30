@@ -1,6 +1,8 @@
 import type { Game } from "../game/Game.js";
 import type { ServerMessage } from "../net/ws.js";
+import type { GameCall } from "../ui/gameCallCards.js";
 import type { HallCue, HallGameId } from "./hallTypes.js";
+import type { Desk } from "./worlds/ear.js";
 
 export type WorldPanel = "friends" | "homes" | "atlas" | "courses" | "hall";
 
@@ -32,8 +34,14 @@ export interface WorldHost {
   readonly visitHome?: ((address: string) => void) | undefined;
   /** To the experiences that players build. Missing while those are closed. */
   readonly playerMade?: (() => void) | undefined;
+  /** They play without an account, and this asks them to sign in. Missing for everybody else. */
+  signIn?(): void;
   /** Sounds of a game in the Experience Hall. */
   cue?(what: HallCue): void;
+  /** For sounds that a game makes itself. Null while none can be heard. */
+  desk?(): Desk | null;
+  /** In a game: the music and the notices of Space wait. */
+  elsewhere?(yes: boolean): void;
   /** 3, 2, 1, go. `key` is for this one count, and null calls it off. */
   countIn?(key: string, leftMs: number | null): void;
   /** Out of the room of a game, through the banner that this player came in by. `over`: what lies over the room. */
@@ -53,4 +61,11 @@ export interface WorldController {
   receive(msg: ServerMessage): void;
   openPlayer?(address: string): void;
   frame?(now: number): void;
+  /** Something covers all of the room, and for a while: it does not have to be drawn. */
+  hidesRoom?(): boolean;
+  /** They are in the middle of a game. */
+  playing?(): boolean;
+  /** Cards over the heads of players, and what was pressed on one of them. */
+  calls?(): GameCall[];
+  called?(action: string, id: number): void;
 }

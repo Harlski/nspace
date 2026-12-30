@@ -9,6 +9,7 @@ import {
   normalizeLiveChartWire,
 } from "./billboardLiveChart.js";
 import { DATA_FOLDER } from "./dataFolder.js";
+import { ARCADE_ROOM_IDS, arcadePlan, isArcadeRoomId } from "./guests/arcadeRoom.js";
 
 const DATA_DIR = DATA_FOLDER;
 const BILLBOARDS_FILE = path.join(DATA_DIR, "billboards.json");
@@ -340,7 +341,15 @@ export function flushBillboardsSync(): void {
   if (dirty) saveBillboards();
 }
 
+/** guests: the server puts them there itself, so they are in no file and nobody can change them. */
+const arcadeBillboards = (roomId: string): Billboard[] =>
+  arcadePlan().banners.map(({ gameId, anchor, yawSteps }) => ({
+    id: `arcade_${roomId}_${gameId}`, roomId, anchorX: anchor.x, anchorZ: anchor.z, orientation: "horizontal", yawSteps, slides: [GAME_BANNER_SLIDE], intervalMs: 8000,
+    visitName: "", visitUrl: "", slideshowEpochMs: 0, billboardKind: "game", gameId, createdBy: "", createdAt: 0, updatedAt: 0,
+  }));
+
 export function getBillboardsForRoom(roomId: string): Billboard[] {
+  if (isArcadeRoomId(roomId)) return arcadeBillboards(roomId);
   return billboards.filter((b) => b.roomId === roomId);
 }
 
@@ -470,6 +479,7 @@ export function deleteBillboard(id: string): boolean {
 }
 
 export function getBillboardById(id: string): Billboard | undefined {
+  if (id.startsWith("arcade")) return ARCADE_ROOM_IDS.flatMap(arcadeBillboards).find((b) => b.id === id);
   return billboards.find((b) => b.id === id);
 }
 
@@ -481,7 +491,7 @@ export function isManagedCampaignBillboard(b: Billboard): boolean {
 }
 
 /** Banners of games in this room. */
-export const gameBannersIn = (roomId: string): Billboard[] => billboards.filter((b) => b.billboardKind === "game" && b.roomId === roomId);
+export const gameBannersIn = (roomId: string): Billboard[] => getBillboardsForRoom(roomId).filter((b) => b.billboardKind === "game");
 
 /** Another game behind the same banner. */
 export function setBannerGame(id: string, gameId: string): boolean {

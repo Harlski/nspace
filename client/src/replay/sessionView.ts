@@ -20,7 +20,7 @@ import { clock, Timeline } from "./timeline.js";
 import { TimelineBar } from "./timelineBar.js";
 import { readyAt, Visits, type Watched } from "./visit.js";
 
-const SPEEDS = [1, 2, 4, 8, 16, 32, 64];
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
 const DEFAULT_SPEED = 4;
 /** How long a mark stays on the map, on the viewer's own clock. */
 const MARK_MS = 1800;
@@ -359,10 +359,12 @@ function watch(visits: Visits, first: Watched): void {
   };
 
   /** Whose eyes the room is seen with, under the name they have in this picture. */
-  const eyeOf = (at: number, me: string, people: Scene["people"]): Eye => ({
+  const eyeOf = (at: number, me: string, them: string, people: Scene["people"]): Eye => ({
     subject: me,
+    follows: them,
     nameOf: (address) => [...people.values()].find((p) => keyOf(p.address) === keyOf(address))?.name ?? "",
     wildsZone: w.timeline.wildsZoneAt(at),
+    hallEnds: (game, before) => w.timeline.hallEndsBefore(game, before),
   });
 
   const show = (at: number, perSecond: number): Scene | null => {
@@ -386,9 +388,14 @@ function watch(visits: Visits, first: Watched): void {
     }
     const following = people.some((p) => p.address === them) ? them : me;
     stage.setPeople(people, me, following);
-    things.show(next, at, eyeOf(at, me, next.people));
-    stage.setTrail(timeline.recentWalks(at, TRAIL_WALKS), at);
-    drawMarks(at);
+    things.show(next, at, eyeOf(at, me, them, next.people));
+    stage.setField(things.field());
+    // Nothing is over a game of the hall that its players did not see.
+    stage.setTrail(things.inHall ? [] : timeline.recentWalks(at, TRAIL_WALKS), at);
+    if (things.inHall) {
+      stage.setMarks([]);
+      stage.withoutRing();
+    } else drawMarks(at);
     const screen = traced?.screenAt(at) ?? null;
     if (theirView && screen) {
       stage.setFollow(false);
@@ -398,6 +405,10 @@ function watch(visits: Visits, first: Watched): void {
     if (clip) world.hide();
     else world.show(next, at, playing ? perSecond : 0, [them, me]);
     $("stage").classList.toggle("is-game", world.visible);
+    $("stage").classList.toggle("is-hall", things.inHall);
+    $("stage").classList.toggle("is-covered", things.covered);
+    // Of a jump into a game all that came before has to be worked through.
+    if (!things.ready) return null;
     scene = next;
     return next;
   };
@@ -415,7 +426,7 @@ function watch(visits: Visits, first: Watched): void {
       now.recorded ? "Recorded: this is what players saw." : "",
       ...now.notes,
       world.note(),
-      room || world.visible || timeline.poseAt(t) ? "" : "They did not walk here, so where they stood is not known.",
+      room || world.visible || things.covered || timeline.poseAt(t) ? "" : "They did not walk here, so where they stood is not known.",
       lost ? "Nothing was written down for a moment here." : "",
       traced?.qualityAt(t) ?? "",
     ].filter(Boolean);
@@ -426,7 +437,7 @@ function watch(visits: Visits, first: Watched): void {
       if (away) $("now").append(el("span", { className: "rp-away", textContent: "Away: the game was in a background tab" }));
       $("now").hidden = false;
     }
-    const board = world.board(t) || things.board(t, eyeOf(t, subject, now.people));
+    const board = world.board(t) || things.board(t, eyeOf(t, subject, target, now.people));
     $("board").hidden = !board;
     $("board").textContent = board;
     const here: Here[] = [];

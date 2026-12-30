@@ -318,9 +318,17 @@ import { GAME_BANNER_KIND, PATRONS_BOARD_KIND } from "./game/billboardVisual.js"
 import { createOverlayBackStack } from "./ui/overlayBackStack.js";
 import { walletDisplayName } from "./walletDisplayName.js";
 import { runUsernamePromptGate } from "./auth/usernamePromptGate.js";
-import { openMainMenu, waitForPaintFrames, type EnterGameOptions } from "./lobby.js";
+import { enterGame, openFront, openMainMenu, waitForPaintFrames, type EnterGameOptions } from "./lobby.js";
+import { mountCrowdNames } from "./guest/crowd.js";
+import { Gateway } from "./guest/gateway.js";
+import { drawFaceTurn } from "./guest/faceTurn.js";
+import { copyOf, keepRoom } from "./guest/stay.js";
+import { mountVisitorHud, type VisitorHud } from "./guest/hud.js";
+import { ARCADE_ROOM_ID, forgetGuest, isArcadeGuest, isArcadeRoom, savedGuest } from "./guest/session.js";
+import { createSignIn, type Account } from "./guest/signIn.js";
 import type { EnterCurtain } from "./ui/enterCurtain.js";
-import { viewAcrossWindow } from "./ui/loginScene.js";
+import { rememberAccountName } from "./auth/accountNames.js";
+import { viewAcrossWindow, type LoginScene } from "./ui/loginScene.js";
 import type { NimiqIconId } from "./ui/nimiqIconIds.js";
 import { nimiqIconifyMarkup } from "./ui/nimiqIcons.js";
 import { portalLabel } from "./ui/portalLabel.js";
@@ -630,6 +638,9 @@ function isPixelRoomId(roomId: string): boolean {
   return normalizeRoomId(roomId) === PIXEL_ROOM_ID;
 }
 
+/** As long as in `style.css` (`letterbox--here`), delay and all. */
+const HUD_ARRIVES_MS = 1200;
+
 export function startGame(
   token: string,
   address: string,
@@ -660,6 +671,8 @@ export function startGame(
   const streamNoScroll = query.has("noScroll");
   const streamGold = query.has("streamGold");
 
+  /** They play without an account: in the Arcade and its games, with next to nothing on screen (`docs/guests.md`). */
+  const arcadeGuest = isArcadeGuest(address);
   let ws: WebSocket | null = null;
   /** Admin wants Movement Watch; resent on welcome / reconnect. */
   let movementWatchWanted = false;
@@ -909,7 +922,15 @@ export function startGame(
     clearRoomChangeGiveUp();
     game.setRoomChangePending(false);
     if (!curtain.isUp()) return hud.setLoadingVisible(false, opts);
-    await Promise.all([hud.setLoadingVisible(false), curtain.lower(opts)]);
+    // First the room, and then what lies over it.
+    const frame = hudRoot.querySelector<HTMLElement>(".letterbox");
+    frame?.classList.add("letterbox--arriving");
+    const onFadeStart = (): void => {
+      frame?.classList.add("letterbox--here");
+      setTimeout(() => frame?.classList.remove("letterbox--arriving", "letterbox--here"), HUD_ARRIVES_MS);
+      opts?.onFadeStart?.();
+    };
+    await Promise.all([hud.setLoadingVisible(false), curtain.lower({ ...opts, onFadeStart })]);
   }
   /** What hides the game before its first room: the login screen, or a plain sky after that. */
   const firstLoadLook = (): { cover?: boolean; curtain?: boolean; quiet: boolean } =>
@@ -1303,6 +1324,16 @@ export function startGame(
   function noticeTagRoomLocked(): void {
     hud.setStatus(t("mosquitoTag.roomLocked"));
   }
+  /** In a game that fills the screen: nothing of the Space comes in between, and what is their own waits. */
+  let elsewhere = false;
+  const onReturn: (() => void)[] = [];
+  const goneElsewhere = (yes: boolean): void => {
+    elsewhere = yes;
+    sound.elsewhere(yes);
+    hud.setElsewhere(yes);
+    if (yes) game.clearAchievementCelebrations();
+    else for (const show of onReturn.splice(0)) show();
+  };
   const communityGames = mountCommunityGames({
     game,
     parent: worldcupHudParent,
@@ -1327,7 +1358,7 @@ export function startGame(
       move: () => sound.gameMove(),
       win: () => sound.gameWon(),
       rps: (what) => sound.gameShow(what),
-      elsewhere: (yes) => sound.elsewhere(yes),
+      elsewhere: goneElsewhere,
       leapt: (near) => sound.leapt(near),
       splashed: (near, out) => sound.splashed(near, out),
       landed: () => sound.landed(),
@@ -1638,8 +1669,8 @@ export function startGame(
   let tutorialWelcome: TutorialWelcome | undefined;
   let tutorialSocialSuppressed = false;
   let pendingTutorialHubWelcome = false;
-  /** One look per login, in the first room the player lands in. */
-  let updateSplashDone = false;
+  /** One look per login, in the first room the player lands in. Whoever signed in over the game is busy playing: next time. */
+  let updateSplashDone = opts?.stay !== undefined;
 
   /** Mark Hub arrival for the Exit cinematic (door or Exit Teleporter). */
   function maybeArmTutorialHubWelcome(targetRoomId: string): boolean {
@@ -2878,7 +2909,8 @@ export function startGame(
   hud.onRoomsOpen(() => (roomsModal.hidden ? openRoomsModal() : closeRoomsModal()));
   const syncGuestToolbarMode = (): void => {
     hud.setGuestToolbarMode(
-      selfAddress.startsWith("guest:") || inviteLinkSlug !== null
+      selfAddress.startsWith("guest:") || inviteLinkSlug !== null,
+      arcadeGuest
     );
     hud.setForumToken(selfAddress.startsWith("guest:") ? "" : token);
   };
@@ -2892,7 +2924,7 @@ export function startGame(
       !isWildsRoomId(game.getRoomId()) &&
       !isOverspaceRoomId(game.getRoomId()) &&
       !worldcupIsMatchPitchRoomId(game.getRoomId()) &&
-      !tagRoomLocked() && !communityGames.playing() &&
+      !tagRoomLocked() && !communityGames.playing() && !connected?.playing() &&
       topWindow() === null &&
       !document.querySelector(".gw:not([hidden])"),
     onOpenChange: (open, id) => {
@@ -2918,7 +2950,7 @@ export function startGame(
     sendJoinRoom(ws, roomId);
   };
   let experiencesOpen = false;
-  const connected = streamMode || address.startsWith("guest:") ? null : mountConnectedWorld({
+  const connected = streamMode || (address.startsWith("guest:") && !arcadeGuest) ? null : mountConnectedWorld({
     parent: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot,
     game,
     self: () => selfAddress,
@@ -2937,7 +2969,7 @@ export function startGame(
       openEditRoom(id);
     },
     send(msg) {
-      if (ws?.readyState !== WebSocket.OPEN || selfAddress.startsWith("guest:")) return false;
+      if (ws?.readyState !== WebSocket.OPEN || (selfAddress.startsWith("guest:") && !arcadeGuest)) return false;
       if ("type" in msg) {
         const homeTravel = msg.type === "homes" && "a" in msg && ["go", "enter", "create"].includes(String(msg.a));
         if (msg.type === "friendsTravel" || homeTravel) {
@@ -2959,9 +2991,12 @@ export function startGame(
     join: goToRoom,
     follow: goToPlayer,
     cue: (what) => sound.hall(what),
+    desk: () => sound.desk(),
+    elsewhere: goneElsewhere,
     countIn: (key, leftMs) => (leftMs === null ? sound.countdownOff(key) : sound.countdown(key, leftMs)),
     outOf: (banner, over) => communityGames.outOf(banner, over),
     covered: () => communityGames.covers(),
+    ...(arcadeGuest ? { signIn: () => signIn.open() } : {}),
   }, (features, hallGames) => {
     communityGames.setHallGames(hallGames);
     experiencesOpen = features.courses;
@@ -2984,7 +3019,33 @@ export function startGame(
   });
   hud.onMembershipOpen(() => void membership.open());
   if (!streamMode) game.setPatronsBoardClickHandler(() => membership.openPatrons());
+  /** With the account that they have now: right where they are (out of a game, in the Arcade), or into the Hub when that is where they were going. */
+  const enterWithAccount = ({ token: t2, address: a2, nimiqPay: np, ...o }: Account, through: boolean): void => {
+    if (disposed) return;
+    disposed = true;
+    const stays = !through && !o.needsTutorial;
+    const inSight = stays && isArcadeRoom(game.getRoomId()) && !game.isRoomChangePending() && !game.isRoomWarping();
+    const room = game.getRoomId();
+    const scene = cleanupResources(inSight);
+    // `?play=guest` was for coming in without an account. After a reload they want theirs.
+    const url = new URL(location.href);
+    url.searchParams.delete("play");
+    history.replaceState(history.state, "", url);
+    // Somebody new in Nimiq Pay learns the first steps, as after any other sign-in.
+    void enterGame(t2, a2, np, {
+      ...o,
+      ...(o.needsTutorial ? {} : { initialRoomId: !stays ? CHAMBER_ROOM_ID : scene ? room : ARCADE_ROOM_ID }),
+      ...(stays ? { stay: { guest: address, scene } } : {}),
+    });
+  };
+  const signIn = createSignIn(hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, enterWithAccount);
+  const visitor: VisitorHud | null = arcadeGuest
+    ? mountVisitorHud({ hud: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, say: (emoji) => say(emoji), signIn: () => signIn.open() })
+    : null;
+  const gateway = new Gateway(game, { says: () => t("guest.gateway"), here: () => hud.triggerPortalEnter() });
+  const crowdNames = mountCrowdNames(game);
   hud.onGetWalletOpen(() => {
+    if (arcadeGuest) return signIn.open();
     showGetWalletPrompt({
       parent: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot,
       onWebWallet: () => openMainMenu(),
@@ -3547,8 +3608,13 @@ export function startGame(
   let quietRetryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Since the last time in a room. */
   let quietRetries = 0;
+  /** A game in the hall hides all of Space, so it has a sign of its own for this (`hall.css`). */
+  const showConnectionLost = (yes: boolean): void => {
+    hudRoot.querySelector(".hud")?.classList.toggle("hud--lost", yes);
+  };
   const stopAutoReconnect = (): void => {
     autoReconnectActive = false;
+    showConnectionLost(false);
     waitingToRetry = false;
     if (quietRetryTimer !== null) {
       clearTimeout(quietRetryTimer);
@@ -3636,6 +3702,7 @@ export function startGame(
   const startAutoReconnect = (modalLabel: string): void => {
     stopAutoReconnect();
     autoReconnectActive = true;
+    showConnectionLost(true);
     autoReconnectStartedAt = performance.now();
     connectionLostAt = lastHeardAt;
     autoReconnectModalLabel = modalLabel;
@@ -3668,6 +3735,7 @@ export function startGame(
     if (health === "unreachable") {
       hud.setReconnectOffer(true, { label: "No response", retrying: true });
     }
+    showConnectionLost(health === "silent");
     const text = t("connection.noAnswer");
     if (health === "silent") hud.setStatus(text, { sticky: true });
     else if (hud.getStatus() === text) hud.setStatus("");
@@ -3767,12 +3835,14 @@ export function startGame(
       silent: streamMode,
       comeBack: {
         possible: () =>
-          listCachedSessions().some((s) => s.address === address && !isTokenExpired(s.token)),
-        prepare: () => markGameReturnResume(address),
+          arcadeGuest ? savedGuest() !== null : listCachedSessions().some((s) => s.address === address && !isTokenExpired(s.token)),
+        // A guest goes straight back in by themselves.
+        prepare: () => void (arcadeGuest || markGameReturnResume(address)),
       },
     });
   };
   const removeReloadGuard = addReloadGuard(() => {
+    if (signIn.isBusy()) return "payment";
     if (walletSendNimFlowOpen || unlockPadPayInFlight || tutorialDoorPayInFlight) return "payment";
     if (land.isTrading()) return "payment";
     if (chatInput?.value.trim() || saleDisplayPathPick || saleDisplayMoveId) return "draft";
@@ -3784,6 +3854,7 @@ export function startGame(
     if (
       tagRoomLocked() ||
       communityGames.playing() ||
+      connected?.playing() ||
       (tag?.phase === "calling" && listHasTagAddress([tag.caller ?? "", ...tag.joiners], self)) ||
       worldcupSelfChallengeOpen ||
       worldcupMatchEnterTimer !== null ||
@@ -3813,7 +3884,7 @@ export function startGame(
   const keyboardFocus = trackKeyboardFocus(signal);
   const persistLastSessionRoomHint = (): void => {
     const id = game.getRoomId();
-    if (id) rememberLastSessionRoomId(id);
+    if (id && !isArcadeRoom(id)) rememberLastSessionRoomId(id);
   };
   window.addEventListener("pagehide", persistLastSessionRoomHint, {
     signal: ac.signal,
@@ -3906,10 +3977,11 @@ export function startGame(
     { signal }
   );
 
-  function cleanupResources(): void {
+  /** `keep`: all but the picture of the room, which goes on without a player until it is disposed of. */
+  function cleanupResources(keep = false): LoginScene | null {
+    const over = keep ? copyOf(hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, ".visitor__signin, .visitor__emoji, .player-menu, .guest-signin") : null;
     forgetAccountMemory();
     removeReloadGuard();
-    communityGames.dispose();
     ownChat.clear();
     stopAutoReconnect();
     clearInterval(connectionWatchTimer);
@@ -3952,10 +4024,8 @@ export function startGame(
     }
     ws = null;
     adminOverlay.destroy();
-    holiday.destroy();
     connected?.dispose();
     membership.dispose();
-    dayNight.destroy();
     setSoundFeedbackHost(null);
     setPrivacyToken(null);
     feel.destroy();
@@ -3965,21 +4035,35 @@ export function startGame(
     saleDisplayPanels.destroy();
     voxelTextEditor.dispose();
     persistLastSessionRoomHint();
+    visitor?.dispose();
+    signIn.close();
     roomMinimap.dispose();
     wilds.dispose();
-    game.dispose();
+    const end = (): void => {
+      communityGames.dispose();
+      holiday.destroy();
+      dayNight.destroy();
+      gateway.dispose();
+      crowdNames.dispose();
+      game.dispose();
+    };
+    const scene = over ? keepRoom({ game, host: canvasHost, guest: address, over, sky: dayNight, end }) : null;
+    if (!scene) end();
     uninstallShell();
     useBackStack(null);
     roomCreateForm.dispose();
     roomsModal.remove();
     hud.destroy();
+    return scene;
   }
 
   function disposeToMenu(notice?: string): void {
     if (disposed) return;
     disposed = true;
     cleanupResources();
-    openMainMenu(notice);
+    // With a notice, as without one they would go straight back in.
+    if (arcadeGuest) void openFront(notice ?? "");
+    else openMainMenu(notice);
   }
 
   function redirectGuestToWalletOnboarding(message: string): void {
@@ -4651,6 +4735,7 @@ export function startGame(
   }
 
   async function fetchPlaceableDesigns(): Promise<void> {
+    if (address.startsWith("guest:")) return;
     try {
       const { resolveApiBaseUrl } = await import("./net/apiBase.js");
       const base = resolveApiBaseUrl() || "";
@@ -5143,14 +5228,14 @@ export function startGame(
       const openedFloor = pos ? snapFloorTile(pos.x, pos.z) : null;
       hud.showActionWheel(a.x, a.y, buildActionWheelHandlers(), openedFloor);
     }
-    game.setSelfQuickEmojiOpener(openSelfActionWheel);
+    game.setSelfQuickEmojiOpener(visitor ? () => visitor.toggleEmojis(true) : openSelfActionWheel);
     // Bag: using an item deploys it on your own tile, same as Action Wheel → Items.
     hud.usableBag.onUse((sku) => {
       const self = game.getSelfPosition();
       if (!self || socket.readyState !== WebSocket.OPEN) return;
       sendDeployCosmetic(socket, sku, Math.round(self.x), Math.round(self.z));
     });
-    hud.onPlayerMenuLongPress(openSelfActionWheel);
+    hud.onPlayerMenuLongPress(visitor ? () => visitor.toggleEmojis(true) : openSelfActionWheel);
     game.setOtherPlayerContextOpener((pick) => {
       const targets = pick.targets.map((t) => {
         const key = compactWallet(t.address);
@@ -5186,7 +5271,7 @@ export function startGame(
           ? {
               ...acceptOpts,
               emoteRowFirst: true,
-              onEmote: () => openSelfActionWheel(),
+              onEmote: () => (visitor ? visitor.toggleEmojis(true) : openSelfActionWheel()),
             }
           : acceptOpts
       );
@@ -5197,6 +5282,8 @@ export function startGame(
         if (waveCards.take(call.address)) sendWave(socket, call.address, action === "decline");
       } else if (call.community) {
         communityGames.onCard(action, call.community.gameId);
+      } else if (call.hall) {
+        connected?.called(action, call.hall.id);
       } else if (action === "accept") {
         sendAcceptChallenge(socket, call.address);
       } else if (action === "cancel" && call.kind === "soccer") {
@@ -6328,6 +6415,8 @@ export function startGame(
     };
   }
 
+  /** They have been elsewhere in this room, so standing in the gateway now is their own doing. */
+  let beforeGateway = false;
   function syncPortalEnterButton(): void {
     const unlockPad = game.getAdjacentLockedUnlockPad();
     const standingDoor = game.getStandingDoor();
@@ -6347,8 +6436,11 @@ export function startGame(
         hud.setPortalEnterScreenPosition(anchor.x, anchor.y);
       }
       portalAction = { kind: "door" };
+      // Whoever walks into the gateway wants to go through it: they are asked at once, and by the button after that.
+      if (arcadeGuest && beforeGateway) signIn.open({ through: true });
+      beforeGateway = false;
       hud.setPortalEnterLabel(
-        portalLabel({
+        arcadeGuest ? t("guest.signIn") : portalLabel({
           hereRoomId: game.getRoomId(),
           targetRoomId: standingDoor.targetRoomId,
           rooms: knownRooms,
@@ -6360,6 +6452,7 @@ export function startGame(
       }
       return;
     }
+    beforeGateway = !standingDoor && game.getSelfPosition() !== null;
     const offerTutorialUnlock = shouldOfferTutorialUnlockGate(tutorialWelcome);
     if (
       unlockPad &&
@@ -6460,7 +6553,7 @@ export function startGame(
         return;
       }
     }
-    const banner = streamMode || lockPortals || game.getBuildMode() ? null : communityGames.banner();
+    const banner = streamMode || lockPortals || game.getBuildMode() || gateway.isNear() ? null : communityGames.banner();
     if (banner) {
       portalAction = { kind: "game-banner", id: banner.id };
       const [head, feet] = [game.getSelfScreenPosition(1.15), game.getSelfScreenPosition(0)];
@@ -6570,6 +6663,7 @@ export function startGame(
       heldMessages.push({ gen, msg });
       return;
     }
+    if (msg.type === "welcome" && !address.startsWith("guest:")) rememberAccountName(address, msg.self.displayName);
     if (msg.type === "welcome") {
       // Moved by the server (a waystone): open the portal now.
       if (
@@ -6666,8 +6760,13 @@ export function startGame(
       return;
     }
     if (msg.type === "achievementCelebration") {
-      if (msg.address === selfAddress) feel.whenQuiet(() => game.showAchievementCelebration(msg.address));
-      else game.showAchievementCelebration(msg.address);
+      const own = msg.address === selfAddress;
+      const show = (): void => {
+        if (!elsewhere) game.showAchievementCelebration(msg.address);
+        else if (own) onReturn.push(show);
+      };
+      if (own) feel.whenQuiet(show);
+      else show();
       return;
     }
     if (msg.type === "forumActivity") {
@@ -6841,7 +6940,7 @@ export function startGame(
       land.onRoomWelcome(msg.roomId);
       goldRoom.onRoomWelcome();
       canReturnToLastRoom = msg.canReturnToLastRoom === true;
-      if (!isGameWorldRoomId(msg.roomId)) rememberLastSessionRoomId(msg.roomId);
+      if (!isGameWorldRoomId(msg.roomId) && !isArcadeRoom(msg.roomId)) rememberLastSessionRoomId(msg.roomId);
       tutorialFeatureEnabled = msg.tutorialEnabled === true;
       if (msg.shopOpen !== undefined || msg.shaperReachable !== undefined) {
         applySessionShopAccess({
@@ -7307,11 +7406,14 @@ export function startGame(
             // The player is looking at this room already: line the two pictures up.
             dayNight.continueFrom(curtain.sky);
             glideTo = () =>
-              viewAcrossWindow(
-                game.sceneView(),
-                canvasHost.getBoundingClientRect(),
-                { width: window.innerWidth, height: window.innerHeight }
-              );
+              curtain.framed
+                ? game.sceneView()
+                : viewAcrossWindow(
+                    game.sceneView(),
+                    canvasHost.getBoundingClientRect(),
+                    { width: window.innerWidth, height: window.innerHeight }
+                  );
+            if (curtain.turn) drawFaceTurn(game, curtain.turn, { who: selfAddress, arrives: true, onShown: () => sound.portalPop() });
           } else {
             dayNight.startWhole();
           }
@@ -8380,6 +8482,7 @@ export function startGame(
           "That billboard link is not allowed (HTTPS links only)."
         );
       }
+      if (msg.code === "guest_sign_in") signIn.open();
       if (msg.code === "wave_soon") hud.showBriefToast(t("wave.soon"));
       if (msg.code === "channel_muted") {
         hud.appendChat("System", "Muted.");
@@ -8442,7 +8545,7 @@ export function startGame(
   const connectToRoom = (
     room: string,
     spawn?: { x: number; z: number },
-    connectOpts?: { resume?: boolean; blackout?: boolean; silent?: boolean }
+    connectOpts?: { resume?: boolean; blackout?: boolean; silent?: boolean; was?: string }
   ): void => {
     if (!connectOpts?.resume && tagBlocksRoomChange(room)) return;
     canReturnToLastRoom = false;
@@ -8510,7 +8613,17 @@ export function startGame(
             return;
           }
           if (ev.code === WS_OPENED_ELSEWHERE) {
-            disposeToMenu(t("mainMenu.openedElsewhere"));
+            disposeToMenu(t(arcadeGuest ? "guest.elsewhere" : "mainMenu.openedElsewhere"));
+            return;
+          }
+          if (arcadeGuest && ev.code === 4001) {
+            // Run out: the page gets them a new session with the old one. Anything else is wrong with it for good.
+            if (!isTokenExpired(token)) forgetGuest();
+            location.reload();
+            return;
+          }
+          if (arcadeGuest && (ev.code === 4012 || ev.code === 4003 || ev.code === 4004)) {
+            disposeToMenu(t(ev.reason === "guests_full" ? "guest.full" : "guest.closed"));
             return;
           }
           if (ev.code === 4001) {
@@ -8604,6 +8717,7 @@ export function startGame(
           windowId,
           attempt: myGen,
           autoReconnect: autoAttempt,
+          was: connectOpts?.was,
           adminInvisible: Boolean(adminInvisibleWanted && isAdmin(address)),
         }
       );
@@ -8647,6 +8761,8 @@ export function startGame(
     idleCleanup = startIdleReturnToHub(IDLE_RETURN_HUB_MS, () => {
       // Without a connection this would be a new one, and take the account from a later window.
       if (disposed || ws?.readyState !== WebSocket.OPEN) return;
+      // Their place is for somebody who plays.
+      if (arcadeGuest) return signIn.isBusy() ? undefined : disposeToMenu(t("guest.idle"));
       connectToRoom(CHAMBER_ROOM_ID, {
         x: CHAMBER_DEFAULT_SPAWN.x,
         z: CHAMBER_DEFAULT_SPAWN.z,
@@ -8774,6 +8890,7 @@ export function startGame(
       }
     },
     listMine: async () => {
+      if (address.startsWith("guest:")) return { ok: true, tickets: [] };
       try {
         const { resolveApiBaseUrl } = await import("./net/apiBase.js");
         const base = resolveApiBaseUrl() || "";
@@ -8872,6 +8989,7 @@ export function startGame(
       if (tagBlocksRoomChange()) return;
     }
     if (portalAction?.kind === "door") {
+      if (arcadeGuest) return signIn.open({ through: true });
       const d = game.getStandingDoor();
       if (d) beginRoomTransition(d.targetRoomId);
       void game.triggerStandingDoorTransition();
@@ -9014,6 +9132,7 @@ export function startGame(
       // An explicit room link wins on entry. Later reconnects still resume the current room.
       resume: !useTutorialEntry && !isInviteLobbyRoomId(initialRoomId) && !query.get("room")?.trim(),
       blackout: true,
+      ...(opts?.stay ? { was: opts.stay.guest } : {}),
     });
   }
 
@@ -9094,6 +9213,13 @@ export function startGame(
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
         (ae instanceof HTMLElement && ae.isContentEditable);
+      if (visitor) {
+        if (inFormField || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+        if (e.key === "e" || e.key === "E") visitor.toggleEmojis();
+        else if (e.key !== " " || isCoarsePointer || keyboardFocus.onControl() || !triggerVisibleIntentPills()) return;
+        e.preventDefault();
+        return;
+      }
       if (voxelTextEditor.handleKey(e)) {
         e.preventDefault();
         return;
@@ -9347,7 +9473,7 @@ export function startGame(
     }
     const dt = Math.min(0.05, rawMs / 1000);
     last = now;
-    if (!communityGames.hidesRoom() && !(game.isLeftAside() && communityGames.covers())) game.tick(dt);
+    if (!communityGames.hidesRoom() && !connected?.hidesRoom() && !(game.isLeftAside() && communityGames.covers())) game.tick(dt);
     connected?.frame(now);
     syncPortalEnterButton();
     syncBuildSelectionAnchor();
@@ -9356,7 +9482,7 @@ export function startGame(
     // Not during a room change: the players under the cards are leaving, or not shown yet.
     const hideGameCalls =
       hud.isActionWheelOpen() || game.isRoomChangePending() || game.isRoomWarping();
-    hud.setGameCalls(hideGameCalls ? [] : [...waveCards.cards(now), ...communityGames.cards(), ...game.getGameCalls()]);
+    hud.setGameCalls(hideGameCalls ? [] : [...waveCards.cards(now), ...communityGames.cards(), ...(connected?.calls() ?? []), ...game.getGameCalls()]);
     if (worldcupBallEdgeMarker) {
       if (
         worldcupIsFieldLikeRoomId(worldcupCurrentRoomId) &&

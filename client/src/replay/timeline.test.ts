@@ -78,6 +78,12 @@ describe("advance", () => {
     expect(tl.advance(0, 100, false)).toBe(100);
     expect(tl.advance(99_990, 100, false)).toBe(100_000);
   });
+  it("lets a game in the Experience Hall run, in which nobody walks, and its end", () => {
+    const hall = timeline({ marks: [{ t: 10_000, k: "event", kind: "hall_start", text: "Began color call alone" }, { t: 40_000, k: "event", kind: "hall_end", text: "Finished a game of color call with 30 points" }] as unknown as Mark[] });
+    expect(hall.advance(25_000, 100, true)).toBe(25_100);
+    expect(hall.advance(47_000, 100, true)).toBe(47_100);
+    expect(hall.advance(49_000, 100, true)).toBe(100_000);
+  });
   it("never goes back", () => {
     let t = 0;
     for (let i = 0; i < 500; i++) {
@@ -125,4 +131,10 @@ it("rooms are listed even when the log has no arrivals, and an arrival is not li
 
 it("clock", () => {
   expect([0, 65_000, 3_845_000].map(clock)).toEqual(["0:00", "1:05", "1:04:05"]);
+});
+
+it("knows how often they had seen the end of a game in a row", () => {
+  const mark = (t: number, kind: string, game: string): Mark => ({ t, k: "event", kind, text: `A game of ${game}` }) as unknown as Mark;
+  const tl = timeline({ marks: [mark(1, "hall_start", "slide"), mark(2, "hall_end", "slide"), mark(3, "hall_start", "blend in"), mark(4, "hall_end", "blend in"), mark(5, "hall_start", "blend in"), mark(6, "hall_end", "blend in"), mark(7, "hall_start", "blend in")] });
+  expect([tl.hallEndsBefore("blend-in", 8), tl.hallEndsBefore("blend-in", 5), tl.hallEndsBefore("slide", 8), tl.hallEndsBefore("slide", 2.5)]).toEqual([2, 1, 0, 1]);
 });

@@ -15,7 +15,7 @@ import { isJackpot } from "./mineJackpot.js";
 import { Waves } from "./waves.js";
 import { pickArrivalTile } from "./arrivalSpot.js";
 import { pickFollowLanding } from "./followLanding.js";
-import { featureOpen, featuresFor, hallDoorwayStands, hallGameOpen } from "./connected/access.js";
+import { arcadeExists, arcadeOpen, featureOpen, featuresFor, hallDoorwayStands, hallGameInArcade, hallGameOpen } from "./connected/access.js";
 import { areFriends, createFriendsService } from "./connected/friends.js";
 import { Homes, type HomesHost } from "./connected/homes.js";
 import { homeBlockProps, sceneBlock, type HomeBlock } from "./connected/homesLooks.js";
@@ -23,6 +23,10 @@ import { Courses, COURSES_MESSAGE_MAX_BYTES } from "./connected/courses.js";
 // hall: games of our own, each run in a room of its own (docs/experience-hall.md - grep "hall:")
 import { HALL_GAMES, behindHallBanner, hallBannerId } from "./hall/catalog.js";
 import { ExperienceHall, HALL_MESSAGE_MAX_BYTES } from "./hall/hall.js";
+import { ARCADE_ROOM_ID, ARCADE_ROOM_IDS, arcadePlan, isArcadeRoomId, planArcade } from "./guests/arcadeRoom.js";
+import { isArcadeGuest } from "./guests/ids.js";
+import { guestNameFor } from "./guests/names.js";
+import { guestMay, guestMayBeIn } from "./guests/rules.js";
 import { EXPERIENCE_HALL_ROOM_ID, hallLayout, hallSky, isHallRunRoomId, keepHallLayout, type HallBlock, type HallLayout } from "./hall/rooms.js";
 import {
   isEarnedEntryRoom,
@@ -414,6 +418,7 @@ import {
   type GamesMsg,
   type GamesWelcome,
   type LeapMsg,
+  type AddonListEntry,
 } from "./communityGames/index.js";
 // wilds: dev gathering / building / PvE room (feature-flagged, deletable - grep "wilds")
 import {
@@ -1515,11 +1520,12 @@ function colorRgbFromWire(msg: {
 export type ExtraFloorTile = { x: number; z: number; colorRgb?: number };
 
 /**
- * Room Recording: every room somebody is in, when an admin has switched it on. Made
+ * Room Recording: every room somebody is in, when an admin has switched it on, and always the
+ * rooms of the Experience Hall, because the Event Log has nothing of what is played in them. Made
  * before anything else here, because rooms are already told things while this file loads.
  */
 export const roomRecorder = new RoomRecorder({
-  enabled: () => isRoomRecordingEnabled() && !isDiskLow(),
+  enabled: (roomId) => (isRoomRecordingEnabled() || isHallRunRoomId(roomId)) && !isDiskLow(),
   occupied: function* () {
     for (const roomId of rooms.keys()) if (hasPlayer(roomId)) yield roomId;
   },
@@ -2068,7 +2074,7 @@ export function canTeleporterDestinationRoom(
   if (isWildsRoomId(id)) return id === WILDS_ROOM_ID && isAdmin(address);
   if (isOverspaceRoomId(id)) return false;
   if (isClosedLand(id, address)) return false;
-  if (id === EXPERIENCE_HALL_ROOM_ID) return hasRoom(id) && isAdmin(address);
+  if (id === EXPERIENCE_HALL_ROOM_ID || isArcadeRoomId(id)) return hasRoom(id) && isAdmin(address);
   // A deleted room is for the admins, who can bring it back.
   if (hasDynamicRoomEntry(id) && !hasDynamicRoom(id)) return isAdmin(address);
   if (
@@ -3052,6 +3058,8 @@ function onPlayerEnteredRoom(
   if (opts?.isRoomChange) friends.moved(conn.player.address);
   // The world of a game is not a place to have been.
   if (isGameWorldRoomId(roomId) || opts?.backFromGame) return;
+  // guests: nothing of them is kept.
+  if (isArcadeGuest(conn.player.address)) return;
   ensureAchievementRewardEntitlements(conn.player.address);
   const onUnlock = achievementUnlockHandler(conn.ws);
   try {
@@ -5415,7 +5423,8 @@ export const communityGames = createCommunityGames(
         const { people, best } = hall.board(behindHallBanner(id)!);
         return { addonId: id, people: people.filter((p) => !findConnByWallet(p.address)?.adminInvisible), best: best ? [{ ...best, ever: true }] : [] };
       },
-      open: (viewer, id) => hallGameOpen(behindHallBanner(id)!.id, viewer),
+      // Guests of a Play Space see what everybody sees, and stay outside.
+      open: (viewer, id) => hallGameOpen(behindHallBanner(id)!.id, viewer.startsWith("guest:") && !isArcadeGuest(viewer) ? "" : viewer),
     },
     record: (worldId, msg) => roomRecorder.message(worldId, msg),
     log: ({ address, roomId, event, ...rest }) => {
@@ -5424,7 +5433,7 @@ export const communityGames = createCommunityGames(
     },
   },
   // Not in the room of a run of the Experience Hall either, as `mosquitoTagAllowedInRoom` says.
-  (roomId) => mosquitoTagAllowedInRoom(roomId) && !isWildsRoomId(roomId) && !isOverspaceRoomId(roomId)
+  (roomId, hasWorld) => (isArcadeRoomId(roomId) ? hasWorld : mosquitoTagAllowedInRoom(roomId) && !isWildsRoomId(roomId) && !isOverspaceRoomId(roomId))
 );
 
 /** From so far away somebody can jump into a banner. A little more than the page allows: they may still be walking. */
@@ -5788,16 +5797,97 @@ function layHallRoom(roomId: string, layout: HallLayout): void {
   for (const b of layout.blocks) placed.set(blockKey(b.x, b.z, b.y), hallBlock(b));
 }
 
-const hallBlock = ({ rgb, shape, size = 1 }: HallBlock): PlacedProps => ({
+const hallBlock = ({ rgb, shape, size = 1, slab }: HallBlock): PlacedProps => ({
   passable: false, half: false, quarter: false, ramp: false, rampDir: 0, colorRgb: rgb, locked: true,
   hex: shape === "hex", hexRadiusScale: clampHexRadiusScale(size),
   pyramid: shape === "pyramid", pyramidBaseScale: clampPyramidBaseScale(size),
   sphere: shape === "sphere", sphereRadiusScale: clampSphereRadiusScale(size),
+  ...(slab ? { passable: true, half: true } : {}),
 });
 
 /** hall: the hall itself, before the first one comes in. Rooms of runs are laid when the run starts. */
 function ensureHallLayout(roomId: string): void {
   if (roomId === EXPERIENCE_HALL_ROOM_ID) hall.layHall();
+  if (isArcadeRoomId(roomId)) layArcade(roomId);
+}
+
+/* ---------------- guests: the Arcade ---------------- */
+
+/** Light in front of the banners of games with a world of their own. */
+const PLACE_RGB: Readonly<Record<string, number>> = { "big-bounce": 0x38bdf8, hush: 0xa78bfa };
+
+/** Everybody who comes to the Arcade can play these. */
+const arcadeGames = (): Array<{ id: string; rgb: number }> => [
+  ...communityGames.placesIn(ARCADE_ROOM_ID).map((id) => ({ id, rgb: PLACE_RGB[id] ?? 0x8b93ff })),
+  ...HALL_GAMES.filter((g) => hallGameInArcade(g.id)).map((g) => ({ id: hallBannerId(g.id), rgb: g.rgb })),
+];
+/** Games that people without an account can see behind the banners of a room. */
+export const gamesIn = (roomId: string): AddonListEntry[] => communityGames.list(roomId);
+export const arcadeHasGames = (): boolean => arcadeGames().length > 0;
+
+const arcadesLaid = new Set<string>();
+function layArcade(roomId: string): void {
+  if (planArcade(arcadeGames())) {
+    // Another number of banners is a room of another size, so whoever is there arrives anew.
+    for (const id of arcadesLaid) {
+      layHallRoom(id, arcadePlan().layout);
+      for (const [address, conn] of [...(rooms.get(id) ?? [])]) {
+        rooms.get(id)!.delete(address);
+        const { x, z } = conn.player;
+        const at = isWalkableForRoom(id, Math.round(x), Math.round(z)) ? { x: Math.round(x), z: Math.round(z) } : arcadePlan().layout.spawn;
+        teleportPlayer(conn, id, at.x, at.z);
+      }
+    }
+  }
+  if (arcadesLaid.has(roomId)) return;
+  arcadesLaid.add(roomId);
+  layHallRoom(roomId, arcadePlan().layout);
+}
+/** A switch of a community game does not tell us. */
+setInterval(() => {
+  const [first] = arcadesLaid;
+  if (first && arcadeExists()) layArcade(first);
+}, 5_000).unref();
+
+/** Not everybody on the same tile: many come at the same time, and see nobody but themselves then. */
+function arcadeSpawn(roomId: string): { x: number; z: number } {
+  const { spawn } = arcadePlan().layout;
+  for (let i = 0; i < 12; i++) {
+    // Along the way, where nobody stands at a banner yet.
+    const along = Math.floor(Math.random() * 6) - 2;
+    const [x, z] = [[0, 0], [1, 0], [0, 1]][Math.floor(Math.random() * 3)]!;
+    const at = { x: spawn.x + along + x!, z: spawn.z + along + z! };
+    if (isWalkableForRoom(roomId, at.x, at.z)) return at;
+  }
+  return { ...spawn };
+}
+
+/** So many people are in one Arcade before the next one opens. */
+const ARCADE_FULL = 100;
+/** The first one with room for somebody else, so that people meet. */
+const arcadeWithRoom = (): string => ARCADE_ROOM_IDS.find((id) => countRealPlayersInRoom(id) < ARCADE_FULL) ?? ARCADE_ROOM_ID;
+
+/** Guests by where they connect from, for the front page. */
+export function guestCounts(): { all: number; fromIp(ip: string): number } {
+  const ips = [...rooms.values()].flatMap((room) => [...room.values()].filter((c) => isArcadeGuest(c.address)).map((c) => c.clientIp ?? ""));
+  return { all: ips.length, fromIp: (ip) => ips.filter((x) => x === ip).length };
+}
+
+/** guests: the Arcade is closed to this player. */
+export const isClosedArcade = (roomId: string, address: string): boolean => isArcadeRoomId(normalizeRoomId(roomId)) && !arcadeOpen(address);
+
+/** Close code: playing without an account is not open any more. */
+const WS_GUESTS_CLOSED = 4012;
+
+/** After its switch was changed. */
+function arcadeAccessChanged(): void {
+  for (const room of [...rooms.values()]) {
+    for (const c of [...room.values()]) {
+      if (arcadeOpen(c.address)) continue;
+      if (isArcadeGuest(c.address)) c.ws.close(WS_GUESTS_CLOSED, "guests_closed");
+      else if (isArcadeRoomId(findPlayerRoom(c.address) ?? "")) sendToHub(c);
+    }
+  }
 }
 
 /** hall: games of our own, alone or with others (`hall/hall.ts`). */
@@ -5805,14 +5895,16 @@ const hall = new ExperienceHall({
   now: Date.now,
   key: () => randomBytes(8).toString("hex"),
   open: (address, game) => (game ? hallGameOpen(game, address) : featureOpen("hall", address)),
+  letsGuests: (address) => !address.startsWith("guest:") && arcadeOpen(address),
   doorway: hallDoorwayStands,
-  name: (address) => findConnByWallet(address)?.displayName || getEffectivePlayerDisplayName(compactAddress(address)),
+  name: (address) => findConnByWallet(address)?.displayName || (isArcadeGuest(address) ? guestNameFor(address.slice("guest:".length)) : getEffectivePlayerDisplayName(compactAddress(address))),
   send: (address, msg) => {
     const roomId = findPlayerRoom(address);
     const c = roomId && rooms.get(roomId)?.get(address);
     if (c) wsSafeSend(c.ws, msg);
   },
-  record: (roomId, msg) => roomRecorder.message(roomId, msg),
+  records: (roomId) => roomRecorder.isRecording(roomId),
+  record: (roomId, line) => roomRecorder.message(roomId, line),
   where: (address) => {
     const roomId = findPlayerRoom(address);
     const c = roomId && courseConn(roomId, address);
@@ -5834,6 +5926,7 @@ const hall = new ExperienceHall({
       mosquitoTagBlocksRoomChange(roomId, address)
     );
   },
+  apart: keptApart,
   people: (roomId) => [...(rooms.get(roomId)?.keys() ?? [])].filter((a) => courseConn(roomId, a)),
   lay: (roomId, layout) => {
     keepHallLayout(roomId, layout);
@@ -5889,6 +5982,12 @@ const hall = new ExperienceHall({
   boardChanged: (game) => communityGames.boardChanged(hallBannerId(game)),
   scored: (address, game) => communityGames.hopOnBanners(hallBannerId(game), address, { height: 0.3, ms: 620, turns: 1 }),
   put: (roomId, address, { x, z }) => putInRoom(roomId, address, x, z),
+  bubble: (roomId, address, text) => {
+    const c = rooms.get(roomId)?.get(address);
+    if (c && !c.adminInvisible && !isChannelMuted(compactAddress(address))) {
+      broadcast(roomId, { type: "chat", from: c.displayName, fromAddress: address, text, at: Date.now(), bubbleOnly: true });
+    }
+  },
   log: (address, event, data) => {
     const roomId = findPlayerRoom(address);
     const c = roomId && rooms.get(roomId)?.get(address);
@@ -5896,6 +5995,7 @@ const hall = new ExperienceHall({
   },
 });
 
+/** Whoever has no account goes to the Arcade instead: `teleportPlayer` sees to that. */
 const sendToHub = (conn: ClientConn): void => teleportPlayer(conn, CHAMBER_ROOM_ID, CHAMBER_DEFAULT_SPAWN.x, CHAMBER_DEFAULT_SPAWN.z);
 
 export function liveRoomIds(): string[] {
@@ -6007,6 +6107,8 @@ function resolveStandardJoinSpawn(targetRoomId: string): { x: number; z: number 
   } else if (normalizeRoomId(targetRoomId) === PUBLIC_DIRECTORY_ROOM_ID) {
     spawnX = PUBLIC_DIRECTORY_SPAWN.x;
     spawnZ = PUBLIC_DIRECTORY_SPAWN.z;
+  } else if (isArcadeRoomId(targetRoomId)) {
+    ({ x: spawnX, z: spawnZ } = arcadeSpawn(targetRoomId));
   } else if (hallLayout(targetRoomId)) {
     ({ x: spawnX, z: spawnZ } = hallLayout(targetRoomId)!.spawn);
   } else if (isWildsRoomId(targetRoomId)) {
@@ -6861,7 +6963,7 @@ export function isClosedHall(roomId: string, address: string): boolean {
 
 /** One of the rooms with a switch, and it is closed to this wallet. */
 function isClosedRoom(roomId: string, address: string): boolean {
-  return isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address) || isClosedHall(roomId, address);
+  return isClosedPublicRoomsHall(roomId) || isClosedLand(roomId, address) || isClosedHall(roomId, address) || isClosedArcade(roomId, address);
 }
 
 /** land: this room has land and this wallet may not be there right now. */
@@ -6930,7 +7032,7 @@ export function syncHolidayState(): void {
 /** Rooms with day and night: the same two that everyone passes through. */
 const DAY_NIGHT_ROOM_IDS: ReadonlySet<string> = new Set([CHAMBER_ROOM_ID, HUB_ROOM_ID]);
 
-function dayNightStateForRoom(roomId: string): DayNightState | null | undefined {
+export function dayNightStateForRoom(roomId: string): DayNightState | null | undefined {
   const own = hallSky(normalizeRoomId(roomId), Date.now());
   if (own) return own;
   return DAY_NIGHT_ROOM_IDS.has(normalizeRoomId(roomId)) ? currentDayNightState() : undefined;
@@ -7058,7 +7160,8 @@ function resolveJoinRoomTarget(raw: string, address: string): string {
 function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCatalog" }> {
   const viewer = compactAddress(forAddress);
   const admin = isAdmin(forAddress);
-  const defs = listRoomDefinitions();
+  // guests: they only ever see the one room they can be in.
+  const defs = listRoomDefinitions().filter((d) => !isArcadeGuest(forAddress) || isArcadeRoomId(d.id));
   const catalogRooms: Array<{
     id: string;
     displayName: string;
@@ -7095,7 +7198,7 @@ function roomCatalogMessage(forAddress: string): Extract<OutMsg, { type: "roomCa
         id: d.id,
         displayName: d.displayName,
         ownerAddress: null,
-        playerCount: countRealPlayersInRoom(d.id),
+        playerCount: d.id === ARCADE_ROOM_ID ? ARCADE_ROOM_IDS.reduce((n, id) => n + countRealPlayersInRoom(id), 0) : countRealPlayersInRoom(d.id),
         isPublic: d.isPublic,
         isBuiltin: true,
         isOfficial: false,
@@ -7461,14 +7564,14 @@ export function getRoomFloorColorMapForThumbnail(roomIdRaw: string): {
 
 export type { OnlineRealPlayer };
 
-/** Real players currently in a room (no stream observers, hidden admins, or NPCs). */
+/** Real players currently in a room (no stream observers, hidden admins, or NPCs). Guests of the Arcade are counted on their own ({@link guestCounts}): there can be more of them than of everybody else. */
 export function listOnlineRealPlayers(): OnlineRealPlayer[] {
   const out: OnlineRealPlayer[] = [];
   for (const [roomId, room] of rooms) {
     for (const c of room.values()) {
       if (c.streamObserver) continue;
       if (c.adminInvisible) continue;
-      if (c.displayName.startsWith("[NPC] ")) continue;
+      if (c.displayName.startsWith("[NPC] ") || isArcadeGuest(c.address)) continue;
       out.push({
         address: c.address,
         displayName: c.displayName,
@@ -7555,6 +7658,9 @@ setInterval(() => friends.sweep(), 5000).unref();
 export function connectedFeaturesChanged(): void {
   courses.accessChanged();
   hall.accessChanged();
+  arcadeAccessChanged();
+  const [arcade] = arcadesLaid;
+  if (arcade && arcadeExists()) layArcade(arcade);
   for (const { id } of HALL_GAMES) communityGames.boardChanged(hallBannerId(id));
   homes.accessChanged();
   friends.accessChanged();
@@ -7589,6 +7695,7 @@ function arrivalSpot(
     id === HUB_ROOM_ID ||
     id === PUBLIC_DIRECTORY_ROOM_ID ||
     id === EXPERIENCE_HALL_ROOM_ID ||
+    isArcadeRoomId(id) ||
     isInviteLobbyRoomId(id) ||
     (isPlayerCreatedRoom(id) && !isLandRoomId(id));
   if (!meetingPlace) return usual;
@@ -7648,7 +7755,7 @@ export function countOnlineRealPlayers(): number {
     for (const c of room.values()) {
       if (c.streamObserver) continue;
       if (c.adminInvisible) continue;
-      if (!c.displayName.startsWith("[NPC] ")) total += 1;
+      if (!c.displayName.startsWith("[NPC] ") && !isArcadeGuest(c.address)) total += 1;
     }
   }
   return total;
@@ -11229,6 +11336,13 @@ function recordLandProgress(owner: string, what: LandProgress): void {
 /** `y`: how high they stood there. Without it they stand on the floor. */
 function teleportPlayer(conn: ClientConn, targetRoomId: string, x: number, z: number, y?: number): void {
   const address = conn.player.address;
+  // guests: wherever something would take them, whoever has no account stays in the Arcade and its games.
+  if (isArcadeGuest(address) && !guestMayBeIn(normalizeRoomId(targetRoomId))) {
+    targetRoomId = arcadeWithRoom();
+    ensureHallLayout(targetRoomId);
+    ({ x, z } = arrivalSpot(targetRoomId, address, resolveStandardJoinSpawn(targetRoomId)));
+    y = undefined;
+  }
   // Every return path, including a match or Play Space ending, respects the current door.
   if (!homes.mayEnter(normalizeRoomId(targetRoomId), address)) {
     targetRoomId = CHAMBER_ROOM_ID;
@@ -13361,6 +13475,14 @@ function recentPlace(address: string): PlayerLastSession | null {
   return last && Date.now() - last.disconnectedAt <= PLAYER_RECONNECT_GRACE_MS ? last : null;
 }
 
+/** guests: whoever signs in over the game goes on where they stood without an account, and nowhere but in the Arcade. */
+export function placeOfGuest(guest: string): { roomId: string; spawn?: { x: number; z: number } } {
+  const here = findPlayerRoom(guest);
+  const conn = here ? rooms.get(here)?.get(guest) : undefined;
+  const at = here && conn ? { roomId: here, x: conn.player.x, z: conn.player.z } : isArcadeGuest(guest) ? recentPlace(guest) : null;
+  return at && isArcadeRoomId(at.roomId) ? { roomId: at.roomId, spawn: { x: at.x, z: at.z } } : { roomId: arcadeWithRoom() };
+}
+
 /** Tiles between a door and where the player stands here: they may still be a second of walking apart. */
 const DOOR_REACH_TILES = MOVE_SPEED;
 
@@ -13493,6 +13615,8 @@ export function addClient(
     streamObserver?: boolean;
     guestDisplayName?: string;
     guestId?: string;
+    /** The version of the terms a guest agreed to. */
+    guestTerms?: string;
     /** Credit Door Crasher when spawn came from explicit door URL params. */
     explorationDoorSpawn?: boolean;
     /** Address reported by the trusted reverse proxy. */
@@ -13548,7 +13672,11 @@ export function addClient(
   const ownGameWorld = isGameWorldRoomId(roomId) && communityGames.worldOf(address) === roomId;
   const roomRefused = !ownRun && !ownGameWorld && !isEnterableRoom(roomId);
   if (roomRefused) roomId = HUB_ROOM_ID;
-  if (isClosedHall(roomId, address)) roomId = CHAMBER_ROOM_ID;
+  if (isClosedHall(roomId, address) || isClosedArcade(roomId, address)) roomId = CHAMBER_ROOM_ID;
+  if (isArcadeGuest(address) && !guestMayBeIn(roomId)) {
+    roomId = arcadeWithRoom();
+    spawnHint = undefined;
+  }
 
   if (requestedRoomId === CANVAS_ROOM_ID) {
     if (canvasCooldownActive || canvasTimerActive || canvasRoundEnding) {
@@ -13730,6 +13858,10 @@ export function addClient(
       }
     }
   }
+  if (!resolvedSpawnTile && isArcadeRoomId(roomId)) {
+    Object.assign(player, arcadeSpawn(roomId));
+    resolvedSpawnTile = true;
+  }
   if (!resolvedSpawnTile && isWildsRoomId(roomId)) {
     const sp = wildsSpawnFor(roomId);
     player.x = sp.x;
@@ -13768,6 +13900,7 @@ export function addClient(
       spawn: { x: player.x, z: player.z },
       device: sessionFlags?.device,
       streamObserver,
+      terms: sessionFlags?.guestTerms,
     }
   );
   const conn: ClientConn = {
@@ -14029,6 +14162,7 @@ export function addClient(
 
   /** Names slow work by message type. Types come from the client, so only plain words are used. */
   let messageLabel = "WS message";
+  let toldToSignInAt = 0;
   /** Set while an edit is handled that its editor already sees. */
   let editSeqToAnswer: number | null = null;
   /** Set while a line of chat is handled that its writer already sees. */
@@ -14215,6 +14349,16 @@ export function addClient(
         halfH: Math.max(8, Math.min(maxHalf, halfH)),
       }, retainLoaded);
       return;
+    }
+
+    // guests: nothing else gets through, whatever is added below.
+    if (isArcadeGuest(address)) {
+      const may = guestMay(msg, communityGames.isPlaying(address));
+      if (may === "signIn" && Date.now() - toldToSignInAt > 1_000) {
+        toldToSignInAt = Date.now();
+        wsSafeSend(ws, { type: "error", code: "guest_sign_in" } satisfies OutMsg);
+      }
+      if (may !== "yes") return;
     }
 
     // Dynamically look up which room the player is currently in
@@ -15453,8 +15597,9 @@ export function addClient(
         } satisfies OutMsg);
         return;
       }
-      const targetRoomId =
+      let targetRoomId =
         followRoomId ?? resolveJoinRoomTarget(String(msg.roomId ?? ""), address);
+      if (!followRoomId && targetRoomId === ARCADE_ROOM_ID && !isArcadeRoomId(currentRoomId)) targetRoomId = arcadeWithRoom();
       // The Shaper: closed rooms look missing; admin-only mode (`SHAPER_ENABLED=admin`) lets admins in.
       if (
         (isCosmeticGalleryRoom(targetRoomId) && !canEnterShaper(address)) ||
@@ -18518,6 +18663,8 @@ export function addClient(
         text,
         at: now,
         ...(suppressBubble ? { suppressBubble: true } : {}),
+        // guests: an emoji over their head, and nothing in the chat.
+        ...(isArcadeGuest(address) ? { bubbleOnly: true } : {}),
       } as const;
       // land: said inside a zone, so only the players in it get it
       const landZoneId = isLandRoomId(currentRoomId) && msg.landZoneId !== undefined ? Number(msg.landZoneId) : 0;
@@ -18532,6 +18679,7 @@ export function addClient(
         audienceLive = heardBy.map((c) => compactAddress(c.address)).sort();
       } else broadcast(currentRoomId, said);
       if (chatToAnswer) chatToAnswer.said = true;
+      hall.stirred(address);
       if (hadTyping) {
         broadcastPresenceStateDelta(currentRoomId, [conn]);
       }
@@ -20258,7 +20406,7 @@ export function addClient(
       endSession(conn.sessionId, address, playerCurrentRoom, conn.sessionStartedAt);
       rememberPlace(conn, playerCurrentRoom);
       if (!conn.streamObserver) undoStepsOnDisconnect(address);
-      if (!conn.streamObserver && normalizeRoomId(playerCurrentRoom) !== CHAMBER_ROOM_ID && !isGameWorldRoomId(playerCurrentRoom) && !isHallRunRoomId(playerCurrentRoom)) {
+      if (!conn.streamObserver && normalizeRoomId(playerCurrentRoom) !== CHAMBER_ROOM_ID && !isArcadeRoomId(playerCurrentRoom) && !isGameWorldRoomId(playerCurrentRoom) && !isHallRunRoomId(playerCurrentRoom)) {
         const { x, y, z } = conn.player;
         spawnMap(playerCurrentRoom).set(address, { x, z, y });
         schedulePersistWorldState({ roomId: playerCurrentRoom, kind: "spawns", reason: "disconnect" });

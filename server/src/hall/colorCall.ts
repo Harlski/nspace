@@ -7,15 +7,17 @@
  *   then is one of them called. There is time to choose, to see where others go, and to follow them.
  * - `memory`: the ones that light up for a moment at the start.
  * - `cracks`: the ones that do not crack shortly before the end.
- * - `luck`: nobody knows. Only with others.
+ *
+ * Once everybody has gone somewhere and stands still, the rest of the time runs out quickly. Whoever has not
+ * moved may still be thinking, and has all of the time.
  *
  * All rounds follow from the seed, so everybody who plays the same layout meets the same floor.
  */
 import type { GameHost, GameMaker, GameResult, GameSetup, HallGame } from "./game.js";
-import type { HallLayout, Tile } from "./rooms.js";
+import type { HallLayout, Painted, Tile } from "./rooms.js";
 import { seeded, type Rng } from "./random.js";
 
-export type RoundKind = "call" | "memory" | "cracks" | "luck";
+export type RoundKind = "call" | "memory" | "cracks";
 
 /**
  * `look`: the floor shows something that is hidden again. `move`: choose a tile. `show`: nobody walks
@@ -45,15 +47,20 @@ export type ColorCallView = {
 /** The floor is this many tiles wide and deep, around 0,0. */
 export const SIDE = 9;
 const HALF = (SIDE - 1) / 2;
-export const COLORS = [0xe5484d, 0x3b82f6, 0x30a46c, 0xf5c518, 0x9b5de5, 0xf1f5f9] as const;
+/** As different in how light they are as in color, so that nobody needs the symbols to tell them apart. */
+export const COLORS = [0xc2262b, 0x60a5fa, 0x2f9e63, 0xf5c518, 0x6d2fd6, 0xf1f5f9] as const;
 const PLAIN = 0x55638f;
 const HOLDS = 0x4ade80;
 const CRACKED = 0x241a22;
-const LUCKY = 0xffd367;
 
 const TILES_PER_SEC = 5;
 /** The clock on screen is this far ahead, so a step in the last moment still counts. */
 export const GRACE_MS = 150;
+/** Everybody stands still for so long: they have chosen. Then it takes this much longer, and a step calls that off. */
+export const CHOSEN_MS = 700;
+export const CLOSING_MS = 1000;
+/** Alone nobody waits to see where the others go. */
+export const CLOSING_ALONE_MS = 800;
 /** How long the colors are there again before the floor falls. */
 export const SHOW_MS = 700;
 export const DROP_MS = 1500;
@@ -95,11 +102,11 @@ const within = (half: number): number[] => ALL.filter((i) => ring(at(i)) <= half
 export const halfAt = (n: number): number => (n <= 6 ? 4 : n <= 12 ? 3 : 2);
 
 /** Which kind of round comes when. Two of a kind in a row only for calls. */
-function kindAt(seed: string, n: number, together: boolean): RoundKind {
+function kindAt(seed: string, n: number): RoundKind {
   let kind: RoundKind = "call";
   for (let i = 3; i <= n; i++) {
     const r = seeded(`${seed}:kind:${i}`).next();
-    const drawn: RoundKind = r < 0.46 ? "call" : r < 0.66 ? "memory" : r < 0.86 ? "cracks" : together ? "luck" : "call";
+    const drawn: RoundKind = r < 0.54 ? "call" : r < 0.77 ? "memory" : "cracks";
     kind = drawn === kind ? "call" : drawn;
   }
   return kind;
@@ -181,7 +188,7 @@ function timeAt(n: number, together: boolean): { think: number; choose: number }
 
 export function makeRound(seed: string, n: number, together: boolean): Round {
   const rng = seeded(`${seed}:${n}`);
-  const kind = kindAt(seed, n, together);
+  const kind = kindAt(seed, n);
   const half = halfAt(n);
   const shrinks = halfAt(n + 1) < half;
   const floor = within(half);
@@ -220,11 +227,6 @@ export function makeRound(seed: string, n: number, together: boolean): Round {
       round.moveMs = round.cracksAt + Math.max(300, 800 * 0.96 ** (n - 1)) + Math.min(500, more) + walk(steps);
       break;
     }
-    case "luck": {
-      keep(share(0.7, 0.45), SIDE * 2);
-      round.moveMs = 4000;
-      break;
-    }
   }
   round.lookMs = Math.round(round.lookMs);
   round.moveMs = Math.round(round.moveMs);
@@ -255,23 +257,31 @@ function paintOf(cell: string): number | null {
   return COLORS[Number(cell)]!;
 }
 
-/** From here everybody who is out can watch. Too far from the floor to walk back onto it. */
-const STAND = { minX: -HALF, maxX: HALF, minZ: -HALF - 3, maxZ: -HALF - 2 } as const;
+/** The stand goes along the two sides of the floor that are at the back, this many tiles deep. */
+const DEEP = 2;
+/** Between them, so that names of people on the stand cover no tile of the floor, not even on a phone. */
+const APART = 2;
+const EDGE = -HALF - APART - DEEP;
+const STAND_COLORS = [0x3d4a78, 0x465488] as const;
+const standAt = (x: number, z: number): Painted => ({ x, z, rgb: STAND_COLORS[(x + z) & 1]! });
+const rows = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const FLOOR: Painted[] = ALL.map((i) => ({ ...at(i), rgb: PLAIN }));
 
-/** Every other tile, so the names of two people do not cover each other. */
-const PLACES: readonly Tile[] = Array.from({ length: SIDE }, (_, i) => ({ x: STAND.minX + i, z: i & 1 ? STAND.minZ : STAND.maxZ }));
-
-const LAYOUT: HallLayout = {
-  bounds: { ...STAND },
+/** With others: people who wait, watch or are out walk about beside the floor, and cannot get onto it. */
+const TOGETHER: HallLayout = {
+  bounds: { minX: EDGE, maxX: HALF, minZ: EDGE, maxZ: EDGE + DEEP - 1 },
   background: "#0e1322",
-  spawn: { x: 0, z: STAND.maxZ },
-  base: Array.from({ length: SIDE * 2 }, (_, i) => {
-    const x = STAND.minX + (i % SIDE);
-    const z = STAND.minZ + Math.floor(i / SIDE);
-    return { x, z, rgb: (x + z) & 1 ? 0x3d4a78 : 0x465488 };
-  }),
-  floor: ALL.map((i) => ({ ...at(i), rgb: PLAIN })),
+  spawn: { x: EDGE, z: EDGE },
+  base: rows(EDGE, EDGE + DEEP - 1).flatMap((z) => rows(EDGE, HALF).map((x) => standAt(x, z))),
+  floor: [...FLOOR, ...rows(EDGE + DEEP, HALF).flatMap((z) => rows(EDGE, EDGE + DEEP - 1).map((x) => ({ ...standAt(x, z), stand: true as const })))],
   blocks: [],
+};
+
+/** Alone nobody watches, so nobody sees an empty stand either: a room needs some ground, and it is far away. */
+const OUT_OF_SIGHT = { x: 0, z: -400 };
+const ALONE: HallLayout = {
+  bounds: { minX: OUT_OF_SIGHT.x, maxX: OUT_OF_SIGHT.x, minZ: OUT_OF_SIGHT.z, maxZ: OUT_OF_SIGHT.z },
+  background: "#0e1322", spawn: OUT_OF_SIGHT, base: [standAt(OUT_OF_SIGHT.x, OUT_OF_SIGHT.z)], floor: FLOOR, blocks: [],
 };
 
 type Player = {
@@ -280,6 +290,8 @@ type Player = {
   tile: Tile;
   /** When they got to that tile. */
   since: number;
+  /** Since when they stand on tiles that hold, or null. Steps from one of those to another cost nothing. */
+  right: number | null;
   points: number;
   gained: number;
   /** Rounds in which they stood right. */
@@ -287,7 +299,7 @@ type Player = {
   /** What they fell with. */
   fellOn: number | null;
   place: number | null;
-  /** Where they watch from. */
+  /** Where they went when they were out. */
   seat?: Tile;
   /** Out because they fell, not because they left or had lost the connection. */
   beaten: boolean;
@@ -302,6 +314,8 @@ class ColorCall implements HallGame {
   /** Before the first round nobody is in a hurry. */
   private started = false;
   private stepAt = 0;
+  /** Everybody has chosen, so the walk ends now, and not when its time is up. */
+  private closesAt: number | null = null;
   private cells: string;
   private fell: string[] = [];
   private again = false;
@@ -321,7 +335,7 @@ class ColorCall implements HallGame {
       const start = setup.players.length === 1
         ? { x: 0, z: 0 }
         : { x: Math.round(Math.cos(i * turn) * 2.4), z: Math.round(Math.sin(i * turn) * 2.4) };
-      this.players.set(address, { address, start, tile: start, since: 0, points: 0, gained: 0, steps: 0, fellOn: null, place: null, beaten: false, left: false });
+      this.players.set(address, { address, start, tile: start, since: 0, right: null, points: 0, gained: 0, steps: 0, fellOn: null, place: null, beaten: false, left: false });
     });
   }
 
@@ -337,7 +351,8 @@ class ColorCall implements HallGame {
       if (t >= this.round.lookMs) this.to("move", now);
     } else if (this.step === "move") {
       this.paint(cellsAt(this.round, "move", t));
-      if (t >= this.round.moveMs + GRACE_MS) this.stop(now);
+      this.close(now);
+      if (now >= (this.closesAt ?? this.stepAt + this.round.moveMs) + GRACE_MS) this.stop(now);
     } else if (this.step === "show") {
       if (t >= SHOW_MS) this.to("drop", now);
     } else if (this.step === "drop") {
@@ -349,6 +364,7 @@ class ColorCall implements HallGame {
     const p = this.players.get(address);
     const last = tiles.at(-1);
     if (!p || !last || (last.x === p.tile.x && last.z === p.tile.z)) return;
+    p.right = tiles.every((t) => this.right(t)) ? (p.right ?? now) : this.right(last) ? now : null;
     p.tile = { x: last.x, z: last.z };
     p.since = now;
   }
@@ -374,7 +390,7 @@ class ColorCall implements HallGame {
 
   spot(address: string): Tile {
     const p = this.players.get(address);
-    if (!p) return LAYOUT.spawn;
+    if (!p) return this.layout.spawn;
     if (p.place !== null) return this.standFor(p);
     return this.started ? this.onFloor(p.tile) : p.start;
   }
@@ -386,8 +402,9 @@ class ColorCall implements HallGame {
     // While the floor comes back it already says what is next.
     const n = step === "back" && this.started ? r.n + 1 : r.n;
     const told = step !== "look" && step !== "back";
+    const leftMs = step === "move" && this.closesAt !== null ? this.closesAt - now : totalMs - t;
     return {
-      round: n, kind: kindAt(this.setup.seed, n, this.setup.together), step, leftMs: Math.max(0, totalMs - t), totalMs,
+      round: n, kind: kindAt(this.setup.seed, n), step, leftMs: Math.max(0, leftMs), totalMs,
       call: told ? r.call : -1,
       cells: this.cells, fell: step === "drop" || step === "back" ? [...this.fell] : [], again: this.again,
     };
@@ -403,7 +420,20 @@ class ColorCall implements HallGame {
     this.round = makeRound(this.setup.seed, n, this.setup.together);
     this.again = false;
     this.fell = [];
+    for (const p of this.alive()) p.right = this.right(p.tile) ? now : null;
     this.to(this.round.lookMs ? "look" : "move", now);
+  }
+
+  /** Whoever has not gone anywhere may still be thinking. */
+  private close(now: number): void {
+    const from = this.stepAt + this.round.cracksAt;
+    const end = this.stepAt + this.round.moveMs;
+    const chosen = this.alive().reduce((most, p) => Math.max(most, p.since > from ? p.since + CHOSEN_MS : end), 0);
+    const at = chosen + (this.setup.together ? CLOSING_MS : CLOSING_ALONE_MS);
+    const closes = now >= chosen && at < end ? at : null;
+    if (closes === this.closesAt) return;
+    this.closesAt = closes;
+    this.version++;
   }
 
   /** Whoever stands on the wrong tile now falls with it. */
@@ -413,32 +443,34 @@ class ColorCall implements HallGame {
     for (const p of this.alive()) {
       const here = this.host.tile(p.address);
       if (here) {
-        if (here.x !== p.tile.x || here.z !== p.tile.z) p.since = now;
-        p.tile = here;
+        if (here.x !== p.tile.x || here.z !== p.tile.z) this.walked(p.address, [here], now);
         this.host.put(p.address, here);
       }
-      const i = indexOf(p.tile);
-      if (i < 0 || !r.holds[i]) {
+      if (!this.right(p.tile)) {
+        const i = indexOf(p.tile);
         this.fell.push(p.address);
         p.gained = 0;
         p.fellOn = i < 0 ? null : paintOf(cellsAt(r, r.kind === "call" ? "show" : "move", r.moveMs)[i]!);
         continue;
       }
       const from = this.stepAt + r.cracksAt;
-      const quick = r.kind === "luck" ? 0 : 1 - Math.min(1, Math.max(0, p.since - from) / Math.max(1, r.moveMs - r.cracksAt));
+      const quick = 1 - Math.min(1, Math.max(0, (p.right ?? now) - from) / Math.max(1, r.moveMs - r.cracksAt));
       p.gained = ROUND_POINTS + Math.round(QUICK_POINTS * quick);
       p.points += p.gained;
       p.steps++;
     }
-    if (this.fell.length < this.alive().length) this.trail.push({ call: COLORS[r.call]!, memory: HOLDS, cracks: PLAIN, luck: LUCKY }[r.kind]);
+    // It is said while they fall.
+    this.again = this.goesAgain();
+    if (this.fell.length < this.alive().length) this.trail.push({ call: COLORS[r.call]!, memory: HOLDS, cracks: PLAIN }[r.kind]);
     this.to(r.kind === "call" ? "show" : "drop", now);
   }
 
   /** The floor has fallen. */
   private settle(now: number): void {
-    const { together } = this.setup;
-    const standing = this.alive().filter((p) => !this.fell.includes(p.address)).length;
-    this.again = together && standing === 0 && this.fell.length > 1 && this.repeats < AGAIN_MAX;
+    const down = this.alive().filter((p) => this.fell.includes(p.address));
+    const standing = this.alive().length - down.length;
+    // Whoever stood may have left meanwhile.
+    this.again = this.goesAgain();
     this.repeats = this.again ? this.repeats + 1 : 0;
     for (const address of this.fell) {
       const p = this.players.get(address)!;
@@ -446,7 +478,8 @@ class ColorCall implements HallGame {
       p.beaten = !this.again && here;
       if (p.left) continue;
       if (this.again) p.tile = this.onFloor(p.tile);
-      else p.place = standing + 1;
+      // Of those who fall together, the one with the most points is in front.
+      else p.place = standing + 1 + down.filter((o) => o.points > p.points).length;
       if (here) this.host.put(address, this.again ? p.tile : this.standFor(p));
     }
     this.to("back", now);
@@ -466,7 +499,7 @@ class ColorCall implements HallGame {
         return;
       }
     } else if (alive.length && this.round.n < LAST_ROUND) return;
-    for (const p of alive) p.place = 1;
+    for (const p of alive) p.place = 1 + alive.filter((o) => o.points > p.points).length;
     this.over = {
       dropped: false,
       trail: this.trail,
@@ -479,6 +512,20 @@ class ColorCall implements HallGame {
 
   /* ---------------- small things ---------------- */
 
+  private get layout(): HallLayout {
+    return colorCall.layout(this.setup.together);
+  }
+
+  /** Nobody stands any more, and they get another chance. */
+  private goesAgain(): boolean {
+    return this.setup.together && this.fell.length > 1 && this.repeats < AGAIN_MAX && this.alive().every((p) => this.fell.includes(p.address));
+  }
+
+  /** This tile holds in this round. */
+  private right(t: Tile): boolean {
+    return this.round.holds[indexOf(t)] ?? false;
+  }
+
   private alive(): Player[] {
     return [...this.players.values()].filter((p) => p.place === null);
   }
@@ -486,6 +533,7 @@ class ColorCall implements HallGame {
   private to(step: Step, now: number): void {
     this.step = step;
     this.stepAt = now;
+    this.closesAt = null;
     this.version++;
     this.paint(cellsAt(this.round, step, 0));
   }
@@ -499,9 +547,8 @@ class ColorCall implements HallGame {
 
   /** On the stand, as close to where they were as there is a free place. */
   private standFor(p: Player): Tile {
-    p.seat ??= PLACES.filter((s) => ![...this.players.values()].some((q) => q.seat === s))
-      .sort((a, b) => Math.abs(a.x - p.tile.x) - Math.abs(b.x - p.tile.x) || b.z - a.z)[0];
-    return p.seat ?? LAYOUT.spawn;
+    if (!this.setup.together) return this.layout.spawn;
+    return (p.seat ??= this.host.seat(p.tile));
   }
 
   private paint(cells: string): void {
@@ -514,6 +561,6 @@ class ColorCall implements HallGame {
 }
 
 export const colorCall: GameMaker = {
-  layout: () => LAYOUT,
+  layout: (together) => (together ? TOGETHER : ALONE),
   create: (setup) => new ColorCall(setup),
 };

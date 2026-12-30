@@ -111,3 +111,10 @@ test("hourly message is a 24h leaderboard with online room and join line", () =>
   assert.match(text, /Rooms: hub 14m/);
   assert.doesNotMatch(text, /NQALICE/);
 });
+
+test("guests of the Arcade are one line, and only when there are any", () => {
+  const view = { digest: digest(), online: [], pendingLuna: 0n, pendingRecipients: 0 };
+  assert.doesNotMatch(formatHourlyActivityMessage(view), /Arcade/);
+  const text = formatHourlyActivityMessage({ ...view, digest: digest({ arcadeGuests: 41 }), guestsNow: 3 });
+  assert.match(text, /Players: 2 .*\nArcade guests: 41 \(3 now\)\nActive play/);
+});

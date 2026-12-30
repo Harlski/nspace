@@ -60,6 +60,8 @@ export type OtherPlayerMenuModelInput = {
   /** The viewer blocked them, can block them, or (left out) neither: switched off, or an admin. */
   block?: "blocked" | "can";
   canWave?: boolean;
+  /** One of the two plays without an account: there is no profile, no whisper and nothing to ask. */
+  brief?: boolean;
   /** Community games this player can be asked to. */
   games?: readonly { id: string; icon: string; title: string }[];
 };
@@ -110,7 +112,7 @@ export function buildOtherPlayerMenuModel(
     });
   }
 
-  const rootRows: OtherPlayerMenuRow[] = [
+  const rootRows: OtherPlayerMenuRow[] = input.brief ? [] : [
     {
       id: "view",
       label: `View ${name}`,
@@ -120,6 +122,10 @@ export function buildOtherPlayerMenuModel(
     },
   ];
   if (input.canWave && !blocked) rootRows.push({ id: "wave", label: `👋 ${t("wave.wave")}`, kind: "action" });
+  if (input.brief) {
+    rootRows.push(...actionRows.filter((r) => r.id === "block" || r.id === "unblock"), ...moreRows);
+    return { panels: { root: { id: "root", title: name, rows: rootRows }, actions: undefined, play: undefined, more: undefined, administrative: adminRows.length ? { id: "administrative", title: "Administrative", rows: adminRows } : undefined } };
+  }
   if (input.challengeOpen && !blocked) {
     rootRows.push({
       id: "accept1v1",

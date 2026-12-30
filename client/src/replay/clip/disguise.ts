@@ -10,6 +10,7 @@ export function squeeze(s: string): string {
 const WALLET = /NQ\d\d[0-9A-Z\s]{4,}/i;
 /** A whole address, of a player with or without a wallet. */
 const ADDRESS = /^(NQ\d\d[0-9A-Z\s]{32,}|guest:.+)$/;
+const HALL = new Set(["hallRun", "hallNews", "hallCheer", "hallAct"]);
 /** Told of an admin nobody saw: such a line is left out. */
 const GONE = Symbol("gone");
 
@@ -69,14 +70,19 @@ export class Disguise {
     const gone = new Set(all.filter((p) => p.hidden).map((p) => keyOf(p.address)));
     // Also those who are not here themselves: whose land it is, whose tile of the maze.
     const known = new Set(all.map((p) => keyOf(p.address)));
-    const change = (v: unknown, key = ""): unknown => {
-      if (typeof v === "string") {
-        if (/name$/i.test(key)) return "";
-        if (gone.has(keyOf(v))) throw GONE;
-        return known.has(keyOf(v)) || !ADDRESS.test(v) ? this.alias(v) : this.stranger(v);
+    // A game in the Experience Hall is told in differences, so no line of it can be left out.
+    let whole = false;
+    const other = (v: string): string => {
+      if (gone.has(keyOf(v))) {
+        if (!whole) throw GONE;
+        return this.stranger(v);
       }
+      return known.has(keyOf(v)) || !ADDRESS.test(v) ? this.alias(v) : this.stranger(v);
+    };
+    const change = (v: unknown, key = ""): unknown => {
+      if (typeof v === "string") return /name$/i.test(key) ? "" : other(v);
       if (Array.isArray(v)) return v.map((x) => change(x));
-      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "type" ? x : change(x, k)]));
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [known.has(keyOf(k)) || ADDRESS.test(k) ? other(k) : k, k === "type" ? x : change(x, k)]));
       return v;
     };
     const shown: Change[] = [];
@@ -86,6 +92,7 @@ export class Disguise {
         shown.push([t, m]);
         continue;
       }
+      whole = HALL.has(m.type);
       try {
         shown.push([t, change(m) as Change[1]]);
       } catch (e) {

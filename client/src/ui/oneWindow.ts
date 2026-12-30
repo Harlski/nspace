@@ -31,6 +31,7 @@ export type WindowId =
   | "play-space"
   | "play-space-template"
   | "wallet"
+  | "sign-in"
   | "country"
   | "leaderboard"
   | "shaper"

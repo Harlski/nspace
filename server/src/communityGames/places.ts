@@ -10,6 +10,7 @@
  */
 import { gameWorldRoomId } from "../gameWorlds.js";
 import { behindHallBanner } from "../hall/catalog.js";
+import { isArcadeGuest, isGuest } from "../guests/ids.js";
 import type { GameLogEntry, GamesHost, GamesMsg, Refusal } from "./engine.js";
 import { GAMES_LIMITS, mostOf } from "./engine.js";
 import { isPlaceKind, type GuestRef, type Place, type PlaceKind } from "./kinds/types.js";
@@ -99,9 +100,6 @@ type Hall = {
 };
 /** `rooms`: which halls waited, and with whom, when it was last told. `modes`: who played what. */
 type World = { id: string; addon: Addon; kind: PlaceKind; halls: Hall[]; rooms: string; modes: string };
-
-/** Without a wallet they are somebody else tomorrow. */
-const isGuest = (address: string): boolean => /^guest:/i.test(address);
 
 const TICK_MS = 100;
 /** Marks move at most that often. */
@@ -195,11 +193,11 @@ export class OpenPlaces {
     return h.startsAt !== null && (!h.begun || h.over);
   }
 
-  /** The fullest hall that still has a place, so that people meet. Halls that begin on the clock keep people apart who blocked each other. */
+  /** The fullest hall that still has a place, so that people meet. Guests of the Arcade meet each other: nobody else has said yes to them. Halls that begin on the clock keep people apart who blocked each other. */
   private hallFor(w: World, address: string, startsAt: number | null, mode: string | null): Hall | undefined {
     const most = mostOf(w.addon);
     return w.halls
-      .filter((h) => h.startsAt === startsAt && h.mode === mode && h.guests.length < most && (startsAt === null || !h.guests.some((g) => this.apart(address, g.address))))
+      .filter((h) => h.startsAt === startsAt && h.mode === mode && h.guests.length < most && h.guests.every((g) => isArcadeGuest(g.address) === isArcadeGuest(address)) && (startsAt === null || !h.guests.some((g) => this.apart(address, g.address))))
       .sort((a, b) => b.guests.length - a.guests.length)[0];
   }
 
@@ -270,7 +268,7 @@ export class OpenPlaces {
     const startsAt = w.kind.place.rooms ? this.starts(w, now).find((t) => t - now >= LOOK_AROUND_MS)! : null;
     const mode = w.kind.place.modes?.[0] ?? null;
     const h = this.hallFor(w, address, startsAt, mode) ?? this.openHall(w, startsAt, mode, now);
-    this.book.visit(addon.id, address, now);
+    if (!isArcadeGuest(address)) this.book.visit(addon.id, address, now);
     this.seat(w, h, { ref: "p0", address, name, from, moveAt: now + (via ? GAMES_LIMITS.leapMs : GAMES_LIMITS.curtainMs), awayUntil: null, points: 0, since: now, logged: false, chooses: mode !== null, ...(via ? { via } : {}) }, now);
     return null;
   }

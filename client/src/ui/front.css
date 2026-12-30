@@ -1,0 +1,375 @@
+/*
+ * The front page, for guests (`guest/front.ts`) and for whoever has an account (`mainMenu.ts`): the room behind it has
+ * the screen, with the name of the game above and one card below, whose large button leads into the game.
+ */
+.main-menu.front {
+  align-items: stretch;
+  padding-block: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-bottom));
+}
+
+/* Nothing dims the room: it is what there is to see. */
+.front.main-menu--scene .main-menu__backdrop {
+  opacity: 0;
+}
+
+.front__content {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(390px, 100%);
+}
+
+.front__title {
+  margin: 0;
+  text-shadow: 0 2px 14px rgba(6, 9, 26, 0.75);
+}
+
+.front__card {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 20px;
+  background: rgba(16, 20, 44, 0.88);
+  box-shadow: 0 18px 50px rgba(4, 6, 20, 0.5);
+  backdrop-filter: blur(8px);
+}
+
+.front__card .main-menu__notice {
+  margin: 0;
+}
+
+.front__you {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  text-align: left;
+}
+
+.front__face {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+
+.front__who {
+  display: grid;
+  min-width: 0;
+}
+
+.front__lead {
+  color: #a9b6d3;
+  font-size: 0.85rem;
+}
+
+.front__name {
+  overflow: hidden;
+  font-size: 1.25rem;
+  text-overflow: ellipsis;
+}
+
+.front__play {
+  min-height: 56px;
+  border: 0;
+  border-radius: 999px;
+  background: radial-gradient(100% 100% at 100% 100%, #fc8702, #ffa92e);
+  color: #20140a;
+  font: 800 1.25rem "Mulish", "Muli", system-ui, sans-serif;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.front__play:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.front__play:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.front__play:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.front__play:has(svg) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+  font-size: clamp(0.9rem, 4.1vw, 1.05rem);
+}
+
+.front__play svg {
+  flex: none;
+  width: 24px;
+}
+
+.front :is(button, a):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.front__terms {
+  margin: 0;
+  color: #a9b6d3;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.front__terms a,
+.front .main-menu__terms-privacy-label a {
+  color: #c9dcff;
+}
+
+.front__link {
+  justify-self: center;
+  min-height: 44px;
+  margin-block: -0.4rem -0.5rem;
+  padding: 0 1rem;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: 700 0.95rem "Mulish", "Muli", system-ui, sans-serif;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* The accounts of this browser. Who goes in now is large, the others wait below. */
+.front__accounts:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.front__account {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.front__account.is-you {
+  order: -1;
+  flex: 1 1 calc(100% - 60px);
+  cursor: default;
+}
+
+/* With several others, those have a line of their own. */
+.front__accounts:has(.front__account ~ .front__account ~ .front__account) .front__account.is-you {
+  flex-basis: 100%;
+}
+
+.front__account strong {
+  font-weight: 700;
+}
+
+.front__account:not(.is-you) .front__face {
+  width: 44px;
+  height: 44px;
+}
+
+.front__account:not(.is-you) .front__who {
+  display: none;
+}
+
+.front__add {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: #c3cde6;
+  cursor: pointer;
+}
+
+.front__add svg {
+  width: 38px;
+}
+
+.front__add:hover {
+  color: #fff;
+}
+
+.front__pane:not([hidden]) {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.front__pane > div:empty,
+.front__pane > div:has(> .main-menu__terms-privacy[hidden]) {
+  display: none;
+}
+
+.front__links {
+  display: flex;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.front__links .front__link {
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #c3cde6;
+}
+
+.front__second {
+  min-height: 48px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: 700 1rem "Mulish", "Muli", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.front__second[hidden] {
+  display: none;
+}
+
+.front__second:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.front__second:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.front .main-menu__terms-privacy-label {
+  max-width: 100%;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.front .main-menu__terms-privacy-label input[type="checkbox"] {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 0;
+}
+
+.front__card .main-menu__err {
+  margin: 0;
+}
+
+.front__side {
+  display: grid;
+  gap: 0.35rem;
+}
+
+/* What nobody needs in order to play, in one quiet line. */
+.front__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  padding-inline: 0.5rem;
+  border-radius: 16px;
+  background: rgba(16, 20, 44, 0.72);
+}
+
+.front__foot > a {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding-inline: 0.35rem;
+  color: #b9c4de;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.front__foot > a:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.front__foot .main-menu__server-status {
+  border-color: transparent;
+  background: none;
+  backdrop-filter: none;
+  padding: 0.3rem 0.35rem;
+  font: 600 0.75rem "Mulish", "Muli", system-ui, sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+  color: #b9c4de;
+}
+
+/* Wide enough for both: the room on the left, the card on the right (`CARD_BESIDE` of `ui/loginScene.ts`). */
+@media (min-width: 900px), (max-height: 480px) and (orientation: landscape) {
+  .main-menu.front {
+    justify-content: flex-end;
+    padding-inline: max(9vw, env(safe-area-inset-right));
+  }
+
+  html .main-menu.front .front__content {
+    justify-content: center;
+  }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .main-menu.front {
+    padding-block: 0.5rem;
+    padding-inline: max(1rem, env(safe-area-inset-right));
+  }
+
+  html .main-menu.front .front__content {
+    gap: 0.4rem;
+    width: min(330px, 48%);
+  }
+
+  .front__title {
+    font-size: 1.3rem;
+  }
+
+  .front__card {
+    gap: 0.5rem;
+    padding: 0.8rem;
+  }
+
+  .front__face {
+    width: 48px;
+    height: 48px;
+  }
+
+  .front__play {
+    min-height: 48px;
+  }
+
+  .front__pane:not([hidden]) {
+    gap: 0.4rem;
+  }
+
+  .front__second {
+    min-height: 44px;
+  }
+
+  .front__foot > a {
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .front__play {
+    transition: none;
+  }
+}

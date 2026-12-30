@@ -53,6 +53,8 @@ export type AdminRuntimeSettings = {
   coursesMode: ShaperModeSetting;
   atlasMode: ShaperModeSetting;
   hallMode: ShaperModeSetting;
+  /** The Arcade, and playing in it without an account (`guests/`). `admin`: admins can visit it, and try it as a guest. */
+  guestMode: ShaperModeSetting;
   /** Undo while building: like `shaperMode`, falling back to deploy env `BUILD_UNDO_ENABLED`. */
   buildUndoMode: BuildUndoModeSetting | null;
   /** Land: what rooms without a price of their own charge. Set in `/admin/land`. */
@@ -81,7 +83,7 @@ export const PLAIN_SWITCHES = ["roomRecordingEnabled", "playTraceEnabled", "aiRe
 
 /** One for each game of the Experience Hall. */
 const HALL_GAME_SWITCHES = HALL_GAMES.map((g) => hallGameSwitch(g.id));
-export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode", "atlasMode", "hallMode", ...HALL_GAME_SWITCHES] as const;
+export const CONNECTED_MODES = ["friendsMode", "homesMode", "coursesMode", "atlasMode", "hallMode", "guestMode", ...HALL_GAME_SWITCHES] as const;
 export type ConnectedModeKey = (typeof CONNECTED_MODES)[number];
 
 /** `auto` follows the clock, `fast` is a one-minute day for testing, the rest stand still. */
@@ -129,6 +131,7 @@ const DEFAULTS: AdminRuntimeSettings = {
   coursesMode: "off",
   atlasMode: "off",
   hallMode: "off",
+  guestMode: "off",
   ...(Object.fromEntries(HALL_GAME_SWITCHES.map((key) => [key, "off"])) as Record<HallGameSwitch, "off">),
   buildUndoMode: null,
   landDefaults: DEFAULT_LAND_PRICING,

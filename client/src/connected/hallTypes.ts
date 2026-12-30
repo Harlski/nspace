@@ -1,12 +1,15 @@
 /** What the server says about the Experience Hall. Must match `server/src/hall/wire.ts` (see `hall.test.ts`). */
 
-export type HallGameId = "color-call";
+import type { Meters } from "./hallMeter.js";
+import type { EndScreen } from "./hallOver.js";
+
+export type HallGameId = "color-call" | "crossfire" | "long-run" | "vault" | "slide" | "hidden-path" | "paint-rush" | "blend-in";
 export type HallMode = "alone" | "daily" | "together";
 export const HALL_MODES: readonly HallMode[] = ["alone", "daily", "together"];
-export type HallNote = "busy" | "missed" | "dailyDone" | "dropped" | "closed" | "gameClosed" | "failed" | "slowDown";
+export type HallNote = "busy" | "gone" | "full" | "dailyDone" | "closed" | "gameClosed" | "failed" | "slowDown" | "signIn" | "waitForHost" | "hostLeft";
 export type HallStanding = { points: number; place: number; of: number } | null;
 
-export type HallLive = { id: HallGameId; waiting: number; startsInMs: number | null; playing: number };
+export type HallLive = { id: HallGameId; waiting: number; playing: number };
 export type HallCard = HallLive & {
   min: number;
   max: number;
@@ -16,10 +19,26 @@ export type HallCard = HallLive & {
   dailyDone: boolean;
   leader: { name: string; points: number } | null;
 };
-export type HallDoorway = { game: HallGameId; at: { x: number; z: number } };
+export type HallDoorway = { game: HallGameId; at: { x: number; z: number }; front: { x: number; z: number } };
 export type HallRow = { name: string; points: number; me: boolean };
 export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null };
-export type HallLine = { game: HallGameId; names: string[]; min: number; max: number; startsInMs: number | null; joined: boolean };
+export type HallFace = { address: string; name: string };
+/** The first of `players` starts the game. `mine`: that is this player. `guests`: people without an account can come too. */
+export type HallInvite = { id: number; players: HallFace[]; joined: boolean; mine: boolean; guests?: true };
+/** An invite somewhere else, for people of other rooms. */
+export type HallInviteAway = HallInvite & { game: HallGameId; max: number };
+export type HallLobby = {
+  game: HallGameId;
+  min: number;
+  max: number;
+  /** The banner that this player came through, and goes back out of. */
+  door?: string;
+  /** Whoever invites here can let guests in as well. */
+  guests?: true;
+  invites: HallInvite[];
+  /** Games with others that can be watched, in worlds of their own. */
+  runs: Array<{ id: number; guests?: true; players: HallFace[] }>;
+};
 export type HallPlayer = { address: string; name: string; me: boolean; out: boolean; points: number; gained: number };
 /** `steps`: how much of `trail` they got past. `tile`: the color they went down with. */
 export type HallResultRow = { address: string; name: string; place: number; points: number; left: boolean; me: boolean; steps: number; tile: number | null };
@@ -27,7 +46,7 @@ export type HallResults = { rows: HallResultRow[]; trail: number[]; dropped: boo
 
 export type ColorCallView = {
   round: number;
-  kind: "call" | "memory" | "cracks" | "luck";
+  kind: "call" | "memory" | "cracks";
   /** `look`: what the floor shows is hidden again. `show`: nobody walks any more, and the colors are back. */
   step: "look" | "move" | "show" | "drop" | "back";
   leftMs: number;
@@ -44,7 +63,7 @@ export type HallRun = {
   id: number;
   game: HallGameId;
   mode: HallMode;
-  /** `choose`: through a banner onto the floor of the game, and they have yet to say how they want to play. */
+  /** `choose`: nobody plays on this floor. It is that of a lobby. */
   phase: "choose" | "gather" | "ready" | "go" | "over";
   leftMs: number;
   players: HallPlayer[];
@@ -52,13 +71,20 @@ export type HallRun = {
   results?: HallResults;
   /** The banner that this player came through, and goes back out of. */
   door?: string;
+  /** They are not in it: they see it from the lobby. */
+  watching?: true;
 };
+
+/** What people who watch can send to those who play. A cheer is the number of one of them. */
+export const HALL_CHEERS = ["👏", "🎉", "🔥", "😂", "😮", "❤️"] as const;
 
 export type HallMessage = { type: "hall" } & (
   | { kind: "games"; games: HallCard[]; dayEndsInMs: number; doorways: HallDoorway[] }
   | { kind: "live"; games: HallLive[] }
   | { kind: "boards"; game: HallGameId; boards: HallBoards }
-  | { kind: "line"; line: HallLine | null }
+  | { kind: "lobby"; lobby: HallLobby | null }
+  | { kind: "invite"; invite: HallInviteAway | null }
+  | ({ kind: "cheer"; cheer: number } & HallFace)
   | { kind: "run"; run: HallRun | null }
   | { kind: "note"; note: HallNote }
 );
@@ -67,34 +93,42 @@ export type HallMessage = { type: "hall" } & (
 export type HallRecorded = { type: "hallRun"; run: HallRun };
 
 /** The color of each game, on its card, its doorway and the way to it. */
-export const GAME_COLORS: Record<HallGameId, string> = { "color-call": "#e5484d" };
+export const GAME_COLORS: Record<HallGameId, string> = {
+  "color-call": "#e5484d", crossfire: "#22d3ee", "long-run": "#fb923c", vault: "#d4a017", slide: "#93c5fd", "hidden-path": "#2dd4bf", "paint-rush": "#f472b6", "blend-in": "#e9c46a",
+};
 
-/** The room with the doorways, and those that runs get for themselves. */
+/** The room with the doorways, and those of lobbies and runs. */
 export const EXPERIENCE_HALL_ROOM_ID = "experiences";
 export const isHallRunRoom = (roomId: string): boolean => roomId.startsWith("xp-");
 
-/** What the bar of a run says, and in which tone. */
-export type HallTask = { text: string; mark?: HTMLElement; tone?: "good" | "bad" };
-export type HallCue = "call" | "fall" | "held" | "fell" | "won" | "step" | "land";
+/** What the bar of a run says, and in which tone. `wordless`: the mark says it all, and the text is for whoever does not see it. */
+export type HallTask = { text: string; mark?: HTMLElement; tone?: "good" | "bad"; wordless?: boolean };
+/** At the results. A game makes its other sounds itself (`worlds/ear.ts`). */
+export type HallCue = "won" | "step" | "land";
 
+export type HallArea = { minX: number; maxX: number; minZ: number; maxZ: number };
 /** What each game brings to the screen. Everything around it is in `hall.ts`. */
 export interface HallGameUi {
+  /** It has a window of its own over all of Space, with an end of its own. Nothing else is on screen then. */
+  readonly world?: { readonly over: EndScreen; readonly picture: HTMLCanvasElement | null };
   /** News from the server, or null when the run is gone. `now` is when it came. */
   update(run: HallRun | null, now: number): void;
   /** Once per picture. Returns whether something moved. */
   frame(now: number): boolean;
   task(run: HallRun): HallTask;
-  /** What to do now, large in the middle for a moment, when that has just been said. */
-  ask?(run: HallRun): HallTask | null;
-  /** How far the run is, such as the round. */
+  /** `task` says something else now, although nothing came from the server. */
+  turned?(run: HallRun): boolean;
+  /** What stands at the upper edge while they play. A game with a world of its own shows it itself. */
+  meters?(run: HallRun): Meters;
+  /** How far the run is, such as the round, for session replay. */
   progress(run: HallRun): string;
-  /** The time that counts right now, for the bar. Null without one. */
+  /** The time that counts right now, for the line. Null without one. */
   clock(run: HallRun): { leftMs: number; totalMs: number } | null;
   /** When this player is out of the picture, and only the result is missing. Null if that is not going to happen. */
   goneAt?(run: HallRun): number | null;
   /** Nobody can walk now. */
   held(run: HallRun): boolean;
   /** What has to be in view, or null while the camera follows the player. */
-  stage(run: HallRun): { minX: number; maxX: number; minZ: number; maxZ: number } | null;
+  stage(run: HallRun): HallArea | null;
   dispose(): void;
 }

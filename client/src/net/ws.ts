@@ -972,6 +972,8 @@ export type ConnectGameWsOptions = {
   resume?: boolean;
   /** Fresh sign-in entry (first WS after wallet auth or guest invite — not reconnect). */
   signIn?: boolean;
+  /** The guest they were until now: they appear where that one stood. */
+  was?: string;
   /** Admin Invisibility at connect (server requires isAdmin). */
   adminInvisible?: boolean;
   /** This game window: the server keeps one per account, the last one opened. */
@@ -1012,6 +1014,9 @@ export function connectGameWs(
   }
   if (opts?.adminInvisible) {
     q.set("adminInvisible", "1");
+  }
+  if (opts?.was) {
+    q.set("was", opts.was);
   }
   if (opts?.signIn) {
     q.set("signIn", "1");

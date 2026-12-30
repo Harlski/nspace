@@ -1,3 +1,4 @@
+import type { StageView } from "../../game/stageView.js";
 import type { Change } from "../api.js";
 import type { Scene } from "../scenes.js";
 
@@ -7,8 +8,12 @@ export type Line = Change[1];
 export type Eye = {
   subject: string;
   nameOf: (address: string) => string;
+  /** Whoever the camera is on, for a room that is seen as nobody. */
+  follows?: string;
   /** The Wilds zone they were in last, 1 to 6; 0 when that is not known. */
   wildsZone: number;
+  /** Ends of this game in the Experience Hall that they had seen in a row before `t`. */
+  hallEnds?: (game: string, t: number) => number;
 };
 
 /**
@@ -26,6 +31,10 @@ export interface RoomPart {
   board?(t: number, eye: Eye): string;
   /** What lies over the picture of the room, for a Clip. */
   drawOver?(g: CanvasRenderingContext2D, w: number, h: number): void;
+  /** False while the last `draw` still has to load something. Time waits for it. */
+  readonly ready?: boolean;
+  /** All of this floor was in view for the players. */
+  field?(): StageView | null;
 }
 
 /** Seconds on the clock of the recording since the last call; none while it stands still. */

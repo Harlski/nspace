@@ -9,7 +9,7 @@ import { el, redraw, type Child } from "./coursesDom.js";
 import {
   chance, cloud, confetti, crown, dizzy, easeBoth, easeIn, easeOut, face, farClouds, mix, part, rays, rush, shorten, sky, spring, tile, type Paint2d,
 } from "./hallOverDraw.js";
-import type { HallCue, HallResultRow, HallRun } from "./hallTypes.js";
+import type { HallCue, HallGameId, HallResultRow, HallRun } from "./hallTypes.js";
 
 export type Ending = {
   together: boolean;
@@ -26,21 +26,49 @@ export type Ending = {
   said: string;
 };
 
+/** What shows the end of a run: this one, or the world of a game (`worlds/shell.ts`). */
+export interface EndScreen {
+  readonly open: boolean;
+  /** What is in the picture now, for a copy of it. */
+  readonly picture: HTMLCanvasElement | null;
+  /** They fell, and the server is about to say how it went. */
+  begin(now: number): void;
+  show(ending: Ending, now: number): void;
+  /** The buttons, and what stands above them. */
+  below(...children: Child[]): void;
+  /** They want to go again, and the server has yet to say so. */
+  push(now: number): void;
+  /** `up`: to the next run. */
+  leave(up: boolean, now: number): void;
+}
+
+/** A place says something once there are a few to be ahead of. */
+const RANKED_FROM = 10;
+export const placeText = (s: { place: number; of: number }): string => (s.of < RANKED_FROM ? "" : say("hall.place", { place: s.place, of: s.of }));
+
+/** How far they got, where the points do not say it. The Long Run counts the islands behind them. */
+const REACHED: Partial<Record<HallGameId, string>> = {
+  "color-call": "hall.round", crossfire: "hall.stage.wave", slide: "hall.stage.room", vault: "hall.stage.room",
+  "hidden-path": "hall.stage.crossing", "paint-rush": "hall.stage.floor", "blend-in": "hall.stage.square",
+};
+
 /** What the results of a run say, to the player who is `me` in it, or to somebody who only watches. */
-export function endingOf({ mode, results }: HallRun): Ending {
+export function endingOf({ game, mode, results }: HallRun): Ending {
   const { rows, trail, dropped, record, standing } = results ?? { rows: [], trail: [], dropped: false, record: false, standing: null };
   const mine = rows.find((r) => r.me);
   const together = mode === "together";
   const title = dropped ? say("hall.over.dropped")
-    : !together ? (mine?.points ?? 0)
-    : !mine ? (rows[0]?.name ?? "")
+    : !together ? (mine?.points || say("hall.over.none"))
+    : !mine ? say("hall.won", { name: rows.filter((r) => r.place === 1).slice(0, 3).map((r) => r.name).join(", ") })
     : mine.place === 1 ? say("hall.over.won") : say("hall.over.place", { n: mine.place });
   const facts = [
     dropped && say("hall.over.droppedAbout"),
     record && say("hall.over.record"),
     standing && (together ? mine?.place === 1 && say("hall.wins", { n: standing.points }) : !record && mode === "alone" && say("hall.yourBest", { points: standing.points.toLocaleString() })),
-    standing && !together && say("hall.place", { place: standing.place, of: standing.of }),
-  ].filter((f) => typeof f === "string");
+    standing && !together && placeText(standing),
+    !together && !!mine && !!REACHED[game] && say(REACHED[game], { n: mine.steps + 1 }),
+    !together && !!mine?.steps && game === "long-run" && say("hall.over.islands", { n: mine.steps }),
+  ].filter((f): f is string => !!f);
   const list = together ? rows.map((r) => `${r.place}. ${r.name}, ${say("hall.points", { points: r.points })}`) : [];
   const said = [typeof title === "number" ? say("hall.points", { points: title }) : title, ...facts, ...list].map((s) => (/[.!?！。]$/.test(s) ? s : `${s}.`)).join(" ");
   return { together, rows, trail, dropped, record, title, facts, said };
@@ -71,7 +99,7 @@ const PLAIN = 0x55638f;
 const STILL = 1e6;
 const NEVER = -1e9;
 
-export class HallOver {
+export class HallOver implements EndScreen {
   readonly root: HTMLElement;
   private readonly canvas = document.createElement("canvas");
   private readonly head: HTMLElement;
@@ -114,12 +142,10 @@ export class HallOver {
     return !this.root.hidden && !this.gone;
   }
 
-  /** What is in the picture now, for a copy of it. */
   get picture(): HTMLCanvasElement | null {
     return this.open ? this.canvas : null;
   }
 
-  /** They fell, and the server is about to say how it went. */
   begin(now: number): void {
     this.start(now);
     this.head.classList.remove("is-on");
@@ -143,7 +169,6 @@ export class HallOver {
     this.play();
   }
 
-  /** The buttons, and what stands above them. */
   below(...children: Child[]): void {
     redraw(this.foot, ...children);
   }

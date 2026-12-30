@@ -74,17 +74,21 @@ Adjust when tuning feel or abuse resistance.
 
 ## Social and room experience messages
 
-Friends, homes, experiences, the World map and the Experience Hall each have a switch in `/admin/settings` (`friendsMode`, `homesMode`, `coursesMode`, `atlasMode`, `hallMode`: `off` by default, `admin`, `on`). So has each game of the hall (`hall:<id>`). [`access.ts`](../server/src/connected/access.ts) is the one place that asks for it. `connectedFeatures` `{ friends, homes, courses, atlas, hall, hallGames }` tells a client which of them to show, and which games of the hall this player can play, after `welcome` and whenever a switch changes. The server refuses messages of a closed feature.
+Friends, homes, experiences, the World map and the Experience Hall each have a switch in `/admin/settings` (`friendsMode`, `homesMode`, `coursesMode`, `atlasMode`, `hallMode`: `off` by default, `admin`, `on`), and so has [playing without an account](guests.md) (`guestMode`). So has each game of the hall (`hall:<id>`). [`access.ts`](../server/src/connected/access.ts) is the one place that asks for it. `connectedFeatures` `{ friends, homes, courses, atlas, hall, hallGames }` tells a client which of them to show, and which games of the hall this player can play, after `welcome` and whenever a switch changes. The server refuses messages of a closed feature.
 
 The Player Menu opens four windows managed by [the session controller](../client/src/connected/index.ts). [Room authority](../server/src/rooms.ts) supplies the authenticated sender and current room. Match the server messages in [the client union](../client/src/net/ws.ts).
 
 - [Friends](friends.md) uses `friends*` requests. `friendsTravel` checks the current party, place and destination token before applying room travel rules. `joinPlayer` honours availability.
 - [Homes](homes.md) uses `homes` with an action in `a` and replies in `op`. Check the home door for room changes even if a player knows the code.
 - [Experiences](experiences.md) uses `courses` with an operation in `op` and replies in `kind`. Editing and publishing check room ownership and draft revision. Participants move with the ordinary movement messages.
-- The [Experience Hall](experience-hall.md) uses `hall` with an operation in `op` and replies in `kind`. Each run has a room of its own that is never saved. Rules and random numbers stay on the server. Its games can be [behind a banner](experience-hall.md#through-a-banner), too.
+- The [Experience Hall](experience-hall.md) uses `hall` with an operation in `op` and replies in `kind`. Each run has a room of its own that is never saved. Rules and random numbers stay on the server. Seven of its games draw a world of their own over the room, and there players hop with `act` instead of walking. Its games can be [behind a banner](experience-hall.md#through-a-banner), too.
 - The [World map](world-map.md) uses `atlasOpen`, `atlasSave` and `atlasClose`. Send only rooms and links that everybody may find, and tell the map when the room catalog changes.
 
 Run `node --import tsx --test test/connectedWorld.test.ts` from the server workspace for a two-player test with its own temporary game server and database.
+
+## Guests: what they may send
+
+The server takes a message from a guest of the Arcade only when `guestMay` in [`rules.ts`](../server/src/guests/rules.ts) lists it. So a new message is closed to them. Add it there when guests should have it, and hide it in the client when not. A refused message gets `{ type: "error", code: "guest_sign_in" }`, once a second at most, unless it is one that a page sends by itself. A closed connection has the code `4012` with `guests_full` or `guests_closed`. `POST /api/guest/start` `{ terms, before? }` answers `{ token, address, name }`, or `403` (closed), `428` (other terms), `503` (full). See [guests.md](guests.md).
 
 ## WebSocket: optional `claimIntent` on `beginBlockClaim`
 
@@ -108,6 +112,8 @@ Clients sample every **~1s** while the game tab is visible, the player is not AF
 | Variable | Where | Notes |
 |----------|--------|--------|
 | `CONNECTED_SQLITE_PATH` | server | Optional path for friends, homes, experiences and the World map. Defaults to `server/data/connected.sqlite`. Use a persistent writable directory. |
+| `GUESTS_MAX` | server | How many people play without an account at once. Default 200. See [guests.md](guests.md#limits). |
+| `GUESTS_PER_IP` | server | How many of them from one address on the internet. Default 12. |
 | `PORT` | server | Defaults to 3001. Set 0 to have the OS assign a free port for an isolated test server. |
 | `JWT_SECRET` | server | Required for real auth; dev script uses a placeholder |
 | `MODERATION_STORE_FILE` | server | Optional JSON path for username bans, channel mutes, and Mining Restrictions (default `server/data/moderation.json`) |
@@ -267,7 +273,7 @@ In the viewer: **Here now** lists who is in the room, and a click on somebody th
 
 **Something new players can do.** If the game already sends a message about it, read it in [server/src/replay/deeds.ts](../server/src/replay/deeds.ts) and give it words in [analytics-service/src/replay/deedWords.ts](../analytics-service/src/replay/deedWords.ts). The words go to the AI service as well, so they must not name another player. Kinds must not start with `place_`, `move_` or `set_`.
 
-Three switches on `/admin/settings` under **Replay**, all off by default: **Record rooms** (`roomRecordingEnabled`), **Record mouse and view** (`playTraceEnabled`) and **AI review** (`aiReviewEnabled`, also needs `ANTHROPIC_API_KEY`). The Privacy Policy that describes them has to be live before they are switched on. Files are below `EVENT_LOG_DIR`: `recordings/<day>/`, `trace/`, `history/`, `moments/<id>/`. Every six hours the server deletes traces after 30 days, turns recordings into `history/` without people after 90 days, and takes names out of Moments of that age.
+Three switches on `/admin/settings` under **Replay**, all off by default: **Record rooms** (`roomRecordingEnabled`), **Record mouse and view** (`playTraceEnabled`) and **AI review** (`aiReviewEnabled`, also needs `ANTHROPIC_API_KEY`). The rooms of the [Experience Hall](experience-hall.md#in-session-replay) are recorded without **Record rooms**, while the hall is open. The Privacy Policy that describes them has to be live before they are switched on. Files are below `EVENT_LOG_DIR`: `recordings/<day>/`, `trace/`, `history/`, `moments/<id>/`. Every six hours the server deletes traces after 30 days, turns recordings into `history/` without people after 90 days, and takes names out of Moments of that age.
 
 With `playTrace: true` in `welcome`, the client sends `{ type: "playTrace", p?, v?, a?, w?, q? }` every 5 seconds: mouse on the ground and view in tenths of a tile, tab in the background, names of opened windows (from the code, never text), and frame rate. The server checks and thins it ([server/src/replay/playTrace.ts](../server/src/replay/playTrace.ts)).
 

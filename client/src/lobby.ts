@@ -13,10 +13,14 @@ import {
   usernameStatusAhead,
 } from "./auth/usernamePromptGate.js";
 import { reportMissingChunk, setRefreshPlace } from "./clientRefresh/index.js";
+import { rememberAccountName } from "./auth/accountNames.js";
 import { consumeGameReturnResume, markGameReturnResume } from "./game/gameReturnResume.js";
 import { CHAMBER_ROOM_ID } from "./game/roomLayouts.js";
+import { mountGuestFront } from "./guest/front.js";
+import { ARCADE_ROOM_ID, askGuestStatus, forgetGuest, GuestRefusedError, guestSessionRuns, isArcadeGuest, knowsTerms, savedGuest, startGuest, wantsGuest, type Guest } from "./guest/session.js";
 import { closeEntrySocket, openEntrySocket } from "./net/entrySocket.js";
 import type { LoginScene } from "./ui/loginScene.js";
+import { isNimiqPayMiniApp } from "./auth/nimiq.js";
 import { mountMainMenu } from "./ui/mainMenu.js";
 import { enableMobileBrowserPlayLayout } from "./ui/mobileBrowserPlay.js";
 import {
@@ -72,8 +76,12 @@ export const lobbyTouchDebugHooks: PayTouchDebugHooks = {
 const MAIN_MENU_MAX_CACHED_ACCOUNTS = 4;
 
 let unmountMainMenu: (() => void) | null = null;
-/** The Hub behind the login card; kept while the card is redrawn (forgetting an account). */
+/** The room behind the card; kept while the card is redrawn (forgetting an account). */
 let loginScene: LoginScene | null = null;
+/** Which one that is: the Hub behind the login card, the Arcade behind the one for guests. */
+let sceneRoom = CHAMBER_ROOM_ID;
+/** Counts what is asked for on the front page: a late answer does not replace a newer card. */
+let front = 0;
 
 export function waitForPaintFrames(count = 2): Promise<void> {
   return new Promise((resolve) => {
@@ -92,17 +100,91 @@ function afterPaint(): Promise<void> {
   return Promise.race([waitForPaintFrames(2), new Promise<void>((r) => setTimeout(r, 150))]);
 }
 
+/** The page before a card is on it, or while the game is on its way. */
+export function showBackdrop(): void {
+  const app = document.getElementById("app");
+  if (app) app.innerHTML = `<div class="main-menu"><div class="main-menu__backdrop"></div></div>`;
+}
+
+/** Playing without an account is only offered where nothing else was asked for, and never inside Nimiq Pay, which has the account. */
+const guestsCouldCome = (): boolean =>
+  !isNimiqPayMiniApp() && (wantsGuest() || (location.pathname === "/" && !["room", "stream"].some((k) => new URLSearchParams(location.search).has(k))));
+
+/**
+ * What nimiq.space opens with. Somebody without an account gets straight to the game: a card with one button the first
+ * time, and nothing at all after that. Whoever has an account here gets the login card.
+ */
+export async function openFront(notice?: string): Promise<void> {
+  if (!guestsCouldCome() || (listCachedSessions().length > 0 && !wantsGuest())) return openMainMenu(notice);
+  const mine = ++front;
+  if (!document.querySelector("#app .main-menu")) showBackdrop();
+  // Either card needs it, and so does whoever goes straight in.
+  loadGame().catch(() => {});
+  const status = await askGuestStatus();
+  if (mine !== front) return;
+  if (!status.open) return openMainMenu(notice);
+  const known = savedGuest();
+  const you = known ?? status.you;
+  if (status.full || !you) return openMainMenu(notice ?? (status.full ? t("guest.full") : undefined));
+  if (notice === undefined && known && knowsTerms(known)) {
+    try {
+      return await enterAsGuest(known);
+    } catch (e) {
+      notice = e instanceof Error ? e.message : undefined;
+    }
+  }
+  openGuestFront(you, notice);
+}
+
+function openGuestFront(you: Guest, notice?: string): void {
+  const app = document.getElementById("app");
+  if (!app) return;
+  front++;
+  unlockScreenOrientation();
+  enableMobileBrowserPlayLayout();
+  syncPayTouchDebug(lobbyTouchDebugHooks);
+  unmountMainMenu?.();
+  unmountMainMenu = mountGuestFront({
+    app,
+    you,
+    notice,
+    onPlay: () => enterAsGuest(you),
+    onSignIn: () => openMainMenu(),
+  });
+  setRefreshPlace("menu", { engaged: notice !== undefined });
+  showRoomBehindCard(ARCADE_ROOM_ID);
+}
+
+/** Rejects, with a text for the player, when it does not work. */
+async function enterAsGuest(as: Guest): Promise<void> {
+  let guest = as;
+  if (!knowsTerms(as) || !guestSessionRuns(as)) {
+    try {
+      guest = await startGuest(as);
+    } catch (e) {
+      const why = e instanceof GuestRefusedError ? e.why : "offline";
+      // The page is older than the terms: the new one has them.
+      if (why === "terms") forgetGuest();
+      throw new Error(t(why === "full" ? "guest.full" : why === "closed" ? "guest.closed" : why === "terms" ? "clientRefresh.soon" : "mainMenu.loadFailed"));
+    }
+  }
+  await enterGame(guest.token, guest.address, false, { initialRoomId: ARCADE_ROOM_ID });
+}
+
 export function openMainMenu(notice?: string): void {
   unlockScreenOrientation();
   enableMobileBrowserPlayLayout();
   syncPayTouchDebug(lobbyTouchDebugHooks);
   const app = document.getElementById("app");
   if (!app) return;
+  const mine = ++front;
   const cachedEntries = listCachedSessions();
   const menuCachedEntries = cachedEntries.slice(0, MAIN_MENU_MAX_CACHED_ACCOUNTS);
   unmountMainMenu?.();
+  let offerGuest: ((play: () => void) => void) | null = null;
   unmountMainMenu = mountMainMenu({
     app,
+    canOfferGuest: (show) => (offerGuest = show),
     cachedSessions: menuCachedEntries.map((entry) => ({
       address: entry.address,
       token: entry.token,
@@ -146,30 +228,42 @@ export function openMainMenu(notice?: string): void {
     },
     onLogout: (address) => {
       closeEntrySocket();
-      if (address) removeCachedSession(address);
+      if (address) {
+        removeCachedSession(address);
+        rememberAccountName(address, null);
+      }
       else clearCachedSession();
       openMainMenu();
     },
   });
   setRefreshPlace("menu", { engaged: notice !== undefined });
-  if (game) {
-    showHubBehindCard(game);
-    return;
+  if (guestsCouldCome()) {
+    void askGuestStatus().then((status) => {
+      const you = savedGuest() ?? status.you;
+      if (mine === front && status.open && !status.full && you) offerGuest?.(() => openGuestFront(you));
+    });
   }
-  // The card stays usable without the game; Enter tells the player when it is missing.
-  void afterPaint()
-    .then(loadGame)
-    .then(showHubBehindCard, (e: unknown) => console.warn("[lobby] game not loaded", e));
+  showRoomBehindCard(CHAMBER_ROOM_ID);
 }
 
-function showHubBehindCard({ mountLoginScene }: GameModule): void {
-  // The player may already be on the way in.
-  if (!unmountMainMenu) return;
-  loginScene ??= mountLoginScene();
-  document.querySelector("#app .main-menu__scene-host")?.append(loginScene.el);
-  document
-    .querySelector("#app > .main-menu")
-    ?.classList.toggle("main-menu--scene", loginScene.shows(CHAMBER_ROOM_ID));
+/** The card stays usable without the game; its button tells the player when it is missing. */
+function showRoomBehindCard(room: string): void {
+  if (sceneRoom !== room) {
+    loginScene?.dispose();
+    loginScene = null;
+  }
+  sceneRoom = room;
+  const show = ({ mountLoginScene }: GameModule): void => {
+    // The player may already be on the way in, or at the other card.
+    if (!unmountMainMenu || sceneRoom !== room) return;
+    loginScene ??= mountLoginScene(room);
+    document.querySelector("#app .main-menu__scene-host")?.append(loginScene.el);
+    document.querySelector("#app > .main-menu")?.classList.toggle("main-menu--scene", loginScene.shows(room));
+  };
+  if (game) return show(game);
+  void afterPaint()
+    .then(loadGame)
+    .then(show, (e: unknown) => console.warn("[lobby] game not loaded", e));
 }
 
 function setMenuNotice(text: string): void {
@@ -222,6 +316,8 @@ export type EnterGameOptions = {
   needsTutorial?: boolean;
   /** This wallet has only just picked its first name. */
   newPlayer?: boolean;
+  /** They signed in over the game: they go on where this guest stood. `scene`: with that room on screen the whole time. */
+  stay?: { guest: string; scene: LoginScene | null };
 };
 
 /** Rejects, with a text for the player, when the game cannot be loaded. */
@@ -238,7 +334,8 @@ export async function enterGame(
   setRefreshPlace("entering");
   const unmount = unmountMainMenu;
   unmountMainMenu = null;
-  const scene = loginScene ?? mountLoginScene();
+  const room = isArcadeGuest(address) || opts?.stay ? ARCADE_ROOM_ID : CHAMBER_ROOM_ID;
+  const scene = opts?.stay?.scene ?? loginScene ?? mountLoginScene(room);
   loginScene = null;
   const curtain = raiseEnterCurtain({
     menu: unmount ? document.querySelector<HTMLElement>("#app > .main-menu") : null,

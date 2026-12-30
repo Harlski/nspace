@@ -39,6 +39,16 @@ describe("gameCallButtons", () => {
     expect(actions(call({ joined: true, party: ["NQ01", "NQ02"] }))).toEqual([]);
   });
 
+  it("lets the owner of an invite in a lobby start it, and only once there are enough", () => {
+    const hall = { id: 5, title: "With others", count: "1/8", ready: false, full: false };
+    const lobby = (over: Partial<GameCall>, more: Partial<typeof hall> = {}) => actions(call({ kind: "hall", ...over, hall: { ...hall, ...more } }));
+    expect(lobby({ isSelf: true, joined: true })).toEqual(["start:off"]);
+    expect(lobby({ isSelf: true, joined: true }, { ready: true })).toEqual(["start"]);
+    expect(lobby({}, { ready: true })).toEqual(["join"]);
+    expect(lobby({}, { ready: true, full: true })).toEqual(["join:off"]);
+    expect(lobby({ joined: true }, { ready: true })).toEqual([]);
+  });
+
   it("answers a wave with one tap", () => {
     const [back, away] = gameCallButtons(call({ kind: "wave", party: [], waving: "Ada" }));
     expect(back).toMatchObject({ action: "accept", label: "Wave back", tone: "go", disabled: false });
@@ -61,6 +71,16 @@ describe("GameCallCards", () => {
     btn.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     btn.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
     expect(seen).toEqual(["cancel soccer NQ01"]);
+  });
+
+  it("shows who is in, and says so when somebody comes", () => {
+    const hall = { id: 5, title: "With others", count: "7/8", ready: true, full: false };
+    const party = Array.from({ length: 7 }, (_, i) => `NQ0${i}`);
+    cards.sync([call({ kind: "hall", party, hall })]);
+    const of = (s: string) => cards.root.querySelectorAll(s);
+    expect([of("img").length, cards.root.textContent]).toEqual([5, expect.stringContaining("7/8")]);
+    cards.sync([call({ kind: "hall", party: [...party, "NQ08"], hall: { ...hall, count: "8/8", full: true } })]);
+    expect([cards.root.textContent, of("button:disabled").length]).toEqual([expect.stringContaining("8/8"), 1]);
   });
 
   it("moves a card without rebuilding it, and removes it when the call ends", () => {

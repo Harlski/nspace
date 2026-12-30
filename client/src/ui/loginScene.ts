@@ -1,17 +1,25 @@
 import { mountDayNight } from "../dayNight/index.js";
 import type { DayNightState } from "../dayNight/sky.js";
 import { Game, prefersReducedMotion, type SceneView } from "../game/Game.js";
-import { CHAMBER_MAX_ZOOM_FRUSTUM, normalizeRoomId } from "../game/roomLayouts.js";
+import { ARCADE_MAX_ZOOM_FRUSTUM, CHAMBER_MAX_ZOOM_FRUSTUM, normalizeRoomId } from "../game/roomLayouts.js";
 import { mountHolidayDressing } from "../holiday/index.js";
 import type { HolidayState } from "../holiday/theme.js";
+import { addonBanner, hallBanner, hallTitle, isHallBanner } from "../communityGames/hallBanners.js";
+import { GameBanners } from "../communityGames/banner.js";
+import { localized, type AddonListEntry } from "../communityGames/types.js";
+import { identiconDataUrl } from "../game/identiconTexture.js";
+import { getSharedTranslator } from "@nspace/i18n";
+import type { FaceTurn } from "../guest/faceTurn.js";
+import { Gateway } from "../guest/gateway.js";
+import { isArcadeRoom } from "../guest/session.js";
 import { apiUrl } from "../net/apiBase.js";
 
 /**
- * The Hub behind the login card, as it is right now: its blocks, time of day and season. On the
- * way into the game the view glides to where the player stands (see `enterCurtain.ts`).
+ * The room behind the card, as it is right now: its blocks, time of day and season. The Hub for whoever
+ * signs in, the Arcade for guests. On the way into the game the view glides to where the player stands (see `enterCurtain.ts`).
  */
 export type LoginScene = {
-  /** Fills its parent; empty and transparent until the Hub is drawn. */
+  /** Fills its parent; empty and transparent until the room is drawn. */
   el: HTMLElement;
   /** True once this room is on screen, so the game can take over from it. */
   shows: (roomId: string) => boolean;
@@ -20,12 +28,18 @@ export type LoginScene = {
   /** Clouds and stars, for the game's own sky to carry on from. */
   sky: ReturnType<typeof mountDayNight> | null;
   dispose: () => void;
+  /** It has the frame of the game already, with the same bars beside it: nothing is continued over the window. */
+  framed?: boolean;
+  /** The player's face turns from the guest's to their own. */
+  turn?: FaceTurn;
 };
 
 type LoginSceneBody = {
   room: Parameters<Game["applyRoomLayoutSnapshot"]>[0] & { spawn: { x: number; z: number } };
   dayNight: DayNightState | null;
   holiday: HolidayState | null;
+  /** What is behind the banners of games. */
+  games?: AddonListEntry[];
 };
 
 /**
@@ -59,17 +73,22 @@ export function sameView(a: SceneView, b: SceneView): boolean {
   return (Object.keys(a) as (keyof SceneView)[]).every((k) => Math.abs(a[k] - b[k]) <= (k === "yaw" ? 0.002 : slack));
 }
 
+/** As in `front.css`. */
+const CARD_BESIDE = "(min-width: 900px), (max-height: 480px) and (orientation: landscape)";
+
 /** A frame slower than this counts against the device... */
 const SLOW_FRAME_MS = 45;
 /** ...and after this many the Hub becomes a still picture: loading the game needs the machine more. */
 const SLOW_FRAMES = 6;
 
-export function mountLoginScene(): LoginScene {
+export function mountLoginScene(room: string): LoginScene {
   const el = document.createElement("div");
   el.className = "login-scene";
   el.setAttribute("aria-hidden", "true");
 
   let game: Game | null = null;
+  let banners: GameBanners | null = null;
+  let gateway: Gateway | null = null;
   let holiday: ReturnType<typeof mountHolidayDressing> | null = null;
   let roomId = "";
   let raf = 0;
@@ -100,6 +119,8 @@ export function mountLoginScene(): LoginScene {
       glide = null;
       roomId = "";
       holiday?.destroy();
+      banners?.dispose();
+      gateway?.dispose();
       scene.sky?.destroy();
       game?.dispose();
       game = null;
@@ -108,14 +129,19 @@ export function mountLoginScene(): LoginScene {
   };
 
   let spawn = { x: 0, z: 0 };
-  /** The Hub as the game frames it for someone who just arrived. */
+  /** The room as the game frames it for someone who just arrived. */
   function aim(): void {
     if (!game || glide) return;
     const aspect = el.clientWidth / Math.max(1, el.clientHeight);
-    const halfH = CHAMBER_MAX_ZOOM_FRUSTUM / 2;
+    const halfH = (isArcadeRoom(room) ? ARCADE_MAX_ZOOM_FRUSTUM : CHAMBER_MAX_ZOOM_FRUSTUM) / 2;
+    const halfW = halfH * aspect;
+    // The card is below the middle, or beside it where that is wide enough: the room stays in view.
+    const beside = matchMedia(CARD_BESIDE).matches;
+    const right = beside ? halfW * (el.clientWidth < 900 ? 0.5 : 0.32) : 0;
+    const up = !beside ? halfH * 0.12 : 0;
     game.setSceneView({
       x: spawn.x, y: 0, z: spawn.z, yaw: 0,
-      left: -halfH * aspect, right: halfH * aspect, top: halfH, bottom: -halfH,
+      left: right - halfW, right: right + halfW, top: up + halfH, bottom: up - halfH,
     });
     if (still) game.tick(0);
   }
@@ -144,11 +170,13 @@ export function mountLoginScene(): LoginScene {
   }
 
   async function load(): Promise<void> {
-    const res = await fetch(apiUrl("/api/login-scene"), { credentials: "omit" });
+    const res = await fetch(apiUrl(`/api/login-scene?room=${encodeURIComponent(room)}`), { credentials: "omit" });
     if (!res.ok) return;
     const body = (await res.json()) as LoginSceneBody;
     if (disposed) return;
     game = new Game(el);
+    banners = showBanners(game, body.games ?? []);
+    if (isArcadeRoom(room)) gateway = new Gateway(game, {});
     game.applyRoomLayoutSnapshot(body.room, { catalogPreview: true });
     spawn = body.room.spawn;
     window.addEventListener("resize", aim);
@@ -181,4 +209,18 @@ export function mountLoginScene(): LoginScene {
   }, 60);
 
   return scene;
+}
+
+/** The banners of games as they stand in the room. Nobody can go through them from here. */
+function showBanners(game: Game, games: readonly AddonListEntry[]): GameBanners {
+  const addon = (id: string): AddonListEntry | undefined => games.find((g) => g.id === id);
+  const banners = new GameBanners({
+    game,
+    entry: (id) => (isHallBanner(id) ? hallBanner(id) : addon(id) && addonBanner(addon(id)!)),
+    playable: () => false,
+    title: (id) => (isHallBanner(id) ? hallTitle(id) : localized(addon(id)?.titles ?? {}, getSharedTranslator().getLocale()) ?? id),
+    picture: identiconDataUrl,
+  });
+  game.setGameBannerDrawer({ mount: (id, gameId, root) => banners.mount(id, gameId, root), tapped: () => false });
+  return banners;
 }

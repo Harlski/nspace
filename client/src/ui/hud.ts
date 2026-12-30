@@ -167,6 +167,7 @@ import { bindCopyToClipboardControl } from "../util/copyText.js";
 import { hudBarIcon } from "./hudBarIcons.js";
 import { closeWindows, onWindowsChanged, topWindow, windowClosed, windowOpened } from "./oneWindow.js";
 import { createSignWindow, type Sign } from "./signWindow.js";
+import { isArcadeGuest } from "../guest/session.js";
 import { BACK_ICON, CLOSE_ICON, ask, gameWindow, labelWaysOut, layerOpened, syncWindowFrame, watchLayer } from "./window.js";
 import { createUsableBag, type UsableBag, type UsableBagItem } from "./usableBag.js";
 
@@ -539,6 +540,8 @@ export function createHud(
   toggleAchievementsPanel: () => void;
   /** Long-press on the bottom-right Player Menu opens the avatar-centred Action Wheel. */
   onPlayerMenuLongPress: (fn: () => void) => void;
+  /** They are in the world of a game: notices wait until they are back. */
+  setElsewhere: (yes: boolean) => void;
   /** Show the non-blocking unlock banner when the server reports an unlock. */
   showAchievementUnlock: (payload: {
     achievementId: string;
@@ -676,7 +679,7 @@ export function createHud(
   setWorldFeatures(features: WorldFeatures): void;
   onWorldPanel: (fn: (id: WorldPanel, player?: string) => void) => void;
   /** Guest toolbar: hide Rooms, show Get a Wallet instead. */
-  setGuestToolbarMode: (isGuest: boolean) => void;
+  setGuestToolbarMode: (isGuest: boolean, arcade?: boolean) => void;
   /** Session token for the forum button and panel; "" (guests) hides them. */
   setForumToken: (token: string) => void;
   /**
@@ -1473,7 +1476,20 @@ export function createHud(
 
   /** On phones the banner would cover the Close button of an open window, so it waits. */
   function achievementUnlockWaits(): boolean {
-    return mobilePlayHost && topWindow() !== null;
+    return elsewhere || (mobilePlayHost && topWindow() !== null);
+  }
+
+  /** In the world of a game nothing of Space reports. What came last waits until they are back. */
+  let elsewhere = false;
+  const missed = new Map<"toast" | "whisper", () => void>();
+  function setElsewhere(yes: boolean): void {
+    if (yes === elsewhere) return;
+    elsewhere = yes;
+    notesColumn.classList.toggle("hud-notes--elsewhere", yes);
+    syncAchievementUnlockWithWindows();
+    if (yes) return;
+    for (const show of missed.values()) show();
+    missed.clear();
   }
 
   function dismissVisibleAchievementUnlock(): void {
@@ -1818,6 +1834,7 @@ export function createHud(
 
   /** One short line in the column of notices. A newer one takes its place. */
   function showBriefToast(text: string, opts?: { address?: string }): void {
+    if (elsewhere) return void missed.set("toast", () => showBriefToast(text, opts));
     hideBriefToast();
     briefToastText.textContent = text;
     const addr = opts?.address?.replace(/\s+/g, "").trim();
@@ -1851,6 +1868,7 @@ export function createHud(
   }
 
   function showWhisperToast(address: string, name: string, text: string): void {
+    if (elsewhere) return void missed.set("whisper", () => showWhisperToast(address, name, text));
     hideWhisperToast();
     const prefix = document.createElement("span");
     prefix.className = "chat-line__prefix";
@@ -5028,6 +5046,7 @@ export function createHud(
       games: otherPlayerGames,
       canWave: otherPlayerWaveHandler !== null && !t.address.includes("FAKENPC"),
       ...(!buildQuickGuestMode && !t.address.startsWith("guest:") && !t.address.includes("FAKENPC") && { social: worldFeatures }),
+      ...((arcadeGuestViews || isArcadeGuest(t.address)) && { brief: true }),
       block: hasBlocked(t.address) ? "blocked" : canBlock(t.address, username) ? "can" : undefined,
     });
   }
@@ -10398,6 +10417,8 @@ export function createHud(
   });
   forumPanel.onUnreadChange((unread) => playerMenu.setForumUnread(unread));
   let buildQuickGuestMode = false;
+  /** Whoever looks plays without an account, in the Arcade. */
+  let arcadeGuestViews = false;
   /** Guests own no Entitlements: no Bag. */
   let usableBagGuestMode = false;
 
@@ -14662,6 +14683,7 @@ export function createHud(
       playerMenuLongPressHandler = fn;
     },
     showAchievementUnlock,
+    setElsewhere,
     setTelescopeUnlocked(unlocked: boolean) {
       telescopeControl.setUnlocked(unlocked);
     },
@@ -14781,11 +14803,12 @@ export function createHud(
     onRoomsOpen(fn: () => void) {
       roomsOpenHandler = fn;
     },
-    setGuestToolbarMode(isGuest: boolean) {
-      getWalletBtn.hidden = !isGuest;
+    setGuestToolbarMode(isGuest: boolean, arcade = false) {
+      getWalletBtn.hidden = !isGuest || arcade;
+      arcadeGuestViews = arcade;
       buildQuickGuestMode = isGuest;
       applyRoomEditCaps();
-      playerMenu.setGuestMode(isGuest);
+      playerMenu.setGuestMode(isGuest, arcade);
       usableBagGuestMode = isGuest;
       if (isGuest) usableBag.close();
       telescopeControl.setGuestMode(isGuest);

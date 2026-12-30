@@ -88,7 +88,8 @@ export class RoomRecorder {
 
   constructor(
     private readonly deps: {
-      enabled: () => boolean;
+      /** This room is kept, as long as somebody is in it. */
+      enabled: (roomId: string) => boolean;
       /** Rooms with a player in them right now. */
       occupied: () => Iterable<string>;
       keyframe: (roomId: string) => Keyframe | null;
@@ -109,7 +110,7 @@ export class RoomRecorder {
   /** Call after somebody entered or left a room. */
   occupancyChanged(roomId: string, occupied: boolean): void {
     if (!occupied) this.close(roomId);
-    else if (!this.open.has(roomId) && this.deps.enabled()) this.begin(roomId);
+    else if (!this.open.has(roomId) && this.deps.enabled(roomId)) this.begin(roomId);
   }
 
   /** Call with everything that is sent to a whole room. */
@@ -213,15 +214,10 @@ export class RoomRecorder {
   }
 
   private tick(): void {
-    const on = this.deps.enabled();
-    if (!on) {
-      if (this.open.size > 0) void this.closeAll();
-      return;
-    }
     const now = this.now();
     const occupied = new Set(this.deps.occupied());
     for (const s of [...this.open.values()]) {
-      if (!occupied.has(s.roomId)) this.close(s.roomId);
+      if (!occupied.has(s.roomId) || !this.deps.enabled(s.roomId)) this.close(s.roomId);
       else if (now - s.start >= SEGMENT_MS) {
         // One file ends and the next begins in the same moment, so nothing falls in between.
         this.close(s.roomId);
@@ -229,7 +225,7 @@ export class RoomRecorder {
       } else this.flush(s);
     }
     // Turned on while people were already playing.
-    for (const roomId of occupied) if (!this.open.has(roomId)) this.begin(roomId);
+    for (const roomId of occupied) if (!this.open.has(roomId) && this.deps.enabled(roomId)) this.begin(roomId);
   }
 
   private flush(s: Segment): void {

@@ -122,10 +122,13 @@ export class HallDoorways {
   private readonly floor: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private readonly time = { value: 0 };
   private readonly tilePx = { value: 1 };
-  private doors: Array<{ door: HallDoorway; group: THREE.Group; sign: Sign; materials: THREE.Material[] }> = [];
+  private doors: Array<{ door: HallDoorway; group: THREE.Group; target: THREE.Mesh; sign: Sign; materials: THREE.Material[] }> = [];
   private grown = 0;
+  private readonly ray = new THREE.Raycaster();
+  private shown = false;
 
-  constructor(private readonly game: Game) {
+  /** `again`: somebody clicks the door in which they stand. */
+  constructor(private readonly game: Game, private readonly again: (id: HallGameId) => void) {
     this.floor = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.ShaderMaterial({ uniforms: { uTime: this.time, uMe: this.me }, vertexShader: FLOOR_VERTEX, fragmentShader: FLOOR_FRAGMENT, transparent: true, depthWrite: false })
@@ -152,9 +155,12 @@ export class HallDoorways {
       const sign = new Sign(SIGN_HEIGHT, 3.1);
       const group = new THREE.Group();
       group.position.set(door.at.x, 0, door.at.z);
-      group.add(new THREE.Mesh(this.pane, pane), new THREE.Mesh(this.path, path), rising, new THREE.Points(this.lamps, lamp), sign.sprite);
+      // Its front is toward the hall.
+      group.rotation.y = Math.atan2(door.front.x - door.at.x, door.front.z - door.at.z);
+      const target = new THREE.Mesh(this.pane, pane);
+      group.add(target, new THREE.Mesh(this.path, path), rising, new THREE.Points(this.lamps, lamp), sign.sprite);
       this.root.add(group);
-      this.doors.push({ door, group, sign, materials: [pane, path, spark, lamp] });
+      this.doors.push({ door, group, target, sign, materials: [pane, path, spark, lamp] });
     }
     this.grown = 0;
   }
@@ -168,7 +174,9 @@ export class HallDoorways {
 
   /** Only while the hall is on screen. */
   show(on: boolean): void {
-    if (!on || !this.doors.length) {
+    on &&= this.doors.length > 0;
+    if (on !== this.shown) this.game.setDoors((this.shown = on) ? this : null);
+    if (!on) {
       this.root.removeFromParent();
       return;
     }
@@ -201,6 +209,26 @@ export class HallDoorways {
     return this.doors.find(({ door }) => door.at.x === tile.x && door.at.z === tile.z)?.door.game ?? null;
   }
 
+  /** A click on the light, the lamps or the sign of a door means the door, not the floor far behind it. */
+  tileAt(clientX: number, clientY: number): { x: number; z: number } | null {
+    if (this.game.getRoomId() !== EXPERIENCE_HALL_ROOM_ID) return null;
+    const { camera } = this.game.overlayView();
+    const box = this.game.canvasRect();
+    this.ray.setFromCamera(new THREE.Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2), camera);
+    const hits = this.doors.flatMap(({ door, target, sign }) => this.ray.intersectObjects([target, sign.sprite], false).map((hit) => ({ door, far: hit.distance })));
+    return hits.sort((a, b) => a.far - b.far)[0]?.door.at ?? null;
+  }
+
+  isDoor(x: number, z: number): boolean {
+    return !!this.at({ x, z });
+  }
+
+  here(): void {
+    const me = this.game.getSelfPosition();
+    const id = me && this.at({ x: Math.round(me.x), z: Math.round(me.z) });
+    if (id) this.again(id);
+  }
+
   private clear(): void {
     for (const { group, sign, materials } of this.doors) {
       group.removeFromParent();
@@ -211,6 +239,7 @@ export class HallDoorways {
   }
 
   dispose(): void {
+    if (this.shown) this.game.setDoors(null);
     this.clear();
     this.root.removeFromParent();
     this.pane.dispose();

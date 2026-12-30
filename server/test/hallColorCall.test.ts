@@ -1,7 +1,7 @@
 /** Color Call: every floor can be survived, and who falls, goes on and wins. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BACK_MS, COLORS, DROP_MS, GRACE_MS, LAST_ROUND, SHOW_MS, SIDE, cellsAt, colorCall, halfAt, makeRound } from "../src/hall/colorCall.js";
+import { BACK_MS, CHOSEN_MS, CLOSING_ALONE_MS, CLOSING_MS, COLORS, DROP_MS, GRACE_MS, LAST_ROUND, SHOW_MS, SIDE, cellsAt, colorCall, halfAt, makeRound } from "../src/hall/colorCall.js";
 import type { Paint } from "../src/hall/game.js";
 import type { Tile } from "../src/hall/rooms.js";
 
@@ -9,7 +9,7 @@ const HALF = (SIDE - 1) / 2;
 const tileOf = (i: number): Tile => ({ x: (i % SIDE) - HALF, z: Math.floor(i / SIDE) - HALF });
 const steps = (a: Tile, b: Tile): number => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
 
-test("from every tile there is time to walk to one that holds, unless luck decides", () => {
+test("from every tile there is time to walk to one that holds", () => {
   const kinds = new Set<string>();
   for (let s = 0; s < 60; s++) {
     for (let n = 1; n <= LAST_ROUND; n++) {
@@ -19,10 +19,6 @@ test("from every tile there is time to walk to one that holds, unless luck decid
       assert.ok(safe.length > 0);
       const after = r.shrinks ? r.half - 1 : r.half;
       for (const t of safe) assert.ok(Math.max(Math.abs(t.x), Math.abs(t.z)) <= after, "a tile that breaks off never holds");
-      if (r.kind === "luck") {
-        assert.ok(s % 2 === 0, "luck never decides over somebody who plays alone");
-        continue;
-      }
       const floor = Array.from({ length: SIDE * SIDE }, (_, i) => tileOf(i)).filter((t) => Math.max(Math.abs(t.x), Math.abs(t.z)) <= r.half);
       const worst = Math.max(...floor.map((f) => Math.min(...safe.map((t) => steps(f, t)))));
       const time = r.moveMs - r.cracksAt - worst * 200;
@@ -34,7 +30,7 @@ test("from every tile there is time to walk to one that holds, unless luck decid
       }
     }
   }
-  assert.deepEqual([...kinds].sort(), ["call", "cracks", "luck", "memory"]);
+  assert.deepEqual([...kinds].sort(), ["call", "cracks", "memory"]);
 });
 
 test("the same seed always gives the same floors, another one gives others", () => {
@@ -107,7 +103,8 @@ test("the color is only told once the floor is hidden, and shown again before it
 function play(players: string[], together: boolean, seed = "s") {
   const at = new Map<string, Tile>();
   const floor = new Map<string, number>();
-  for (const t of colorCall.layout().floor) floor.set(`${t.x},${t.z}`, t.rgb);
+  const { floor: laid } = colorCall.layout(true);
+  for (const t of laid) if (!t.stand) floor.set(`${t.x},${t.z}`, t.rgb);
   const game = colorCall.create({
     seed, together, players,
     host: {
@@ -119,6 +116,7 @@ function play(players: string[], together: boolean, seed = "s") {
       },
       put: (a, t) => void at.set(a, t),
       tile: (a) => at.get(a) ?? null,
+      seat: (near) => laid.filter((t) => t.stand).reduce((a, b) => (steps(b, near) < steps(a, near) ? b : a)),
     },
   });
   for (const a of players) at.set(a, game.spot(a));
@@ -154,12 +152,42 @@ function play(players: string[], together: boolean, seed = "s") {
   return { game, at, floor, run, until, walk, stand, round, now: () => now };
 }
 
+test("once everybody has gone somewhere and stands still, the walk ends soon, and a step calls that off", () => {
+  const p = play(["a", "b"], true);
+  p.until("move");
+  const left = (): number => p.game.view("a", p.now()).leftMs;
+  p.stand("a", true);
+  p.run(CHOSEN_MS + 100);
+  assert.ok(left() > 3000, "b may still be thinking");
+  p.stand("b", true);
+  p.run(CHOSEN_MS + 100);
+  assert.ok(left() <= CLOSING_MS, `${left()}`);
+  // Somebody changes their mind.
+  p.stand("b", false);
+  p.run(100);
+  assert.ok(left() > 2000, `${left()}`);
+  p.run(CHOSEN_MS + CLOSING_MS + GRACE_MS);
+  assert.notEqual(p.game.view("a", p.now()).step, "move");
+});
+
+test("whoever has not gone anywhere may still be thinking, and has all of the time", () => {
+  const p = play(["a"], false);
+  p.until("move");
+  const { moveMs } = makeRound("s", 1, false);
+  p.run(moveMs - 1000);
+  assert.ok(p.game.view("a", p.now()).leftMs > 900, "still thinking");
+  p.stand("a", true);
+  p.run(100);
+  assert.ok(p.game.view("a", p.now()).leftMs <= 1000, "a step never makes it longer");
+});
+
 test("alone it goes on until they fall, and being quick counts", () => {
   const p = play(["a"], false);
   p.round({ a: true });
   assert.equal(p.game.standing()[0]!.points, 150);
   p.until("move");
   p.run(1800);
+  p.stand("a", false);
   p.round({ a: true });
   const points = p.game.standing()[0]!.points;
   assert.ok(points > 250 && points < 300, `${points}`);
@@ -179,7 +207,11 @@ test("nobody can walk while the floor falls, and a step in the last moment count
   const p = play(["a", "b"], true);
   const r = makeRound("s", 1, true);
   p.until("move");
-  p.run(r.moveMs + GRACE_MS - 100);
+  // Whoever keeps walking has all of the time.
+  for (let left = r.moveMs + GRACE_MS - 100; left > 0; left -= 400) {
+    p.stand("a", false);
+    p.run(Math.min(400, left));
+  }
   // Changing one's mind is always fine until then.
   p.stand("a", false);
   assert.equal(p.game.holds("a"), false);
@@ -213,6 +245,49 @@ test("when everybody falls nobody is out, but not forever", () => {
   p.round({ a: false, b: false });
   p.round({ a: false, b: false });
   assert.deepEqual(p.game.over!.results.map((r) => r.place), [1, 1]);
+});
+
+test("of those who fall together, the one with the most points is in front", () => {
+  const p = play(["a", "b", "c"], true);
+  p.until("move");
+  p.stand("b", true);
+  p.run(1500);
+  p.round({ a: true, c: false });
+  const points = Object.fromEntries(p.game.standing().map((s) => [s.address, s.points]));
+  assert.ok(points["b"]! > points["a"]!, JSON.stringify(points));
+  for (let i = 0; i < 2; i++) {
+    for (const a of ["a", "b"]) p.stand(a, false);
+    p.until("drop");
+    assert.equal(p.game.view("a", p.now()).again, true, "it is said while they fall");
+    p.run(DROP_MS + BACK_MS);
+  }
+  for (const a of ["a", "b"]) p.stand(a, false);
+  p.until("drop");
+  assert.equal(p.game.view("a", p.now()).again, false);
+  p.run(DROP_MS);
+  assert.deepEqual(p.game.over!.results.map((r) => [r.address, r.place]), [["b", 1], ["a", 2], ["c", 3]]);
+});
+
+test("a step from one tile that holds to another costs no points", () => {
+  const p = play(["a"], false);
+  p.until("move");
+  const r = makeRound("s", 1, false);
+  const on = r.holds.flatMap((h, i) => (h ? [i] : []));
+  const pair = on.map((i) => [i, on.find((o) => steps(tileOf(i), tileOf(o)) === 1)]).find(([, o]) => o !== undefined) as [number, number];
+  p.walk("a", tileOf(pair[0]));
+  p.run(1000);
+  p.walk("a", tileOf(pair[1]));
+  p.until("drop");
+  assert.equal(p.game.standing()[0]!.gained, 150);
+  // Off it and back again does.
+  const q = play(["a"], false);
+  q.until("move");
+  q.walk("a", tileOf(pair[0]));
+  q.stand("a", false);
+  q.run(1000);
+  q.walk("a", tileOf(pair[1]));
+  q.until("drop");
+  assert.ok(q.game.standing()[0]!.gained < 150);
 });
 
 test("nobody wins because the others left", () => {

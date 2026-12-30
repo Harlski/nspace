@@ -10,6 +10,8 @@ export type DemoScene = {
   /** The moment that tells most, for where it does not move. */
   still: number;
   draw(pen: DemoPen, ms: number): void;
+  /** It needs something first. Says when that is there. */
+  load?(done: () => void): void;
 };
 type Paint2d = CanvasRenderingContext2D;
 
@@ -33,7 +35,7 @@ export class DemoPen {
   /** Where the task is, with the clock below it: beside the floor, as pictures are wide and low. */
   private beside: { x: number; y: number; size: number };
 
-  constructor(readonly g: Paint2d, width: number, height: number, side: number, private readonly faces: readonly (HTMLImageElement | null)[]) {
+  constructor(readonly g: Paint2d, private readonly width: number, private readonly height: number, side: number, private readonly faces: readonly (HTMLImageElement | null)[]) {
     const size = Math.min(44, height * 0.36);
     const pad = Math.min(14, height * 0.09);
     this.beside = { x: pad, y: pad, size };
@@ -48,6 +50,20 @@ export class DemoPen {
     this.cx = Math.max(width / 2, width - 4 - (side * this.w) / 2);
     this.cy = height - 4 - this.w * 0.2 - (side * this.w * FLAT) / 2;
     this.beside = { x: pad * 0.7, y: pad * 0.7, size: Math.min(size, height * 0.27) };
+  }
+
+  /** One of the pictures of a sheet: all of it, and more of the same around it. */
+  picture(sheet: HTMLImageElement, i: number): void {
+    const { g, width, height } = this;
+    const [w, h] = [sheet.naturalWidth / SHEET, sheet.naturalHeight / SHEET];
+    const put = (k: number): void => g.drawImage(sheet, (i % SHEET) * w, Math.floor(i / SHEET) * h, w, h, (width - w * k) / 2, (height - h * k) / 2, w * k, h * k);
+    const [all, full] = [Math.min(width / w, height / h), Math.max(width / w, height / h)];
+    // Nearly the same shape: a little of it may be cut off.
+    if (full / all < 1.3) return put(full);
+    g.globalAlpha = 0.35;
+    put(full);
+    g.globalAlpha = 1;
+    put(all);
   }
 
   private spot(x: number, z: number): [number, number] {
@@ -198,14 +214,38 @@ export class DemoPen {
   }
 }
 
+/** Pictures in a row of a sheet, and rows. */
+const SHEET = 4;
+const SHEET_FPS = 6;
+/** Pictures that were taken in the game itself (`worlds/pictures.ts`), one after the other. */
+export function sheetScenes(url: string): readonly DemoScene[] {
+  let sheet: HTMLImageElement | null = null;
+  const waits: Array<() => void> = [];
+  return [{
+    ms: (SHEET * SHEET * 1000) / SHEET_FPS,
+    still: 9000 / SHEET_FPS,
+    draw(pen, ms) {
+      if (sheet?.complete && sheet.naturalWidth) pen.picture(sheet, Math.floor((ms / 1000) * SHEET_FPS) % (SHEET * SHEET));
+    },
+    load(done) {
+      if (!url || sheet?.complete) return done();
+      waits.push(done);
+      if (sheet) return;
+      sheet = new Image();
+      sheet.onload = () => waits.splice(0).forEach((w) => w());
+      sheet.src = url;
+    },
+  }];
+}
+
 export type DemoOptions = {
   side: number;
   /** Whose face is in it. */
   me: string;
   /** For everybody who does not see the picture. */
   label: string;
-  /** `page`: a tap goes to the next scene. `line`: small. `way`: on a button that says the rest. `card`: does not move. */
-  as: "page" | "line" | "way" | "card";
+  /** `page`: a tap goes to the next scene. `way`: on a button that says the rest. `card`: does not move. */
+  as: "page" | "way" | "card";
   /** The scene to begin with. */
   first?: number;
 };
@@ -233,8 +273,7 @@ export class Demo {
       this.root = button;
     } else {
       this.root = el("span", `cwx-demo cwx-demo--${o.as}`, this.canvas);
-      if (o.as === "card" || o.as === "way") this.root.setAttribute("aria-hidden", "true");
-      else this.root.setAttribute("role", "img");
+      this.root.setAttribute("aria-hidden", "true");
     }
     this.root.setAttribute("aria-label", o.label);
     this.sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(([e]) => {
@@ -254,6 +293,7 @@ export class Demo {
         face.src = url;
       }, () => {});
     });
+    for (const s of scenes) s.load?.(() => this.play());
     this.go(o.first ?? 0);
   }
 

@@ -114,6 +114,14 @@ const GUEST_ITEMS: ItemDef[] = [
   { id: "return-to-hub", labelKey: "playerMenu.returnToHub", returnToHub: true, roomNav: true },
   { id: "leave", labelKey: "playerMenu.leave", destructive: true, guestOnly: true },
 ];
+
+/** In the Arcade: what is in there needs no more than this. */
+const VISITOR_ITEMS: ItemDef[] = [
+  { id: "get-wallet", labelKey: "guest.signIn", guestOnly: true },
+  { id: "sound", labelKey: "sound.title" },
+  { id: "language", labelKey: "playerMenu.language" },
+  { id: "blocked", labelKey: "block.title", blocked: true },
+];
 export type PlayerMenu = {
   root: HTMLElement;
   trigger: HTMLButtonElement;
@@ -125,7 +133,8 @@ export type PlayerMenu = {
   open: () => void;
   close: () => void;
   isOpen: () => boolean;
-  setGuestMode: (guest: boolean) => void;
+  /** `arcade`: they play without an account, and are not in somebody's Play Space. */
+  setGuestMode: (guest: boolean, arcade?: boolean) => void;
   setReturnToHubVisible: (visible: boolean) => void;
   setReturnToLastRoom: (lastRoom: boolean) => void;
   /** Hide Rooms / Return to Hub / Leave the Shaper (Tag Room Lock). */
@@ -276,6 +285,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
 
   let density: PlayerMenuDensity = "compact";
   let guestMode = false;
+  let arcadeGuest = false;
   let returnToHubVisible = true;
   let returnToLastRoom = false;
   let roomNavLocked = false;
@@ -305,7 +315,7 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     | null = null;
 
   function visibleItems(): ItemDef[] {
-    const base = guestMode ? GUEST_ITEMS : FULL_PLAYER_ITEMS;
+    const base = arcadeGuest ? VISITOR_ITEMS : guestMode ? GUEST_ITEMS : FULL_PLAYER_ITEMS;
     return base.filter((item) => {
       if (item.returnToHub && !returnToHubVisible) return false;
       if (item.roomNav && roomNavLocked) return false;
@@ -714,8 +724,9 @@ export function createPlayerMenu(parent: HTMLElement): PlayerMenu {
     /** Drop an in-flight long-press gesture (e.g. before opening the Action Wheel). */
     abortLongPressGesture: finishLongPressSession,
     isOpen: () => open,
-    setGuestMode(guest: boolean) {
+    setGuestMode(guest: boolean, arcade = false) {
       guestMode = guest;
+      arcadeGuest = arcade;
       renderList();
     },
     setMembershipVisible(visible: boolean) {

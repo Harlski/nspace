@@ -1,5 +1,5 @@
 /** The games of the Experience Hall, in the order they stand in there. How to add one: docs/experience-hall.md. */
-export type HallGameId = "color-call";
+export type HallGameId = "color-call" | "crossfire" | "long-run" | "vault" | "slide" | "hidden-path" | "paint-rush" | "blend-in";
 
 export type HallGameInfo = {
   id: HallGameId;
@@ -10,9 +10,20 @@ export type HallGameInfo = {
   /** People it takes to play with others, and how many fit. */
   min: number;
   max: number;
+  /** It is played in a world of its own instead of on the floor of a room (`world.ts`). */
+  world?: boolean;
 };
 
-export const HALL_GAMES: readonly HallGameInfo[] = [{ id: "color-call", name: "Color Call", rgb: 0xe5484d, min: 2, max: 8 }];
+export const HALL_GAMES: readonly HallGameInfo[] = [
+  { id: "color-call", name: "Color Call", rgb: 0xe5484d, min: 2, max: 8 },
+  { id: "crossfire", name: "Crossfire", rgb: 0x22d3ee, min: 2, max: 8, world: true },
+  { id: "long-run", name: "The Long Run", rgb: 0xfb923c, min: 2, max: 8, world: true },
+  { id: "vault", name: "The Vault", rgb: 0xd4a017, min: 2, max: 4, world: true },
+  { id: "slide", name: "Slide", rgb: 0x93c5fd, min: 2, max: 8, world: true },
+  { id: "hidden-path", name: "Hidden Path", rgb: 0x2dd4bf, min: 2, max: 5, world: true },
+  { id: "paint-rush", name: "Paint Rush", rgb: 0xf472b6, min: 2, max: 6, world: true },
+  { id: "blend-in", name: "Blend In", rgb: 0xe9c46a, min: 3, max: 8, world: true },
+];
 
 /** Every game has a switch of its own in `/admin/settings`, next to the one of the hall. */
 export type HallGameSwitch = `hall:${HallGameId}`;

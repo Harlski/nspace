@@ -85,6 +85,10 @@ export function mountConnectedWorld(
       panels.courses.frame?.(now);
       panels.hall.frame?.(now);
     },
+    hidesRoom: (): boolean => panels.hall.hidesRoom?.() ?? false,
+    playing: (): boolean => panels.hall.playing?.() ?? false,
+    calls: () => panels.hall.calls?.() ?? [],
+    called: (action: string, id: number): void => panels.hall.called?.(action, id),
     dispose() {
       if (active) panels[active].close();
       for (const panel of all) panel.dispose();

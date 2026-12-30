@@ -142,6 +142,9 @@ const SHOWN: ReadonlySet<string> = new Set([
   "landZone",
   "goldRoom",
   "hallRun",
+  "hallNews",
+  "hallCheer",
+  "hallAct",
 ]);
 /** Everything the Wilds put in a recording is there to be shown. */
 const isShown = (type: string): boolean => SHOWN.has(type) || type.startsWith("wilds");

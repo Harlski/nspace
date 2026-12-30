@@ -149,3 +149,27 @@ test("getActivityDigest ranks active play and counts gameplay NIM once per claim
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("guests of the Arcade are counted on their own, and are in no number about players", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "activity-digest-"));
+  const prev = process.env.EVENT_LOG_DIR;
+  process.env.EVENT_LOG_DIR = dir;
+  try {
+    const end = Date.UTC(2026, 10, 21, 10);
+    const rec = (address: string, sessionId: string, min: number, kind = "session_start") => ({ ts: end - 2 * HOUR + min * MIN, kind, sessionId, address, roomId: address.startsWith("guest") ? "arcade" : "hub" });
+    const lines = [
+      rec("NQALICE", "s1", 0), rec("NQALICE", "s1", 3, "session_end"),
+      ...[1, 2, 3].flatMap((n) => [rec(`guest:arcade-${n}`, `g${n}`, 0), rec(`guest:arcade-${n}`, `g${n}`, 4, "session_end")]),
+      // The same one again.
+      rec("guest:arcade-1", "g4", 90),
+    ].sort((a, b) => a.ts - b.ts);
+    fs.writeFileSync(path.join(dir, "events-2026-11-21.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n"));
+    const d = await getActivityDigest(end - 24 * HOUR, end, 30);
+    assert.deepEqual([d.arcadeGuests, d.uniquePlayers, d.guestPlayers, d.sessionStarts, d.players.length, d.activePlayMsTotal], [3, 1, 0, 1, 1, 3 * MIN]);
+    assert.deepEqual(d.topRooms.map((r) => r.roomId), ["hub"]);
+  } finally {
+    if (prev === undefined) delete process.env.EVENT_LOG_DIR;
+    else process.env.EVENT_LOG_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

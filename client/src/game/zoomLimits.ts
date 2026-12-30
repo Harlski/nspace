@@ -1,4 +1,7 @@
+import { isArcadeRoom } from "../guest/session.js";
 import {
+  ARCADE_MAX_ZOOM_FRUSTUM,
+  ARCADE_MAX_ZOOM_FRUSTUM_PORTRAIT,
   CHAMBER_MAX_ZOOM_FRUSTUM,
   CHAMBER_ROOM_ID,
   CHAMBER_TELESCOPE_ZOOM_FRUSTUM,
@@ -25,6 +28,7 @@ export function roomFrustumCap(roomId: string): number | null {
   if (id === HUB_ROOM_ID || id === PUBLIC_DIRECTORY_ROOM_ID) return HUB_MAX_ZOOM_FRUSTUM;
   if (isLandRoomId(id)) return LAND_MAX_ZOOM_FRUSTUM;
   if (id === CHAMBER_ROOM_ID) return CHAMBER_MAX_ZOOM_FRUSTUM;
+  if (isArcadeRoom(id)) return ARCADE_MAX_ZOOM_FRUSTUM;
   if (usesPlayerRoomZoomCap(id)) return PLAYER_ROOM_MAX_ZOOM_FRUSTUM;
   return null;
 }
@@ -68,6 +72,8 @@ export function normalZoomMax(ctx: ZoomLimitContext): number {
   // Room hard caps apply to players; admins (map overview unlocked) keep their
   // custom Max frustum from the admin camera panel.
   if (!ctx.mapOverviewUnlocked) {
+    // A phone held upright shows the games on both sides of the way.
+    if (isArcadeRoom(ctx.roomId) && ctx.mobilePortrait) return ARCADE_MAX_ZOOM_FRUSTUM_PORTRAIT;
     const cap = roomFrustumCap(ctx.roomId);
     if (cap != null) max = Math.min(max, cap);
   }

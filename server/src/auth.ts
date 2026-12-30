@@ -38,6 +38,8 @@ export interface SessionPayload {
   guestId?: string;
   displayName?: string;
   inviteSlug?: string;
+  /** The version of the terms a guest of the Arcade agreed to. */
+  terms?: string;
   /** Wallet linked after splash upgrade (guestId preserved). */
   upgradedWallet?: string;
   iat: number;
@@ -66,11 +68,20 @@ export function verifySession(token: string, jwtSecret: string): SessionPayload 
   return jwt.verify(token, jwtSecret) as SessionPayload;
 }
 
+/** Who somebody was, also when their session has run out. Not a login. */
+export function readOldSession(token: string, jwtSecret: string): SessionPayload | null {
+  try {
+    return jwt.verify(token, jwtSecret, { ignoreExpiration: true }) as SessionPayload;
+  } catch {
+    return null;
+  }
+}
+
 export function signGuestSession(
   guestId: string,
   displayName: string,
   jwtSecret: string,
-  opts?: { inviteSlug?: string; ttlSec?: number }
+  opts?: { inviteSlug?: string; ttlSec?: number; terms?: string }
 ): string {
   const payload: {
     sub: string;
@@ -78,6 +89,7 @@ export function signGuestSession(
     guestId: string;
     displayName: string;
     inviteSlug?: string;
+    terms?: string;
   } = {
     sub: guestSub(guestId),
     guest: true,
@@ -85,6 +97,7 @@ export function signGuestSession(
     displayName,
   };
   if (opts?.inviteSlug) payload.inviteSlug = opts.inviteSlug;
+  if (opts?.terms) payload.terms = opts.terms;
   const ttl = opts?.ttlSec ?? 4 * 60 * 60;
   return jwt.sign(payload, jwtSecret, { expiresIn: ttl });
 }

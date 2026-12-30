@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../appVersion.js", () => ({ APP_DISPLAY_VERSION: "0" }));
-vi.mock("../ambientCast/mountAmbientCast.js", () => ({ mountAmbientCast: () => () => {} }));
 vi.mock("./serverStatusDot.js", () => ({ mountServerStatusDot: () => () => {} }));
 vi.mock("../game/identiconDataUrl.js", () => ({ identiconDataUrl: async () => "data:," }));
 
+import { rememberAccountName } from "../auth/accountNames.js";
 import { mountMainMenu } from "./mainMenu.js";
 
 const WALLET = "NQ07 0000 0000 0000 0000 0000 0000 0000 0000";
@@ -19,7 +19,7 @@ describe("a login that runs out while the login card is open", () => {
   let unmount: () => void;
   const enter = (): HTMLButtonElement => document.querySelector("#main-menu-actions-enter")!;
   const pick = (): void =>
-    document.querySelector<HTMLButtonElement>(".main-menu__cached-avatar")!.click();
+    document.querySelector<HTMLButtonElement>(".front__account")!.click();
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -46,7 +46,7 @@ describe("a login that runs out while the login card is open", () => {
 
   it("goes in while the login is good", () => {
     pick();
-    expect(enter().textContent).toBe("Enter");
+    expect(enter().textContent).toBe("Play");
     enter().click();
     expect(onReconnect).toHaveBeenCalledWith(WALLET);
   });
@@ -56,7 +56,7 @@ describe("a login that runs out while the login card is open", () => {
     vi.advanceTimersByTime(HOUR + 1000);
     enter().click();
     expect(onReconnect).not.toHaveBeenCalled();
-    expect(enter().textContent).toBe("Re-login");
+    expect(enter().textContent).toBe("Sign in again");
     expect(enter().disabled).toBe(false);
     expect(document.querySelector(".main-menu__terms-privacy--needs-ack")).not.toBeNull();
   });
@@ -64,6 +64,32 @@ describe("a login that runs out while the login card is open", () => {
   it("shows it as run out when it is picked too late", () => {
     vi.advanceTimersByTime(HOUR + 1000);
     pick();
-    expect(enter().textContent).toBe("Re-login");
+    expect(enter().textContent).toBe("Sign in again");
+  });
+});
+
+describe("somebody with several accounts", () => {
+  const OTHER = "NQ07 0000 0000 0000 0000 0000 0000 0000 0001";
+  it("is greeted as the one they used last, and enters as the one they pick", () => {
+    localStorage.clear();
+    rememberAccountName(WALLET, "Swift Fox");
+    document.body.innerHTML = `<div id="app"></div>`;
+    const expiresAtMs = Date.now() + HOUR;
+    const onReconnect = vi.fn();
+    const unmount = mountMainMenu({
+      app: document.getElementById("app")!,
+      cachedSessions: [WALLET, OTHER].map((address, i) => ({ address, token: tokenUntil(expiresAtMs), updatedAt: 9 - i, expiresAtMs, isExpired: false })),
+      devBypass: false,
+      onPicked: () => {},
+      onReconnect,
+      onLoggedIn: () => {},
+      onLogout: () => {},
+    });
+    expect(document.querySelector(".front")!.textContent).toContain("Swift Fox");
+    const faces = [...document.querySelectorAll<HTMLButtonElement>(".front__account")];
+    faces.at(-1)!.click();
+    document.querySelector<HTMLButtonElement>("#main-menu-actions-enter")!.click();
+    expect(onReconnect).toHaveBeenCalledWith(OTHER);
+    unmount();
   });
 });
