@@ -84,7 +84,6 @@ class LongRun extends WorldGame<View> {
   protected readonly corners = true;
   private steps = 0;
   private rumble: Held | null = null;
-  private beaten = false;
   /** The run has been heard again. */
   private played = false;
   private spun = 0;
@@ -121,7 +120,7 @@ class LongRun extends WorldGame<View> {
     this.islands = [];
     this.falls = this.goal = this.lead = null;
     this.steps = 0;
-    this.beaten = this.played = false;
+    this.played = false;
     this.spun = this.spin = 0;
     this.rumble = null;
     // Another hour each time.
@@ -174,14 +173,6 @@ class LongRun extends WorldGame<View> {
       if (this.mineIs(by)) this.ear.earn(B5, "bell", { g: 0.22 });
     }
     for (const f of v.fell) if (f.a !== this.me && !before.fell.some((k) => k.a === f.a && k.at === f.at)) this.ear.glide(520, 180, { g: 0.03, d: 500 });
-    const far = v.far[this.me] ?? 0;
-    if (!this.beaten && v.best > 5 && far > v.best && this.run.mode === "alone") {
-      // Further than ever. It is said once, and nothing stops for it.
-      this.beaten = true;
-      const { x, z } = this.track.last;
-      this.bits.burst({ x, y: 0.2, z, n: 30, color: [0xffffff, 0xffe08a, 0xff9fb2], speed: 2.6, up: 4.4, ms: 1000, size: 0.12 }, this.now);
-      this.ear.chord({ g: 0.07 });
-    }
   }
   protected get together(): boolean {
     return this.run.mode === "together";
@@ -345,7 +336,6 @@ class LongRun extends WorldGame<View> {
     if (v.held && v.held.light < 0 && t >= v.held.until && t < v.held.until + 2500 && this.tiles.get(keyOf(this.track.last.x, this.track.last.z))?.kind === ISLAND) return text("goes", "bad");
     if (this.together && t < 5000) return text("race");
     if (t > 5000 && far < 3) return text("start");
-    if (!this.together && v.best > 5 && far > v.best && far < v.best + 12) return text("best", "good");
     // Whoever runs knows what it is about.
     return { hint: far > 3 ? "" : null };
   }
@@ -644,7 +634,6 @@ class LongRun extends WorldGame<View> {
       this.played = true;
       this.ear.hush(500);
       this.ear.playback(14, (1800 * this.hurry) / 14);
-      if (this.run.results?.record) this.ear.chord({ in: 2300 * this.hurry });
     }
   }
     private readonly mixed = new THREE.Color();

@@ -9,8 +9,8 @@ import { WorldGame, type Told, type WorldMaker } from "./world.js";
 import { WAYS, type Dir, type Hop, type Tile, type Track } from "./shared/hops.js";
 import { DEEP, WIDE, frontOf, gateOf, iceMap, roomAt, slide, slideMs, spareIn, type IceRoom } from "./shared/ice.js";
 
-type Slider = { a: string; room: number; pushes: number; ice: number };
-type View = Told & { rooms: IceRoom[]; sliders: Slider[]; of: number; ends: number; end?: End };
+type Slider = { a: string; room: number; pushes: number; ice: number; /** The rooms count, and all pushes so far decide between two who got equally far. */ moves?: number };
+type View = Told & { rooms: IceRoom[]; sliders: Slider[]; /** Only in recordings from when there were so many rooms for a day. */ of?: number; ends: number; end?: End };
 type End = { rooms: IceRoom[]; ways: Array<{ a: string; rooms: number[] }> };
 /** Where somebody has slid: the line grows behind them. */
 type Scratch = { x: number; z: number; long: number; dir: Dir; at: number; ms: number };
@@ -182,7 +182,8 @@ class Slide extends WorldGame<View> {
     const mine = this.slider();
     if (!mine) return {};
     const n = this.crystals(mine);
-    const { pushes } = mine;
+    const { pushes, moves } = mine;
+    const counts = moves !== undefined;
     const at = this.here() + 1;
     // The first push of all shows what a push costs, and the first gate what comes back.
     const { hops } = this.track;
@@ -190,15 +191,16 @@ class Slide extends WorldGame<View> {
     const few = n >= 0 && n <= FEW;
     // The last one may lead through a gate.
     const rests = this.seen(this.me).t >= this.track.landsAt;
-    const hint = n === 0 ? (rests ? "out" : null) : few ? "few" : first ? (v.ends ? "race" : v.of ? "daily" : "cost") : n > 0 && pushes === 0 && (at === 2 || at === 3) ? (at === 2 ? "new" : "best") : null;
+    const hint = n === 0 ? (rests ? "out" : null) : few ? "few" : first ? (mine.moves !== undefined || v.of ? "daily" : v.ends ? "race" : "cost") : n > 0 && pushes === 0 && (at === 2 || at === 3) ? (at === 2 ? "new" : "best") : null;
     // How the last room went is where its points came from.
     const { solved } = this;
-    const how = solved && !v.ends && !few && !this.kit.watched && this.t >= solved.at && this.t < solved.at + HOW_MS ? solved : null;
+    const how = solved && (!v.ends || counts) && !few && !this.kit.watched && this.t >= solved.at && this.t < solved.at + HOW_MS ? solved : null;
     const left = Math.max(0, Math.ceil((v.ends - Math.max(0, this.t)) / 1000));
     return {
-      stage: v.of ? say("hall.stage.roomOf", { n: Math.min(v.of, at), of: v.of }) : say("hall.stage.room", { n: at }),
+      ...(counts ? { unit: say("hall.unit.rooms", { n: this.run.players.find((p) => p.address === this.me)?.points ?? 0 }) } : {}),
+      stage: counts ? say("hall.moves", { n: moves }) : v.of ? say("hall.stage.roomOf", { n: Math.min(v.of, at), of: v.of }) : say("hall.stage.room", { n: at }),
       ...(n >= 0 ? { store: { icon: "crystal" as const, n, low: few, label: say("hall.hint.slide.left", { n }) } } : {}),
-      ...(v.ends ? { store: { icon: "clock" as const, n: left, low: left <= 10, label: say("hall.hint.slide.seconds", { n: left }) }, people: this.ahead() } : {}),
+      ...(v.ends ? { store: { icon: "clock" as const, n: left, low: left <= 10, label: say("hall.hint.slide.seconds", { n: left }) }, ...(this.v.sliders.length > 1 ? { people: this.ahead() } : {}) } : {}),
       // Whoever has slid once knows what it is about.
       hint: how ? say(`hall.hint.slide.${how.more ? "longer" : "shortest"}`, { n: how.more }) : hint ? say(`hall.hint.slide.${hint}`, { n }) : hops.length > 1 || at > 1 ? "" : null,
       ...(few && hint ? { tone: "bad" as const } : how && !how.more ? { tone: "good" as const } : {}),
@@ -324,7 +326,7 @@ class Slide extends WorldGame<View> {
       this.slid = 0;
       for (const [i, hz] of [A5, D6, E6, A5 * 2].entries()) this.ear.glass(hz, { g: 0.11, in: i * 75, d: 900 });
       const s = this.slider();
-      const more = this.v.ends ? 100 : s && s.ice >= 0 ? this.gift(gate.room + 1) : 0;
+      const more = s?.moves !== undefined ? 1 : this.v.ends ? 100 : s && s.ice >= 0 ? this.gift(gate.room + 1) : 0;
       if (more) this.floats.say(`+${more}`, { x: 0, y: 1, z: 0, on: f.at, color: this.v.ends ? "#ffe08a" : "#a9e2ff", size: 0.62, ms: 1500, rises: 0.4 }, this.now);
     }
   }
@@ -610,7 +612,6 @@ class Slide extends WorldGame<View> {
     if (ms < 1000 * this.hurry || this.done.has("heard")) return;
     this.done.add("heard");
     this.ear.playback(12, (each * this.hurry * Math.max(1, ways[mine]?.rooms.length ?? 2)) / 2 / 2);
-    if (this.run.results?.record) this.ear.chord({ in: (this.endMs(end) - 1000) * this.hurry });
   }
 
   /** `rooms`: pushes they took, and the fewest it takes, for each floor. */

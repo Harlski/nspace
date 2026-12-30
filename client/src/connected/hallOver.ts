@@ -9,7 +9,8 @@ import { el, redraw, type Child } from "./coursesDom.js";
 import {
   chance, cloud, confetti, crown, dizzy, easeBoth, easeIn, easeOut, face, farClouds, mix, part, rays, rush, shorten, sky, spring, tile, type Paint2d,
 } from "./hallOverDraw.js";
-import type { HallCue, HallGameId, HallResultRow, HallRun } from "./hallTypes.js";
+import { Climb } from "./hallClimb.js";
+import type { HallClimb, HallCue, HallGameId, HallResultRow, HallRun } from "./hallTypes.js";
 
 export type Ending = {
   together: boolean;
@@ -19,8 +20,14 @@ export type Ending = {
   /** Too few were left, so it does not count. */
   dropped: boolean;
   record: boolean;
+  /** Up on the board, to be seen. */
+  climb?: HallClimb;
+  /** 1: their own best, or won against others. 2: the first place on the board. */
+  honour: 0 | 1 | 2;
   /** Large. A number is counted up to. */
   title: string | number;
+  /** What the number counts, when it is not points. */
+  unit?: string;
   facts: readonly string[];
   /** All of it in words, for whoever does not see it. */
   said: string;
@@ -54,24 +61,29 @@ const REACHED: Partial<Record<HallGameId, string>> = {
 
 /** What the results of a run say, to the player who is `me` in it, or to somebody who only watches. */
 export function endingOf({ game, mode, results }: HallRun): Ending {
-  const { rows, trail, dropped, record, standing } = results ?? { rows: [], trail: [], dropped: false, record: false, standing: null };
+  const { rows, trail, dropped, record, standing, climb } = results ?? { rows: [], trail: [], dropped: false, record: false, standing: null, climb: undefined };
   const mine = rows.find((r) => r.me);
   const together = mode === "together";
   const title = dropped ? say("hall.over.dropped")
     : !together ? (mine?.points || say("hall.over.none"))
     : !mine ? say("hall.won", { name: rows.filter((r) => r.place === 1).slice(0, 3).map((r) => r.name).join(", ") })
     : mine.place === 1 ? say("hall.over.won") : say("hall.over.place", { n: mine.place });
+  const rooms = !together && mine?.moves !== undefined ? mine.points : 0;
+  const first = climb?.rows.some((r) => r.me && r.place === 1) ?? false;
   const facts = [
     dropped && say("hall.over.droppedAbout"),
-    record && say("hall.over.record"),
+    first ? say(mode === "daily" ? "hall.over.firstToday" : "hall.over.first") : record && say("hall.over.record"),
     standing && (together ? mine?.place === 1 && say("hall.wins", { n: standing.points }) : !record && mode === "alone" && say("hall.yourBest", { points: standing.points.toLocaleString() })),
-    standing && !together && placeText(standing),
-    !together && !!mine && !!REACHED[game] && say(REACHED[game], { n: mine.steps + 1 }),
+    // The rows of the board say it better.
+    standing && !together && !climb && placeText(standing),
+    !!rooms && say("hall.moves", { n: mine!.moves! }),
+    !together && !!mine && mine.moves === undefined && !!REACHED[game] && say(REACHED[game], { n: mine.steps + 1 }),
     !together && !!mine?.steps && game === "long-run" && say("hall.over.islands", { n: mine.steps }),
   ].filter((f): f is string => !!f);
   const list = together ? rows.map((r) => `${r.place}. ${r.name}, ${say("hall.points", { points: r.points })}`) : [];
-  const said = [typeof title === "number" ? say("hall.points", { points: title }) : title, ...facts, ...list].map((s) => (/[.!?！。]$/.test(s) ? s : `${s}.`)).join(" ");
-  return { together, rows, trail, dropped, record, title, facts, said };
+  const said = [typeof title === "number" ? (rooms ? say("hall.rooms", { n: rooms }) : say("hall.points", { points: title })) : title, ...facts, ...(climb && !first && standing ? [say("hall.over.place", { n: standing.place })] : []), ...list].map((s) => (/[.!?！。]$/.test(s) ? s : `${s}.`)).join(" ");
+  const honour = first ? 2 : record || (together && !dropped && mine?.place === 1) ? 1 : 0;
+  return { together, rows, trail, dropped, record, ...(climb ? { climb } : {}), honour, title, ...(rooms ? { unit: say("hall.unit.rooms", { n: rooms }) } : {}), facts, said };
 }
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -107,6 +119,7 @@ export class HallOver implements EndScreen {
   private readonly facts = el("p", "cwx-facts");
   private readonly said = el("p", "cwx-over__said");
   private readonly foot = el("div", "cwx-over__foot");
+  private readonly climb = new Climb((n) => this.hear("step", `climb${n}`));
   private readonly faces = new Map<string, HTMLImageElement | null>();
   private readonly sizes: ResizeObserver | null;
   private ending: Ending | null = null;
@@ -126,7 +139,7 @@ export class HallOver implements EndScreen {
     this.canvas.setAttribute("aria-hidden", "true");
     this.title.setAttribute("aria-hidden", "true");
     this.facts.setAttribute("aria-hidden", "true");
-    this.head = el("div", "cwx-over__head", this.title, this.facts, this.said);
+    this.head = el("div", "cwx-over__head", this.title, this.facts, this.climb.root, this.said);
     this.said.setAttribute("role", "status");
     this.root = el("section", "cwx-over", this.canvas, this.head, this.foot);
     this.root.hidden = true;
@@ -160,8 +173,9 @@ export class HallOver implements EndScreen {
     for (const r of ending.rows) this.load(r.address);
     this.root.dataset.how = ending.together && !ending.dropped ? "towers" : "landing";
     this.title.textContent = typeof ending.title === "number" ? ending.title.toLocaleString() : ending.title;
-    this.title.classList.toggle("is-best", ending.record || ending.rows.some((r) => r.me && r.place === 1 && ending.together));
-    this.facts.classList.toggle("is-best", ending.record);
+    this.title.classList.toggle("is-best", ending.honour > 0);
+    this.facts.classList.toggle("is-best", ending.honour > 0);
+    this.climb.set(ending.climb);
     this.facts.replaceChildren(...ending.facts.map((f) => el("span", "", f)));
     this.facts.hidden = !ending.facts.length;
     this.said.textContent = ending.said;
@@ -229,6 +243,7 @@ export class HallOver implements EndScreen {
     this.head.classList.remove("is-on");
     this.foot.replaceChildren();
     this.ending = this.gone = this.stage = null;
+    this.climb.set(undefined);
     this.cameAt = this.landAt = Infinity;
     this.pushedAt = NEVER;
     this.heard.clear();
@@ -278,6 +293,10 @@ export class HallOver implements EndScreen {
     this.drawnAt = now;
     this.head.classList.toggle("is-on", t >= settled);
     if (typeof ending?.title === "number") this.title.textContent = Math.round(ending.title * easeOut(part(t, settled, settled + 900))).toLocaleString();
+    // When the number is there. The crown comes with the first place.
+    const crowned = settled + 900 + this.climb.ms;
+    this.climb.frame(t - settled - 900);
+    if (ending?.honour === 2 && t >= crowned) this.hear("won", "first");
     const fade = gone && !gone.up ? 1 - part(now - gone.at, 0, FADE_MS) : gone ? 1 - part(now - gone.at, UP_MS * 0.55, UP_MS) : part(t, 0, ending?.together ? 260 : 180);
     this.root.style.opacity = String(fade);
     const stage = this.measure();

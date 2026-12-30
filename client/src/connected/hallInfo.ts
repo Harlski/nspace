@@ -6,7 +6,8 @@ import { t } from "@nspace/i18n";
 import { CLOSE_ICON, layerOpened } from "../ui/window.js";
 import { button, el } from "./coursesDom.js";
 import { GAMES } from "./hallGames.js";
-import type { HallGameId } from "./hallTypes.js";
+import { countsRooms } from "./hallWorth.js";
+import type { HallGameId, HallMode } from "./hallTypes.js";
 
 const LINES = [1, 2, 3] as const;
 /** What a line speaks of, as it looks in the game. */
@@ -24,22 +25,23 @@ function tile(top: string, side: string, on: string, clear = 1): string {
 export type InfoOptions = {
   /** Next to a game that goes on. */
   beside?: boolean;
-  together?: boolean;
+  mode?: HallMode;
 };
 
 /** With others some games go differently, and have lines of their own. */
 const ownOf = (id: HallGameId, together: boolean): string => (together && GAMES[id].info.together ? `${id}.together` : id);
 
 /** How it goes: the picture that moves, the three lines, and what to press. */
-export function howTo(id: HallGameId, together: boolean, picture: HTMLElement | false): HTMLElement {
+export function howTo(id: HallGameId, mode: HallMode, picture: HTMLElement | false): HTMLElement {
   const { info } = GAMES[id];
+  const together = mode === "together";
   const own = ownOf(id, together);
   const touch = matchMedia("(pointer: coarse)").matches;
   const move = !together && info.alone ? info.alone : info.moves;
   return el("div", "cwx-info__how",
     picture && el("div", "cwx-info__picture", picture),
     el("ol", "", ...LINES.map((n) => {
-      const line = el("li", "", t(`hall.how.${own}.${n}`));
+      const line = el("li", "", t(`hall.how.${countsRooms(id, mode) && n === 3 ? `${id}.daily` : own}.${n}`));
       const signs = SIGNS[id]?.[n];
       if (signs) line.append(Object.assign(el("span", "cwx-info__signs"), { innerHTML: signs }));
       return line;
@@ -80,7 +82,7 @@ export class HallInfo {
   get covers(): boolean {
     return this.isOpen && !this.root.classList.contains("is-beside");
   }
-  open(id: HallGameId, { beside = false, together = false }: InfoOptions = {}): void {
+  open(id: HallGameId, { beside = false, mode = "alone" }: InfoOptions = {}): void {
     this.close();
     this.of = id;
     const x = button("close", "cwx-info__x", null, () => this.close());
@@ -94,7 +96,7 @@ export class HallInfo {
     this.root.classList.toggle("is-beside", beside);
     this.root.replaceChildren(el("div", "cwx-info__card", x,
       el("h2", "", name),
-      howTo(id, together, !beside && this.picture(id, together)),
+      howTo(id, mode, !beside && this.picture(id, mode === "together")),
       el("div", "cwx-info__foot", main)));
     this.root.hidden = false;
     this.closed = layerOpened("hall-info", () => {

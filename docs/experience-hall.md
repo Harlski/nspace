@@ -27,6 +27,9 @@ Eight small games that belong to the server. They are different every time, have
 | Through a banner and back | [`client/src/communityGames/hallDoor.ts`](../client/src/communityGames/hallDoor.ts) |
 | The picture at the end of a run | [`client/src/connected/hallOver.ts`](../client/src/connected/hallOver.ts), drawn with `hallOverDraw.ts` |
 | Pictures that explain a game | [`client/src/connected/hallDemo.ts`](../client/src/connected/hallDemo.ts) |
+| A new best and the first place: the way up on the board, and what each game throws into the air | [`client/src/connected/hallClimb.ts`](../client/src/connected/hallClimb.ts), [`client/src/connected/worlds/glory.ts`](../client/src/connected/worlds/glory.ts) |
+| Results in words | [`client/src/connected/hallWorth.ts`](../client/src/connected/hallWorth.ts) |
+| Buttons over a game that is played | [`client/src/connected/press.ts`](../client/src/connected/press.ts) |
 | How a game goes: behind **How to play** and the "i" | [`client/src/connected/hallInfo.ts`](../client/src/connected/hallInfo.ts) |
 | Points, lives, how far, who is ahead, and what to do now | [`client/src/connected/hallMeter.ts`](../client/src/connected/hallMeter.ts) |
 | Every game the client can draw | [`client/src/connected/hallGames.ts`](../client/src/connected/hallGames.ts), used by the game and by session replay |
@@ -90,7 +93,8 @@ Whoever comes in stands before the title of the game, as in a game of its own: i
 - **Three ways to play** (`hallLobby.ts`): **Alone**, **Daily Challenge** and **With others**. Each shows its best results, with the own one marked, and one large button. Left and right change between them, Enter plays.
 - **How to play** takes the place of the results, and **High scores** brings them back. It never comes by itself: **Play** starts at once, also the first time.
 - **The world behind it** is a recorded run of the game (`worlds/shows/<id>.json`), drawn by the same class as a real one, with the face of whoever looks. When it is over it begins again. **Play** goes on in the same picture, without another room or loading. In Color Call, which is played on the floor of a room, colors run over that floor. With reduced motion it stands still.
-- **Colors** are in `hall.css` under `.cwx-lobby[data-game="<id>"]`: `--ink` (words), `--ground` (what they stand on), `--go` and `--go-ink` (the buttons). Invites and the people who are in use them, too.
+- **Back to it.** The X, or Escape, leads here from a run at any moment. The press counts when the finger is lifted, also while another finger steers, for which a browser sends no click, and a little beside the button (`press.ts`). It gets dark at once and the world stands still until the title is there; if no answer comes in 4 seconds the run goes on. What a run alone got to counts, for guests as well.
+- **Colors** are in `hall.css` under `:is(.cwx-lobby, .cww)[data-game="<id>"]`: `--ink` (words), `--ground` (what they stand on), `--go` and `--go-ink` (the buttons). Invites and the people who are in use them, too.
 - After a change to the rules or the view of a game its run has to be made again: `npx tsx server/scripts/hall-shows.ts <id>`. `show.test.ts` fails when the client cannot draw one any more.
 
 ### The lobby
@@ -177,7 +181,11 @@ There is no list of results. The end is a picture that is made of what the playe
 | Paint Rush | the floors they filled hang in a gallery, and the last one, finished or not, on the easel |
 | Blend In | the square in the evening, empty. The ones who did not belong walk their ways once more, each in a color, and do again what gave them away. With others everybody walks theirs |
 
-- Points and a new best are written small, next to the picture. A place is only named when at least ten people are on the board, and nothing is shown for a run without points. Nobody is told how far away their best was.
+- Points stand over the picture. A place is only named when at least ten people are on the board, and nothing is shown for a run without points. Nobody is told how far away their best was.
+- **A new best** (`honour` in `endingOf`). Alone, and in the run of the day, whoever is among the first ten now sees up to three rows of the board: their own goes up past those they have got ahead of. Then the number is stamped, and the game throws its own things into the air: lights in Crossfire, gems in The Vault, ice in Slide, paint in Paint Rush. **First place** gets three times as many of them, a crown, a light behind the number and its own word. Below the tenth place it says "Your new best!", with a few of them.
+- **Already during the run** the points turn gold when they are past the own best, and get a crown when they are past everybody on the board. `run.beat` says what there is to beat, as it was when the run began. The crown only comes for more points, and never for as many.
+- **Left with the X** the same happens on the title: the own row goes up, and the world behind it celebrates.
+- With reduced motion all of it is there at once, and nothing flies.
 - **With others** everybody sees the same picture with everybody in it, and who won.
 - **How far:** alone it also says the round, wave, room, crossing, floor or square they got to (`REACHED` in `hallOver.ts`, from `steps`, which each game works out in `farOf`). In The Long Run the points are the tiles, and it says how many islands are behind them.
 - **Too few left:** the text says that the game does not count.
@@ -246,6 +254,8 @@ They have a canvas of their own over everything, and their players hop from tile
 | **Paint Rush** (2–6) | Draw a line and bring it back to your own ground: what is inside is yours. Drops wash off open lines | after 75 seconds | 75 seconds. Whoever crosses a line wipes it away. A loop that somebody else is close to is only tinted until the server has said that it counts. Whoever loses tiles is told how many, and to whom |
 | **Blend In** (3–8) | A square where all walk alike: straight on, on the same beat, without a stop. One does something else again and again, such as stopping, turning back or jumping too high. The first three squares say what it is, all the others whether it is the way or the hop. After each square the one stands in the light, and it is shown once more | with the third mistake: a wrong guess, or none in time (25 seconds in the first square, 14 from the twelfth on) | 90 seconds. Everybody is in the crowd: get to the yellow tile and stand there until the ring is full. Then one lifts the hat, which only players do. Whoever sees it can point at them; whoever is wrong is seen by everybody for a moment |
 
+**The run of the day in Slide** has a clock: 90 seconds for as many rooms as they can, the same rooms for everybody, and pushes cost nothing. A result is the number of rooms. Of two with the same number the one with fewer moves is ahead, and then the earlier one. Only moves in rooms that they got out of count, so trying one more room is never a mistake. It once was five rooms without a clock, and with points: those results stay in the table under `slide`, and are on no board. The new ones are under `slide-90` (`DAILY_AS` in `store.ts`).
+
 What all of them keep to:
 
 - **What was seen counts.** A client says when a hop happened on its clock, and the server judges everything `LAG_MS` (280 ms) later, when it has heard of it from everybody. So nobody is hit by something they had left. A game can wait longer (`lag` in `world.ts`): Crossfire waits 420 ms, because a hit costs a life there. A hop is checked for distance, speed and tile, and one that is too old is refused.
@@ -303,12 +313,14 @@ Switch it off first; that alone hides it everywhere. To delete it, go through th
 | `lobby` | to everybody in a lobby when something in it changes: the open invites and the runs that can be watched, of all lobbies of this game. `door` is the banner this player came in by. `lobby: null` when they are in none any more; before `run: null` it means that they are sent home |
 | `invite` | to people in a room that somebody left to invite others, when it changes; `invite: null` when it is gone |
 | `cheer` | an emoji from somebody who watches, to everybody who sees the game |
-| `run` | the state of the run on the floor or on screen; `run: null` when there is none. `phase` is `choose` (nobody plays on this floor), `gather`, `ready`, `go` or `over`. `watching` is there for whoever does not play |
+| `run` | the state of the run on the floor or on screen; `run: null` when there is none. `phase` is `choose` (nobody plays on this floor), `gather`, `ready`, `go` or `over`. `watching` is there for whoever does not play. Alone, `beat` `{ own, top }` has the points to beat. `results.climb` `{ from, rows }` is there when this run moved the player on the board, to one of the first ten places: the place before, and up to three rows with their places |
 | `note` | a short message such as "you already had your run today" |
+
+A result has `points`. In the run of the day in Slide these are rooms, and `moves` is there as well: in `today`, `leader`, the rows of `boards` and `climb`, and in the results. The view has all moves so far, in `sliders[].moves`.
 
 `act` with `skip` after the end says that this player did not wait for it to be complete. It is only for the recording.
 
-A recording gets `hallRun`, `hallNews`, `hallCheer` and `hallAct` (`Kept` in `shared/news.ts`; `left` in a `hallAct` is from the server), which are never sent to a player: without names, and `me` is nobody.
+A recording gets `hallRun`, `hallNews`, `hallCheer` and `hallAct` (`Kept` in `shared/news.ts`; `left` in a `hallAct` is from the server), which are never sent to a player: without names, and `me` is nobody. The rows of a `climb` have no names either: those people did not play here.
 
 `connectedFeatures` says with `hall` whether the hall is open to this player, and in `hallGames` which games are.
 

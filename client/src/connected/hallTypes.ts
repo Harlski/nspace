@@ -7,7 +7,7 @@ export type HallGameId = "color-call" | "crossfire" | "long-run" | "vault" | "sl
 export type HallMode = "alone" | "daily" | "together";
 export const HALL_MODES: readonly HallMode[] = ["alone", "daily", "together"];
 export type HallNote = "busy" | "gone" | "full" | "dailyDone" | "closed" | "gameClosed" | "failed" | "slowDown" | "signIn" | "waitForHost" | "hostLeft";
-export type HallStanding = { points: number; place: number; of: number } | null;
+export type HallStanding = { points: number; moves?: number; place: number; of: number } | null;
 
 export type HallLive = { id: HallGameId; waiting: number; playing: number };
 export type HallCard = HallLive & {
@@ -17,10 +17,11 @@ export type HallCard = HallLive & {
   today: HallStanding;
   wins: HallStanding;
   dailyDone: boolean;
-  leader: { name: string; points: number } | null;
+  leader: { name: string; points: number; moves?: number } | null;
 };
 export type HallDoorway = { game: HallGameId; at: { x: number; z: number }; front: { x: number; z: number } };
-export type HallRow = { name: string; points: number; me: boolean };
+/** `moves`: the points are rooms, and with fewer moves one of two equal results is ahead (Slide, the layout of the day). */
+export type HallRow = { name: string; points: number; moves?: number; me: boolean };
 export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null };
 export type HallFace = { address: string; name: string };
 /** The first of `players` starts the game. `mine`: that is this player. `guests`: people without an account can come too. */
@@ -41,8 +42,12 @@ export type HallLobby = {
 };
 export type HallPlayer = { address: string; name: string; me: boolean; out: boolean; points: number; gained: number };
 /** `steps`: how much of `trail` they got past. `tile`: the color they went down with. */
-export type HallResultRow = { address: string; name: string; place: number; points: number; left: boolean; me: boolean; steps: number; tile: number | null };
-export type HallResults = { rows: HallResultRow[]; trail: number[]; dropped: boolean; record: boolean; standing: HallStanding };
+export type HallResultRow = { address: string; name: string; place: number; points: number; moves?: number; left: boolean; me: boolean; steps: number; tile: number | null };
+/** Up on the board. `from`: the place before, null without one. `rows`: whoever stands around them now, this player among them. */
+export type HallClimb = { from: number | null; rows: Array<HallRow & { place: number }> };
+export type HallResults = { rows: HallResultRow[]; trail: number[]; dropped: boolean; record: boolean; standing: HallStanding; climb?: HallClimb };
+/** `own`: the best of this player so far. Null: there is nothing to beat, or guests, who are on no board. */
+export type HallBeat = { own: number | null; top: number | null };
 
 export type ColorCallView = {
   round: number;
@@ -68,6 +73,8 @@ export type HallRun = {
   leftMs: number;
   players: HallPlayer[];
   view: HallView;
+  /** Alone: the points to beat, as they were when it began. `top`: the first on the board of this run. */
+  beat?: HallBeat;
   results?: HallResults;
   /** The banner that this player came through, and goes back out of. */
   door?: string;

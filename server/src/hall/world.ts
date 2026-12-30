@@ -102,6 +102,10 @@ export abstract class World implements HallGame {
   protected farOf(p: Person): number {
     return p.steps;
   }
+  /** What decides between two results with the same points on the board of the day, the fewer the better. */
+  protected movesOf(_p: Person): number | undefined {
+    return undefined;
+  }
   protected hopMs(_p: Person): number {
     return HOP_MS;
   }
@@ -257,7 +261,8 @@ export abstract class World implements HallGame {
         trail: [],
         results: all.map(({ p, rank }, i) => {
           if (i === 0 || compare(rank, all[i - 1]!.rank) !== 0) place = i + 1;
-          return { address: p.address, place, points: p.points, left: p.left, steps: this.farOf(p), tile: null };
+          const moves = this.movesOf(p);
+          return { address: p.address, place, points: p.points, ...(moves === undefined ? {} : { moves }), left: p.left, steps: this.farOf(p), tile: null };
         }),
       };
     }

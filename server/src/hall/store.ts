@@ -22,6 +22,7 @@ function db(): Database.Database {
       wallet TEXT NOT NULL,
       points INTEGER NOT NULL,
       at_ms INTEGER NOT NULL,
+      moves INTEGER,
       PRIMARY KEY (game, day, wallet)
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS hall_days (
@@ -37,36 +38,58 @@ function db(): Database.Database {
       PRIMARY KEY (game, wallet)
     ) WITHOUT ROWID;
   `);
+  if (!(d.pragma("table_info(hall_daily)") as Array<{ name: string }>).some((c) => c.name === "moves")) d.exec("ALTER TABLE hall_daily ADD COLUMN moves INTEGER");
   ready.add(d);
   return d;
 }
 
-export type BoardRow = { wallet: string; points: number };
+/** `moves`: only where they decide between equal points. */
+export type BoardRow = { wallet: string; points: number; moves?: number };
 /** Where a player stands among `of` people. Null without a result. */
-export type Standing = { points: number; place: number; of: number } | null;
+export type Standing = { points: number; moves?: number; place: number; of: number } | null;
 
-/** One board is a table with some of its rows. The earlier of two equal results is ahead. */
-type Board = { table: string; points: string; where: string; args: unknown[] };
+/** The rules of a day's run are other ones than those it once had: its results do not stand on the same board. */
+const DAILY_AS: Partial<Record<HallGameId, string>> = { slide: "slide-90" };
+const dailyKey = (game: HallGameId): string => DAILY_AS[game] ?? game;
+
+/** One board is a table with some of its rows. Of two equal results the one with fewer moves is ahead, and then the earlier one. */
+type Board = { table: string; points: string; moves?: string; where: string; args: unknown[] };
 const best = (game: HallGameId): Board => ({ table: "hall_best", points: "points", where: "game = ?", args: [game] });
-const daily = (game: HallGameId, day: string): Board => ({ table: "hall_daily", points: "points", where: "game = ? AND day = ? AND points > 0", args: [game, day] });
+const daily = (game: HallGameId, day: string): Board => ({ table: "hall_daily", points: "points", moves: "moves", where: "game = ? AND day = ? AND points > 0", args: [dailyKey(game), day] });
 const wins = (game: HallGameId): Board => ({ table: "hall_wins", points: "wins", where: "game = ? AND wins > 0", args: [game] });
 
+const orderOf = (b: Board): string => [`${b.points} DESC`, b.moves, "at_ms", "wallet"].filter(Boolean).join(", ");
+/** Without moves where there are none. */
+const plain = <T extends { moves?: number | null }>({ moves, ...row }: T): Omit<T, "moves"> & { moves?: number } => (moves == null ? row : { ...row, moves });
+
 function top(b: Board, limit: number): BoardRow[] {
-  return db()
-    .prepare(`SELECT wallet, ${b.points} AS points FROM ${b.table} WHERE ${b.where} ORDER BY ${b.points} DESC, at_ms, wallet LIMIT ?`)
-    .all(...b.args, limit) as BoardRow[];
+  const rows = db()
+    .prepare(`SELECT wallet, ${b.points} AS points, ${b.moves ?? "NULL"} AS moves FROM ${b.table} WHERE ${b.where} ORDER BY ${orderOf(b)} LIMIT ?`)
+    .all(...b.args, limit) as Array<{ wallet: string; points: number; moves: number | null }>;
+  return rows.map(plain);
 }
 
 function standing(b: Board, wallet: string): Standing {
   const row = db()
     .prepare(
       `WITH board AS (
-         SELECT wallet, ${b.points} AS points, ROW_NUMBER() OVER (ORDER BY ${b.points} DESC, at_ms, wallet) AS place, COUNT(*) OVER () AS n
+         SELECT wallet, ${b.points} AS points, ${b.moves ?? "NULL"} AS moves, ROW_NUMBER() OVER (ORDER BY ${orderOf(b)}) AS place, COUNT(*) OVER () AS n
          FROM ${b.table} WHERE ${b.where}
-       ) SELECT points, place, n FROM board WHERE wallet = ?`
+       ) SELECT points, moves, place, n FROM board WHERE wallet = ?`
     )
-    .get(...b.args, wallet) as { points: number; place: number; n: number } | undefined;
-  return row ? { points: row.points, place: row.place, of: row.n } : null;
+    .get(...b.args, wallet) as { points: number; moves: number | null; place: number; n: number } | undefined;
+  return row ? plain({ points: row.points, moves: row.moves, place: row.place, of: row.n }) : null;
+}
+
+/** Where somebody stands now, with whoever is next to them on the board. */
+export type Around = Array<BoardRow & { place: number }>;
+/** So many rows of a board are shown around a player. */
+const AROUND = 3;
+/** Only for these places. Further down it says nothing to be between two others. */
+export const NAMED_PLACES = 10;
+function around(b: Board, place: number): Around {
+  const first = Math.max(1, place - 1);
+  return top(b, first + AROUND - 1).map((r, i) => ({ ...r, place: i + 1 })).slice(first - 1);
 }
 
 export class HallStore {
@@ -77,6 +100,9 @@ export class HallStore {
   winsTop = (game: HallGameId, limit = 10): BoardRow[] => top(wins(game), limit);
   winsOf = (game: HallGameId, wallet: string): Standing => standing(wins(game), wallet);
 
+  bestAround = (game: HallGameId, place: number): Around => around(best(game), place);
+  dailyAround = (game: HallGameId, day: string, place: number): Around => around(daily(game, day), place);
+
   /** What the layouts of a day are drawn from: the same for everybody, and nobody can know it before. */
   daySeed(day: string, fresh: string): string {
     db().prepare("INSERT INTO hall_days (day, seed) VALUES (?, ?) ON CONFLICT DO NOTHING").run(day, fresh);
@@ -85,7 +111,7 @@ export class HallStore {
 
   /** Whether they had their run on the layout of that day, also one without points. */
   playedDaily(game: HallGameId, day: string, wallet: string): boolean {
-    return db().prepare("SELECT 1 FROM hall_daily WHERE game = ? AND day = ? AND wallet = ?").get(game, day, wallet) !== undefined;
+    return db().prepare("SELECT 1 FROM hall_daily WHERE game = ? AND day = ? AND wallet = ?").get(dailyKey(game), day, wallet) !== undefined;
   }
 
   /** Keeps it when it beats their own. @returns whether it did. */
@@ -100,10 +126,10 @@ export class HallStore {
   }
 
   /** The first run of the day counts. */
-  addDaily(game: HallGameId, day: string, wallet: string, points: number, now: number): void {
+  addDaily(game: HallGameId, day: string, wallet: string, points: number, now: number, moves?: number): void {
     db()
-      .prepare("INSERT INTO hall_daily (game, day, wallet, points, at_ms) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
-      .run(game, day, wallet, points, now);
+      .prepare("INSERT INTO hall_daily (game, day, wallet, points, at_ms, moves) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+      .run(dailyKey(game), day, wallet, points, now, moves ?? null);
   }
 
   addGame(game: HallGameId, wallet: string, won: boolean, now: number): void {

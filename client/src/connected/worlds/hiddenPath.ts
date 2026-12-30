@@ -748,10 +748,6 @@ class HiddenPath extends WorldGame<View> {
     const all = { minX: -1.6, maxX: 5.6, minZ: -9, maxZ: 1.6, minY: 0, maxY: top };
     const box = Object.fromEntries((Object.keys(near) as Array<keyof typeof near>).map((k) => [k, mix(near[k], all[k], turn)])) as typeof near;
     this.look(box, turn > 0 && turn < 1 ? 70 : 300, { pitch: mix(0.94, 0.13, turn), yaw: mix(0.26, 0, turn) });
-    if (ms > this.endMs(end) * this.hurry && !this.sung.has("best")) {
-      this.sung.add("best");
-      if (this.run.results?.record) this.ear.chord({ g: 0.11 });
-    }
   }
   /** A soft light that faces the camera at the end. */
   private billboard(at: THREE.Vector3, size: number, color: number, strength: number): void {

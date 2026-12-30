@@ -663,8 +663,43 @@ test("Slide: the shortest way keeps enough ice for many rooms, pushing at random
   const rng = seeded("push");
   const luck = [1, 2, 3, 4, 5].map((s) => new Run(slideGame, 1, `l${s}`).play(200_000, (r) => r.at().lands <= r.t && r.act({ a: "hop", d: rng.int(4) }))).map((r) => r.view().sliders[0].room as number);
   assert.ok(Math.max(...luck) < 6, `${luck}`);
-  const day = new Run(slideGame, 1, "d", { daily: true }).play(120_000, solver);
-  assert.equal(day.points(), 1000);
+});
+
+test("Slide: the layout of the day is 90 seconds long, and says how many rooms and how many moves in them", () => {
+  // Whoever needs more moves for a room is slower too, so both think as long as it takes for the same number of rooms.
+  const day = (rooms: number, detour: boolean): Run => {
+    let strayed = -1;
+    return new Run(slideGame, 1, "d", { daily: true }).play(95_000, (run) => {
+      const { rooms: all, sliders: [s] } = run.view();
+      const me = run.at();
+      if (me.lands > run.t || s.room >= rooms) return;
+      const best = bestPush(all, me);
+      const open = ice.iceMap(all);
+      // One push to a wall and back is two moves more than it takes.
+      const aside = detour && strayed !== s.room ? ([0, 1, 2, 3] as Dir[]).find((d) => d !== best && ice.slide(open, me, d).tiles > 0 && ice.roomAt(ice.slide(open, me, d).z) === s.room) : undefined;
+      if (aside !== undefined) strayed = s.room;
+      const dir = aside ?? best;
+      if (dir !== null) run.act({ a: "hop", d: dir });
+    });
+  };
+  const [short, long] = [day(4, false), day(4, true)];
+  const of = (run: Run): { points: number; moves?: number } => run.game.over!.results[0]!;
+  const v = short.view();
+  assert.deepEqual([v.ends, v.sliders[0].ice, of(short).points, of(long).points], [90_000, -1, 4, 4], "every room is one, and a push costs nothing");
+  assert.equal(of(short).moves, v.end.rooms.slice(0, 4).reduce((n: number, r: any) => n + r.pushes, 0));
+  assert.ok(of(long).moves! > of(short).moves!);
+  assert.ok(short.t >= 90_000 && short.t < 96_000);
+
+  // Moves in a room that they did not get out of do not count, but are seen while they play.
+  const last = new Run(slideGame, 1, "d", { daily: true });
+  const { rooms } = last.view();
+  last.play(95_000, (run) => {
+    const me = run.at();
+    if (me.lands > run.t || run.view().sliders[0].moves >= rooms[0].pushes + 1) return;
+    const dir = bestPush(run.view().rooms, me);
+    if (dir !== null) run.act({ a: "hop", d: dir });
+  });
+  assert.deepEqual([of(last).points, of(last).moves, last.view().sliders[0].moves], [1, rooms[0].pushes, rooms[0].pushes + 1]);
 });
 
 test("Slide: both sides count the same crystals, and a room is solved at its gate", () => {

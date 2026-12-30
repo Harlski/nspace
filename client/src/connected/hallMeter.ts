@@ -4,12 +4,16 @@
  */
 import { t } from "@nspace/i18n";
 import { button, el } from "./coursesDom.js";
+import { CROWN, beaten, type Beaten } from "./hallClimb.js";
 import { faceOf } from "./hallFaces.js";
+import { pressAnyhow } from "./press.js";
 import type { HallPlayer, HallRun } from "./hallTypes.js";
 
 export type Meters = {
   /** Without it, the points of this player. Null: this game does not show any. */
   points?: number | null;
+  /** What stands behind the points when they are something else, such as "rooms". */
+  unit?: string;
   lives?: { left: number; of: number };
   /** Something they have so and so much of, such as pushes that are left. `low`: nearly none. */
   store?: { icon: StoreIcon; n: number; low?: boolean; label: string };
@@ -44,7 +48,8 @@ export type StoreIcon = keyof typeof ICONS;
 
 /** The way to `HallInfo`. */
 export function infoButton(press: () => void): HTMLButtonElement {
-  const b = button("info", "cww-exit cww-info", el("b", "", "i"), press);
+  const b = button("info", "cww-exit cww-info", el("b", "", "i"), () => {});
+  pressAnyhow(b, press);
   b.setAttribute("aria-label", t("hall.how"));
   b.title = t("hall.how");
   return b;
@@ -54,19 +59,28 @@ export class HallMeter {
   readonly root = el("div", "cwm");
   private readonly stage = el("span", "cwm-stage");
   private readonly points = el("b", "cwm-points");
+  private readonly unit = el("span", "cwm-unit");
   private readonly plus = el("span", "cwm-plus");
+  /** Past everybody on the board. */
+  private readonly crown = el("span", "cwm-crown");
+  /** What they have just got past, for a moment. */
+  private readonly beat = el("p", "cwm-beat");
   private readonly lives = el("span", "cwm-lives");
   private readonly store = el("span", "cwm-store");
   private readonly goal = el("span", "cwm-goal");
   private readonly people = el("ol", "cwm-people");
   private readonly says = el("p", "cwm-says");
-  private readonly bar = el("div", "cwm-bar", this.lives, el("span", "cwm-count", this.points, this.plus), this.store, this.stage, this.goal);
-  private was = { run: 0, points: 0, lives: 0, store: 0, said: "", drawn: "" };
+  private readonly bar = el("div", "cwm-bar", this.lives, el("span", "cwm-count", this.crown, this.points, this.unit, this.plus), this.store, this.stage, this.goal);
+  private was = { run: 0, points: 0, lives: 0, store: 0, said: "", drawn: "", beaten: 0 as Beaten };
 
-  constructor() {
+  /** `passed`: they have just got past their own best (1), or everybody on the board (2). */
+  constructor(private readonly passed: (level: 1 | 2) => void = () => {}) {
     this.root.hidden = true;
+    this.crown.innerHTML = CROWN;
+    this.crown.hidden = true;
+    this.beat.setAttribute("role", "status");
     this.says.setAttribute("role", "status");
-    this.root.append(this.bar, this.people, this.says);
+    this.root.append(this.bar, this.beat, this.people, this.says);
   }
 
   /** `run` null: nothing is counted now. `watched`: it is about nobody on this screen. */
@@ -81,14 +95,16 @@ export class HallMeter {
     const says = m.hint ?? m.about ?? "";
     const own = m.people && new Map(m.people.map((p, i) => [p.a, { i, text: p.text }]));
     const others = run.mode !== "together" ? [] : own ? run.players.filter((p) => own.has(p.address)).sort((a, b) => own.get(a.address)!.i - own.get(b.address)!.i) : ranked(run.players);
-    const drawn = JSON.stringify([run.id, points, m.lives, m.store, m.stage, m.goal, says, m.tone, watched, !!m.colors, others.map((p) => [p.address, p.points, p.out, p.me, own?.get(p.address)?.text])]);
+    const drawn = JSON.stringify([run.id, points, m.unit, m.lives, m.store, m.stage, m.goal, says, m.tone, watched, !!m.colors, others.map((p) => [p.address, p.points, p.out, p.me, own?.get(p.address)?.text])]);
     if (drawn === this.was.drawn) return;
     const again = run.id !== this.was.run;
     this.was.drawn = drawn;
 
     this.points.hidden = points === null;
     this.points.textContent = (points ?? 0).toLocaleString();
-    this.points.setAttribute("aria-label", t("hall.points", { points: points ?? 0 }));
+    this.points.setAttribute("aria-label", m.unit ? `${points ?? 0} ${m.unit}` : t("hall.points", { points: points ?? 0 }));
+    this.unit.hidden = !m.unit;
+    this.unit.textContent = m.unit ?? "";
     const more = (points ?? 0) - this.was.points;
     if (!again && more > 0) {
       if (!m.grows || more > 2) {
@@ -97,6 +113,18 @@ export class HallMeter {
         restart(this.points, "is-up");
       }
     } else if (again) this.plus.classList.remove("is-on");
+
+    const level = points === null || run.mode === "together" ? 0 : beaten(run.beat, points);
+    this.crown.hidden = level < 2;
+    this.points.classList.toggle("is-best", level > 0);
+    if (again) this.beat.classList.remove("is-on");
+    // Whoever comes back to a run is not told again.
+    if (level > (again ? 2 : this.was.beaten)) {
+      this.beat.textContent = t(level === 2 ? (run.mode === "daily" ? "hall.over.firstToday" : "hall.over.first") : "hall.over.record");
+      restart(this.beat, "is-on");
+      if (!watched) this.passed(level as 1 | 2);
+    }
+    this.was.beaten = level;
 
     this.lives.hidden = !m.lives;
     if (m.lives) {

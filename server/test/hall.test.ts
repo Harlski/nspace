@@ -10,6 +10,7 @@ import { EXPERIENCE_HALL_ROOM_ID, HALL_DOORWAYS } from "../src/hall/rooms.js";
 import type { KeptLine } from "../src/hall/kept.js";
 import { withNews, type State } from "../src/hall/shared/news.js";
 import { HallStore } from "../src/hall/store.js";
+import { connectedDb } from "../src/connected/database.js";
 import type { HallMessage, HallRun } from "../src/hall/wire.js";
 
 type Kind = HallMessage["kind"];
@@ -549,11 +550,14 @@ test("a recording says when somebody went away from the end, which may be long a
   assert.deepEqual(w.recorded.slice(before).map((r) => r.line), [{ type: "hallAct", address: b, act: { a: "left", run: 1 } }], "and the end does not come back on the floor");
 });
 
+/** The others on the board did not play here: a recording does not say who they are. */
+const unnamed = (r: NonNullable<HallRun["results"]>): NonNullable<HallRun["results"]> => ({ ...r, ...(r.climb && { climb: { ...r.climb, rows: r.climb.rows.map((c) => ({ ...c, name: "" })) } }) });
+
 test("a recording has all that the one who plays is told, also what they are told again later", () => {
   // The clock goes on by itself, and how far the game has heard of them is for their screen only.
   const plain = ({ door, leftMs, players, view: { t, heard, ...view }, results, ...run }: HallRun & { view: { t?: number; heard?: number } }): object => {
     const who = <T extends object>(p: T): T => ({ ...p, name: "", me: false });
-    return { ...run, view: { ...view, leftMs: 0 }, players: players.map(who), ...(results && { results: { ...results, rows: results.rows.map(who) } }) };
+    return { ...run, view: { ...view, leftMs: 0 }, players: players.map(who), ...(results && { results: unnamed({ ...results, rows: results.rows.map(who) }) }) };
   };
   for (const game of ["color-call", "crossfire", "long-run", "vault", "slide", "hidden-path", "paint-rush", "blend-in"]) {
     const w = world();
@@ -627,7 +631,7 @@ for (const { id } of HALL_GAMES) {
           assert.deepEqual(state.run.players, told.players.map((p) => ({ ...p, name: "", me: false })));
           if (told.results) {
             const { rows, ...results } = told.results;
-            assert.deepEqual({ ...state.run.results, standing: mine?.standing ?? state.run.results!.standing }, plain({ ...results, rows: rows.map((r) => ({ ...r, name: "", me: false })) }));
+            assert.deepEqual({ ...state.run.results, standing: mine?.standing ?? state.run.results!.standing }, plain(unnamed({ ...results, rows: rows.map((r) => ({ ...r, name: "", me: false })) })));
           }
         }
       }
@@ -790,6 +794,44 @@ test("boards show names, who is ahead and where you are", () => {
   ]);
   assert.deepEqual([boards.daily[0]!.points, boards.yesterday!.name], [700, a.toLowerCase()]);
   assert.ok(!JSON.stringify(boards).includes("NQ"));
+});
+
+test("on the board of the day of Slide the rooms count, then the moves, then who was first", () => {
+  const w = world();
+  const [a, b, c, d] = [w.person(), w.person(), w.person(), w.person()];
+  const now = w.now();
+  const day = "2026-12-29";
+  // What it was like before: other points, and not on this board.
+  connectedDb().prepare("INSERT INTO hall_daily (game, day, wallet, points, at_ms) VALUES ('slide', ?, ?, 800, ?)").run(day, d, now);
+  assert.equal(w.store.playedDaily("slide", day, d), false);
+  w.store.addDaily("slide", day, a, 7, now, 41);
+  w.store.addDaily("slide", day, b, 7, now + 1, 38);
+  w.store.addDaily("slide", day, c, 7, now + 2, 41);
+  w.store.addDaily("slide", day, d, 8, now + 3, 60);
+  assert.deepEqual(w.store.dailyTop("slide", day).map((r) => [r.wallet, r.points, r.moves]), [[d, 8, 60], [b, 7, 38], [a, 7, 41], [c, 7, 41]]);
+  assert.deepEqual(w.store.dailyOf("slide", day, c), { points: 7, moves: 41, place: 4, of: 4 });
+  w.say(a, { op: "boards", game: "slide" });
+  assert.deepEqual(w.last(a, "boards")!.boards.daily.slice(0, 2), [{ name: d.toLowerCase(), points: 8, moves: 60, me: false }, { name: b.toLowerCase(), points: 7, moves: 38, me: false }]);
+  assert.ok(!("moves" in (w.last(a, "boards")!.boards.alone[0] ?? {})));
+});
+
+test("a run alone says what there is to beat, and who stands around it afterwards", () => {
+  const w = world();
+  const [a, top, next] = [w.person(), w.person(), w.person()];
+  w.store.addBest("slide", top, 90, w.now());
+  w.store.addBest("slide", next, 40, w.now());
+  w.store.addBest("slide", a, 10, w.now());
+  w.say(a, { op: "play", game: "slide", mode: "alone" });
+  begin(w, a);
+  assert.deepEqual(w.last(a, "run")!.run!.beat, { own: 10, top: 90 });
+  const { game } = [...(w.hall as unknown as { runs: Set<{ game: { people: Map<string, { points: number }>; end(): void } }> }).runs][0]!;
+  game.people.get(a)!.points = 95;
+  game.end();
+  w.run(300);
+  const { climb } = w.last(a, "run")!.run!.results!;
+  assert.deepEqual(climb, { from: 3, rows: [
+    { name: a.toLowerCase(), points: 95, place: 1, me: true }, { name: top.toLowerCase(), points: 90, place: 2, me: false }, { name: next.toLowerCase(), points: 40, place: 3, me: false },
+  ] });
 });
 
 test("coming out of the hall leads back in front of the doorway, and closing the hall sends everybody away", () => {

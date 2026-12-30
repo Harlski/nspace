@@ -4,6 +4,7 @@
  * draws what is the same in all of them: who plays, points, the halls that begin soon, how it ended, and
  * the way out.
  */
+import { pressAnyhow } from "../connected/press.js";
 import "./gameWorld.css";
 import { t } from "@nspace/i18n";
 import { CLOSE_ICON, layerOpened } from "../ui/window.js";
@@ -125,7 +126,8 @@ export class GameWorld {
     this.place = first;
     this.title = localized(addon.titles, host.lang()) ?? addon.id;
     this.root.setAttribute("aria-label", this.title);
-    this.exit = button("game-world__exit", "", () => this.askToLeave());
+    this.exit = button("game-world__exit", "", () => {});
+    pressAnyhow(this.exit, () => this.askToLeave());
     this.exit.innerHTML = CLOSE_ICON;
     this.exit.append(el("span", "", t("games.backToSpace")));
     this.exit.setAttribute("aria-label", t("games.backToSpace"));

@@ -23,6 +23,29 @@ describe("what stands at the upper edge of a game", () => {
     expect(at(".cwm-plus").classList.contains("is-on")).toBe(false);
   });
 
+  it("says once that they are better than ever, and once that they are ahead of everybody", () => {
+    const passed = vi.fn();
+    meter = new HallMeter(passed);
+    const show = (points: number, id = 1): unknown[] => {
+      meter.show(run([player("ADA", points)], { id, beat: { own: 40, top: 90 } }), {}, false);
+      return [at(".cwm-points").classList.contains("is-best"), at(".cwm-crown").hidden, at(".cwm-beat").textContent];
+    };
+    expect(show(40)).toEqual([false, true, ""]);
+    expect(show(45)).toEqual([true, true, "hall.over.record"]);
+    show(60);
+    expect(show(91)).toEqual([true, false, "hall.over.first"]);
+    show(120);
+    expect(passed.mock.calls.flat()).toEqual([1, 2]);
+    expect(show(0, 2).slice(0, 2)).toEqual([false, true]);
+  });
+
+  it("says what the points are when they are something else", () => {
+    meter.show(run([player("ADA", 7)]), { unit: "rooms" }, false);
+    expect([at(".cwm-unit").textContent, at(".cwm-points").getAttribute("aria-label")]).toEqual(["rooms", "7 rooms"]);
+    meter.show(run([player("ADA", 7)]), {}, false);
+    expect(at(".cwm-unit").hidden).toBe(true);
+  });
+
   it("does not say every single step of a game that counts steps", () => {
     const show = (n: number): boolean => {
       meter.show(run([player("ADA", n)]), { grows: true }, false);

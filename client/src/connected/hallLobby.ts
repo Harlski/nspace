@@ -6,6 +6,7 @@
 import { t } from "@nspace/i18n";
 import { layerOpened } from "../ui/window.js";
 import { button, el, icon, type Child } from "./coursesDom.js";
+import { CROWN } from "./hallClimb.js";
 import { faceOf } from "./hallFaces.js";
 import type { HallBoards, HallFace, HallGameId, HallInvite, HallMode, HallRow } from "./hallTypes.js";
 
@@ -19,7 +20,7 @@ export type HallWay = {
   /** It takes an account, and the button says so. */
   locked?: boolean;
   /** How far this player got, when that is not on the board. */
-  own: { points: number; place: number | null } | null;
+  own: { points: number; moves?: number; place: number | null } | null;
   /** What is good to know now. */
   fact?: string;
 };
@@ -33,9 +34,11 @@ export type LobbyState = {
   /** Undefined until they are known. */
   boards: HallBoards | undefined;
   /** Results as they are written in this way to play. */
-  points(mode: HallMode, n: number): string;
+  worth(mode: HallMode, of: { points: number; moves?: number }): HTMLElement;
   /** How it goes takes the place of the results. */
   how: Node | null;
+  /** The own row on the board has just moved, from this place. */
+  fresh?: { from: number | null } | null;
   invites: readonly HallInvite[];
   min: number;
   max: number;
@@ -212,20 +215,29 @@ export class HallLobbyPanel {
     return b;
   }
 
-  private best(way: HallWay, { boards, points }: LobbyState): void {
+  private best(way: HallWay, { boards, worth, fresh }: LobbyState): void {
     const rows = boards?.[way.mode];
     const top = rows?.slice(0, ROWS) ?? [];
     const { own } = way;
     const last = own && !top.some((r) => r.me) ? own : null;
-    this.fill(this.board, JSON.stringify([way.mode, rows ? top : null, last, way.fact, t("hall.yourBest")]), () => [
-      ...top.map((r, i) => this.row(String(i + 1), r, points(way.mode, r.points))),
+    const at = top.findIndex((r) => r.me);
+    // It comes from where it was, past everybody it can be seen to pass.
+    const rise = fresh && at >= 0 ? Math.min(ROWS, fresh.from ?? top.length + 1) - at - 1 : 0;
+    this.board.classList.toggle("is-fresh", !!fresh);
+    this.board.style.setProperty("--rise", String(Math.max(0, rise)));
+    this.fill(this.board, JSON.stringify([!!fresh, way.mode, rows ? top : null, last, way.fact, t("hall.yourBest")]), () => [
+      ...top.map((r, i) => {
+        const li = this.row(String(i + 1), r, worth(way.mode, r));
+        if (fresh && r.me && !i) li.firstElementChild!.innerHTML = CROWN;
+        return li;
+      }),
       rows && !top.length && el("li", "is-none", t("hall.boardEmpty")),
-      last && this.row(last.place ? String(last.place) : "", { name: t("hall.you"), points: last.points, me: true }, points(way.mode, last.points), last.place !== ROWS + 1),
+      last && this.row(last.place ? String(last.place) : "", { name: t("hall.you"), points: last.points, me: true }, worth(way.mode, last), last.place !== ROWS + 1),
       way.fact && el("li", "is-fact", way.fact),
     ]);
   }
-  private row(place: string, r: HallRow, points: string, apart = false): HTMLElement {
-    return el("li", `${r.me ? "is-me" : ""}${apart ? " is-apart" : ""}`, el("i", "", place), el("span", "", r.name), el("b", "", points));
+  private row(place: string, r: HallRow, worth: HTMLElement, apart = false): HTMLElement {
+    return el("li", `${r.me ? "is-me" : ""}${apart ? " is-apart" : ""}`, el("i", "", place), el("span", "", r.name), worth);
   }
 
   /* ---------------- rows ---------------- */

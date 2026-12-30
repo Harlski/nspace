@@ -6,9 +6,12 @@ import { t as say } from "@nspace/i18n";
 import { CLOSE_ICON } from "../../ui/window.js";
 import { button, el, redraw, type Child } from "../coursesDom.js";
 import type { EndScreen, Ending } from "../hallOver.js";
+import { Climb } from "../hallClimb.js";
 import { HallMeter, infoButton } from "../hallMeter.js";
 import type { HallGameUi, HallRun, HallTask } from "../hallTypes.js";
-import { Ear, type Desk } from "./ear.js";
+import { pressAnyhow } from "../press.js";
+import { Ear, rung, type Desk } from "./ear.js";
+import type { Honour } from "./glory.js";
 import { Stage, type Insets } from "./stage.js";
 import { Steer } from "./steer.js";
 import type { OnScreen, WorldGame, WorldKit, WorldMaker } from "./world.js";
@@ -34,6 +37,8 @@ const COUNT_MS = 700;
 /** The one line about the game is there for so long, and only in the first runs of a sitting. */
 const TASK_MS = 5000;
 const TASKS = 3;
+/** Whoever wants to leave is on their way for so long. After that the connection is gone, and the game is still there. */
+const LEAVES_MS = 4000;
 
 export class WorldShell implements HallGameUi {
   readonly root: HTMLElement;
@@ -58,7 +63,11 @@ export class WorldShell implements HallGameUi {
   /** A thin line along the upper edge: the time that is left, in games against others. */
   private readonly time = el("div", "cww-time", el("i"));
   private readonly info: HTMLButtonElement;
-  private readonly meter = new HallMeter();
+  private readonly meter = new HallMeter((level) => this.live?.gotAhead(level));
+  /** Since when they are on their way out: the world stands still, and it gets dark. */
+  private leftAt = -Infinity;
+  /** A run that they left was better than ever: the world behind the title says so. */
+  private honoured: { level: 1 | 2; at: number } | null = null;
   private wentAt = 0;
   /** When somebody last asked where this player will be. */
   private awaitedAt = -Infinity;
@@ -68,11 +77,12 @@ export class WorldShell implements HallGameUi {
     this.root.dataset.game = id;
     this.root.hidden = true;
     this.count.setAttribute("aria-hidden", "true");
-    this.exit = button("leave", "cww-exit", null, () => host.play?.leave());
+    this.exit = button("leave", "cww-exit", null, () => {});
+    pressAnyhow(this.exit, () => host.play?.leave());
     this.exit.innerHTML = CLOSE_ICON;
     this.exit.setAttribute("aria-label", say("hall.leave"));
     this.exit.hidden = !host.play;
-    this.over = new WorldOver(() => this.live?.ended ?? null, () => this.skip());
+    this.over = new WorldOver(() => this.live?.ended ?? null, () => this.skip(), (what) => this.sounds(what));
     this.info = infoButton(() => host.play?.info?.());
     this.info.hidden = !host.play?.info;
     this.root.append(this.veil, this.time, this.meter.root, this.count, this.exit, this.info, this.over.root);
@@ -104,7 +114,7 @@ export class WorldShell implements HallGameUi {
     void this.load().then(({ default: { make } }) => {
       if (this.gone || this.place !== stage) return;
       this.live = make((this.kit = {
-        stage, ear: this.ear!, steer: this.steer!, watched: this.watched, recorded: !this.host.play, ends: () => this.over.seen,
+        game: this.id, stage, ear: this.ear!, steer: this.steer!, watched: this.watched, recorded: !this.host.play, ends: () => this.over.seen,
         act: (msg) => this.host.play?.act(msg), insets: () => this.idle?.insets() ?? null,
       }));
       for (const { run, now } of this.early.splice(0)) this.live.take(run, now);
@@ -113,6 +123,45 @@ export class WorldShell implements HallGameUi {
       this.failed = true;
       this.host.play?.leave();
     });
+  }
+
+  /** They got past somebody on the board, or are where they belong now. */
+  private sounds(what: number | Honour["level"], done = false): void {
+    const { ear } = this;
+    if (!ear) return;
+    if (!done) return ear.bell(rung(what + 1), { g: 0.14, d: 380 });
+    ear.chord({ g: what === 2 ? 0.12 : 0.09 });
+    if (what === 2) for (const [i, n] of [3, 5, 7].entries()) ear.bell(rung(n), { g: 0.12, d: 900, in: 170 + i * 130 });
+  }
+
+  /** At once, before the server has heard of it: nobody presses twice. False when they are on their way already. */
+  leaves(): boolean {
+    if (performance.now() - this.leftAt < LEAVES_MS) return false;
+    this.leftAt = performance.now();
+    this.steer?.forget();
+    this.ear?.hush(160);
+    this.veil.classList.remove("is-cut");
+    this.veil.classList.add("is-on");
+    this.root.classList.add("is-leaving");
+    return true;
+  }
+  private get leaving(): boolean {
+    if (this.leftAt < 0) return false;
+    if (performance.now() - this.leftAt < LEAVES_MS) return true;
+    this.stays();
+    return false;
+  }
+  /** The way out did not work, or is over. */
+  stays(): void {
+    if (this.leftAt < 0) return;
+    this.leftAt = -Infinity;
+    this.veil.classList.remove("is-on");
+    this.root.classList.remove("is-leaving");
+  }
+  /** On the title: what they left was better than ever. */
+  celebrate(level: 1 | 2): void {
+    this.honoured = { level, at: performance.now() };
+    this.sounds(level, true);
   }
 
   /** All of the end at once. Session replay has to know, so that it ends there as it did here. */
@@ -140,6 +189,10 @@ export class WorldShell implements HallGameUi {
   rest(idle: Idle): void {
     if (idle === this.idle) return;
     this.idle = idle;
+    // Out of the dark that it left in.
+    const left = this.leaving;
+    this.stays();
+    if (left) this.veil.classList.add("is-on");
     this.run = null;
     this.over.leave();
     this.early.length = 0;
@@ -152,6 +205,7 @@ export class WorldShell implements HallGameUi {
   /** Nothing of it is on screen any more. */
   putAway(): void {
     this.idle = null;
+    this.honoured = null;
     this.update(null, 0);
   }
   /** Whoever only looks at it does not play. */
@@ -167,9 +221,11 @@ export class WorldShell implements HallGameUi {
 
   update(run: HallRun | null, now: number): void {
     if (run && this.idle) {
-      this.idle = null;
+      this.idle = this.honoured = null;
       this.cut();
     }
+    // The one they are leaving may still say something.
+    if (run && run.id !== this.run?.id) this.stays();
     if (run?.phase === "go" && (this.run?.phase !== "go" || this.run.id !== run.id)) this.wentAt = now;
     this.run = run;
     this.at = now;
@@ -207,6 +263,12 @@ export class WorldShell implements HallGameUi {
     if (!run || !stage) return false;
     this.counted(now);
     if (!live) return false;
+    // The picture stands still, and what was heard of it is over.
+    if (this.leaving) {
+      if (!unseen) stage.render();
+      return true;
+    }
+    live.honour = this.over.honour(live.ended);
     live.frame(now);
     if (this.root.dataset.ink !== live.ink) this.root.dataset.ink = live.ink;
     if (!unseen) stage.render();
@@ -225,6 +287,7 @@ export class WorldShell implements HallGameUi {
     if (!live || !stage || !idle) return false;
     const { turning } = idle.feed(now, (run, at) => live.take(run, at));
     this.veil.classList.toggle("is-on", turning);
+    live.honour = this.honoured && { level: this.honoured.level, ms: performance.now() - this.honoured.at };
     live.frame(now);
     if (this.root.dataset.ink !== live.ink) this.root.dataset.ink = live.ink;
     if (performance.now() - this.awaitedAt < AWAITED_MS) live.without(() => stage.render());
@@ -283,6 +346,7 @@ export class WorldShell implements HallGameUi {
     this.steer?.dispose();
     this.place?.dispose();
     this.live = this.ear = this.steer = this.place = this.kit = null;
+    this.stays();
     this.veil.className = "cww-veil";
     this.early.length = 0;
     this.over.leave();
@@ -334,14 +398,16 @@ export class WorldOver implements EndScreen {
   private readonly list = el("ol", "cww-end__list");
   private readonly foot = el("div", "cww-end__foot");
   private readonly said = el("p", "cwx-over__said");
+  private readonly climb = new Climb((n) => this.sounds(n));
   private ending: Ending | null = null;
+  private rang = false;
   /** Ends that were seen in this sitting. */
   seen = 0;
 
-  constructor(private readonly ended: () => { ms: number; full: number } | null, skip: () => void) {
+  constructor(private readonly ended: () => { ms: number; full: number } | null, skip: () => void, private readonly sounds: (what: number, done?: boolean) => void = () => {}) {
     this.said.setAttribute("role", "status");
     for (const e of [this.title, this.facts]) e.setAttribute("aria-hidden", "true");
-    this.root.append(el("div", "cww-end__head", this.title, this.facts, this.list, this.said), this.foot);
+    this.root.append(el("div", "cww-end__head", this.title, this.facts, this.list, this.climb.root, this.said), this.foot);
     this.root.hidden = true;
     this.foot.addEventListener("pointerdown", skip);
   }
@@ -357,10 +423,14 @@ export class WorldOver implements EndScreen {
     this.ending = ending;
     this.seen++;
     this.root.hidden = false;
-    this.root.classList.remove("is-on", "is-ready");
+    this.root.classList.remove("is-on", "is-ready", "is-hit");
+    this.rang = false;
+    this.climb.set(ending.climb);
     this.title.textContent = typeof ending.title === "number" ? "" : ending.title;
+    this.title.dataset.unit = ending.unit ?? "";
     this.title.classList.toggle("is-word", typeof ending.title !== "number");
-    this.root.classList.toggle("is-best", ending.record || (ending.together && ending.rows.some((r) => r.me && r.place === 1)));
+    this.root.classList.toggle("is-best", ending.honour > 0);
+    this.root.classList.toggle("is-first", ending.honour === 2);
     this.facts.replaceChildren(...ending.facts.map((f) => el("span", "", f)));
     this.facts.hidden = !ending.facts.length;
     this.list.hidden = !ending.together || ending.dropped;
@@ -371,6 +441,18 @@ export class WorldOver implements EndScreen {
     this.frame(this.ended());
   }
 
+  /** So long the number counts up. */
+  private get counts(): number {
+    const { title = "" } = this.ending ?? {};
+    return typeof title === "number" ? Math.min(700, 200 + title * 4) : 0;
+  }
+  /** Better than ever, or the first place: when the number is there and the board has said so. Null: nothing like that. */
+  honour(at: { ms: number; full: number } | null): Honour | null {
+    const level = this.ending?.honour;
+    if (!at || !level || this.root.hidden) return null;
+    return { level, ms: at.full ? at.ms - Math.min(at.full, NUMBER_MS) - this.counts - this.climb.ms : 0 };
+  }
+
   /** The number comes when the picture is complete, but nobody waits long for it, and counts up quickly. */
   frame(at: { ms: number; full: number } | null): void {
     const { ending } = this;
@@ -378,8 +460,16 @@ export class WorldOver implements EndScreen {
     const since = at ? at.ms - Math.min(at.full, NUMBER_MS) : 0;
     this.root.classList.toggle("is-ready", !!at && (at.ms > BUTTONS_MS || since >= 0));
     this.root.classList.toggle("is-on", since >= 0);
+    const counts = this.counts;
+    // Whoever does not want to see things move has all of it at once.
+    this.climb.frame(at && !at.full ? 1e6 : since - counts);
+    const honour = this.honour(at);
+    const hit = !!honour && honour.ms >= 0;
+    this.root.classList.toggle("is-hit", hit);
+    if (hit && !this.rang && honour.ms < 1500) this.sounds(honour.level, true);
+    this.rang ||= hit;
     if (typeof ending.title !== "number") return;
-    const p = Math.min(1, Math.max(0, since / Math.min(700, 200 + ending.title * 4)));
+    const p = Math.min(1, Math.max(0, since / counts));
     const shown = Math.round(ending.title * (1 - (1 - p) ** 3)).toLocaleString();
     if (this.title.textContent !== shown) this.title.textContent = shown;
   }
@@ -392,7 +482,8 @@ export class WorldOver implements EndScreen {
   }
   leave(): void {
     this.root.hidden = true;
-    this.root.classList.remove("is-off", "is-on", "is-ready");
+    this.root.classList.remove("is-off", "is-on", "is-ready", "is-hit");
+    this.climb.set(undefined);
     this.ending = null;
     this.foot.replaceChildren();
   }

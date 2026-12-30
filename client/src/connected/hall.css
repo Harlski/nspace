@@ -116,6 +116,7 @@ html.nspace-mobile-portrait button.cwx-demo { height: clamp(100px, calc(var(--gw
 .cwx-alone { position: absolute; z-index: 37; inset: 0; pointer-events: none; font-family: inherit; }
 .cwx-alone[hidden] { display: none; }
 .cwx-alone > .cww-exit { pointer-events: auto; }
+.cwx-alone.is-leaving > :not(.cwx-veil) { visibility: hidden; }
 .cwx-veil { position: absolute; inset: 0; background: linear-gradient(#0b0f1d, #1e1740); }
 .cwx-veil.is-gone { opacity: 0; transition: opacity .3s; }
 
@@ -205,6 +206,11 @@ html.nspace-mobile-landscape .cwx-task { flex-direction: column; align-items: fl
   opacity: 0;
 }
 .cwx-over .cwx-facts.is-best > :first-child { color: #9df5bd; }
+/* The rows of the board after a run alone. */
+.cwx-over { --go: #ffd367; --go-ink: #2b1a5c; }
+.cwx-over .cww-climb { opacity: 0; }
+.cwx-over__head.is-on > .cww-climb { opacity: 1; transition: opacity .25s .2s; }
+html.nspace-mobile-landscape .cwx-over .cww-climb { width: 188px; margin-left: 0; --row: 27px; font-size: 13px; }
 .cwx-over__head.is-on > strong { opacity: 1; transform: none; transition: opacity .15s, transform .45s cubic-bezier(.2, 1.9, .4, 1); }
 .cwx-over__head.is-on > .cwx-facts { opacity: 1; transition: opacity .3s .45s; }
 .is-gone > :is(.cwx-over__head, .cwx-over__foot) { opacity: 0; transition: opacity .15s; }
@@ -335,8 +341,16 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 .cwx-board > li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; border-radius: 9px; }
 .cwx-board > li > i { font-style: normal; font-weight: 800; opacity: .6; }
 .cwx-board > li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cwx-board > li > b { font-weight: 900; font-variant-numeric: tabular-nums; }
+.cwx-board > li > b { font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cwx-board > li > b > small { margin-left: 8px; font-size: .82em; font-weight: 600; opacity: .8; }
 .cwx-board > .is-me { background: color-mix(in srgb, var(--ink) 15%, transparent); font-weight: 900; }
+.cwx-board > li > i > svg { display: block; width: 19px; height: 19px; margin-left: -4px; fill: currentColor; }
+/* They have just left a run that was better than ever: their row comes up from where it was. */
+.cwx-board.is-fresh > .is-me { position: relative; z-index: 1; color: var(--go-ink); background: var(--go); animation: cwx-rise calc(.5s + var(--rise) * .12s) .7s cubic-bezier(.5, 0, .2, 1) both, cwx-stamp .5s calc(1.2s + var(--rise) * .12s) both; }
+.cwx-board.is-fresh > .is-me > i { opacity: 1; }
+@keyframes cwx-rise { from { transform: translateY(calc(var(--rise) * 34px)); } }
+@keyframes cwx-stamp { 35% { scale: 1.06; } }
+@media (prefers-reduced-motion: reduce) { .cwx-board.is-fresh > .is-me { animation: none; } }
 .cwx-board > .is-apart { margin-top: 6px; }
 .cwx-board > :is(.is-none, .is-fact) { display: flex; opacity: .8; }
 .cwx-board > .is-fact { font-size: 14px; }
@@ -397,24 +411,24 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 /* The names. Each word is one, so it works in every language. */
 .cwx-lobby[data-game="color-call"] { --ground: 26, 24, 58; }
 .cwx-lobby[data-game="color-call"] .cwx-lobby__name { text-transform: uppercase; letter-spacing: -.035em; line-height: .88; }
-.cwx-lobby[data-game="crossfire"] { --ink: #eceaff; --name: #b9acff; --ground: 12, 15, 34; --go: #b3a5fa; --go-ink: #12162f; --size: 60px; }
+:is(.cwx-lobby, .cww)[data-game="crossfire"] { --ink: #eceaff; --name: #b9acff; --ground: 12, 15, 34; --go: #b3a5fa; --go-ink: #12162f; --size: 60px; }
 .cwx-lobby[data-game="crossfire"] .cwx-lobby__name { --fits: calc((var(--cwx-side) - var(--pad)) / var(--letters, 6) * 1.12); font-weight: 300; letter-spacing: .14em; text-transform: uppercase; text-shadow: 0 0 22px rgba(150, 130, 255, .55); }
-.cwx-lobby[data-game="long-run"] { --ink: #123a5a; --ground: 158, 214, 244; --go: #7fd86c; --go-ink: #0f3320; --size: 74px; }
+:is(.cwx-lobby, .cww)[data-game="long-run"] { --ink: #123a5a; --ground: 158, 214, 244; --go: #7fd86c; --go-ink: #0f3320; --size: 74px; }
 /* The day goes on above the road. */
 .cwx-lobby[data-game="long-run"][data-ink="light"] { --ink: #f0f2ff; --ground: 27, 27, 84; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name { font-style: italic; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name > span { display: block; width: max-content; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name > span:nth-of-type(2) { margin-left: .42em; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name > span:nth-of-type(3) { margin-left: .84em; }
-.cwx-lobby[data-game="vault"] { --ink: #f7ead0; --name: #ffe3a0; --ground: 34, 17, 11; --go: #ffcf5c; --go-ink: #2b150c; }
+:is(.cwx-lobby, .cww)[data-game="vault"] { --ink: #f7ead0; --name: #ffe3a0; --ground: 34, 17, 11; --go: #ffcf5c; --go-ink: #2b150c; }
 .cwx-lobby[data-game="vault"] .cwx-lobby__name { text-transform: uppercase; letter-spacing: -.03em; line-height: .9; text-shadow: 0 0 34px rgba(255, 200, 90, .4); }
-.cwx-lobby[data-game="slide"] { --ink: #1a4663; --ground: 224, 238, 245; --go: #1f6f9e; --go-ink: #fff; --size: 104px; }
+:is(.cwx-lobby, .cww)[data-game="slide"] { --ink: #1a4663; --ground: 224, 238, 245; --go: #1f6f9e; --go-ink: #fff; --size: 104px; }
 .cwx-lobby[data-game="slide"] .cwx-lobby__name { letter-spacing: .01em; text-transform: lowercase; }
-.cwx-lobby[data-game="hidden-path"] { --ink: #e8f6f2; --ground: 24, 50, 60; --go: #f2c56b; --go-ink: #22313a; --size: 66px; }
+:is(.cwx-lobby, .cww)[data-game="hidden-path"] { --ink: #e8f6f2; --ground: 24, 50, 60; --go: #f2c56b; --go-ink: #22313a; --size: 66px; }
 .cwx-lobby[data-game="hidden-path"] .cwx-lobby__name { --fits: calc((var(--cwx-side) - var(--pad)) / var(--letters, 6) * 1.25); font-weight: 300; letter-spacing: .08em; line-height: 1.05; }
-.cwx-lobby[data-game="paint-rush"] { --ink: #2f2d3d; --ground: 239, 233, 223; --go: #f76592; --go-ink: #241f33; --size: 88px; }
+:is(.cwx-lobby, .cww)[data-game="paint-rush"] { --ink: #2f2d3d; --ground: 239, 233, 223; --go: #f76592; --go-ink: #241f33; --size: 88px; }
 .cwx-lobby[data-game="paint-rush"] .cwx-lobby__name { transform: rotate(-3deg); transform-origin: 0 100%; background: linear-gradient(#f76592, #f76592) 0 96% / 74% .16em no-repeat; }
-.cwx-lobby[data-game="blend-in"] { --ink: #232a44; --ground: 236, 212, 170; --go: #b8321c; --go-ink: #fff; --size: 80px; }
+:is(.cwx-lobby, .cww)[data-game="blend-in"] { --ink: #232a44; --ground: 236, 212, 170; --go: #b8321c; --go-ink: #fff; --size: 80px; }
 .cwx-lobby[data-game="blend-in"] .cwx-lobby__name { font-weight: 600; letter-spacing: 0; }
 
 /* A low window: the name makes room, so that nothing is cut off below. */

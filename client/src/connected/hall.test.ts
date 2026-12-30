@@ -14,6 +14,8 @@ import { LOBBY_AREA, createHall } from "./hall.js";
 import { GAMES } from "./hallGames.js";
 import { SIDE, STAND, cracked, halfOf } from "./hallColorCall.js";
 import { endingOf } from "./hallOver.js";
+import { howTo } from "./hallInfo.js";
+import { worthText } from "./hallWorth.js";
 import { COLORS } from "./hallColorCallDraw.js";
 import { EXPERIENCE_HALL_ROOM_ID, GAME_COLORS, HALL_CHEERS, HALL_MODES, isHallRunRoom, type HallCard, type HallInvite, type HallLobby, type HallMessage, type HallResultRow, type HallRun } from "./hallTypes.js";
 
@@ -681,6 +683,40 @@ describe("a run", () => {
     press("leave");
     expect(sent.at(-1)).toMatchObject({ op: "leave" });
     expect(host.outOf).toHaveBeenCalledWith(DOOR, null);
+  });
+
+  it("shows on the title what a run was worth that they left, and a second press is not one more step back", () => {
+    const { ui, get, games, goTo, press, sent, text } = setup();
+    games();
+    goTo("xp-1");
+    const board = (points: number): Record<string, unknown> => ({ kind: "boards", game: "color-call", boards: { alone: [{ name: "Ada", points, me: true }, { name: "Bob", points: 90, me: false }].sort((a, b) => b.points - a.points), daily: [], together: [], yesterday: null } });
+    const leaves = (points: number): string[] => {
+      get({ kind: "run", run: run({ mode: "alone", beat: { own: 10, top: 90 }, players: [{ address: "ADA", name: "Ada", me: true, out: false, points, gained: 0 }] }) });
+      ui.frame(0);
+      const before = sent.length;
+      press("leave");
+      press("leave");
+      expect(sent.slice(before).filter((m) => (m as { op: string }).op === "choose").length).toBe(1);
+      goTo("xp-2");
+      get(board(Math.max(10, points)));
+      get(lobby());
+      get({ kind: "run", run: bare() });
+      ui.frame(0);
+      return [document.querySelector(".cwx-board")!.className, text(".cwx-board > li").split("|")[0]!, String(document.querySelectorAll(".cwx-board .is-me svg").length)];
+    };
+    expect(leaves(8)).toEqual(["cwx-board", "1Bob90", "0"]);
+    expect(leaves(95)).toEqual(["cwx-board is-fresh", "Ada95", "1"]);
+  });
+
+  it("counts rooms and moves on the layout of the day of Slide, and points everywhere else", () => {
+    const of = (more: Partial<HallResultRow>, mode: HallRun["mode"] = "daily") => endingOf(run({ game: "slide", mode, phase: "over", results: { ...results, record: mode === "alone", standing: { points: 7, moves: 41, place: 1, of: 3 }, climb: { from: null, rows: [{ name: "Ada", points: 7, moves: 41, place: 1, me: true }] }, rows: [row("ADA", { points: 7, steps: 7, ...more })] } }));
+    const day = of({ moves: 41 });
+    expect([day.title, day.unit, day.honour, day.facts]).toEqual([7, 'hall.unit.rooms {"n":7}', 2, ["hall.over.firstToday", 'hall.moves {"n":41}']]);
+    expect(day.said).toContain('hall.rooms {"n":7}');
+    expect([of({}, "alone").unit, of({}, "alone").facts]).toEqual([undefined, ["hall.over.first", 'hall.stage.room {"n":8}']]);
+    expect([worthText({ points: 1310 }), worthText({ points: 7, moves: 41 })]).toEqual([(1310).toLocaleString(), 'hall.rooms {"n":7} · hall.moves {"n":41}']);
+    expect(howTo("slide", "daily", false).textContent).toContain("hall.how.slide.daily.3");
+    expect(howTo("slide", "alone", false).textContent).toContain("hall.how.slide.3");
   });
 
   it("leads from the results back to the lobby, also after a run alone", () => {

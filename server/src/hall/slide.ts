@@ -1,8 +1,9 @@
 /**
  * Slide: on ice there is no stopping, and the way out of a room has to be seen before the first push. There is
  * all the time in the world for that. Alone, every push costs a crystal, and a room solved well leaves some over
- * for the next ones. In the five rooms of the day the fewest pushes count, and with others it is who gets furthest
- * in the time there is: there every room counts the same, and the first one in it is ahead.
+ * for the next ones. On the layout of the day and with others there is a clock instead, and pushes cost nothing: it
+ * is who gets furthest in the time there is. Of two who got equally far, the one with fewer pushes is ahead on the
+ * board of the day, and with others the one who was there first.
  */
 import { NOWHERE_LAYOUT } from "./crossfire.js";
 import type { GameMaker, GameSetup } from "./game.js";
@@ -14,14 +15,13 @@ import { World, type Person } from "./world.js";
 
 /** Pushes to spare in the beginning. */
 const SPARE = 4;
-export const DAILY_ROOMS = 5;
-const TOGETHER_MS = 90_000;
+/** With a clock. */
+export const TIME_MS = 90_000;
 /** The fewest pushes it takes, room by room, with a rest now and then. */
 const PUSHES = [2, 3, 3, 4, 5, 4, 6, 7, 5, 8] as const;
 const wantedIn = (n: number): number => PUSHES[n] ?? (n % 3 === 2 ? 6 : 8);
 /** With the fewest pushes it is worth half as much again. */
 export const roomPoints = (pushes: number, best: boolean): number => (40 + 20 * pushes) * (best ? 1.5 : 1);
-export const DAILY_POINTS = 200;
 export const TOGETHER_POINTS = 100;
 /** The fewest pushes from here out of the room, for every place where somebody can come to rest. Null when some of them have no way out. */
 export function solve(room: IceRoom): { pushes: number; places: number } | null {
@@ -106,7 +106,6 @@ class Slide extends World {
 
   protected hopTo(p: Person, from: Tile, dir: Dir): (Tile & { ms: number }) | null {
     const s = this.sliders.get(p.address)!;
-    if (this.setup.daily && s.ahead >= DAILY_ROOMS) return null;
     const to = slide(this.open, from, dir);
     if (!to.tiles || (this.melts && s.ice <= 0)) return null;
     s.pushes[s.ahead]!++;
@@ -120,8 +119,13 @@ class Slide extends World {
     return { x: to.x, z: to.z, ms: slideMs(to.tiles) };
   }
 
+  /** Without a clock, every push costs a crystal. */
   private get melts(): boolean {
     return !this.together && !this.setup.daily;
+  }
+  /** Of the day: all pushes in these rooms. */
+  private pushesOf(s: Slider, rooms = Infinity): number {
+    return s.pushes.slice(0, rooms).reduce((a, b) => a + b, 0);
   }
 
   protected prepare(): void {
@@ -130,7 +134,6 @@ class Slide extends World {
 
   protected landed(p: Person, _on: Tile, at: number): void {
     const s = this.sliders.get(p.address)!;
-    if (this.setup.daily && s.room >= DAILY_ROOMS) return this.end();
     // The last push is played to its end: it may lead out.
     if (this.melts && s.ice <= 0 && p.track.landsAt <= at) this.beat(p, at);
   }
@@ -147,14 +150,16 @@ class Slide extends World {
       s.room++;
       s.since = gate.at;
       p.steps = s.room;
-      this.gain(p, this.together ? TOGETHER_POINTS : this.setup.daily ? Math.round((DAILY_POINTS * room.pushes) / Math.max(room.pushes, used)) : roomPoints(room.pushes, used <= room.pushes));
+      this.gain(p, this.together ? TOGETHER_POINTS : this.setup.daily ? 1 : roomPoints(room.pushes, used <= room.pushes));
       this.say();
     }
-    if (this.together && t >= TOGETHER_MS) this.end();
+    if (!this.melts && t >= TIME_MS) this.end();
   }
 
-  protected farOf(p: Person): number {
-    return this.setup.daily ? Math.min(p.steps, DAILY_ROOMS - 1) : p.steps;
+  /** What it took them in the room that they did not get out of does not count against them. */
+  protected movesOf(p: Person): number | undefined {
+    const s = this.sliders.get(p.address)!;
+    return this.setup.daily ? this.pushesOf(s, s.room) : undefined;
   }
   protected rank(p: Person): number[] {
     return [p.points, -this.sliders.get(p.address)!.since];
@@ -165,9 +170,8 @@ class Slide extends World {
     const from = Math.max(0, Math.min(...at) - 1);
     return {
       rooms: this.rooms.filter((r) => r.n >= from && r.n <= Math.max(...at) + 2),
-      sliders: [...this.sliders].map(([a, s]) => ({ a, room: s.room, pushes: s.pushes[s.ahead], ice: this.melts ? s.ice : -1 })),
-      of: this.setup.daily ? DAILY_ROOMS : 0,
-      ends: this.together ? TOGETHER_MS : 0,
+      sliders: [...this.sliders].map(([a, s]) => ({ a, room: s.room, pushes: s.pushes[s.ahead], ice: this.melts ? s.ice : -1, ...(this.setup.daily ? { moves: this.pushesOf(s) } : {}) })),
+      ends: this.melts ? 0 : TIME_MS,
     };
   }
 

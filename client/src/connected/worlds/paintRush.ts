@@ -928,7 +928,6 @@ class PaintRush extends WorldGame<View> {
     this.ear.air(500, 1800, { a: 200, d: 700, g: 0.12 });
     this.ear.wood(293.7, { g: 0.2, in: 1700 * this.hurry });
     this.ear.playback(10, 120);
-    if (this.run.results?.record) this.ear.chord({ in: 2000 * this.hurry });
   }
 }
 

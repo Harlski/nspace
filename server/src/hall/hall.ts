@@ -22,9 +22,9 @@ import { paintRush } from "./paintRush.js";
 import { EXPERIENCE_HALL_ROOM_ID, HALL_DOORWAYS, hallRunRoomId, hallWith, isHallRunRoomId, lobbyFloor, standOf, type HallLayout, type Tile } from "./rooms.js";
 import { LEFT, SKIP, type Act, type Own, type State } from "./shared/news.js";
 import { slideGame } from "./slide.js";
-import { HallStore, type Standing } from "./store.js";
+import { HallStore, NAMED_PLACES, type Around, type BoardRow, type Standing } from "./store.js";
 import { vault } from "./vault.js";
-import { HALL_CHEERS, type HallCard, type HallFace, type HallInvite, type HallLive, type HallLobby, type HallMessage, type HallMode, type HallNote, type HallRow, type HallRun } from "./wire.js";
+import { HALL_CHEERS, type HallBeat, type HallCard, type HallFace, type HallInvite, type HallLive, type HallLobby, type HallMessage, type HallMode, type HallNote, type HallRow, type HallRun } from "./wire.js";
 
 export type { HallMessage } from "./wire.js";
 
@@ -143,7 +143,9 @@ type Run = {
   /** Also of people who left since. */
   names: Map<string, string>;
   /** What the results say to each player. */
-  ends: Map<string, { record: boolean; standing: Standing }>;
+  ends: Map<string, { record: boolean; standing: Standing; climb?: { of: string; from: number | null; rows: Around } }>;
+  /** Alone: what there is to beat. */
+  beat: HallBeat | null;
   /** Points that the banners know of. */
   points: Map<string, number>;
   /** Whoever wants to go again first invites the others. */
@@ -905,7 +907,7 @@ export class ExperienceHall {
       id: this.nextId++, info, mode, guests, day, roomId, lobby, phase: "gather", phaseEndsAt: now + GATHER_MS, game,
       members: new Map(players.map((address) => [address, { address, ready: seen(address), away: null }])), watchers: new Set(),
       names: new Map(players.map((address) => [address, this.host.name(address)])),
-      ends: new Map(), points: new Map(), next: null, told: 0, sentAt: now,
+      ends: new Map(), beat: this.toBeat(info, mode, day, players[0]!), points: new Map(), next: null, told: 0, sentAt: now,
     };
     this.runs.add(run);
     if (lobby) lobby.floor = run;
@@ -950,15 +952,29 @@ export class ExperienceHall {
     run.mode = mode;
     run.day = utcDay(this.host.now());
     run.ends.clear();
+    run.beat = this.toBeat(run.info, mode, run.day, address);
     run.points.clear();
     this.host.paint(run.roomId, MAKERS[run.info.id].layout(false).floor);
     run.game = this.game(run.info, mode, run.day, run.roomId, [address], null);
     this.host.put(run.roomId, address, run.game.spot(address));
   }
 
+  /** Their own best in runs like this one. A guest has only what their page says. */
+  private bestOf(info: HallGameInfo, address: string): number | null {
+    return isGuest(address) ? (this.guestBests.get(`${info.id}:${address}`) ?? null) : (this.store.bestOf(info.id, compact(address))?.points ?? null);
+  }
+  private toBeat(info: HallGameInfo, mode: HallMode, day: string, address: string): HallBeat | null {
+    if (mode === "together") return null;
+    // Without the board nobody plays any less.
+    return this.safely("what there is to beat", undefined, null, () => {
+      const [first] = isGuest(address) ? [] : mode === "daily" ? this.store.dailyTop(info.id, day, 1) : this.store.bestTop(info.id, 1);
+      return { own: mode === "daily" ? null : this.bestOf(info, address), top: first?.points ?? null };
+    });
+  }
+
   private game(info: HallGameInfo, mode: HallMode, day: string, roomId: string, players: readonly string[], lobby: Lobby | null): HallGame {
     const [first] = players;
-    const best = mode === "together" ? null : isGuest(first!) ? (this.guestBests.get(`${info.id}:${first}`) ?? null) : (this.store.bestOf(info.id, compact(first!))?.points ?? null);
+    const best = mode === "together" ? null : this.bestOf(info, first!);
     return MAKERS[info.id].create({
       seed: mode === "daily" ? `${info.id}:${this.store.daySeed(day, this.host.key())}` : this.host.key(),
       together: mode === "together",
@@ -1042,9 +1058,9 @@ export class ExperienceHall {
     const counts = run.mode !== "together" || results.filter((r) => !isGuest(r.address)).length > 1;
     for (const r of results) {
       const wallet = compact(r.address);
-      const end = { record: false, standing: null as Standing };
+      const end: NonNullable<ReturnType<Run["ends"]["get"]>> = { record: false, standing: null };
       run.ends.set(r.address, end);
-      this.host.log(r.address, "end", { game: info.id, mode: run.mode, place: r.place, points: r.points, left: r.left });
+      this.host.log(r.address, "end", { game: info.id, mode: run.mode, place: r.place, points: r.points, ...(r.moves === undefined ? {} : { moves: r.moves }), left: r.left });
       if (isGuest(r.address)) {
         // Theirs is kept on their own page.
         const key = `${info.id}:${r.address}`;
@@ -1058,11 +1074,16 @@ export class ExperienceHall {
           this.store.addGame(info.id, wallet, r.place === 1, now);
           end.standing = this.store.winsOf(info.id, wallet);
         } else if (run.mode === "daily") {
-          this.store.addDaily(info.id, run.day, wallet, r.points, now);
+          this.store.addDaily(info.id, run.day, wallet, r.points, now, r.moves);
           end.standing = this.store.dailyOf(info.id, run.day, wallet);
+          const { place = Infinity } = end.standing ?? {};
+          if (place <= NAMED_PLACES) end.climb = { of: wallet, from: null, rows: this.store.dailyAround(info.id, run.day, place) };
         } else {
+          const before = this.store.bestOf(info.id, wallet);
           end.record = this.store.addBest(info.id, wallet, r.points, now);
           end.standing = this.store.bestOf(info.id, wallet);
+          const { place = Infinity } = end.standing ?? {};
+          if (end.record && place <= NAMED_PLACES) end.climb = { of: wallet, from: before?.place ?? null, rows: this.store.bestAround(info.id, place) };
         }
       });
     }
@@ -1163,6 +1184,7 @@ export class ExperienceHall {
       players: run.game.standing().flatMap((p) => (run.members.has(p.address) || run.phase === "over" ? [{ ...p, ...who(p.address) }] : [])),
       // Whoever watches is told what everybody sees, and nothing that only one player knows.
       view: run.game.view(watching ? null : address, now),
+      ...(run.beat ? { beat: run.beat } : {}),
       ...(door ? { door } : {}),
       ...(watching ? { watching: true } : {}),
       ...(over
@@ -1170,6 +1192,8 @@ export class ExperienceHall {
             results: {
               dropped: over.dropped, trail: over.trail, record: end?.record ?? false, standing: end?.standing ?? null,
               rows: over.results.map((r) => ({ ...r, ...who(r.address) })),
+              // The others on the board did not play here: a recording does not say who they are.
+              ...(end?.climb ? { climb: { from: end.climb.from, rows: end.climb.rows.map(({ wallet, ...row }) => ({ ...row, name: address === null ? "" : this.host.name(wallet), me: wallet === end.climb!.of })) } } : {}),
             },
           }
         : {}),
@@ -1201,11 +1225,12 @@ export class ExperienceHall {
         if (!this.host.open(address, g.id)) return [];
         if (guest) return [{ ...live[i]!, min: g.min, max: g.max, best: null, today: null, wins: null, dailyDone: false, leader: null }];
         const [leader] = this.store.dailyTop(g.id, day, 1);
+        const shown = ({ wallet, ...row }: BoardRow): { name: string } & Omit<BoardRow, "wallet"> => ({ name: this.host.name(wallet), ...row });
         return [{
           ...live[i]!, min: g.min, max: g.max,
           best: this.store.bestOf(g.id, wallet), today: this.store.dailyOf(g.id, day, wallet), wins: this.store.winsOf(g.id, wallet),
           dailyDone: this.store.playedDaily(g.id, day, wallet),
-          leader: leader ? { name: this.host.name(leader.wallet), points: leader.points } : null,
+          leader: leader ? shown(leader) : null,
         }];
       }),
     });
@@ -1214,7 +1239,7 @@ export class ExperienceHall {
   private sendBoards(address: string, game: HallGameId): void {
     const now = this.host.now();
     const me = compact(address);
-    const row = ({ wallet, points }: { wallet: string; points: number }): HallRow => ({ name: this.host.name(wallet), points, me: wallet === me });
+    const row = ({ wallet, ...result }: BoardRow): HallRow => ({ name: this.host.name(wallet), ...result, me: wallet === me });
     const [first] = this.store.dailyTop(game, utcDay(now - DAY_MS), 1);
     this.host.send(address, {
       type: "hall", kind: "boards", game,

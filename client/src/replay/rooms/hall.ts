@@ -287,7 +287,7 @@ export class HallPart implements RoomPart {
         ...run.view, ...own?.view,
         ...(told && { who: ((own?.view as typeof told | undefined)?.who ?? told.who).map((w) => ({ ...w, next: this.lines.next(i, w.a, w.h) })) }),
       },
-      ...(run.results ? { results: { ...run.results, ...(own?.standing ? { standing: own.standing as typeof run.results.standing } : {}), rows: run.results.rows.map((p) => who(p)) } } : {}),
+      ...(run.results ? { results: { ...run.results, ...(own?.standing ? { standing: own.standing as typeof run.results.standing } : {}), rows: run.results.rows.map((p) => who(p)), ...(run.results.climb ? { climb: { ...run.results.climb, rows: run.results.climb.rows.map((r) => (r.me ? { ...r, name: nameOf(run.players[0]?.address ?? "") } : r)) } } : {}) } } : {}),
     };
   }
 

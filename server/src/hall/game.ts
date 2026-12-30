@@ -36,6 +36,8 @@ export type GameResult = {
   /** 1 for whoever won. The same place for people who went out together. */
   place: number;
   points: number;
+  /** Where the points are rooms: with fewer of these, one of two equal results is ahead. */
+  moves?: number;
   left: boolean;
   /** How far they got, counted along `trail`. */
   steps: number;

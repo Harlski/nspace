@@ -775,10 +775,6 @@ class Vault extends WorldGame<View> {
     for (const m of this.many) m.done();
     const wide = n > 1 ? n * 0.8 + 0.3 : 1.9;
     this.look({ minX: mid.x - wide, maxX: mid.x + wide, minZ: mid.z - 0.8, maxZ: mid.z + 1.6, minY: 0, maxY: 2.2 }, up > 0 && up < 1 ? 160 : 260, { pitch: mix(0.94, 0.3, up), yaw: mix(0.26, 0.12, up) });
-    if (ms > this.endMs(end) * this.hurry && !this.rang.has("end")) {
-      this.rang.add("end");
-      if (this.run.results?.record) this.ear.chord();
-    }
   }
 
   /** Gems fall one after the other, and lie in a heap around the plinth. */

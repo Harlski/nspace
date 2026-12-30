@@ -3,10 +3,11 @@
  * server has heard of them, the others a moment later, and the end, which each game draws in its own world.
  */
 import type { HallRun } from "../hallTypes.js";
-import type { Ear } from "./ear.js";
+import { A5, D6, type Ear } from "./ear.js";
 import type { Box, Insets, Stage } from "./stage.js";
 import type { Steer } from "./steer.js";
 import type { Meters } from "../hallMeter.js";
+import { Glory, type Honour } from "./glory.js";
 import { Goal } from "./goal.js";
 import { Bits, Figure, Moth, clamp, part } from "./things.js";
 import { Track, WAYS, isDir, unpackHops, wayTo, type Dir, type Hop, type Tile } from "./shared/hops.js";
@@ -19,6 +20,7 @@ export type Told = {
 };
 
 export type WorldKit = {
+  game: string;
   stage: Stage;
   ear: Ear;
   steer: Steer;
@@ -58,6 +60,9 @@ export abstract class WorldGame<V extends Told = Told> {
   protected readonly bits: Bits;
   private readonly moth: Moth;
   private readonly aim: Goal;
+  private readonly glory: Glory;
+  /** Better than ever, or the best of all: the shell says so (`shell.ts`). */
+  honour: Honour | null = null;
   protected run!: HallRun;
   protected v!: V;
   /** ms since the run began, as this player sees it. Below 0 before that. */
@@ -86,6 +91,7 @@ export abstract class WorldGame<V extends Told = Told> {
     this.bits = new Bits(this.stage);
     this.moth = new Moth(this.stage.scene);
     this.aim = new Goal(this.stage.scene);
+    this.glory = new Glory(this.stage, kit.game);
   }
 
   /* ---------------- what each game says ---------------- */
@@ -321,6 +327,15 @@ export abstract class WorldGame<V extends Told = Told> {
     if (this.endedAt !== null) this.finale((this.run.view as unknown as { end?: unknown }).end, this.endFor(now));
     this.bits.frame(now, this.dt);
     this.stage.sky.frame(this.dt, 700);
+    this.glory.frame(this.honour);
+  }
+
+  /** In the middle of a run: they have just got past their own best (1), or past everybody (2). Nothing stops for it. */
+  gotAhead(level: 1 | 2): void {
+    const { x, y, z } = this.figures.get(this.me)?.at ?? { ...this.track.last, y: 0 };
+    this.bits.burst({ x, y: y + 0.3, z, n: level === 2 ? 46 : 24, color: [0xffffff, 0xffd45e, 0xffb02e], speed: level === 2 ? 3.4 : 2.4, up: level === 2 ? 5 : 3.8, ms: 1000, size: 0.12 }, this.now);
+    if (level === 2) this.ear.chord({ g: 0.08 });
+    else for (const [i, f] of [A5, D6].entries()) this.ear.bell(f, { g: 0.11, d: 500, in: i * 90 });
   }
 
   /** In a recording time jumps, and then stands still: all that moves softly has to be where it comes to rest. */
@@ -422,7 +437,9 @@ export abstract class WorldGame<V extends Told = Told> {
     const { w, h } = this.stage;
     if (this.endedAt === null) return { top: h > w ? 100 : h < 480 ? 38 : 60, right: 12, bottom: 18, left: 12 };
     if (h < 480 && w > h) return { top: 14, right: 20, bottom: 14, left: w * 0.4 };
-    return { top: h * 0.22, right: w * 0.05, bottom: h * 0.17, left: w * 0.05 };
+    // The rows of the board stand below the number.
+    const rows = this.run.results?.climb?.rows.length ?? 0;
+    return { top: h * 0.22 + (rows ? rows * 32 + 8 : 0), right: w * 0.05, bottom: h * 0.17, left: w * 0.05 };
   }
 
   /** Something else than a hop, that counts at the moment it was done. */

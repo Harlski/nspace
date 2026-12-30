@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-31",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.18.2",
+      "line": ""
+    },
+    {
+      "file": "first-place.webp",
+      "title": "First place!",
+      "line": "Every game celebrates it"
+    },
+    {
+      "file": "gold-points.webp",
+      "title": "Gold points",
+      "line": "And a crown when you are ahead"
+    },
+    {
+      "file": "slide-daily.webp",
+      "title": "Slide every day",
+      "line": "As many rooms as you can"
+    },
+    {
+      "file": "way-back.webp",
+      "title": "The way back",
+      "line": "One tap, and you are at the title"
+    }
+  ]
+}

@@ -840,10 +840,6 @@ class BlendIn extends WorldGame<View> {
     const box = { minX: -1, maxX: SQUARE, minZ: -1.3, maxZ: SQUARE, minY: 0, maxY: 0.8 };
     const over = easeBoth(this.step(ms, 250, 1300));
     this.look(box, 420, { pitch: mix(0.94, 0.8, over), yaw: mix(this.stage.tall ? 0.09 : 0.26, 0.12, over) });
-    if (ms > this.endMs(end) * this.hurry && !this.heard.has("best")) {
-      this.heard.add("best");
-      if (this.run.results?.record) this.ear.chord();
-    }
   }
 
   private lamps(): void {

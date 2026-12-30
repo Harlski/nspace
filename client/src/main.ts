@@ -6678,7 +6678,8 @@ export function startGame(
         normalizeRoomId(game.getRoomId()) !== normalizeRoomId(msg.roomId)
       ) {
         portalOpenedAt = performance.now();
-        portalSkipsMin = false;
+        // Behind the world of a game nobody sees it.
+        portalSkipsMin = connected?.hidesRoom() ?? false;
         game.setRoomChangePending(true);
       }
       // Behind a cover the room changes once nothing can be seen.

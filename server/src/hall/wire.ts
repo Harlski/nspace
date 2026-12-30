@@ -30,10 +30,11 @@ export type HallCard = HallLive & {
   /** The run of today is used up. */
   dailyDone: boolean;
   /** First on the layout of the day so far. */
-  leader: { name: string; points: number } | null;
+  leader: { name: string; points: number; moves?: number } | null;
 };
 
-export type HallRow = { name: string; points: number; me: boolean };
+/** `moves`: the points are rooms, and with fewer moves one of two equal results is ahead (Slide, the layout of the day). */
+export type HallRow = { name: string; points: number; moves?: number; me: boolean };
 export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null };
 
 export type HallFace = { address: string; name: string };
@@ -66,7 +67,12 @@ export type HallLobby = {
 
 export type HallPlayer = { address: string; name: string; me: boolean; out: boolean; points: number; gained: number };
 /** `steps`: how much of `trail` they got past. `tile`: the color they went down with. */
-export type HallResultRow = { address: string; name: string; place: number; points: number; left: boolean; me: boolean; steps: number; tile: number | null };
+export type HallResultRow = { address: string; name: string; place: number; points: number; moves?: number; left: boolean; me: boolean; steps: number; tile: number | null };
+
+/** `own`: the best of this player so far. Null: there is nothing to beat, or guests, who are on no board. */
+export type HallBeat = { own: number | null; top: number | null };
+/** Up on the board. `from`: the place before, null without one. `rows`: whoever stands around them now, this player among them. */
+export type HallClimb = { from: number | null; rows: Array<HallRow & { place: number }> };
 
 export type HallRun = {
   id: number;
@@ -82,6 +88,8 @@ export type HallRun = {
   leftMs: number;
   players: HallPlayer[];
   view: HallView;
+  /** Alone: the points to beat, as they were when it began. `top`: the first on the board of this run. */
+  beat?: HallBeat;
   results?: {
     rows: HallResultRow[];
     /** A color for every step that somebody got past. */
@@ -92,6 +100,8 @@ export type HallRun = {
     record: boolean;
     /** On the board that this run counts for. */
     standing: Standing;
+    /** Only when this run moved them on it, to a place that is worth a word. */
+    climb?: HallClimb;
   };
 };
 
