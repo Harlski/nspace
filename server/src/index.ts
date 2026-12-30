@@ -122,6 +122,7 @@ import {
   rememberEveryPlace,
   placeOfGuest,
   resolveResumeLogin,
+  startRoom,
   setDirectInvitePublicBaseUrl,
   liveRoomIds,
   snapshotChatHistoryForWallet,
@@ -5047,8 +5048,9 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
   const targetIsPlaySpace = isInviteLobbyRoomId(normalizeRoomId(roomIdParam));
   if (resumeSession && !streamRequested && !targetIsPlaySpace) {
     const resolved = resolveResumeLogin(address);
-    roomId = resolved.roomId;
-    spawnHint = resolved.fresh ? undefined : { x: resolved.spawn.x, z: resolved.spawn.z };
+    const chosen = guestId === undefined ? startRoom(url.searchParams.get("start"), resolved.roomId, address) : null;
+    roomId = chosen ?? resolved.roomId;
+    spawnHint = chosen || resolved.fresh ? undefined : { x: resolved.spawn.x, z: resolved.spawn.z };
     explorationDoorSpawn = false;
   }
   // guests: they have just signed in, and stay in the room.

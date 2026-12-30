@@ -68,6 +68,30 @@ describe("a login that runs out while the login card is open", () => {
   });
 });
 
+describe("where to begin", () => {
+  it("can be chosen once it is known that the Arcade is open, and shows what they chose before", () => {
+    document.body.innerHTML = `<div id="app"></div>`;
+    let offer: ((from: "hub" | "arcade") => void) | null = null;
+    const onStart = vi.fn();
+    const unmount = mountMainMenu({
+      app: document.getElementById("app")!, devBypass: false, onStart, canOfferStart: (show) => (offer = show),
+      cachedSessions: [{ address: WALLET, token: tokenUntil(Date.now() + HOUR), updatedAt: 1, expiresAtMs: Date.now() + HOUR, isExpired: false }],
+      onPicked: () => {}, onReconnect: () => {}, onLoggedIn: () => {}, onLogout: () => {},
+    });
+    const row = document.querySelector<HTMLElement>("#main-menu-start")!;
+    const chosen = (): string | null | undefined => row.querySelector('[aria-checked="true"]')?.textContent;
+    expect(row.hidden).toBe(true);
+    offer!("arcade");
+    expect([row.hidden, chosen(), onStart.mock.calls.length]).toEqual([false, "Arcade", 0]);
+    row.querySelector<HTMLButtonElement>('[data-place="hub"]')!.click();
+    row.querySelector<HTMLButtonElement>('[data-place="hub"]')!.click();
+    expect([chosen(), onStart.mock.calls]).toEqual(["Hub", [["hub"]]]);
+    row.querySelector<HTMLButtonElement>('[data-place="hub"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect([chosen(), onStart.mock.lastCall]).toEqual(["Arcade", ["arcade"]]);
+    unmount();
+  });
+});
+
 describe("somebody with several accounts", () => {
   const OTHER = "NQ07 0000 0000 0000 0000 0000 0000 0000 0001";
   it("is greeted as the one they used last, and enters as the one they pick", () => {

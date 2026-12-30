@@ -62,7 +62,7 @@ html.nspace-mobile-portrait .game-world__safe {
   pointer-events: none;
   will-change: transform, opacity;
 }
-.game-world[data-curtain="open"] .game-world__hex {
+.game-world:is([data-curtain="open"], [data-curtain="shut"], [data-curtain="lands"], [data-curtain="through"]) .game-world__hex {
   display: none;
 }
 /* Around the hexagon while the room is not there yet. */
@@ -76,38 +76,55 @@ html.nspace-mobile-portrait .game-world__safe {
 .game-world[data-curtain="away"] .game-world__behind {
   transition: opacity 0.24s;
 }
-/* The name of the game, until it is there itself. */
-.game-world__curtain {
+/* The way there, until the game is there itself (passage.ts). */
+.game-world__passage {
   position: absolute;
   inset: 0;
   z-index: 3;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 10px;
-  background: radial-gradient(circle, #2b2f6b 0, #14163a 40%, #070817 72%);
-  transition: opacity 0.2s, visibility 0s 0.2s;
+  overflow: hidden;
+  background: #0b0d22;
 }
-.game-world__curtain.is-gone {
+.game-world__passage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* As large as it is drawn at most, so that it stays sharp. */
+.game-world__you {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 160px;
+  height: 160px;
+  pointer-events: none;
+  will-change: transform;
+}
+.game-world__where {
+  position: absolute;
+  inset: calc(46% + 104px) 20px auto;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  text-align: center;
+  text-shadow: 0 1px 10px rgba(6, 8, 24, 0.7);
   opacity: 0;
-  visibility: hidden;
+  transition: opacity 0.25s;
+}
+.game-world__where.is-on {
+  opacity: 1;
+}
+/* The world comes up under them. */
+.game-world__passage.is-landing {
+  background: none;
   pointer-events: none;
 }
-.game-world__icon,
-.game-world__where {
-  position: relative;
+.game-world__passage.is-landing canvas {
+  opacity: 0;
+  transition: opacity 0.26s;
 }
-.game-world__icon {
-  font-size: 64px;
-  line-height: 1;
-  filter: drop-shadow(0 0 26px rgba(160, 170, 255, 0.65));
-  animation: game-world-float 1.6s ease-in-out infinite alternate;
-}
-.game-world__where {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+.game-world__passage.is-over {
+  display: none;
 }
 /* Taps go to Space from the first moment it is in view. */
 .game-world[data-curtain="away"] {
@@ -115,11 +132,6 @@ html.nspace-mobile-portrait .game-world__safe {
 }
 .game-world[data-curtain="away"] .game-world__stage {
   pointer-events: none;
-}
-@keyframes game-world-float {
-  to {
-    transform: translateY(-9px) scale(1.05);
-  }
 }
 
 /* ---- who plays, and the way out ---- */
@@ -456,15 +468,14 @@ html.nspace-mobile-portrait .game-world__safe {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .game-world__card,
-  .game-world__icon {
+  .game-world__card {
     animation: none;
   }
 }
 
-/* ---- into a room of Space instead of a world (hallDoor.ts): the name of the game is on the color of its room ---- */
-.game-world--door .game-world__curtain {
-  background: radial-gradient(circle, #2a3563 0, #151c36 42%, #0e1322 74%);
+/* ---- into a room of Space instead of a world (hallDoor.ts) ---- */
+.game-world--door[data-curtain="lands"] {
+  pointer-events: none;
 }
 .game-world--door[data-curtain="through"] {
   opacity: 0;

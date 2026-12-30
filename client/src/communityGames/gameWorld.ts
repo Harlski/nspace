@@ -10,6 +10,7 @@ import { CLOSE_ICON, layerOpened } from "../ui/window.js";
 import { limitFrames, openFrame, type GameFrame, type Inset } from "./frame.js";
 import { FLY_MS, GONE_MS, GROW_MS, HexWindow, POP_MS, type Point } from "./hexWindow.js";
 import { button, el, type PanelHost } from "./panel.js";
+import { Passage, type Seen } from "./passage.js";
 import { RoomTiles } from "./roomTiles.js";
 import { localized, pointsText, type AddonListEntry, type PlaceGuest, type PlaceNews, type PlaceState } from "./types.js";
 
@@ -28,7 +29,7 @@ export type WorldHost = PanelHost & {
 /**
  * How they come in: from this point of the window, after so long. Not given: nothing of a room is to be seen, such as after a reload.
  */
-export type WayIn = { from: () => Point; inMs: number };
+export type WayIn = { from: () => Point; inMs: number; seen: Seen | null };
 
 /** A phone on its side, as in `gameWorld.css`: people at the left, the way out at the right, and all of the height for the game. */
 const onItsSide = (r: DOMRect): boolean => r.height <= 480 && r.width >= 560;
@@ -86,12 +87,11 @@ export class GameWorld {
   private readonly exit: HTMLButtonElement;
   private readonly card = el("div", "game-world__card");
   private readonly rooms: RoomTiles;
-  /** What the hexagon shows: the game, and its name until it is there. */
+  /** What the hexagon shows: the game, and the way there until it has come. */
   private readonly view = el("div", "game-world__view");
   private readonly behind = el("div", "game-world__behind");
   private readonly hex: HexWindow;
-  private readonly curtain = el("div", "game-world__curtain");
-  private readonly curtainText = el("p", "game-world__where");
+  private readonly passage: Passage;
   /** Where nothing covers the screen: no notch, no home bar. */
   private readonly safe = el("div", "game-world__safe");
   private readonly chips = new Map<string, { root: HTMLElement; points: HTMLElement }>();
@@ -134,12 +134,9 @@ export class GameWorld {
     this.card.tabIndex = -1;
     this.bar.append(this.people, this.exit);
     this.stage.append(this.safe, this.bar, this.card);
-    const icon = el("span", "game-world__icon", addon.icon);
-    icon.setAttribute("aria-hidden", "true");
-    this.curtainText.textContent = this.title;
-    this.curtain.append(icon, this.curtainText);
-    this.view.append(this.stage, this.curtain);
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.passage = new Passage({ title: this.title, face: host.picture(first.people.find((p) => p.ref === first.me)?.address ?? ""), seen: wayIn?.seen ?? null, from: wayIn?.from ?? null, calm });
+    this.view.append(this.stage, this.passage.el);
     this.hex = new HexWindow(this.view, () => ({ width: this.root.clientWidth, height: this.root.clientHeight }), calm);
     this.root.append(this.behind, ...this.hex.parts);
     this.root.classList.toggle("is-calm", calm);
@@ -148,7 +145,14 @@ export class GameWorld {
     this.closedAt = performance.now() + inMs;
     this.root.dataset.curtain = "closing";
     this.hex.shut();
-    if (wayIn) this.after(wayIn.inMs, () => !this.leaving && ((this.begun = true), this.hex.open(wayIn.from())));
+    if (wayIn)
+      this.after(wayIn.inMs, () => {
+        if (this.leaving) return;
+        this.begun = true;
+        this.hex.open(wayIn.from());
+        this.passage.start();
+      });
+    else this.passage.start();
     this.after(inMs, () => {
       if (this.leaving) return;
       this.begun = true;
@@ -205,6 +209,8 @@ export class GameWorld {
     if (this.opened || this.leaving || !this.arrived || !this.frameReady || this.root.dataset.curtain !== "shut") return;
     this.opened = true;
     this.root.dataset.curtain = "open";
+    // Where they stand in there, only the game knows: they go into the depth of it.
+    this.passage.land(null, () => {});
     this.frame?.view(true);
     this.focus();
   }
@@ -291,7 +297,6 @@ export class GameWorld {
   /** The game is there, and shows in the hexagon however far that has got. */
   private showGame(): void {
     this.frameReady = true;
-    this.curtain.classList.add("is-gone");
     this.maybeOpen();
   }
 
@@ -474,6 +479,7 @@ export class GameWorld {
     removeEventListener("resize", this.onResize);
     removeEventListener("keydown", this.onKey);
     this.layerClosed();
+    this.passage.destroy();
     this.hex.destroy();
     this.frame?.close();
     this.root.remove();

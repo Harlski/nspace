@@ -2380,7 +2380,8 @@ type OutMsg =
   | { type: "moveAck"; seq: number; walkId?: number }
   | PoseHeartbeatOutMsg
   | MovementWatchOutMsg
-  | { type: "onlineCount"; count: number }
+  /** `guests`: people in the Arcade without an account, who are not in `count`. */
+  | { type: "onlineCount"; count: number; guests: number }
   /** `visitsLeft`: trips left today without a membership; omitted when there is no limit. */
   | { type: "onlinePlayers"; players: OnlinePlayerWire[]; visitsLeft?: number }
   | import("./connected/access.js").ConnectedFeaturesMessage
@@ -7762,7 +7763,7 @@ export function countOnlineRealPlayers(): number {
 }
 
 function broadcastOnlineCount(): void {
-  broadcastAll({ type: "onlineCount", count: countOnlineRealPlayers() });
+  broadcastAll({ type: "onlineCount", count: countOnlineRealPlayers(), guests: guestCounts().all });
 }
 
 /** Synthetic id (for client identicons); not a real wallet. */
@@ -13551,6 +13552,17 @@ export function resolveResumeLogin(address: string): {
       ...(typeof last.y === "number" && Number.isFinite(last.y) ? { y: last.y } : {}),
     },
   };
+}
+
+/**
+ * What they chose on the login card (`start=arcade` or `hub`), and `last`, where they were a moment ago. A game that
+ * still goes on comes first. Null: `last` it is.
+ */
+export function startRoom(start: string | null, last: string, address: string): string | null {
+  const room = normalizeRoomId(last);
+  if (isGameWorldRoomId(room) || isHallRunRoomId(room)) return null;
+  if (start === "arcade" && !isArcadeRoomId(room) && !isClosedArcade(ARCADE_ROOM_ID, address)) return ARCADE_ROOM_ID;
+  return start === "hub" && isArcadeRoomId(room) ? HUB_ROOM_ID : null;
 }
 
 /** Close code: the account was opened in another window, which plays on. */

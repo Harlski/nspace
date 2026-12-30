@@ -40,12 +40,13 @@ export function mountConnectedWorld(
       windowClosed(id);
     },
   });
+  const hall = createHall(forWindow("hall"));
   const panels: Record<WorldPanel, WorldController> = {
     friends: createFriends(forWindow("friends")),
     homes: createHomes(forWindow("homes")),
     atlas: createAtlas(forWindow("atlas")),
     courses: createCourses(forWindow("courses")),
-    hall: createHall(forWindow("hall")),
+    hall,
   };
   const all = Object.values(panels);
   function setFeatures(next: WorldFeatures, hallGames: readonly HallGameId[] = []): void {
@@ -86,6 +87,9 @@ export function mountConnectedWorld(
       panels.hall.frame?.(now);
     },
     hidesRoom: (): boolean => panels.hall.hidesRoom?.() ?? false,
+    /** See `HallWayIn`. */
+    expects: (game: string): void => hall.expects(game),
+    landing: () => hall.landing(),
     playing: (): boolean => panels.hall.playing?.() ?? false,
     calls: () => panels.hall.calls?.() ?? [],
     called: (action: string, id: number): void => panels.hall.called?.(action, id),

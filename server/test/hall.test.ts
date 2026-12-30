@@ -909,6 +909,23 @@ test("a game that cannot even start leaves everybody where they are, and the run
   begin(w, a);
 });
 
+test("out of the middle of a run into the lobby of its game, and from there back to where they were", () => {
+  const w = world();
+  const a = w.person("abc123", 7);
+  assert.equal(w.hall.enter(a, HALL_GAMES[0]!, "banner1"), null);
+  w.run(1100);
+  play(w, a, "alone");
+  begin(w, a);
+  // Also when they have just pressed a lot of other things.
+  for (let i = 0; i < 40; i++) w.say(a, { op: "boards", game: GAME });
+  w.say(a, { op: "choose" });
+  w.run(100);
+  assert.deepEqual([w.phase(a), w.lobby(a)?.door, w.hall.isPlaying(a)], ["choose", "banner1", false]);
+  w.say(a, { op: "leave" });
+  w.run(100);
+  assert.deepEqual(w.at.get(a), { roomId: "abc123", x: 7, z: 2 });
+});
+
 /* ---------------- guests ---------------- */
 
 const guestIn = (w: World): string => {

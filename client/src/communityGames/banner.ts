@@ -10,6 +10,7 @@ import { GAME_BANNER_BAR as BAR } from "../game/billboardVisual.js";
 import type { Game } from "../game/Game.js";
 import { loadIdenticonTexture } from "../game/identiconTexture.js";
 import type { BannerGame } from "./hallBanners.js";
+import type { Seen } from "./passage.js";
 import { pointsText, type AwayHop, type PlaceBoard } from "./types.js";
 
 /** Tiles. The picture is 4 to 3, as in `banner.webp`; the frame lies around it. */
@@ -438,6 +439,15 @@ export class GameBanners {
       best = { id: b.id, gameId: b.gameId };
     }
     return best;
+  }
+
+  /** The picture that is on it now. */
+  seen(id: string): Seen | null {
+    const b = this.all.get(id);
+    const image = b && (b.material.uniforms.uSheet!.value as THREE.Texture).image as HTMLImageElement | undefined;
+    if (!image?.naturalWidth) return null;
+    const [width, height, i] = [image.naturalWidth / COLS, image.naturalHeight / COLS, Math.max(0, b!.picture)];
+    return { image, x: (i % COLS) * width, y: Math.floor(i / COLS) * height, width, height };
   }
 
   gameOf(id: string): string {

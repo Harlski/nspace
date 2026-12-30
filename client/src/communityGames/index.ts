@@ -3,7 +3,7 @@
  * panel of the game this player is in or watches, and what Space draws over the heads of players.
  */
 import { getSharedTranslator, t } from "@nspace/i18n";
-import { Vector3 } from "three";
+import type { OrthographicCamera } from "three";
 import type { Game } from "../game/Game.js";
 import { isArcadeGuest, isArcadeRoom } from "../guest/session.js";
 import { identiconDataUrl } from "../game/identiconTexture.js";
@@ -13,8 +13,9 @@ import type { GameCall, GameCallAction } from "../ui/gameCallCards.js";
 import type { GameFinish } from "./finish.js";
 import { GameBanners } from "./banner.js";
 import { createCloseUp } from "./closeUp.js";
-import { addonBanner, hallBanner, hallBannerId, hallTitle, isHallBanner, type BannerGame } from "./hallBanners.js";
+import { addonBanner, hallBanner, hallBannerId, hallGame, hallTitle, isHallBanner, type BannerGame } from "./hallBanners.js";
 import { HallDoor, type Way } from "./hallDoor.js";
+import type { Spot } from "./passage.js";
 import { GameWorld, type WayIn } from "./gameWorld.js";
 import { isHallRunRoom } from "../connected/hallTypes.js";
 import type { Point } from "./hexWindow.js";
@@ -49,8 +50,6 @@ const RINGS_MS = 420;
 const CLOSE_TILES = 8.5;
 /** Nobody walks to a banner for longer than this. */
 const ON_THE_WAY_MS = 12_000;
-/** From so high above its floor they come into a room behind a banner. */
-const DROP_TILES = 7;
 
 type Shown = { players: [string, string]; view: RpsShowdown; revealed: boolean; off: () => void };
 
@@ -64,6 +63,9 @@ export type CommunityGamesOptions = {
   /** Sound effects of this player, from 0 to 1. */
   volume: () => number;
   frameOrigins: readonly string[];
+  /** A game of the Experience Hall that they jump into: it can get ready. And where they are in the picture of it, when that has been drawn. */
+  expects: (gameId: string) => void;
+  landing: () => Spot | null | undefined;
   /** The panel needs the room of the chat, or gives it back. */
   needsRoom: (yes: boolean) => void;
   sound: { countdown(ms: number): void; countdownOff(): void; move(): void; win(): void; rps(cue: RpsCue): void; elsewhere(yes: boolean): void; leapt(near: number): void; splashed(near: number, out: boolean): void; landed(): void };
@@ -203,10 +205,11 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     via = banner;
     inPictureAt = performance.now() + LEAP_MS;
     leapInto(banner, o.self());
+    if (isHallBanner(gameId)) o.expects(hallGame(gameId));
     const middle = banners.entry(banner, null);
     closeUp.on(() => middle?.clone() ?? null, CLOSE_TILES, LEAP_MS + RINGS_MS);
     const reason = await call("banner.enter", { banner });
-    if (!reason) return void (isHallBanner(gameId) && through({ in: wayIn(), icon: behind(gameId)?.icon ?? "", title: title(gameId) }));
+    if (!reason) return void (isHallBanner(gameId) && through({ in: wayIn(), title: title(gameId), face: identiconDataUrl(o.self()) }));
     via = "";
     leapOut(banner, o.self());
     closeUp.off(500);
@@ -230,6 +233,12 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     const p = at && o.game.getWorldScreenPosition(at.x, at.y, at.z);
     if (!p || p.x < 0 || p.y < 0 || p.x > canvas.width || p.y > canvas.height) return { x: canvas.left + canvas.width / 2, y: canvas.top + canvas.height / 2 };
     return { x: canvas.left + p.x, y: canvas.top + p.y };
+  }
+
+  /** How large somebody is in the window. */
+  function avatarSize(): number {
+    const { top, bottom, zoom } = o.game.overlayView().camera as OrthographicCamera;
+    return (o.game.canvasRect().height * zoom * o.game.avatarIdenticonDiameter()) / (top - bottom);
   }
 
   /** Where the way in begins, and where the way out ends. */
@@ -347,7 +356,7 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
     ));
   }
 
-  const wayIn = (): WayIn => ({ from: doorstep, inMs: via ? Math.max(0, inPictureAt + RINGS_MS - performance.now()) : 0 });
+  const wayIn = (): WayIn => ({ from: doorstep, inMs: via ? Math.max(0, inPictureAt + RINGS_MS - performance.now()) : 0, seen: via ? banners.seen(via) : null });
 
   /** The room with the banner shows again, and they are about to come out of it. */
   function backAtBanner(): void {
@@ -372,10 +381,16 @@ export function mountCommunityGames(o: CommunityGamesOptions) {
       {
         home: doorstep,
         arrived: () => {
-          const at = o.game.getSelfPosition();
-          if (at) leaps.out(o.self(), () => new Vector3(at.x, at.y + DROP_TILES, at.z), () => {});
+          leaps.hide(o.self(), () => null, true);
           via = "";
         },
+        spot: () => {
+          const there = o.landing();
+          if (there !== null) return there;
+          const at = o.game.getAvatarWorldPosition(o.self());
+          return at && { ...inWindow({ ...at, y: at.y + o.game.avatarIdenticonDiameter() / 2 }), size: avatarSize() };
+        },
+        down: () => leaps.land(o.self()),
         shown: backAtBanner,
         landed: outOfBanner,
         done: () => {

@@ -9,9 +9,9 @@ import type { EndScreen, Ending } from "../hallOver.js";
 import { HallMeter, infoButton } from "../hallMeter.js";
 import type { HallGameUi, HallRun, HallTask } from "../hallTypes.js";
 import { Ear, type Desk } from "./ear.js";
-import { Stage } from "./stage.js";
+import { Stage, type Insets } from "./stage.js";
 import { Steer } from "./steer.js";
-import type { WorldGame, WorldMaker } from "./world.js";
+import type { OnScreen, WorldGame, WorldKit, WorldMaker } from "./world.js";
 import { SKIP } from "./shared/news.js";
 import "./world.css";
 
@@ -20,8 +20,12 @@ export type ShellHost = {
   /** Missing in a recording: nobody plays, and nothing sounds. */
   play?: { act(msg: object): void; leave(): void; desk(): Desk | null; /** How it goes, beside the game. */ info?(): void };
 };
+/** A run that goes on behind the title of its game (`show.ts`), with nobody at the controls. */
+export type Idle = { feed(now: number, take: (run: HallRun, now: number) => void): { turning: boolean }; /** What the title leaves free. */ insets(): Insets };
 /** News of a run that came while its world was still loading. More are not needed: each view says it all. */
 const KEPT = 4;
+/** Whoever asks where they will be asks again in each picture. */
+const AWAITED_MS = 60;
 /** No button is where a finger has just been playing. */
 const BUTTONS_MS = 450;
 /** The latest that the result is there, however long the picture takes. */
@@ -45,6 +49,10 @@ export class WorldShell implements HallGameUi {
   private failed = false;
   /** Nobody on this screen plays: they look at others. */
   private watched = false;
+  private idle: Idle | null = null;
+  private kit: WorldKit | null = null;
+  /** Between two runs, and between the title and a run. */
+  private readonly veil = el("div", "cww-veil");
   private readonly count = el("div", "cww-count");
   private readonly exit: HTMLButtonElement;
   /** A thin line along the upper edge: the time that is left, in games against others. */
@@ -52,6 +60,8 @@ export class WorldShell implements HallGameUi {
   private readonly info: HTMLButtonElement;
   private readonly meter = new HallMeter();
   private wentAt = 0;
+  /** When somebody last asked where this player will be. */
+  private awaitedAt = -Infinity;
 
   constructor(readonly id: string, private readonly load: () => Promise<{ default: WorldMaker }>, private readonly host: ShellHost) {
     this.root = el("section", "cww");
@@ -65,7 +75,7 @@ export class WorldShell implements HallGameUi {
     this.over = new WorldOver(() => this.live?.ended ?? null, () => this.skip());
     this.info = infoButton(() => host.play?.info?.());
     this.info.hidden = !host.play?.info;
-    this.root.append(this.time, this.meter.root, this.count, this.exit, this.info, this.over.root);
+    this.root.append(this.veil, this.time, this.meter.root, this.count, this.exit, this.info, this.over.root);
     host.parent.append(this.root);
   }
 
@@ -83,7 +93,7 @@ export class WorldShell implements HallGameUi {
     this.root.prepend(stage.canvas);
     stage.watch(this.root);
     this.place = stage;
-    this.ear = new Ear(() => this.host.play?.desk() ?? null);
+    this.ear = new Ear(() => (this.idle ? null : (this.host.play?.desk() ?? null)));
     this.steer = new Steer(stage, {
       tap: (on, x, y) => this.live?.tap(on, x, y),
       touched: () => this.skip(),
@@ -93,10 +103,10 @@ export class WorldShell implements HallGameUi {
     });
     void this.load().then(({ default: { make } }) => {
       if (this.gone || this.place !== stage) return;
-      this.live = make({
+      this.live = make((this.kit = {
         stage, ear: this.ear!, steer: this.steer!, watched: this.watched, recorded: !this.host.play, ends: () => this.over.seen,
-        act: (msg) => this.host.play?.act(msg),
-      });
+        act: (msg) => this.host.play?.act(msg), insets: () => this.idle?.insets() ?? null,
+      }));
       for (const { run, now } of this.early.splice(0)) this.live.take(run, now);
     }, (error) => {
       console.error("[hall] the world of a game did not load", error);
@@ -123,16 +133,50 @@ export class WorldShell implements HallGameUi {
     this.root.append(ring);
   }
 
+  /**
+   * Behind the title of the game. The same world goes on with the run that they start from there, so that nothing
+   * is built anew between them.
+   */
+  rest(idle: Idle): void {
+    if (idle === this.idle) return;
+    this.idle = idle;
+    this.run = null;
+    this.over.leave();
+    this.early.length = 0;
+    this.root.hidden = false;
+    this.root.dataset.phase = "idle";
+    this.exit.hidden = this.info.hidden = true;
+    this.looksOn(true);
+    this.open();
+  }
+  /** Nothing of it is on screen any more. */
+  putAway(): void {
+    this.idle = null;
+    this.update(null, 0);
+  }
+  /** Whoever only looks at it does not play. */
+  private looksOn(yes: boolean): void {
+    this.watched = yes;
+    if (this.kit) this.kit.watched = yes;
+  }
+  /** Where this player is in the picture, for somebody who is about to be there. Until then nobody stands in for them. */
+  me(): OnScreen | null {
+    this.awaitedAt = performance.now();
+    return this.live?.meOnScreen() ?? null;
+  }
+
   update(run: HallRun | null, now: number): void {
+    if (run && this.idle) {
+      this.idle = null;
+      this.cut();
+    }
     if (run?.phase === "go" && (this.run?.phase !== "go" || this.run.id !== run.id)) this.wentAt = now;
     this.run = run;
     this.at = now;
     this.root.hidden = !run;
     this.root.dataset.phase = run?.phase ?? "";
     if (!run) return this.close();
-    const watched = !!run.watching;
-    if (watched !== this.watched) this.close();
-    this.watched = watched;
+    this.looksOn(!!run.watching);
     this.open();
     if (this.live) this.live.take(run, now);
     else {
@@ -141,11 +185,25 @@ export class WorldShell implements HallGameUi {
       if (this.early.length > KEPT) this.early.splice(1, 1);
     }
     this.exit.hidden = !this.host.play || run.phase === "over";
+    this.info.hidden = !this.host.play?.info;
+  }
+
+  /** Something else is in the picture at once. It comes up from the dark, and nobody waits for that. */
+  private cut(): void {
+    this.veil.classList.remove("is-on");
+    this.veil.classList.remove("is-cut");
+    void this.veil.offsetWidth;
+    this.veil.classList.add("is-cut");
+  }
+
+  get ink(): "light" | "dark" | null {
+    return this.live?.ink ?? null;
   }
 
   /** `unseen`: a recording is on its way to another moment, and nobody looks yet. */
   frame(now: number, unseen = false): boolean {
     const { live, place: stage, run } = this;
+    if (this.idle) return this.rests(now);
     if (!run || !stage) return false;
     this.counted(now);
     if (!live) return false;
@@ -160,6 +218,21 @@ export class WorldShell implements HallGameUi {
     this.time.classList.toggle("is-soon", left !== null && left < 0.12);
     this.over.frame(live.ended);
     this.measure(run, live, now);
+    return true;
+  }
+  private rests(now: number): boolean {
+    const { live, place: stage, idle } = this;
+    if (!live || !stage || !idle) return false;
+    const { turning } = idle.feed(now, (run, at) => live.take(run, at));
+    this.veil.classList.toggle("is-on", turning);
+    live.frame(now);
+    if (this.root.dataset.ink !== live.ink) this.root.dataset.ink = live.ink;
+    if (performance.now() - this.awaitedAt < AWAITED_MS) live.without(() => stage.render());
+    else stage.render();
+    stage.pace(now - this.drawnAt);
+    this.drawnAt = now;
+    this.time.hidden = true;
+    this.meter.show(null, {}, false);
     return true;
   }
   private drawnAt = 0;
@@ -209,7 +282,8 @@ export class WorldShell implements HallGameUi {
     this.ear?.dispose();
     this.steer?.dispose();
     this.place?.dispose();
-    this.live = this.ear = this.steer = this.place = null;
+    this.live = this.ear = this.steer = this.place = this.kit = null;
+    this.veil.className = "cww-veil";
     this.early.length = 0;
     this.over.leave();
     redraw(this.count);

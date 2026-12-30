@@ -17,6 +17,8 @@ type GameParts = {
   side: number;
   /** It is played in a world of its own, and not on the floor of a room. */
   world?: true;
+  /** Fetches it, so that it is there when they are. */
+  load?(): Promise<unknown>;
   info: GameInfo;
 };
 /** What to press, for `hallInfo.ts`: go from tile to tile, push off once, or point at somebody. */
@@ -31,6 +33,7 @@ const world = (id: HallGameId, load: ConstructorParameters<typeof WorldShell>[1]
   scenes: (together) => sheetScenes(pictureOf(id, together)),
   side: 1,
   world: true,
+  load,
   info,
 });
 

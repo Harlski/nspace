@@ -11,7 +11,7 @@ import { DATA_FOLDER } from "../src/dataFolder.js";
 import { ARCADE_ROOM_ID, arcadePlan } from "../src/guests/arcadeRoom.js";
 import type { HallMessage } from "../src/hall/wire.js";
 import { CHAMBER_ROOM_ID } from "../src/roomLayouts.js";
-import { addClient, connectedFeaturesChanged, countOnlineRealPlayers, guestCounts, listOnlineRealPlayers, placeOfGuest, startRoomTick } from "../src/rooms.js";
+import { addClient, connectedFeaturesChanged, countOnlineRealPlayers, guestCounts, listOnlineRealPlayers, placeOfGuest, startRoom, startRoomTick } from "../src/rooms.js";
 
 test.after(() => void setTimeout(() => process.exit(), 100));
 
@@ -169,4 +169,17 @@ test("whoever signs in goes on where they stood as a guest, and only in the Arca
   assert.deepEqual(placeOfGuest(m.address), { roomId: ARCADE_ROOM_ID }, "it does not tell where members are");
   m.close();
   assert.deepEqual(placeOfGuest(`guest:arcade-${"f".repeat(24)}`), { roomId: ARCADE_ROOM_ID }, "nobody known: a place like anybody's");
+});
+
+test("an account begins where it chose to on the login card, but not out of a game that goes on", () => {
+  const who = "NQ07 TESTGUESTS0000000000000000000081";
+  patchAdminRuntimeSettings({ guestMode: "on" });
+  assert.equal(startRoom("arcade", CHAMBER_ROOM_ID, who), ARCADE_ROOM_ID);
+  assert.equal(startRoom("arcade", ARCADE_ROOM_ID, who), null, "they are there already, on the tile where they were");
+  assert.notEqual(startRoom("hub", ARCADE_ROOM_ID, who), null);
+  assert.deepEqual([startRoom("hub", "abc123", who), startRoom(null, ARCADE_ROOM_ID, who), startRoom("moon", CHAMBER_ROOM_ID, who)], [null, null, null]);
+  assert.equal(startRoom("arcade", "xp-1", who), null);
+  patchAdminRuntimeSettings({ guestMode: "off" });
+  assert.equal(startRoom("arcade", CHAMBER_ROOM_ID, who), null, "it is closed");
+  patchAdminRuntimeSettings({ guestMode: "on" });
 });

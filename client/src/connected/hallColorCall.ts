@@ -7,6 +7,7 @@ import type { Meters } from "./hallMeter.js";
 import type { ColorCallView, HallArea, HallGameUi, HallRun, HallTask } from "./hallTypes.js";
 import { A5, B5, D5, D6, E6, F5, type Ear } from "./worlds/ear.js";
 import { Goal } from "./worlds/goal.js";
+import { chance, clamp, easeOut } from "./worlds/things.js";
 
 /** The same as in `server/src/hall/colorCall.ts`. */
 export const SIDE = 9;
@@ -35,6 +36,20 @@ const drawn = (cells: string): boolean => /[^.n]/.test(cells);
 /** So long until the floor has hidden or shown its colors. */
 const FADE_MS = 220;
 
+/** Behind the title: new colors roll over the floor, and after a while all but one of them go out. */
+const ROLLS_MS = 1500;
+const CALLS_MS = 3400;
+const ROUND_MS = 5600;
+const TITLE_COLORS = 5;
+/** Patches of color, others in each round. */
+export function titleCells(round: number): string {
+  const seeds = Array.from({ length: 11 }, (_, i) => ({ x: chance(round * 31 + i * 3) * SIDE, z: chance(round * 17 + i * 7 + 5) * SIDE, color: i % TITLE_COLORS }));
+  return Array.from({ length: SIDE * SIDE }, (_, i) => {
+    const far = (s: { x: number; z: number }): number => Math.abs((i % SIDE) - s.x) + Math.abs(Math.floor(i / SIDE) - s.z);
+    return String(seeds.reduce((a, b) => (far(b) < far(a) ? b : a)).color);
+  }).join("");
+}
+
 type Falling = { from: number; tiles: Array<{ x: number; z: number; after: number; spin: number }>; people: string[] };
 
 export class ColorCallUi implements HallGameUi {
@@ -60,6 +75,8 @@ export class ColorCallUi implements HallGameUi {
   private readonly names = new Map<string, number>();
   private shownNames = 1;
   private lastFrame = 0;
+  /** Nobody plays yet: since when, and what was drawn last. */
+  private titled: { from: number; drawn: string } | null = null;
   private readonly at = new THREE.Object3D();
 
   /** `ear`: null in a recording. */
@@ -90,7 +107,7 @@ export class ColorCallUi implements HallGameUi {
     const view = run?.view ?? null;
     this.run = run;
     if (!run || !view) {
-      this.view = null;
+      this.view = this.titled = null;
       this.aim.clear();
       this.land();
       this.showNames();
@@ -101,7 +118,13 @@ export class ColorCallUi implements HallGameUi {
     this.runId = run.id;
     this.view = view;
     if (!this.root.parent) this.game.overlayView().scene.add(this.root);
-    if (before?.cells !== view.cells) this.drawMarks(view, before, now);
+    if (run.phase === "choose") {
+      this.titled ??= { from: now, drawn: "" };
+      this.fade = null;
+    } else if (before?.cells !== view.cells || this.titled) {
+      this.titled = null;
+      this.drawMarks(view, before, now);
+    }
     const side = 2 * halfOf(view.cells) + 1;
     this.grid.visible = view.step !== "drop";
     this.grid.scale.set(side, 1, side);
@@ -124,6 +147,7 @@ export class ColorCallUi implements HallGameUi {
   }
 
   frame(now: number): boolean {
+    if (this.titled) return this.drawTitle(this.titled, now);
     const named = [this.dimNames(now), this.fadeMarks(now), this.mark(now)].some(Boolean);
     const f = this.falling;
     if (!f) return named;
@@ -264,6 +288,45 @@ export class ColorCallUi implements HallGameUi {
       g.restore();
     });
     this.texture.needsUpdate = true;
+  }
+
+  private drawTitle(on: NonNullable<ColorCallUi["titled"]>, now: number): boolean {
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t = still ? CALLS_MS - 1 : now - on.from;
+    const round = Math.floor(t / ROUND_MS);
+    const at = t % ROUND_MS;
+    // Nothing moves in between, and then nothing is drawn.
+    const says = `${round}|${at < ROLLS_MS ? at : at < CALLS_MS ? "all" : Math.min(at, CALLS_MS + 420)}`;
+    if (says === on.drawn) return true;
+    on.drawn = says;
+    this.marks.visible = true;
+    this.marks.material.opacity = 1;
+    const g = this.canvas.getContext("2d");
+    if (!g) return false;
+    g.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const cells = titleCells(round);
+    const called = cells[Math.floor(SIDE * SIDE * chance(round * 13 + 2))]!;
+    const out = clamp((at - CALLS_MS) / 420);
+    // What stood until now waits for the new ones to come.
+    const before = round ? titleCells(round - 1) : "";
+    const stood = round ? before[Math.floor(SIDE * SIDE * chance((round - 1) * 13 + 2))]! : "";
+    for (let i = 0; i < SIDE * SIDE; i++) {
+      const [x, z] = [i % SIDE, Math.floor(i / SIDE)];
+      const came = clamp((at - (x + z) * 62) / 340);
+      const put = (cell: string, size: number, alpha: number): void => {
+        if (size <= 0 || alpha <= 0) return;
+        g.save();
+        g.globalAlpha = alpha;
+        g.translate((x + 0.5) * CELL_PX, (z + 0.5) * CELL_PX);
+        g.scale(size, size);
+        drawCell(g, cell, i);
+        g.restore();
+      };
+      if (came < 1 && before[i] === stood && stood) put(stood, 1, 1);
+      put(cells[i]!, easeOut(came), cells[i] === called ? 1 : 1 - out);
+    }
+    this.texture.needsUpdate = true;
+    return true;
   }
 
   private fadeMarks(now: number): boolean {

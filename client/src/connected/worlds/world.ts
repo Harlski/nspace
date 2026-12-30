@@ -30,7 +30,11 @@ export type WorldKit = {
   recorded: boolean;
   /** How often this player has seen an end in this sitting, with this one. */
   ends(): number;
+  /** Behind the title of the game: what that leaves free. Null in a run. */
+  insets?(): Insets | null;
 };
+/** In pixels of the window. `size`: how large the face is there. */
+export type OnScreen = { x: number; y: number; size: number };
 export type WorldMaker = { make: (kit: WorldKit) => WorldGame };
 
 /** The others are shown a moment later, so that they never have to jump. */
@@ -294,7 +298,7 @@ export abstract class WorldGame<V extends Told = Told> {
     const k = 0.5 ** (this.dt / 45);
     this.off = { x: this.off.x * k, z: this.off.z * k };
     const live = this.run.phase === "go" && this.endedAt === null;
-    this.stage.insets = this.insets();
+    this.stage.insets = this.kit.insets?.() ?? this.insets();
     this.steer.on = !this.kit.watched && !this.kit.recorded && (live || this.endedAt !== null || this.run.phase === "ready" || this.soon);
     if (this.soon) this.steer.stay(performance.now());
     if (live && this.early) {
@@ -493,6 +497,25 @@ export abstract class WorldGame<V extends Told = Told> {
   }
   /** Tapped before it began. */
   private early: { on: Tile; x: number; y: number } | null = null;
+
+  /** The figure of this player is not in the picture yet: they are on their way into it. */
+  without(render: () => void): void {
+    const root = this.figures.get(this.me)?.root;
+    const was = root?.visible ?? false;
+    if (root) root.visible = false;
+    render();
+    if (root) root.visible = was;
+  }
+
+  /** The face of this player in the picture. Null where they do not stand in it. */
+  meOnScreen(): OnScreen | null {
+    const f = this.figures.get(this.me);
+    if (!f || !this.stage.w) return null;
+    const { x, y, z } = f.at;
+    const [low, high] = [this.stage.onScreen(x, y, z), this.stage.onScreen(x, y + f.size, z)];
+    const size = Math.hypot(high.x - low.x, high.y - low.y) * 1.2;
+    return { x: (low.x + high.x) / 2, y: (low.y + high.y) / 2, size };
+  }
 
   dispose(): void {
     for (const f of this.figures.values()) f.dispose();

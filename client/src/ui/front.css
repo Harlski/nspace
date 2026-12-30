@@ -230,6 +230,60 @@
   color: #c3cde6;
 }
 
+/* Hub or Arcade: a thin switch below Play, with a name on both sides of it. */
+.front__start:not([hidden]) {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(5, 8, 24, 0.6);
+}
+
+.front__start::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc(50% - 2px);
+  border-radius: 999px;
+  background: #3a4a8c;
+  transition: transform 0.2s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+
+.front__start[data-place="arcade"]::before {
+  transform: translateX(100%);
+}
+
+.front__start button {
+  position: relative;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: #a9b6d3;
+  font: 700 0.85rem "Mulish", "Muli", system-ui, sans-serif;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+/* A finger may land a little beside it. */
+.front__start button::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+
+.front__start button[aria-checked="true"] {
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .front__start::before {
+    transition: none;
+  }
+}
+
 .front__second {
   min-height: 48px;
   border: 1px solid rgba(255, 255, 255, 0.22);

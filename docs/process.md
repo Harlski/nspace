@@ -90,6 +90,12 @@ Run `node --import tsx --test test/connectedWorld.test.ts` from the server works
 
 The server takes a message from a guest of the Arcade only when `guestMay` in [`rules.ts`](../server/src/guests/rules.ts) lists it. So a new message is closed to them. Add it there when guests should have it, and hide it in the client when not. A refused message gets `{ type: "error", code: "guest_sign_in" }`, once a second at most, unless it is one that a page sends by itself. A closed connection has the code `4012` with `guests_full` or `guests_closed`. `POST /api/guest/start` `{ terms, before? }` answers `{ token, address, name }`, or `403` (closed), `428` (other terms), `503` (full). See [guests.md](guests.md).
 
+## WebSocket: where a visit begins (`start`)
+
+When the game connects with `resume=1`, it may add **`start=arcade`** or **`start=hub`** to the address: what the player chose on the login ([guests.md](guests.md#the-arcade)). `startRoom` in [rooms.ts](../server/src/rooms.ts) decides: a game that still goes on comes first, the Arcade has to be open for the account, and `hub` only counts for somebody who was in the Arcade last. Without it, or for guests, the room is the one they were in.
+
+**`onlineCount`** `{ count, guests }` goes to everybody when it changes: `count` is players with an account, `guests` the people in the Arcade without one.
+
 ## WebSocket: optional `claimIntent` on `beginBlockClaim`
 
 Clients may send an optional string field **`claimIntent`** on **`beginBlockClaim`** ([client/src/net/ws.ts](../client/src/net/ws.ts) `sendBeginBlockClaim`). The server normalizes it to lowercase **`[a-z0-9_]`**, max **48** characters, and omits it when empty after normalization ([server/src/rooms.ts](../server/src/rooms.ts)). Each accepted begin is logged to the gameplay JSONL as **`begin_block_claim`** ([`ANALYTICS_EVENT_KINDS.beginBlockClaim`](../server/src/eventLog.ts)) with `claimId`, tile coordinates, and `claimIntent` when present. Current client slugs: **`world_ctx_adjacent`** (Mine from the world context menu while already cardinally beside the block), **`world_ctx_auto_walk`** (Mine from the menu or **primary-click** on the block from farther away; client pathfinds to a cardinal neighbor first), **`direct_adjacent_click`** (primary click on the block while already beside it — default hold duration). For **`world_ctx_adjacent`** and **`world_ctx_auto_walk`** only, the server requires **50% longer** adjacent hold than the default (`BLOCK_CLAIM_HOLD_MS` → **1.5×** in `blockClaimOffered.holdMs` and in the `completeBlockClaim` gate).

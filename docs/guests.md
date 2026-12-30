@@ -58,11 +58,16 @@ They walk, wave, block somebody, say one of the emojis of the wheel over their h
 
 They can be in the Arcade, in games of the hall and in worlds of community games. `teleportPlayer` and `addClient` check that once more, so a door, a friend or a command that somebody adds later cannot take them anywhere else.
 
-What they do not have: chat, whispers, a profile, a name of their own, rooms, building, mining, NIM, friends, the forum, leaderboards. The client hides all of it. What is left on their screen is **Sign in**, the emojis, and their picture with sound, language and blocked people.
+What they do not have: chat, whispers, a profile, a name of their own, rooms, building, mining, NIM, friends, the forum, a place on a leaderboard. The client hides all of it. On their screen are:
+
+- **Sign in.**
+- **How many people are online** (`guest.online`), guests and players together. It is there from three people on, because a smaller number says that nobody is here, and goes when fewer than two are left.
+- **The emojis, and a switch for the sound** beside them. Music and effects go off and on with one press.
+- **Their picture,** with sound, language and blocked people.
 
 ## Games
 
-- **Alone:** every game. Their best results are kept in the browser (`nspace_guest_bests_v1`) and nowhere else. There is no board for guests: a guest costs nothing, so nobody could tell who really got there.
+- **Alone:** every game. Their best results are kept in the browser (`nspace_guest_bests_v1`) and nowhere else. They see the boards of everybody else on the [title of a game](experience-hall.md#the-title-of-a-game), with their own best below. There is no place for guests on them: a guest costs nothing, so nobody could tell who really got there.
 - **The Daily Challenge** takes an account, as its one try would be worth nothing.
 - **With others:** only people with an account invite. Whoever invites has a switch **Let guests in**, which is off. Only then do guests see that game at all, and can join it. They never see that other games are waiting.
 - **For everybody else, games with guests stand apart,** under **With guests** below the others. Pressing **With others** never leads into one.
@@ -80,6 +85,7 @@ The server lays it (`arcadeWith`) and never saves it. A way leads down from the 
 - One press on a banner anywhere on the screen walks there and jumps in.
 - The gateway is a floor of small golden hexagons that come loose and wind their way up. It looks the same from all four sides that the room can be turned to. The server only lays the four tiles below it and a piece of wall at either end.
 - Players with an account can visit it from **Rooms**. Walking into the gateway takes them to the Hub.
+- **The login lets them choose where to begin:** a thin switch below **Play** with **Hub** and **Arcade**. It is only there while the Arcade is open for that account. The browser remembers it (`nspace_start_place`), and it goes to the server as `start` when the game connects ([process.md](process.md)). Links to a room, and the way back into a game that goes on, come first.
 
 A guest who walks into the gateway is asked to sign in. Once that has worked they are in the Hub, where they were going. If they close the window, they are where they were.
 
@@ -106,7 +112,7 @@ Measured with 100 guests on one computer who all walk all the time: about a quar
 
 ## In the numbers
 
-- Guests are not in the number of players online or in the list of them.
+- Guests are not in the number of players online or in the list of them. `onlineCount` has them apart, as `guests`.
 - They are left out of the statistics about players (`isArcadeGuest` in `analytics-service`), or everybody who has a look would be a new player. The hourly message to Telegram has one line about them.
 - Session replay and room recordings have them like everybody else. An AI gets their play without a name, as for everybody who has opted out.
 

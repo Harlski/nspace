@@ -81,6 +81,16 @@ export async function askGuestStatus(): Promise<GuestStatus> {
   }
 }
 
+/** Whether an account can go to the Arcade. An admin can before everybody else. */
+export async function arcadeOpenTo(token?: string): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl("/api/guest/status"), { headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+    return res.ok && ((await res.json()) as GuestStatus).open === true;
+  } catch {
+    return false;
+  }
+}
+
 export type GuestRefusal = "closed" | "full" | "terms" | "offline";
 export class GuestRefusedError extends Error {
   constructor(readonly why: GuestRefusal) {

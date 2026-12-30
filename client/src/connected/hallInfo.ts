@@ -1,7 +1,6 @@
 /**
- * How a game of the hall goes: the picture that moves, three short lines, and what to press. It comes by itself
- * before the first run of a game, and later with the round button that says "i". During a run it stands beside
- * the game, which goes on.
+ * How a game of the hall goes: the picture that moves, three short lines, and what to press. It never comes by itself,
+ * only with "How to play" and the round button that says "i". During a run it stands beside the game, which goes on.
  */
 import { t } from "@nspace/i18n";
 import { CLOSE_ICON, layerOpened } from "../ui/window.js";
@@ -10,7 +9,6 @@ import { GAMES } from "./hallGames.js";
 import type { HallGameId } from "./hallTypes.js";
 
 const LINES = [1, 2, 3] as const;
-const KNOWN_KEY = "nspace_hall_known";
 /** What a line speaks of, as it looks in the game. */
 const SIGNS: Partial<Record<HallGameId, Partial<Record<(typeof LINES)[number], string>>>> = {
   "long-run": {
@@ -24,19 +22,33 @@ function tile(top: string, side: string, on: string, clear = 1): string {
   return `<svg viewBox="0 0 36 30" aria-hidden="true"><g opacity="${clear}"><path d="M2 14v5l16 9v-5zM34 14v5l-16 9v-5z" fill="${side}"/><path d="M18 5l16 9-16 9L2 14z" fill="${top}"/></g>${on}</svg>`;
 }
 export type InfoOptions = {
-  /** What the button at its end does. Without it, it only closes. */
-  go?: () => void;
   /** Next to a game that goes on. */
   beside?: boolean;
   together?: boolean;
 };
 
-/** With others some games go differently, and are explained once more. */
+/** With others some games go differently, and have lines of their own. */
 const ownOf = (id: HallGameId, together: boolean): string => (together && GAMES[id].info.together ? `${id}.together` : id);
+
+/** How it goes: the picture that moves, the three lines, and what to press. */
+export function howTo(id: HallGameId, together: boolean, picture: HTMLElement | false): HTMLElement {
+  const { info } = GAMES[id];
+  const own = ownOf(id, together);
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const move = !together && info.alone ? info.alone : info.moves;
+  return el("div", "cwx-info__how",
+    picture && el("div", "cwx-info__picture", picture),
+    el("ol", "", ...LINES.map((n) => {
+      const line = el("li", "", t(`hall.how.${own}.${n}`));
+      const signs = SIGNS[id]?.[n];
+      if (signs) line.append(Object.assign(el("span", "cwx-info__signs"), { innerHTML: signs }));
+      return line;
+    })),
+    el("p", "cwx-info__keys", !touch && move !== "point" && el("span", "cwx-keys", ...["W", "A", "S", "D"].map((k) => el("kbd", "", k))), el("span", "", t(`hall.how.${move}.${touch ? "touch" : "keys"}`))));
+}
 
 export class HallInfo {
   readonly root = el("section", "cwx-info");
-  private readonly known = readKnown();
   private closed: (() => void) | null = null;
   private of: HallGameId | null = null;
   private main: (() => void) | null = null;
@@ -68,41 +80,21 @@ export class HallInfo {
   get covers(): boolean {
     return this.isOpen && !this.root.classList.contains("is-beside");
   }
-  /** They have seen it before, or played it. */
-  knows(id: HallGameId, together = false): boolean {
-    return this.known.has(ownOf(id, together));
-  }
-
-  open(id: HallGameId, { go, beside = false, together = false }: InfoOptions = {}): void {
+  open(id: HallGameId, { beside = false, together = false }: InfoOptions = {}): void {
     this.close();
     this.of = id;
-    const { info } = GAMES[id];
-    const own = ownOf(id, together);
-    this.learn(own);
-    const touch = matchMedia("(pointer: coarse)").matches;
     const x = button("close", "cwx-info__x", null, () => this.close());
     x.innerHTML = CLOSE_ICON;
     x.setAttribute("aria-label", t("hall.hide"));
-    const press = (): void => {
-      this.close();
-      go?.();
-    };
+    const press = (): void => this.close();
     this.main = beside ? null : press;
-    const main = button("go", "cw-btn cw-btn--primary", t(go ? "hall.play" : "hall.how.ok"), press);
+    const main = button("go", "cw-btn cw-btn--primary", t("hall.how.ok"), press);
     const name = t(`hall.game.${id}`);
     this.root.setAttribute("aria-label", name);
     this.root.classList.toggle("is-beside", beside);
-    const move = !together && info.alone ? info.alone : info.moves;
     this.root.replaceChildren(el("div", "cwx-info__card", x,
       el("h2", "", name),
-      !beside && el("div", "cwx-info__picture", this.picture(id, together)),
-      el("ol", "", ...LINES.map((n) => {
-        const line = el("li", "", t(`hall.how.${own}.${n}`));
-        const signs = SIGNS[id]?.[n];
-        if (signs) line.append(Object.assign(el("span", "cwx-info__signs"), { innerHTML: signs }));
-        return line;
-      })),
-      el("p", "cwx-info__keys", !touch && move !== "point" && el("span", "cwx-keys", ...["W", "A", "S", "D"].map((k) => el("kbd", "", k))), el("span", "", t(`hall.how.${move}.${touch ? "touch" : "keys"}`))),
+      howTo(id, together, !beside && this.picture(id, together)),
       el("div", "cwx-info__foot", main)));
     this.root.hidden = false;
     this.closed = layerOpened("hall-info", () => {
@@ -123,28 +115,9 @@ export class HallInfo {
     this.closed = null;
   }
 
-  private learn(id: string): void {
-    if (this.known.has(id)) return;
-    this.known.add(id);
-    try {
-      localStorage.setItem(KNOWN_KEY, JSON.stringify([...this.known]));
-    } catch {
-      /* then it comes again next time */
-    }
-  }
-
   dispose(): void {
     this.close();
     window.removeEventListener("keydown", this.key, true);
     this.root.remove();
-  }
-}
-
-function readKnown(): Set<string> {
-  try {
-    const list: unknown = JSON.parse(localStorage.getItem(KNOWN_KEY) ?? "[]");
-    return new Set(Array.isArray(list) ? list.filter((k): k is string => typeof k === "string") : []);
-  } catch {
-    return new Set();
   }
 }

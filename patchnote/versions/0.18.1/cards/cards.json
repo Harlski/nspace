@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-31",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.18.1",
+      "line": ""
+    },
+    {
+      "file": "title-screens.webp",
+      "title": "Title screens",
+      "line": "The game already runs behind it"
+    },
+    {
+      "file": "jump-in.webp",
+      "title": "A new way in",
+      "line": "The picture turns into a floor"
+    },
+    {
+      "file": "high-scores.webp",
+      "title": "High scores",
+      "line": "And how to play, one press away"
+    },
+    {
+      "file": "hub-or-arcade.webp",
+      "title": "Hub or Arcade",
+      "line": "Choose where you begin"
+    },
+    {
+      "file": "guests.webp",
+      "title": "More for guests",
+      "line": "People online, and a sound switch"
+    }
+  ]
+}

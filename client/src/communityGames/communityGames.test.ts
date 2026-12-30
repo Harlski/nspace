@@ -259,7 +259,7 @@ describe("a game in a world of its own", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     const call = (fn: string, args?: unknown) => (calls.push([fn, args]), Promise.resolve(null));
     const host = { lang: () => "en", call, close, home: () => ({ x: 300, y: 200 }), shown, landed, done, volume: () => 1, picture: () => new Promise<string>(() => {}) };
-    world = new GameWorld(document.body, { id: "g", version: "1.0.0", icon: "🎈", frontend: "f/index.html", most: 4, titles: { en: "Balloons" } } as never, host, first, inMs === null ? null : { from: () => ({ x: 100, y: 100 }), inMs });
+    world = new GameWorld(document.body, { id: "g", version: "1.0.0", icon: "🎈", frontend: "f/index.html", most: 4, titles: { en: "Balloons" } } as never, host, first, inMs === null ? null : { from: () => ({ x: 100, y: 100 }), inMs, seen: null });
     return world;
   };
   const root = () => document.querySelector<HTMLElement>(".game-world");

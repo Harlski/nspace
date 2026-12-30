@@ -1,15 +1,25 @@
 /**
- * What is on screen for a guest in the Arcade: the button to sign in, their own picture with a very short menu, and
- * the emojis they can say. Everything else of the HUD is hidden (`visitor.css`), not removed, so the rest of the
+ * What is on screen for a guest in the Arcade: the button to sign in, how many people are online, their own picture
+ * with a very short menu, the sound, and the emojis they can say. Everything else of the HUD is hidden (`visitor.css`), not removed, so the rest of the
  * game does not have to know. See `docs/guests.md`.
  */
 import { getSharedTranslator, t } from "@nspace/i18n";
 import { ACTION_WHEEL_EMOTES } from "../ui/emoteWheelEmotes.js";
+import { getSoundSettings, onSoundSettings, setSoundChannel } from "../sound/settings.js";
 import { appendTextWithFlags } from "../ui/flags.js";
 import { layerOpened } from "../ui/window.js";
 import "./visitor.css";
 
+/** A small number says that nobody is here, and so it is not said. Once it is there it does not come and go. */
+const MANY = 3;
+const FEW = 2;
+const SPEAKER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/>';
+const SOUND_ON = `${SPEAKER}<path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>`;
+const SOUND_OFF = `${SPEAKER}<path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>`;
+
 export type VisitorHud = {
+  /** So many people are in the game now, with and without an account. */
+  online: (count: number) => void;
   /** The emojis, or away with them. */
   toggleEmojis: (open?: boolean) => void;
   dispose: () => void;
@@ -31,6 +41,15 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
   const open = button("visitor__emoji", () => toggle());
   open.textContent = "😊";
   open.setAttribute("aria-expanded", "false");
+  const people = document.createElement("div");
+  people.className = "visitor__online";
+  people.hidden = true;
+  let count = 0;
+  const sound = button("visitor__sound", () => {
+    const on = !hears();
+    for (const channel of ["music", "effects"] as const) setSoundChannel(channel, { on });
+  });
+  const hears = (): boolean => getSoundSettings().music.on || getSoundSettings().effects.on;
   const panel = document.createElement("div");
   panel.className = "visitor__emojis";
   panel.setAttribute("role", "group");
@@ -62,6 +81,11 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
   };
 
   const label = (): void => {
+    people.textContent = t("guest.online", { n: count.toLocaleString() });
+    const to = t(hears() ? "guest.soundOff" : "guest.soundOn");
+    sound.innerHTML = hears() ? SOUND_ON : SOUND_OFF;
+    sound.setAttribute("aria-label", to);
+    sound.title = to;
     signIn.textContent = t("guest.signIn");
     open.setAttribute("aria-label", t("guest.emojis"));
     open.title = t("guest.emojis");
@@ -69,13 +93,20 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
   };
   label();
   const unlabel = getSharedTranslator().subscribe(label);
-  o.hud.append(signIn, open, panel);
+  const unhear = onSoundSettings(label);
+  o.hud.append(people, signIn, open, sound, panel);
   return {
+    online(n) {
+      count = n;
+      people.hidden = n < (people.hidden ? MANY : FEW);
+      label();
+    },
     toggleEmojis: toggle,
     dispose() {
       toggle(false);
       unlabel();
-      for (const e of [signIn, open, panel]) e.remove();
+      unhear();
+      for (const e of [people, signIn, open, sound, panel]) e.remove();
       o.hud.classList.remove("hud--visitor");
     },
   };

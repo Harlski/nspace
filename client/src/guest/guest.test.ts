@@ -7,6 +7,8 @@ import { arcadeGuestId } from "../../../server/src/guests/ids.js";
 import { TERMS_PRIVACY_DOCS_VERSION as SERVER_TERMS } from "../../../server/src/termsPrivacyVersion.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
 import { guestBests, keepGuestBest } from "./bests.js";
+import { getSoundSettings } from "../sound/settings.js";
+import { mountVisitorHud } from "./hud.js";
 import { mountGuestFront, sentence } from "./front.js";
 import { askGuestStatus, forgetGuest, isArcadeGuest, isArcadeRoom, knowsTerms, savedGuest, startGuest, type Guest } from "./session.js";
 
@@ -66,6 +68,24 @@ describe("a guest's session", () => {
       await expect(startGuest(null)).rejects.toMatchObject({ why });
     }
     expect(savedGuest()).toBeNull();
+  });
+});
+
+describe("what is on the screen of a guest", () => {
+  it("says how many are online only when that says something, and has a switch for the sound", () => {
+    const hud = document.createElement("div");
+    const v = mountVisitorHud({ hud, say: () => {}, signIn: () => {} });
+    const online = hud.querySelector<HTMLElement>(".visitor__online")!;
+    const at = (n: number): string | null => (v.online(n), online.hidden ? null : online.textContent);
+    expect([online.hidden, at(1), at(2), at(3), at(2), at(1), at(2), at(1200)]).toEqual([true, null, null, "3 online", "2 online", null, null, `${(1200).toLocaleString()} online`]);
+    const sound = hud.querySelector<HTMLButtonElement>(".visitor__sound")!;
+    expect(sound.getAttribute("aria-label")).toBe("Turn the sound off");
+    sound.click();
+    expect([getSoundSettings().music.on, getSoundSettings().effects.on, sound.getAttribute("aria-label")]).toEqual([false, false, "Turn the sound on"]);
+    sound.click();
+    expect([getSoundSettings().music.on, getSoundSettings().effects.on]).toEqual([true, true]);
+    v.dispose();
+    expect(hud.childElementCount).toBe(0);
   });
 });
 

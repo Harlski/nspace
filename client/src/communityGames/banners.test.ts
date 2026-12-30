@@ -9,6 +9,7 @@ import { placeFaces } from "./gameWorld.js";
 import { coverRadius, FLY_MS, GONE_MS, GROW_MS, hexPath, POP_MS } from "./hexWindow.js";
 import { arc, createLeaps, LEAP_MS } from "./leap.js";
 import type { BannerGame } from "./hallBanners.js";
+import { FALL_MS } from "./passage.js";
 import { HallDoor, type Way } from "./hallDoor.js";
 import { isGamesMsg, type PlaceBoard, type PlaceGuest } from "./types.js";
 
@@ -132,21 +133,25 @@ it("between two banners: the one in front of them, or the one they tap", () => {
 describe("the way into a game that is played in a room, and out of it", () => {
   let said: string[] = [];
   let door: HallDoor;
+  let spot: { x: number; y: number; size: number } | null | undefined;
   const pass = (ms: number): void => void vi.advanceTimersByTime(ms);
   const from = { x: 100, y: 100 };
-  const comeIn = (): Way => ({ in: { from: () => from, inMs: 500 }, icon: "🎨", title: "Color Call" });
+  const comeIn = (): Way => ({ in: { from: () => from, inMs: 500, seen: null }, title: "Color Call", face: new Promise(() => {}) });
   const make = (way: Way): HallDoor => {
     const say = (what: string) => (): void => void said.push(what);
-    return (door = new HallDoor(document.body, { home: () => from, arrived: say("arrived"), shown: say("shown"), landed: say("landed"), done: say("done") }, way));
+    return (door = new HallDoor(document.body, { home: () => from, arrived: say("arrived"), spot: () => spot, down: say("down"), shown: say("shown"), landed: say("landed"), done: say("done") }, way));
   };
   const FULL = 500 + POP_MS + GROW_MS + 34;
   beforeEach(() => {
     said = [];
+    spot = { x: 300, y: 200, size: 40 };
     vi.useFakeTimers();
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   });
   afterEach(() => {
-    door.destroy();
+    door?.destroy();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -158,10 +163,23 @@ describe("the way into a game that is played in a room, and out of it", () => {
     pass(FULL);
     expect([door.msUntilClosed(), door.root.dataset.curtain]).toEqual([0, "shut"]);
     door.roomShown(true);
-    expect([said, door.comesIn]).toEqual([["arrived"], false]);
-    pass(300);
+    expect(said).toEqual(["arrived"]);
+    pass(40);
+    expect([said, door.comesIn, door.root.dataset.curtain]).toEqual([["arrived"], false, "lands"]);
+    pass(FALL_MS + 130);
     door.roomShown(true);
-    expect(said).toEqual(["arrived", "done"]);
+    expect(said, "they stand where the game has them").toEqual(["arrived", "down", "done"]);
+  });
+
+  it("in: waits for the picture of the game, but not for good", () => {
+    spot = undefined;
+    make(comeIn());
+    pass(FULL);
+    door.roomShown(true);
+    pass(1000);
+    expect([said, door.root.dataset.curtain]).toEqual([["arrived"], "shut"]);
+    pass(1750 + FALL_MS);
+    expect(said).toEqual(["arrived", "down", "done"]);
   });
 
   it("goes back to the banner when they do not get in, or when no room comes", () => {

@@ -1,31 +1,41 @@
 /**
- * The lobby of a game, beside its floor: the ways to play it, open invites with everybody who is in, games to
- * watch, and the emojis. `hall.ts` says what stands on it. The people themselves are in the room next to it.
+ * The title screen of a game: its name over its own world (`worlds/show.ts`) or its floor, the ways to play it with
+ * the best results of each, how it goes, and one button to play. People who invite and games to watch are on it as
+ * well. `hall.ts` says what stands on it.
  */
 import { t } from "@nspace/i18n";
-import { CLOSE_ICON, layerOpened } from "../ui/window.js";
+import { layerOpened } from "../ui/window.js";
 import { button, el, icon, type Child } from "./coursesDom.js";
 import { faceOf } from "./hallFaces.js";
-import { infoButton } from "./hallMeter.js";
-import type { HallFace, HallInvite, HallMode } from "./hallTypes.js";
+import type { HallBoards, HallFace, HallGameId, HallInvite, HallMode, HallRow } from "./hallTypes.js";
 
 export type HallWay = {
   mode: HallMode;
   name: string;
-  /** How it goes, as a picture that moves. */
-  picture: HTMLElement;
-  /** In a corner of the picture, such as for how many it is. */
-  badge?: Child;
-  /** What is good to know now. */
-  facts: Child[];
+  /** Said by the button that starts it. */
+  go: string;
   /** Not today any more. */
   done?: boolean;
-  /** It takes an account, and a press says so. */
+  /** It takes an account, and the button says so. */
   locked?: boolean;
+  /** How far this player got, when that is not on the board. */
+  own: { points: number; place: number | null } | null;
+  /** What is good to know now. */
+  fact?: string;
 };
 export type LobbyState = {
+  game: HallGameId;
   title: string;
+  /** Its own world is behind all this, and nothing of Space. */
+  world: boolean;
   ways: readonly HallWay[];
+  mode: HallMode;
+  /** Undefined until they are known. */
+  boards: HallBoards | undefined;
+  /** Results as they are written in this way to play. */
+  points(mode: HallMode, n: number): string;
+  /** How it goes takes the place of the results. */
+  how: Node | null;
   invites: readonly HallInvite[];
   min: number;
   max: number;
@@ -33,20 +43,28 @@ export type LobbyState = {
   runs: ReadonlyArray<{ id: number; guests?: true; players: HallFace[] }>;
   /** This player can let guests into a game that they invite to, and sees which ones have them. */
   canOpen?: boolean;
+  /** Others play on the floor beside it. */
+  live: boolean;
   /** Out of a game that goes on: there is nothing to choose until it is over. */
   out: boolean;
 };
 export type LobbyDoes = {
-  play(mode: HallMode): void;
+  pick(mode: HallMode): void;
+  /** The large button, in the way that is chosen. */
+  play(): void;
   join(id: number): void;
   quit(): void;
   start(): void;
   watch(id: number): void;
-  /** How it goes. */
-  info(): void;
+  /** How it goes, or the results again. */
+  how(): void;
   leave(): void;
   guests(on: boolean): void;
 };
+
+/** So many of the best are on it. A low window shows fewer (`hall.css`). */
+const ROWS = 5;
+const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /** So many faces next to each other say enough. The number stands beside them. */
 const FACES = 4;
@@ -63,20 +81,30 @@ export class HallLobbyPanel {
   readonly root = el("section", "cwx-lobby");
   /** What covers the room. */
   readonly side = el("div", "cwx-lobby__side");
-  private readonly title = el("h2");
-  private readonly list = el("div", "cwx-lobby__list");
+  private readonly title = el("h2", "cwx-lobby__name");
+  private readonly modes = el("div", "cwx-modes");
+  private readonly people = el("div", "cwx-lobby__list");
+  private readonly page = el("div", "cwx-page");
+  private readonly board = el("ol", "cwx-board");
+  private readonly foot = el("div", "cwx-lobby__foot");
+  private readonly go: HTMLButtonElement;
+  private readonly how: HTMLButtonElement;
   private readonly exit: HTMLButtonElement;
   /** Every row and button once, so that it stays the same one while something on it changes. */
   private readonly kept = new Map<string, HTMLElement>();
   private readonly drawn = new WeakMap<HTMLElement, string>();
   private closed: (() => void) | null = null;
 
-  constructor(parent: HTMLElement, cheers: HTMLElement, private readonly does: LobbyDoes) {
-    this.exit = button("leave", "cww-exit", null, () => does.leave());
-    this.exit.innerHTML = CLOSE_ICON;
-    this.exit.setAttribute("aria-label", t("hall.leave"));
+  constructor(parent: HTMLElement, private readonly cheers: HTMLElement, private readonly does: LobbyDoes) {
+    this.exit = button("leave", "cwx-lobby__back", null, () => does.leave());
+    this.exit.innerHTML = BACK;
+    this.exit.append(el("span", "", t("hall.leave")));
+    this.modes.setAttribute("role", "tablist");
+    this.go = button("go", "cwx-go", null, () => does.play());
+    this.how = button("how", "cwx-howto", null, () => does.how());
+    this.foot.append(this.go, this.how);
     this.root.hidden = true;
-    this.side.append(el("header", "cwx-lobby__head", this.title, infoButton(() => does.info())), this.list, cheers);
+    this.side.append(this.title, this.modes, this.people, this.page, this.foot);
     this.root.append(this.side, this.exit);
     parent.append(this.root);
   }
@@ -85,40 +113,73 @@ export class HallLobbyPanel {
     return !this.root.hidden;
   }
 
-  /** `lands`: they have only just come through a banner, and are seen to land first. */
-  show(state: LobbyState, lands: boolean): void {
+  /**
+   * `lands`: they have only just come through a banner, and are seen to land first. `waits`: until then it takes its
+   * place, so that the world behind it stands still from the beginning, and cannot be seen.
+   */
+  show(state: LobbyState, lands: boolean, waits = false): void {
+    this.root.classList.toggle("is-waiting", waits);
     if (!this.open) {
       this.root.classList.toggle("is-late", lands);
       this.root.hidden = false;
-      this.closed = layerOpened("hall-lobby", () => {
+    }
+    if (!waits) {
+      this.closed ??= layerOpened("hall-lobby", () => {
         this.does.leave();
         return true;
       });
     }
-    this.title.textContent = state.title;
+    this.root.dataset.game = state.game;
+    this.root.classList.toggle("is-world", state.world);
     this.root.classList.toggle("is-out", state.out);
+    this.root.classList.toggle("is-how", !!state.how);
+    this.fill(this.title, state.title, () => state.title.split(" ").flatMap((word, i) => [i > 0 && " ", el("span", "", word)]));
+    this.title.style.setProperty("--letters", String(Math.max(...state.title.split(" ").map((w) => w.length))));
+    this.title.style.setProperty("--all", String(state.title.length));
     const mine = state.invites.find((i) => i.joined);
     const all = state.invites.filter((i) => !i.joined && i.players.length < state.max);
     // Games with guests are there too, but below what this player came for.
     const apart = <T extends { guests?: true }>(them: readonly T[], guests: boolean): T[] => them.filter((i) => (!!state.canOpen && !!i.guests) === guests);
     const open = apart(all, false);
     const [others, watched] = [apart(all, true), apart(state.runs, true)];
+    const choosing = !state.out && !mine;
+    const way = state.ways.find((w) => w.mode === state.mode)!;
+    const together = state.mode === "together";
+    this.modes.hidden = !choosing;
+    put(this.modes, ...state.ways.map((w) => this.way(w, w === way, w.mode === "together" && open.length > 0)));
+    // Whoever asks can be answered from everywhere. The rest belongs to playing with others.
     put(
-      this.list,
-      ...(state.out ? [] : mine ? [this.mine(mine, state)] : [
-        ...state.ways.filter((w) => w.mode !== "together" || !open.length).map((w) => this.way(w)),
-        ...open.map((i) => this.invite(i, state.max)),
-      ]),
-      ...(state.out || mine ? [] : [
+      this.people,
+      mine && !state.out && this.mine(mine, state),
+      ...(choosing ? open.map((i) => this.invite(i, state.max)) : []),
+      ...(choosing && together ? [
         ...apart(state.runs, false).map((r) => this.running(r)),
         others.length + watched.length > 0 && this.keep("guests", () => el("h3", "cwx-lobby__guests", t("hall.guests"))),
         ...others.map((i) => this.invite(i, state.max)),
         ...watched.map((r) => this.running(r)),
-      ])
+      ] : [])
     );
-    this.list.hidden = !this.list.childElementCount;
+    this.people.hidden = !this.people.childElementCount;
+    // With a title there is room for the results while a party waits as well.
+    this.page.hidden = !state.how && (state.out || (!!mine && !state.world));
+    put(this.page, state.how ?? this.board);
+    if (!state.how) this.best(way, state);
+    this.foot.hidden = state.out;
+    this.go.hidden = !!mine;
+    this.go.disabled = !!way.done;
+    this.fill(this.go, `${way.locked}${way.go}`, () => [way.locked && icon("lock"), el("span", "", way.go)]);
+    this.how.textContent = t(state.how ? "hall.scores" : "hall.how");
+    // In its own world nobody would see over whose head an emoji is, and alone there is nobody to see it.
+    const cheer = !state.world && !state.how && (state.out || state.live || !!mine || together);
+    if (cheer && this.cheers.parentElement !== this.side) this.side.append(this.cheers);
+    if (!cheer && this.cheers.parentElement === this.side) this.cheers.remove();
     // An invite or a game that is over does not come back.
     for (const [id, e] of this.kept) if (/^(invite|run)-/.test(id) && !e.isConnected) this.kept.delete(id);
+  }
+
+  /** What can be read on the sky there is now. */
+  sky(ink: "light" | "dark"): void {
+    if (this.root.dataset.ink !== ink) this.root.dataset.ink = ink;
   }
 
   hide(): void {
@@ -133,6 +194,40 @@ export class HallLobbyPanel {
     this.root.remove();
   }
 
+  /** With a key. */
+  press(id: "how"): void {
+    if (id === "how" && !this.foot.hidden) this.how.click();
+  }
+
+  /* ---------------- the ways to play, and the best of each ---------------- */
+
+  private way(w: HallWay, on: boolean, calls: boolean): HTMLElement {
+    const b = this.keep(`way-${w.mode}`, () => {
+      const it = button(`way-${w.mode}`, "cwx-mode", el("span", "", w.name), () => this.does.pick(w.mode));
+      it.setAttribute("role", "tab");
+      return it;
+    });
+    b.setAttribute("aria-selected", String(on));
+    b.classList.toggle("is-calling", calls);
+    return b;
+  }
+
+  private best(way: HallWay, { boards, points }: LobbyState): void {
+    const rows = boards?.[way.mode];
+    const top = rows?.slice(0, ROWS) ?? [];
+    const { own } = way;
+    const last = own && !top.some((r) => r.me) ? own : null;
+    this.fill(this.board, JSON.stringify([way.mode, rows ? top : null, last, way.fact, t("hall.yourBest")]), () => [
+      ...top.map((r, i) => this.row(String(i + 1), r, points(way.mode, r.points))),
+      rows && !top.length && el("li", "is-none", t("hall.boardEmpty")),
+      last && this.row(last.place ? String(last.place) : "", { name: t("hall.you"), points: last.points, me: true }, points(way.mode, last.points), last.place !== ROWS + 1),
+      way.fact && el("li", "is-fact", way.fact),
+    ]);
+  }
+  private row(place: string, r: HallRow, points: string, apart = false): HTMLElement {
+    return el("li", `${r.me ? "is-me" : ""}${apart ? " is-apart" : ""}`, el("i", "", place), el("span", "", r.name), el("b", "", points));
+  }
+
   /* ---------------- rows ---------------- */
 
   private keep<T extends HTMLElement>(id: string, make: () => T): T {
@@ -145,20 +240,6 @@ export class HallLobbyPanel {
     if (this.drawn.get(box) === says) return;
     this.drawn.set(box, says);
     box.replaceChildren(...only(make()));
-  }
-
-  private way(w: HallWay): HTMLElement {
-    const row = this.keep(`way-${w.mode}`, () => {
-      const b = button(`way-${w.mode}`, "cwx-row cwx-way", null, () => this.does.play(w.mode));
-      b.append(el("span", "cwx-row__picture"), el("span", "cwx-row__text"), icon(w.locked ? "lock" : "run"));
-      return b;
-    });
-    row.disabled = !!w.done;
-    row.classList.toggle("is-locked", !!w.locked);
-    const [picture, text] = row.children as unknown as [HTMLElement, HTMLElement];
-    put(picture, w.picture);
-    text.replaceChildren(...only([el("strong", "", w.name, w.badge), ...w.facts]));
-    return row;
   }
 
   /** Somebody else invites. */

@@ -28,7 +28,7 @@ async function openLobby(): Promise<typeof import("./lobby.js")> {
   chunk.catch(() => {});
   vi.doMock("./main.js", async () => {
     await chunk;
-    const scene = { el: document.createElement("div"), shows: () => false };
+    const scene = { el: document.createElement("div"), shows: () => false, dispose: () => {} };
     return { startGame, mountLoginScene: () => scene, raiseEnterCurtain: () => ({}) };
   });
   vi.doMock("./ui/mainMenu.js", () => ({
@@ -101,6 +101,27 @@ describe("from the login card into the game", () => {
     await menu.onLoggedIn("token", WALLET);
     await vi.waitFor(() => expect(startGame).toHaveBeenCalledTimes(2));
     expect(startGame.mock.calls.map((c) => c[3].newPlayer)).toEqual([false, true]);
+  });
+
+  it("begins where they chose to, and only when the Arcade is open", async () => {
+    vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ open: true, full: false })));
+    await openLobby();
+    const offered = vi.fn();
+    menu.canOfferStart!(offered);
+    arrive();
+    await vi.waitFor(() => expect(offered).toHaveBeenCalledWith("hub"));
+    menu.onStart!("arcade");
+    await menu.onReconnect(WALLET);
+    await vi.waitFor(() => expect(startGame).toHaveBeenCalledOnce());
+    expect(startGame.mock.calls[0]![3].start).toBe("arcade");
+    expect(localStorage.getItem("nspace_start_place")).toBe("arcade");
+
+    vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ open: false, full: false })));
+    await openLobby();
+    arrive();
+    await menu.onReconnect(WALLET);
+    await vi.waitFor(() => expect(startGame).toHaveBeenCalledTimes(2));
+    expect(startGame.mock.calls[1]![3].start, "closed: it is not asked for").toBeUndefined();
   });
 
   it("tells the player when it cannot be loaded, and Enter then tries on a fresh page", async () => {

@@ -21,6 +21,7 @@ import { APP_DISPLAY_VERSION } from "../appVersion.js";
 import { TELEGRAM_URL, X_URL } from "../socialLinks.js";
 import { nimiqLogosHexOutlineMonoPlusMarkup } from "./nimiqIcons.js";
 import { mountServerStatusDot } from "./serverStatusDot.js";
+import type { StartPlace } from "../startPlace.js";
 import "./front.css";
 
 type CachedSessionMenuEntry = {
@@ -51,6 +52,9 @@ export type MainMenuOptions = {
   onLogout: (address?: string) => void;
   /** Gets what puts "Play without an account" on the card, once it is known that this is open. */
   canOfferGuest?: (show: (play: () => void) => void) => void;
+  /** Gets what puts the choice between the Hub and the Arcade on the card, once it is known that both are open. */
+  canOfferStart?: (show: (from: StartPlace) => void) => void;
+  onStart?: (place: StartPlace) => void;
 };
 
 /**
@@ -85,6 +89,7 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
           <div class="front__pane" id="main-menu-actions-account" hidden>
             <p class="front__terms" id="main-menu-actions-account-expiry" hidden></p>
             <button type="button" class="front__play" id="main-menu-actions-enter"></button>
+            <div class="front__start" id="main-menu-start" role="radiogroup" hidden><button type="button" role="radio" data-place="hub"></button><button type="button" role="radio" data-place="arcade"></button></div>
             <div id="main-menu-terms-privacy-host-account"></div>
             <div class="front__links">
               <a class="front__link" id="main-menu-actions-payouts" href="/stats" target="_blank" rel="noopener noreferrer"></a>
@@ -162,6 +167,38 @@ export function mountMainMenu(opts: MainMenuOptions): () => void {
     guestBtn.textContent = t("mainMenu.playAsGuest");
     guestBtn.onclick = play;
     guestBtn.hidden = false;
+  });
+
+  const startRow = root.querySelector("#main-menu-start") as HTMLElement;
+  const startButtons = [...startRow.querySelectorAll<HTMLButtonElement>("button")];
+  startRow.setAttribute("aria-label", t("mainMenu.start"));
+  const showStart = (place: StartPlace): void => {
+    startRow.dataset.place = place;
+    for (const b of startButtons) {
+      const on = b.dataset.place === place;
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+  };
+  const chooseStart = (place: StartPlace): void => {
+    if (startRow.dataset.place === place) return;
+    showStart(place);
+    opts.onStart?.(place);
+  };
+  for (const b of startButtons) {
+    b.textContent = t(b.dataset.place === "arcade" ? "mainMenu.start.arcade" : "mainMenu.start.hub");
+    b.addEventListener("click", () => chooseStart(b.dataset.place as StartPlace));
+  }
+  startRow.addEventListener("keydown", (e) => {
+    if (!/^Arrow/.test(e.key)) return;
+    e.preventDefault();
+    const other = startButtons.find((b) => b.dataset.place !== startRow.dataset.place)!;
+    chooseStart(other.dataset.place as StartPlace);
+    other.focus();
+  });
+  opts.canOfferStart?.((from) => {
+    showStart(from);
+    startRow.hidden = false;
   });
 
   const accountTermsHost = root.querySelector(

@@ -540,7 +540,7 @@ export type ServerMessage =
     }
   | { type: "movementWatchClear"; address: string }
   | { type: "movementWatchActive"; active: boolean }
-  | { type: "onlineCount"; count: number }
+  | { type: "onlineCount"; count: number; guests?: number }
   /** `visitsLeft`: trips left today without a membership; omitted when there is no limit. */
   | { type: "onlinePlayers"; players: OnlinePlayerWire[]; visitsLeft?: number }
   /** Everybody you blocked, newest first. Null: nobody can block any more. Not sent while switched off. */
@@ -974,6 +974,8 @@ export type ConnectGameWsOptions = {
   signIn?: boolean;
   /** The guest they were until now: they appear where that one stood. */
   was?: string;
+  /** Where they chose to begin, on the login card. */
+  start?: "hub" | "arcade";
   /** Admin Invisibility at connect (server requires isAdmin). */
   adminInvisible?: boolean;
   /** This game window: the server keeps one per account, the last one opened. */
@@ -1017,6 +1019,9 @@ export function connectGameWs(
   }
   if (opts?.was) {
     q.set("was", opts.was);
+  }
+  if (opts?.start) {
+    q.set("start", opts.start);
   }
   if (opts?.signIn) {
     q.set("signIn", "1");

@@ -21,6 +21,14 @@
 .cww[data-game="paint-rush"] { background: #ece7df; }
 .cww[data-game="blend-in"] { background: #e9cf9f; }
 .cww > canvas { position: absolute; inset: 0; width: 100%; height: 100%; outline: 0; touch-action: none; }
+/* Between two runs, and between the title of a game and a run. */
+.cww-veil { position: absolute; inset: 0; background: inherit; opacity: 0; pointer-events: none; transition: opacity .34s; }
+.cww > .cww-veil { background: #0b0e1e; }
+/* A light world does not go dark in between. */
+.cww[data-ink="dark"] > .cww-veil { background: #dfe5ea; }
+.cww-veil.is-on { opacity: 1; }
+.cww-veil.is-cut { animation: cww-cut .36s both; }
+@keyframes cww-cut { from { opacity: 1; } }
 .cww-exit {
   position: absolute;
   z-index: 2;

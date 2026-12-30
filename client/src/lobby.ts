@@ -17,7 +17,8 @@ import { rememberAccountName } from "./auth/accountNames.js";
 import { consumeGameReturnResume, markGameReturnResume } from "./game/gameReturnResume.js";
 import { CHAMBER_ROOM_ID } from "./game/roomLayouts.js";
 import { mountGuestFront } from "./guest/front.js";
-import { ARCADE_ROOM_ID, askGuestStatus, forgetGuest, GuestRefusedError, guestSessionRuns, isArcadeGuest, knowsTerms, savedGuest, startGuest, wantsGuest, type Guest } from "./guest/session.js";
+import { ARCADE_ROOM_ID, arcadeOpenTo, askGuestStatus, forgetGuest, GuestRefusedError, guestSessionRuns, isArcadeGuest, knowsTerms, savedGuest, startGuest, wantsGuest, type Guest } from "./guest/session.js";
+import { keepStartPlace, startPlace, type StartPlace } from "./startPlace.js";
 import { closeEntrySocket, openEntrySocket } from "./net/entrySocket.js";
 import type { LoginScene } from "./ui/loginScene.js";
 import { isNimiqPayMiniApp } from "./auth/nimiq.js";
@@ -182,9 +183,18 @@ export function openMainMenu(notice?: string): void {
   const menuCachedEntries = cachedEntries.slice(0, MAIN_MENU_MAX_CACHED_ACCOUNTS);
   unmountMainMenu?.();
   let offerGuest: ((play: () => void) => void) | null = null;
+  let offerStart: ((from: StartPlace) => void) | null = null;
+  /** Set once they can choose. */
+  let start: StartPlace | undefined;
   unmountMainMenu = mountMainMenu({
     app,
     canOfferGuest: (show) => (offerGuest = show),
+    canOfferStart: (show) => (offerStart = show),
+    onStart: (place) => {
+      start = place;
+      keepStartPlace(place);
+      showRoomBehindCard(place === "arcade" ? ARCADE_ROOM_ID : CHAMBER_ROOM_ID);
+    },
     cachedSessions: menuCachedEntries.map((entry) => ({
       address: entry.address,
       token: entry.token,
@@ -214,7 +224,7 @@ export function openMainMenu(notice?: string): void {
       const asked = await usernameStatusAhead(c.token);
       const gate = await runUsernamePromptGate(c.token, c.address, asked);
       if (gate === "blocked") return closeEntrySocket();
-      await enterGame(c.token, c.address, np, { newPlayer: gate === "saved" });
+      await enterGame(c.token, c.address, np, { newPlayer: gate === "saved", start });
     },
     onLoggedIn: async (token, address, nimiqPay, usernamePrompt, needsTutorial) => {
       saveCachedSession(token, address, nimiqPay);
@@ -224,6 +234,7 @@ export function openMainMenu(notice?: string): void {
         freshSignIn: true,
         needsTutorial: needsTutorial === true,
         newPlayer: gate === "saved",
+        ...(needsTutorial ? {} : { start }),
       });
     },
     onLogout: (address) => {
@@ -241,6 +252,15 @@ export function openMainMenu(notice?: string): void {
     void askGuestStatus().then((status) => {
       const you = savedGuest() ?? status.you;
       if (mine === front && status.open && !status.full && you) offerGuest?.(() => openGuestFront(you));
+    });
+  }
+  // Whoever was here before can begin in the Arcade. The Hub is on the screen until it is known that it is open.
+  if (menuCachedEntries.length > 0 && !new URLSearchParams(location.search).has("room")) {
+    void arcadeOpenTo(menuCachedEntries.find((e) => !isTokenExpired(e.token))?.token).then((open) => {
+      if (mine !== front || !open || !unmountMainMenu) return;
+      start = startPlace();
+      offerStart?.(start);
+      if (start === "arcade") showRoomBehindCard(ARCADE_ROOM_ID);
     });
   }
   showRoomBehindCard(CHAMBER_ROOM_ID);
@@ -316,6 +336,8 @@ export type EnterGameOptions = {
   needsTutorial?: boolean;
   /** This wallet has only just picked its first name. */
   newPlayer?: boolean;
+  /** Where they chose to begin. */
+  start?: StartPlace;
   /** They signed in over the game: they go on where this guest stood. `scene`: with that room on screen the whole time. */
   stay?: { guest: string; scene: LoginScene | null };
 };
@@ -334,7 +356,7 @@ export async function enterGame(
   setRefreshPlace("entering");
   const unmount = unmountMainMenu;
   unmountMainMenu = null;
-  const room = isArcadeGuest(address) || opts?.stay ? ARCADE_ROOM_ID : CHAMBER_ROOM_ID;
+  const room = isArcadeGuest(address) || opts?.stay || opts?.start === "arcade" ? ARCADE_ROOM_ID : CHAMBER_ROOM_ID;
   const scene = opts?.stay?.scene ?? loginScene ?? mountLoginScene(room);
   loginScene = null;
   const curtain = raiseEnterCurtain({

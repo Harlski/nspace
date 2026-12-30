@@ -935,7 +935,7 @@ export function startGame(
   /** What hides the game before its first room: the login screen, or a plain sky after that. */
   const firstLoadLook = (): { cover?: boolean; curtain?: boolean; quiet: boolean } =>
     curtain.isUp() ? { curtain: true, quiet: true } : { cover: true, quiet: true };
-  const resumeRoomHint = peekLastSessionRoomId();
+  const resumeRoomHint = opts?.start === "arcade" ? ARCADE_ROOM_ID : peekLastSessionRoomId();
   hud.setLoadingLabel(
     resumeRoomHint ? loadingLabelForTargetRoom(resumeRoomHint) : "Loading…"
   );
@@ -1351,6 +1351,8 @@ export function startGame(
       return on ? volume / 100 : 0;
     },
     needsRoom: (yes) => hud.makeRoomForGame(yes),
+    expects: (id) => connected?.expects(id),
+    landing: () => connected?.landing(),
     frameOrigins: [new URL(import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com").origin, "https://challenges.cloudflare.com"],
     sound: {
       countdown: (ms) => sound.countdown("game", ms),
@@ -1663,6 +1665,7 @@ export function startGame(
     if (roomParam) return normalizeRoomId(roomParam);
     if (streamMode) return PIXEL_ROOM_ID;
     if (sessionNimiqPay && opts?.needsTutorial === true) return TUTORIAL_ROOM_ID;
+    if (opts?.start === "arcade") return ARCADE_ROOM_ID;
     return ROOM_ID;
   }
 
@@ -7711,6 +7714,7 @@ export function startGame(
     if (msg.type === "onlineCount") {
       totalOnlinePlayers = Math.max(0, Math.floor(msg.count));
       syncPlayerCountHud();
+      visitor?.online(totalOnlinePlayers + Math.max(0, Math.floor(msg.guests ?? 0)));
       return;
     }
     if (isGamesMsg(msg)) {
@@ -8545,7 +8549,7 @@ export function startGame(
   const connectToRoom = (
     room: string,
     spawn?: { x: number; z: number },
-    connectOpts?: { resume?: boolean; blackout?: boolean; silent?: boolean; was?: string }
+    connectOpts?: { resume?: boolean; blackout?: boolean; silent?: boolean; was?: string; start?: "hub" | "arcade" }
   ): void => {
     if (!connectOpts?.resume && tagBlocksRoomChange(room)) return;
     canReturnToLastRoom = false;
@@ -8718,6 +8722,7 @@ export function startGame(
           attempt: myGen,
           autoReconnect: autoAttempt,
           was: connectOpts?.was,
+          start: connectOpts?.start,
           adminInvisible: Boolean(adminInvisibleWanted && isAdmin(address)),
         }
       );
@@ -9133,6 +9138,7 @@ export function startGame(
       resume: !useTutorialEntry && !isInviteLobbyRoomId(initialRoomId) && !query.get("room")?.trim(),
       blackout: true,
       ...(opts?.stay ? { was: opts.stay.guest } : {}),
+      ...(opts?.start ? { start: opts.start } : {}),
     });
   }
 

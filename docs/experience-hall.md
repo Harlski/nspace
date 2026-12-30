@@ -19,13 +19,15 @@ Eight small games that belong to the server. They are different every time, have
 | Room code: laying rooms, moving players, walking | [`server/src/rooms.ts`](../server/src/rooms.ts) (search for `hall:`) |
 | Window, lobby, what is on screen in Color Call | [`client/src/connected/hall.ts`](../client/src/connected/hall.ts) |
 | What is beside the floor of a lobby: ways to play, invites, games to watch | [`client/src/connected/hallLobby.ts`](../client/src/connected/hallLobby.ts) |
+| The run that goes on behind a title | [`client/src/connected/worlds/show.ts`](../client/src/connected/worlds/show.ts), with the runs in `worlds/shows/`, made by [`server/scripts/hall-shows.ts`](../server/scripts/hall-shows.ts) |
+| The way in through a banner | [`client/src/communityGames/hallDoor.ts`](../client/src/communityGames/hallDoor.ts) and [`passage.ts`](../client/src/communityGames/passage.ts) |
 | Emojis for those who play | [`client/src/connected/hallCheers.ts`](../client/src/connected/hallCheers.ts) |
 | The card over the head of whoever invites | [`client/src/ui/gameCallCards.ts`](../client/src/ui/gameCallCards.ts) (kind `hall`) |
 | Banners of these games: icon and picture | [`client/src/communityGames/hallBanners.ts`](../client/src/communityGames/hallBanners.ts); `colorCallBanner.webp` in `client/src/connected/`, the others in `client/src/connected/worlds/pictures/` |
 | Through a banner and back | [`client/src/communityGames/hallDoor.ts`](../client/src/communityGames/hallDoor.ts) |
 | The picture at the end of a run | [`client/src/connected/hallOver.ts`](../client/src/connected/hallOver.ts), drawn with `hallOverDraw.ts` |
 | Pictures that explain a game | [`client/src/connected/hallDemo.ts`](../client/src/connected/hallDemo.ts) |
-| How a game goes: the card before the first run, and behind the "i" | [`client/src/connected/hallInfo.ts`](../client/src/connected/hallInfo.ts) |
+| How a game goes: behind **How to play** and the "i" | [`client/src/connected/hallInfo.ts`](../client/src/connected/hallInfo.ts) |
 | Points, lives, how far, who is ahead, and what to do now | [`client/src/connected/hallMeter.ts`](../client/src/connected/hallMeter.ts) |
 | Every game the client can draw | [`client/src/connected/hallGames.ts`](../client/src/connected/hallGames.ts), used by the game and by session replay |
 | Runs in a recording and in session replay | [`server/src/hall/kept.ts`](../server/src/hall/kept.ts), [`client/src/replay/rooms/hall.ts`](../client/src/replay/rooms/hall.ts), `hallStates.ts` |
@@ -77,18 +79,28 @@ The hall runs in the same loop as all rooms. An error in a game would stop the w
 
 - **Start.** With others the run waits until all screens show the room, 8 seconds at most, then counts down. Alone it starts within a second, because there is nobody to wait for.
 - **Lost connection.** The place is kept for 10 seconds. After that the player is out and the others play on. If too few are left, the game ends without a result, and nobody gets a win because others lost their connection.
-- **Leaving** alone keeps what was reached. The run of the day is used up once it began.
-- **Results** ([The end of a run](#the-end-of-a-run)) stay for 60 seconds, with **Again**, **Menu** and **Leave**. Alone, **Again** starts over in the same room. With others, the first one to press it raises an invite, and it brings the rest of them into the same one. **Menu** leads to the lobby.
+- **The X** in a run leads to the title of the game, one step back, and from there **Leave** leads out. **Leaving** alone keeps what was reached. The run of the day is used up once it began.
+- **Results** ([The end of a run](#the-end-of-a-run)) stay for 60 seconds, with **Again** and **Menu**. Alone, **Again** starts over in the same room. With others, the first one to press it raises an invite, and it brings the rest of them into the same one. **Menu** leads to the lobby.
 - Whoever is in a match, a community game, an experience, Mosquito Tag, the Wilds or the tutorial cannot start a run, and cannot start those from inside a run.
+
+### The title of a game
+
+Whoever comes in stands before the title of the game, as in a game of its own: its name in its own letters, its colors, and its world behind it, in which it is already being played. Nothing there looks like Space.
+
+- **Three ways to play** (`hallLobby.ts`): **Alone**, **Daily Challenge** and **With others**. Each shows its best results, with the own one marked, and one large button. Left and right change between them, Enter plays.
+- **How to play** takes the place of the results, and **High scores** brings them back. It never comes by itself: **Play** starts at once, also the first time.
+- **The world behind it** is a recorded run of the game (`worlds/shows/<id>.json`), drawn by the same class as a real one, with the face of whoever looks. When it is over it begins again. **Play** goes on in the same picture, without another room or loading. In Color Call, which is played on the floor of a room, colors run over that floor. With reduced motion it stands still.
+- **Colors** are in `hall.css` under `.cwx-lobby[data-game="<id>"]`: `--ink` (words), `--ground` (what they stand on), `--go` and `--go-ink` (the buttons). Invites and the people who are in use them, too.
+- After a change to the rules or the view of a game its run has to be made again: `npx tsx server/scripts/hall-shows.ts <id>`. `show.test.ts` fails when the client cannot draw one any more.
 
 ### The lobby
 
-Every game has one: the place where its people meet. They walk about, chat, see who is there and who is in, and watch the others play. Whoever comes through a banner is in it at once. From the window, **With others** leads there, while **Alone** and **Daily Challenge** start right away.
+Every game has one: the place where its people meet. In Color Call they walk about beside the floor and chat. In the seven others it is the title: they see who invites, who is in and what can be watched. Whoever comes through a banner is in it at once. From the window, **With others** leads there, while **Alone** and **Daily Challenge** start right away.
 
 | Game | Its lobby |
 |------|-----------|
 | Color Call | the stand along the two sides of the floor at the back. Whoever falls goes there, too, and nobody gets from there onto the floor. It is two tiles away, so that names of people on it never cover a tile or a player |
-| The seven others | a platform in the color of the game (`lobbyFloor` in `rooms.ts`). They are played somewhere else, and **Watch** shows them |
+| The seven others | the [title](#the-title-of-a-game). The room below it is a platform (`lobbyFloor` in `rooms.ts`) that is only seen when the world of the game cannot be drawn. **Watch** shows games of others |
 
 **Invites.** Nobody is ever pulled into a game by a clock.
 
@@ -107,7 +119,7 @@ In Color Call, a second group that starts while the floor is taken gets a floor 
 
 ### How it goes
 
-Before the first run of a game a card comes up: the moving picture, three lines (`hall.how.<id>.1` to `.3`: what to do, what to look out for, what ends it) and what to press. **Play** or Enter starts the run. Before the only try of a day it always comes up, because that one begins at once. Whoever joins others sees it while everybody comes together. A game that goes differently with others (`together` in `hallGames.ts`, now Hidden Path) has three more lines for that (`hall.how.<id>.together.1` to `.3`), and is explained once more when somebody first plays it with others. The browser remembers which games somebody knows (`nspace_hall_known`). Later the round **i** brings it back: beside the title in the lobby, and beside the X in a run and at its end, where the key **I** does the same. During a run it stands beside the game, which goes on.
+**Play** starts a game at once, also the first time: what goes on behind the title already shows what it is about. How it goes is one press away, on **How to play** on the title and in the window of the hall, and on the round **i** beside the X in a run and at its end, where the key **I** does the same. During a run it stands beside the game, which goes on. It has the moving picture, three lines (`hall.how.<id>.1` to `.3`: what to do, what to look out for, what ends it) and what to press. A game that goes differently with others (`together` in `hallGames.ts`, now Hidden Path) has three more lines for that (`hall.how.<id>.together.1` to `.3`).
 
 ### On screen while they play
 
@@ -134,11 +146,13 @@ While the state of a run is there, `hall.ts` puts the class `hud--game` on the l
 
 Each game has a banner. Admins put it up in any room: Build → Display → **Game banner** ([build_menu.md](build_menu.md)). It is the same kind of billboard as for [games with a world of their own](addons/worlds.md#the-banner), with `hall:<id>` as its `gameId`. It shows a moving picture of the game, who is in it, and the best run alone.
 
-1. **In.** The player presses **Play** and jumps into the picture. Everybody in the room sees it. A golden hexagon opens with the name of the game, the room changes under it, and they drop onto the floor of the game.
-2. **Choose.** They are in the [lobby](#the-lobby) of the game. Beside its floor are the ways to play, each with a moving picture and their own best, and the invites that are open.
-3. **Out.** With the X, **Leave**, Escape, the back button, or when the game is closed: the picture of the game shrinks into the banner, and they jump out of it onto the tile where they stood. Whoever leaves in the middle of a run alone keeps the points, and a short message says so (`hall.left`).
+1. **In.** The player presses **Play** and jumps into the picture. Everybody in the room sees it. A golden hexagon opens, and in it the picture they jumped into has come apart into the blocks of a floor, with their own face over the middle and rings that run through the blocks. The room changes under it. Then their face drops onto its place in the game, and the blocks give way to its world. The name of the game only comes up when that takes longer than a second.
+2. **Choose.** They are in the [lobby](#the-lobby) of the game. Its [title](#the-title-of-a-game) has the ways to play, the best results, and the invites that are open.
+3. **Out.** From a run with the X to the title. From there with **Leave**, Escape, the back button, or when the game is closed: the picture of the game shrinks into the banner, and they jump out of it onto the tile where they stood. Whoever leaves in the middle of a run alone keeps the points, and a short message says so (`hall.left`).
 
 - A lobby brings together people from the banner, the window and the doorway. Everybody goes back the way they came.
+- The world of the game and its run are fetched when the player jumps (`expects`), so the passage does not wait for them as a rule. It gives up after 2.5 seconds (`WORLD_MS`) and shows the room. Where the face lands comes from `landing()`: the place of the player in the picture that is behind the title.
+- With reduced motion the floor of blocks fades in and out, and nothing flies or runs.
 - The banner is dark for people who cannot play the game: it is off, or for admins only. Guests see the banner but no **Play**, because the hall is not open to them.
 - When the game is closed while somebody is in the air, they come out of the banner again.
 
@@ -252,9 +266,10 @@ What all of them keep to:
 2. **Rules.** Write a `GameMaker` and add it to `MAKERS` in `hall.ts`: like `crossfire.ts` on top of `World`, or like `colorCall.ts` on the floor of a real room. Such a game is played in its lobby: `layout(true)` has tiles with `stand: true` for those who do not play, and `host.seat` gives whoever is out a place there. `create()` gets a seed and the players. Draw everything random from `seeded(seed)`, never from `Math.random`, so the layout of the day is the same for everybody. Raise `version` whenever there is something new to tell. Set `over` when it is decided, with `dropped: true` when too few are left. What the client has to work out as well goes into `shared/`, in both places.
 3. **View.** What the client needs to know goes in the game's own view type, and into `HallView`. Send only what a player can see. What holds or what is hidden must not be in a message before it is shown on screen. `address` is null for the recording of a room and for people who watch: then give what everybody sees, and nothing that would help somebody in the game.
 4. **World.** Write a file in `client/src/connected/worlds/` with what it draws, what a frame does, and its end. Take the time from the state and the frame, never from a clock of its own, because session replay draws runs with the same class. Whatever moves softly goes by `this.dt`, and nothing may depend on having seen the run from its start: whoever reconnects, and a replay after a jump, begin in the middle. A game in a real room is a `HallGameUi` like `hallColorCall.ts` instead. Add the id and color to `hallTypes.ts` and the game to `GAMES` in `hallGames.ts`.
-5. **Pictures.** `<id>.webp` and `<id>-together.webp` in `worlds/pictures/`: 16 moments of a run, 384 × 288 each, four in a row, a fifth of a second to half a second apart, without text. They are on the banner, on the card and on the ways to play. Choose a stretch that shows what it is about, with the camera closer than in the game. From 16 screenshots: `magick montage 0*.png 1*.png -resize 384x288! -tile 4x4 -geometry +0+0 -quality 74 <id>.webp`. The icon goes into `hallBanners.ts`.
-6. **Texts.** `hall.game.<id>`, `hall.about.<id>` and `hall.how.<id>.1` to `.3` in all languages. `about` is one sentence: it stands there when a run begins, and a screen reader says it for the picture. What to press is in `info` in `hallGames.ts`. What the game counts goes into `meters()`.
-7. **Tests.** Test the rules without a server, as `hallWorlds.test.ts` does: the same seed gives the same run, a run can be won, every layout is fair, nothing hidden is told, and what happens when people leave.
+5. **Title.** Its colors and letters in `hall.css` (`.cwx-lobby[data-game="<id>"]`), and a run for behind it: a player for it in `server/scripts/hall-shows.ts`, then `npx tsx server/scripts/hall-shows.ts <id>`.
+6. **Pictures.** `<id>.webp` and `<id>-together.webp` in `worlds/pictures/`: 16 moments of a run, 384 × 288 each, four in a row, a fifth of a second to half a second apart, without text. They are on the banner, on the card and on the ways to play. Choose a stretch that shows what it is about, with the camera closer than in the game. From 16 screenshots: `magick montage 0*.png 1*.png -resize 384x288! -tile 4x4 -geometry +0+0 -quality 74 <id>.webp`. The icon goes into `hallBanners.ts`.
+7. **Texts.** `hall.game.<id>`, `hall.about.<id>` and `hall.how.<id>.1` to `.3` in all languages. `about` is one sentence: it stands there when a run begins, and a screen reader says it for the picture. What to press is in `info` in `hallGames.ts`. What the game counts goes into `meters()`.
+8. **Tests.** Test the rules without a server, as `hallWorlds.test.ts` does: the same seed gives the same run, a run can be won, every layout is fair, nothing hidden is told, and what happens when people leave.
 
 Look at it on a phone, upright and sideways, before it is done. In Color Call the camera keeps the whole floor in view next to the text (`setStageView`); in the others `stage.ts` does.
 
@@ -276,7 +291,7 @@ Switch it off first; that alone hides it everywhere. To delete it, go through th
 
 ## Messages
 
-`{ type: "hall", op }` from the client: `look` and `away` (the window is open or closed), `boards` `{ game }`, `play` `{ game, mode }` with `alone`, `daily` or `together`, `join` `{ id }` (an invite), `quit` (stop waiting), `start` (the owner of the invite), `watch` `{ id }` (a run) and `unwatch`, `cheer` `{ cheer }` (the number of an emoji), `ready` (this screen shows the room of the run), `choose` (from the results into the lobby), `leave` (home), and in the seven games with hops `act` `{ a, … }` with `hop` (a direction and when), `pick`, `point` or `want`. Into a banner one goes with `banner.enter` of the community games ([process.md](process.md)).
+`{ type: "hall", op }` from the client: `look` and `away` (the window is open or closed), `boards` `{ game }`, `play` `{ game, mode }` with `alone`, `daily` or `together`, `join` `{ id }` (an invite), `quit` (stop waiting), `start` (the owner of the invite), `watch` `{ id }` (a run) and `unwatch`, `cheer` `{ cheer }` (the number of an emoji), `ready` (this screen shows the room of the run), `choose` (from a run or its results back to the title), `leave` (home), and in the seven games with hops `act` `{ a, … }` with `hop` (a direction and when), `pick`, `point` or `want`. Into a banner one goes with `banner.enter` of the community games ([process.md](process.md)).
 
 `{ type: "hall", kind }` from the server:
 

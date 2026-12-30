@@ -24,6 +24,7 @@ const ALL: readonly BannerGame[] = [
 export const isHallBanner = (id: string): boolean => id.startsWith("hall:");
 export const hallBanner = (id: string): BannerGame | undefined => ALL.find((g) => g.id === id);
 export const hallBannerId = (game: string): string => `hall:${game}`;
+export const hallGame = (id: string): string => id.slice("hall:".length);
 export const hallTitle = (id: string): string => t(`hall.game.${id.slice("hall:".length)}`);
 
 export function addonBanner(a: AddonListEntry): BannerGame {

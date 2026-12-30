@@ -342,7 +342,7 @@ export class ExperienceHall {
     if (msg.op === "cheer") return this.cheer(address, msg.cheer);
     this.stirred(address);
     // Nobody is kept in a game because they pressed too often.
-    if (msg.op !== "leave" && !this.spend(address)) return;
+    if (msg.op !== "leave" && msg.op !== "choose" && !this.spend(address)) return;
     const run = msg.op === "play" || msg.op === "leave" || msg.op === "choose" ? this.runOf.get(address) : undefined;
     this.safely(`"${String(msg.op)}"`, run, undefined, () => this.asked(address, msg));
   }
@@ -494,8 +494,7 @@ export class ExperienceHall {
   /** From the results back to the ways to play it. */
   private chooseAgain(address: string): void {
     const run = this.runOf.get(address);
-    if (run?.phase !== "over") return;
-    this.toLobby(address, run.info);
+    if (run) this.toLobby(address, run.info);
   }
 
   /* ---------------- lobbies ---------------- */
@@ -1213,7 +1212,6 @@ export class ExperienceHall {
   }
 
   private sendBoards(address: string, game: HallGameId): void {
-    if (isGuest(address)) return;
     const now = this.host.now();
     const me = compact(address);
     const row = ({ wallet, points }: { wallet: string; points: number }): HallRow => ({ name: this.host.name(wallet), points, me: wallet === me });

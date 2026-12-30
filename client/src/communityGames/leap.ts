@@ -29,6 +29,8 @@ export type Leaps = {
   hide(address: string, to: () => THREE.Vector3 | null, forGood?: boolean): void;
   /** Out of the picture, or back from where they are in the air. */
   out(address: string, from: () => THREE.Vector3 | null, begun: () => void): void;
+  /** They have just come down where they stand. */
+  land(address: string): void;
   busy(address: string): boolean;
   /** Everybody as they are: another room. */
   clear(): void;
@@ -202,6 +204,14 @@ export function createLeaps(game: Game, landed: (address: string) => void): Leap
       hidden(address);
     },
     out,
+    land(address) {
+      const l = all.get(address);
+      if (l) unveil(l);
+      landed(address);
+      if (!stands(address)) return void all.delete(address);
+      bodyOf(address)!.parent!.visible = true;
+      start(address, { way: "land", since: now(), from: new THREE.Vector3(), to: () => null, done: () => {}, veiled: new Map() });
+    },
     busy: (address) => all.has(address),
     clear() {
       for (const address of [...all.keys()]) rest(address);
