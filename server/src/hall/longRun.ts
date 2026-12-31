@@ -41,7 +41,6 @@ const REST_MS = 2600;
 /** At the start and after an island the road lets go slowly at first, so that there is time to look ahead. */
 const EASY = 0.5;
 const EASY_MS = 5000;
-const TOGETHER_MS = 90_000;
 const BACK_MS = 2000;
 /** Whoever is back has this much time before the end of the road is there. */
 const LOOK_MS = 3500;
@@ -52,6 +51,8 @@ const FALL_MS = 1000;
 const LONG_AFTER = 1e9;
 
 class LongRun extends World {
+  /** With others it takes so long. */
+  private readonly lasts = 1000 * this.rule("long-run", "time");
   private readonly tiles = new Map<string, Piece>();
   /** Every tile there ever was, for the picture at the end. */
   private readonly all: Piece[] = [];
@@ -259,7 +260,7 @@ class LongRun extends World {
   }
 
   private get pace(): number {
-    return step(PACES, this.reached);
+    return (step(PACES, this.reached) * this.rule("long-run", "pace")) / 100;
   }
 
   protected judge(t: number): void {
@@ -296,7 +297,7 @@ class LongRun extends World {
       this.endsAt = t + FALL_MS;
       this.say();
     }
-    if (this.together && t >= TOGETHER_MS) this.end();
+    if (this.together && t >= this.lasts) this.end();
     else if (this.endsAt !== null && t >= this.endsAt) for (const p of this.active()) this.beat(p, this.endsAt);
   }
 
@@ -370,7 +371,7 @@ class LongRun extends World {
       fell: this.fell.slice(-6),
       /** Where they once got to. */
       best: this.setup.best ?? 0,
-      ends: this.together ? TOGETHER_MS : 0,
+      ends: this.together ? this.lasts : 0,
     };
   }
 

@@ -20,7 +20,9 @@ import "./world.css";
 
 export type ShellHost = {
   parent: HTMLElement;
-  /** Missing in a recording: nobody plays, and nothing sounds. */
+  /** For a replay that is heard as well. */
+  ear?: Ear | null;
+  /** Missing in a recording: nobody plays, and without an `ear` nothing sounds. */
   play?: { act(msg: object): void; leave(): void; desk(): Desk | null; /** How it goes, beside the game. */ info?(): void };
 };
 /** A run that goes on behind the title of its game (`show.ts`), with nobody at the controls. */
@@ -103,7 +105,7 @@ export class WorldShell implements HallGameUi {
     this.root.prepend(stage.canvas);
     stage.watch(this.root);
     this.place = stage;
-    this.ear = new Ear(() => (this.idle ? null : (this.host.play?.desk() ?? null)));
+    this.ear = this.host.ear ?? new Ear(() => (this.idle ? null : (this.host.play?.desk() ?? null)));
     this.steer = new Steer(stage, {
       tap: (on, x, y) => this.live?.tap(on, x, y),
       touched: () => this.skip(),

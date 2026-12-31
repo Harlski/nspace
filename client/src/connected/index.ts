@@ -2,6 +2,7 @@ import { t } from "@nspace/i18n";
 import type { ServerMessage } from "../net/ws.js";
 import { notes as noteColumn } from "../ui/notes.js";
 import { topWindow, windowClosed, windowOpened } from "../ui/oneWindow.js";
+import { gameLinkAsked, gameLinkDone } from "../invite/gameLink.js";
 import type { HallGameId } from "./hallTypes.js";
 import type { WorldController, WorldFeatures, WorldHost, WorldPanel } from "./shared.js";
 import "./shared.css";
@@ -55,6 +56,16 @@ export function mountConnectedWorld(
     for (const id of lost) panels[id].reset();
     featuresChanged(next, hallGames);
   }
+  /** The server has said what is open to them. */
+  let told = false;
+  /** They came with a link to somebody's game (`invite/gameLink.ts`). */
+  function followLink(): void {
+    const code = told ? gameLinkAsked() : null;
+    if (!code || !host.arrived?.()) return;
+    gameLinkDone();
+    if (!features.hall) host.toast(t("hall.note.gameClosed"));
+    else host.send({ type: "hall", op: "link", code });
+  }
   const allowed = () => !!host.self() && !host.self().startsWith("guest:");
   return {
     open(id: WorldPanel, player?: string) {
@@ -73,6 +84,7 @@ export function mountConnectedWorld(
       if (msg.type === "welcome") {
         if (allowed()) for (const panel of all) panel.receive(msg);
       } else if (msg.type === "connectedFeatures") {
+        told = true;
         setFeatures({ friends: msg.friends, homes: msg.homes, atlas: msg.atlas, courses: msg.courses, hall: msg.hall }, msg.hallGames);
       } else if (msg.type === "homes" || msg.type === "courses" || msg.type === "hall") {
         panels[msg.type].receive(msg);
@@ -85,6 +97,7 @@ export function mountConnectedWorld(
     frame(now: number) {
       panels.courses.frame?.(now);
       panels.hall.frame?.(now);
+      followLink();
     },
     hidesRoom: (): boolean => panels.hall.hidesRoom?.() ?? false,
     /** See `HallWayIn`. */

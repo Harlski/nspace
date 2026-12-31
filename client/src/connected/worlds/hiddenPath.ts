@@ -7,12 +7,12 @@ import { Arc, FIGURE, Many, chance, easeBoth, easeOut, flatPlane, light, mix, pa
 import type { Insets } from "./stage.js";
 import { WorldGame, nextTo, type Told, type WorldMaker } from "./world.js";
 import { keyOf, wayTo, type Dir, type Hop, type Tile } from "./shared/hops.js";
-import { BACK_MS, CROSSED_MS, FIRST_STONES, LAKE_WIDE, LAST_STONES, MORE_STONES, RESTS, SPLASHES, STEP_MS, TOGETHER_MORE, TOGETHER_STONES, WET_MS, lightsAt, restBefore, walked } from "./shared/lake.js";
+import { BACK_MS, CROSSED_MS, LAKE_WIDE, LAST_STONES, MORE_STONES, RESTS, SPLASHES, STEP_MS, WET_MS, lightsAt, restBefore, walked } from "./shared/lake.js";
 
 /** Somebody is on a stone that was wrong. `i`: the one that would have been right. */
 type Splash = Tile & { a: string; at: number; i: number };
 type View = Told & {
-  path: number[]; known: number; shows: number; walks: number; times: number; crossed: number;
+  path: number[]; known: number; shows: number; walks: number; times: number; crossed: number; /** With others: crossings in all. */ of?: number; /** In percent, where it is not as usual. */ pace?: number;
   /** Alone: the last stone that has answered, and from when on hops count for the next one. */
   on: Record<string, [number, number]>;
   lost: Record<string, number>; splashes: Splash[];
@@ -23,6 +23,8 @@ type View = Told & {
 /** `went`: with others, all of them go to what they chose, and hear who was right. */
 type Phase = "watch" | "turn" | "wet" | "went" | "across";
 
+/** With others, as long as nobody has chosen something else. */
+const CROSSINGS = 3;
 const GLOW = 0x8ff5e2;
 const WARM = 0xffd38a;
 /** What to look at: stones that are new, and the right one after a mistake. */
@@ -193,7 +195,7 @@ class HiddenPath extends WorldGame<View> {
     const wrong = this.together ? null : this.steps().wrong;
     return {
       lives: this.together ? undefined : { left: Math.max(0, SPLASHES - (v.lost[this.hero] ?? 0) - (wrong && t >= wrong.at ? 1 : 0)), of: SPLASHES },
-      stage: this.together ? say("hall.stage.crossingOf", { n, of: 1 + (TOGETHER_STONES - FIRST_STONES) / TOGETHER_MORE })
+      stage: this.together ? say("hall.stage.crossingOf", { n, of: v.of ?? CROSSINGS })
         : this.roomy ? say("hall.stage.crossing", { n }) : undefined,
       goal: this.done(phase),
       ...this.hint(phase),
@@ -401,7 +403,7 @@ class HiddenPath extends WorldGame<View> {
     const { v } = this;
     if (phase === "watch") {
       this.path.forEach((p, i) => {
-        const at = v.shows + lightsAt(i, v.known);
+        const at = v.shows + lightsAt(i, v.known, v.pace);
         if (!this.once(`s${v.shows}:${i}`, at)) return;
         this.ear.bell(this.note(i), { g: 0.16, d: i < v.known ? 260 : 520 });
         this.ripples.push({ ...p, at, big: false });
@@ -459,7 +461,7 @@ class HiddenPath extends WorldGame<View> {
     const { v, at: t } = this;
     const flash = (at: number): number => (t < at ? 0 : 0.55 + 0.45 * Math.exp(-(t - at) / 280));
     if (phase === "watch") {
-      const since = t - v.shows - lightsAt(i, v.known);
+      const since = t - v.shows - lightsAt(i, v.known, v.pace);
       const fresh = i >= v.known;
       const long = fresh ? 900 : 420;
       const k = since < 0 ? 0 : easeOut(part(since, 0, 80)) * (1 - easeBoth(part(since, long * 0.35, long)));
@@ -669,9 +671,9 @@ class HiddenPath extends WorldGame<View> {
       // More than fits: it goes with the light, and then with them. Right after the last light it goes back to where they stand.
       let mid = (this.kit.watched ? (this.tracks.get(this.hero) ?? this.track) : this.track).tile(this.at).z;
       const shown = this.at - this.v.shows;
-      if (showing && shown < lightsAt(this.path.length - 1, this.v.known) + 380) {
+      if (showing && shown < lightsAt(this.path.length - 1, this.v.known, this.v.pace) + 380) {
         let i = 0;
-        while (i < this.path.length - 1 && shown > lightsAt(i + 1, this.v.known)) i++;
+        while (i < this.path.length - 1 && shown > lightsAt(i + 1, this.v.known, this.v.pace)) i++;
         mid = this.path[i]!.z;
       }
       far = Math.max(this.far - 0.6, Math.min(-most + 1, mid - most * 0.6));

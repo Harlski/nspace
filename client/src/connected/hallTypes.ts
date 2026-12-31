@@ -2,11 +2,13 @@
 
 import type { Meters } from "./hallMeter.js";
 import type { EndScreen } from "./hallOver.js";
+import type { Desk } from "./worlds/ear.js";
+import type { HallRules } from "./worlds/shared/rules.js";
 
 export type HallGameId = "color-call" | "crossfire" | "long-run" | "vault" | "slide" | "hidden-path" | "paint-rush" | "blend-in";
 export type HallMode = "alone" | "daily" | "together";
 export const HALL_MODES: readonly HallMode[] = ["alone", "daily", "together"];
-export type HallNote = "busy" | "gone" | "full" | "dailyDone" | "closed" | "gameClosed" | "failed" | "slowDown" | "signIn" | "waitForHost" | "hostLeft";
+export type HallNote = "busy" | "gone" | "full" | "dailyDone" | "closed" | "gameClosed" | "failed" | "slowDown" | "signIn" | "waitForHost" | "hostLeft" | "removed" | "begun" | "linkGone" | "noGuests" | "noReplay";
 export type HallStanding = { points: number; moves?: number; place: number; of: number } | null;
 
 export type HallLive = { id: HallGameId; waiting: number; playing: number };
@@ -21,11 +23,17 @@ export type HallCard = HallLive & {
 };
 export type HallDoorway = { game: HallGameId; at: { x: number; z: number }; front: { x: number; z: number } };
 /** `moves`: the points are rooms, and with fewer moves one of two equal results is ahead (Slide, the layout of the day). */
-export type HallRow = { name: string; points: number; moves?: number; me: boolean };
-export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null };
+export type HallRow = { name: string; points: number; moves?: number; me: boolean; /** How it went can be looked at. */ replay?: number };
+/** `games`: the best games with others, by the points of whoever won, with how many were in it. */
+export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null; games: Array<HallRow & { replay: number; players: number }> };
+/** A day that is over: its best, and how this player did if they are not one of them. `of`: so many played. */
+export type HallDay = { day: string; rows: HallRow[]; me: HallStanding; of: number };
 export type HallFace = { address: string; name: string };
-/** The first of `players` starts the game. `mine`: that is this player. `guests`: people without an account can come too. */
-export type HallInvite = { id: number; players: HallFace[]; joined: boolean; mine: boolean; guests?: true };
+/**
+ * The first of `players` starts the game. `mine`: that is this player. `guests`: people without an account can come too.
+ * `code`: only for those who are in it, what a link to it says. `rules`: what is not as usual. Then it counts for nothing.
+ */
+export type HallInvite = { id: number; players: HallFace[]; joined: boolean; mine: boolean; guests?: true; code?: string; rules?: HallRules };
 /** An invite somewhere else, for people of other rooms. */
 export type HallInviteAway = HallInvite & { game: HallGameId; max: number };
 export type HallLobby = {
@@ -73,6 +81,8 @@ export type HallRun = {
   leftMs: number;
   players: HallPlayer[];
   view: HallView;
+  /** With others: what is not as usual. Then it counts for nothing. */
+  rules?: HallRules;
   /** Alone: the points to beat, as they were when it began. `top`: the first on the board of this run. */
   beat?: HallBeat;
   results?: HallResults;
@@ -93,8 +103,13 @@ export type HallMessage = { type: "hall" } & (
   | { kind: "invite"; invite: HallInviteAway | null }
   | ({ kind: "cheer"; cheer: number } & HallFace)
   | { kind: "run"; run: HallRun | null }
+  | { kind: "history"; game: HallGameId; days: HallDay[]; more: boolean }
+  | HallReplay
   | { kind: "note"; note: HallNote }
 );
+
+/** How a game went (`hallReplay.ts`). `tape`: its lines, packed and in base64. `names`: by address, as they are now. */
+export type HallReplay = { kind: "replay"; id: number; game: HallGameId; mode: HallMode; day?: string; /** What a link to it says. */ code: string; at: number; names: Record<string, string>; tape: string };
 
 /** A run in a Room Recording: without names, and nobody in it is `me`. */
 export type HallRecorded = { type: "hallRun"; run: HallRun };
@@ -112,6 +127,13 @@ export const isHallRunRoom = (roomId: string): boolean => roomId.startsWith("xp-
 export type HallTask = { text: string; mark?: HTMLElement; tone?: "good" | "bad"; wordless?: boolean };
 /** At the results. A game makes its other sounds itself (`worlds/ear.ts`). */
 export type HallCue = "won" | "step" | "land";
+/** How a replay is heard, as `WorldHost` has it for whoever plays. */
+export type HallSound = {
+  desk(): Desk | null;
+  cue(what: HallCue): void;
+  /** 3, 2, 1, go. Null: called off. */
+  countIn(key: string, leftMs: number | null): void;
+};
 
 export type HallArea = { minX: number; maxX: number; minZ: number; maxZ: number };
 /** What each game brings to the screen. Everything around it is in `hall.ts`. */

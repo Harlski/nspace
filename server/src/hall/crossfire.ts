@@ -8,7 +8,7 @@
 import type { GameMaker, GameSetup } from "./game.js";
 import type { Rng } from "./random.js";
 import type { HallLayout, Tile } from "./rooms.js";
-import { AFTER_MS, COLUMN, FALLING, LIVES, RISING, ROW, SAFE_MS, crosses, hitBy, lateFor, offOf, packBeams, type Beam } from "./shared/beams.js";
+import { AFTER_MS, COLUMN, FALLING, RISING, ROW, SAFE_MS, crosses, hitBy, lateFor, offOf, packBeams, type Beam } from "./shared/beams.js";
 import { HOP_MS, WAYS, type Dir } from "./shared/hops.js";
 import { World, inside, next, type Person } from "./world.js";
 
@@ -25,8 +25,6 @@ const CALM_MS = 3600;
 /** From the lines of a knot to its beams: as long as it takes from a corner. */
 const KNOT_MS = [2900, 2700, 2550, 2450] as const;
 const FIRST_MS = 1200;
-/** Waves with others. Alone it goes on for as long as it goes well. */
-const TOGETHER_WAVES = 5;
 const MOST_WAVES = 40;
 /** Between one row and the next, when a beam wanders over the floor. */
 const SWEEP_MS = 260;
@@ -78,11 +76,11 @@ const SHAPES: ReadonlyArray<{ wave: number; often: number; make: (rng: Rng, n: n
 
 const TICK = HOP_MS / 2;
 /** Whoever sees it and goes gets past all of it, from every tile, with time to choose. */
-export function passable(volleys: readonly Volley[], n: number): boolean {
+export function passable(volleys: readonly Volley[], n: number, pace = 100): boolean {
   if (!volleys.length) return true;
   const begin = volleys[0]!.from;
   const beams = volleys.flatMap((v) => v.lines.map((l) => ({ ...l, tick: Math.round((v.at + l.after - begin) / TICK) })));
-  const seen = new Set(volleys.map((v) => Math.ceil((v.from + CHOOSE_MS[step(n)]! - begin) / TICK)));
+  const seen = new Set(volleys.map((v) => Math.ceil((v.from + (CHOOSE_MS[step(n)]! * 100) / pace - begin) / TICK)));
   const ticks = Math.max(...beams.map((b) => b.tick)) + 1;
   let later: boolean[] = Array<boolean>(SIDE * SIDE).fill(true);
   let latest = later;
@@ -104,8 +102,10 @@ export function passable(volleys: readonly Volley[], n: number): boolean {
   return true;
 }
 
-export function makeWave(rng: Rng, n: number, from: number): Wave {
-  const every = EVERY_MS[step(n)]!;
+/** `pace`: in percent. The faster, the less time there is between a line and its beam. */
+export function makeWave(rng: Rng, n: number, from: number, pace = 100): Wave {
+  const paced = (ms: number): number => Math.round((ms * 100) / pace);
+  const every = paced(EVERY_MS[step(n)]!);
   const known = SHAPES.filter((s) => s.wave <= n);
   const fresh = known.filter((s) => s.wave === n);
   const volleys: Volley[] = [];
@@ -114,7 +114,7 @@ export function makeWave(rng: Rng, n: number, from: number): Wave {
     // What is new comes right at the beginning, with the time of the wave before.
     const first = volleys.length < 2 && fresh.length > 0;
     const learns = n === 0 ? LEARN_MS[volleys.length] : undefined;
-    const wait = learns ?? (first && n > 0 ? EVERY_MS[step(n - 1)]! : every);
+    const wait = learns ? paced(learns) : first && n > 0 ? paced(EVERY_MS[step(n - 1)]!) : every;
     let best: Volley | null = null;
     for (let tries = 0; tries < 30 && !best; tries++) {
       const list = first ? fresh : known;
@@ -123,13 +123,13 @@ export function makeWave(rng: Rng, n: number, from: number): Wave {
       // The first one goes through the middle, where they stand: so everybody finds out what a line is.
       const lines = !learns ? shape.make(rng, n) : at0(volleys.length ? one(rng) : { kind: rng.int(2), i: SIDE >> 1 });
       const volley = { from: Math.round(starts), at: Math.round(starts + wait - AFTER_FLASH_MS), lines };
-      if (passable([...volleys.slice(-2), volley], n)) best = volley;
+      if (passable([...volleys.slice(-2), volley], n, pace)) best = volley;
     }
     best ??= { from: Math.round(starts), at: Math.round(starts + wait - AFTER_FLASH_MS), lines: at0(one(rng)) };
     volleys.push(best);
     starts = best.at + Math.max(...best.lines.map((l) => l.after)) + AFTER_FLASH_MS;
   }
-  const wait = KNOT_MS[Math.min(KNOT_MS.length - 1, n)]!;
+  const wait = paced(KNOT_MS[Math.min(KNOT_MS.length - 1, n)]!);
   const [x, z] = [2 + rng.int(4), 2 + rng.int(5)];
   // Two tiles stay free, later only one.
   const free = (c: number): boolean => c === x || (n < 3 && c === x + 1);
@@ -143,6 +143,8 @@ class Crossfire extends World {
   protected readonly lag = 420;
   /** `until`: when the last one of those that come with it is over. */
   private readonly beams: Array<Beam & { until: number }> = [];
+  /** With others it is over after so many waves. Alone it goes on for as long as it goes well. */
+  private readonly most = this.together ? this.rule("crossfire", "waves") : MOST_WAVES;
   /** `safe`: nothing hits them before that. */
   private readonly lives = new Map<string, { left: number; safe: number }>();
   private readonly waves: Array<{ n: number; from: number; to: number }> = [];
@@ -160,7 +162,7 @@ class Crossfire extends World {
   constructor(setup: GameSetup) {
     super(setup);
     const mid = SIDE >> 1;
-    for (const a of setup.players) this.lives.set(a, { left: LIVES, safe: 0 });
+    for (const a of setup.players) this.lives.set(a, { left: this.rule("crossfire", "lives"), safe: 0 });
     this.enter((i, of) => {
       if (of === 1) return { x: mid, z: mid };
       const turn = (2 * Math.PI * i) / of;
@@ -183,8 +185,8 @@ class Crossfire extends World {
 
   private more(t: number): void {
     const last = this.waves[this.waves.length - 1];
-    if (last && (t < last.to - 500 || this.waves.length >= (this.together ? TOGETHER_WAVES : MOST_WAVES))) return;
-    const wave = makeWave(this.rng, this.waves.length, last ? last.to + CALM_MS : FIRST_MS);
+    if (last && (t < last.to - 500 || this.waves.length >= this.most)) return;
+    const wave = makeWave(this.rng, this.waves.length, last ? last.to + CALM_MS : FIRST_MS, this.rule("crossfire", "pace"));
     this.waves.push({ n: wave.n, from: wave.from, to: wave.to });
     for (const v of wave.volleys) {
       const until = v.at + Math.max(...v.lines.map((l) => l.after));
@@ -196,7 +198,7 @@ class Crossfire extends World {
   protected judge(t: number): void {
     this.strike(t);
     const last = this.waves[this.waves.length - 1]!;
-    if (this.waves.length >= (this.together ? TOGETHER_WAVES : MOST_WAVES) && t > last.to + 600) this.end();
+    if (this.waves.length >= this.most && t > last.to + 600) this.end();
   }
 
   private strike(t: number): void {
@@ -248,7 +250,9 @@ class Crossfire extends World {
       beams: packBeams(this.beams.filter((b) => b.at > t - 1200 && b.from < t + TOLD_MS)),
       /** `to`: when its knot closes. */
       waves: this.waves.slice(-2).flatMap((w) => [w.n, w.from, w.to]),
-      of: this.together ? TOGETHER_WAVES : 0,
+      of: this.together ? this.most : 0,
+      /** So many everybody has at first. */
+      full: this.rule("crossfire", "lives"),
       /** Up to here the server has said who was hit. */
       decided: this.decided,
       lives: [...this.lives].map(([a, l]) => ({ a, ...l })),

@@ -16,7 +16,7 @@ type Hit = { a: string; kind: number; i: number; at: number };
 type Life = { a: string; left: number; safe: number };
 type View = Told & {
   side: number; beams: number[]; waves: number[]; of: number; hits: Hit[]; near: Array<{ a: string; at: number; late: number }>;
-  lives: Life[]; /** Up to here the server has said who was hit. */ decided: number; end?: End;
+  lives: Life[]; /** Up to here the server has said who was hit. */ decided: number; /** The lives they began with, where that is not `LIVES`. */ full?: number; end?: End;
 };
 type End = { ways: Array<{ a: string; way: number[]; close: number[]; hits: number[] }> };
 
@@ -93,9 +93,12 @@ class Crossfire extends WorldGame<View> {
     this.hearts.clear();
   }
 
+  private get full(): number {
+    return this.v.full ?? LIVES;
+  }
   /** What is left of somebody. The own hits are there at once, and the server says the same a moment later. */
   private life(a: string): Life {
-    const l = this.v.lives.find((k) => k.a === a) ?? { a, left: LIVES, safe: 0 };
+    const l = this.v.lives.find((k) => k.a === a) ?? { a, left: this.full, safe: 0 };
     return a === this.me && this.guess > this.v.decided ? { a, left: Math.max(0, l.left - 1), safe: Math.max(l.safe, this.guess + SAFE_MS) } : l;
   }
   /** Whoever watches has a row of buttons at the bottom, and still sees all of the floor. */
@@ -119,7 +122,7 @@ class Crossfire extends WorldGame<View> {
     const knot = waves.some((to, i) => i % 3 === 2 && waves[i - 2]! < 2 && t < to && unpackBeams(v.beams).some((b) => b.at === to && b.from + 200 < t));
     const bad = t >= hit && t < hit + HIT_SAID_MS;
     return {
-      lives: { left, of: LIVES },
+      lives: { left, of: this.full },
       stage: v.of ? say("hall.stage.waveOf", { n, of: v.of }) : say("hall.stage.wave", { n }),
       // How much of the wave is over. A phone has no room for it.
       ...(this.stage.tall || this.stage.h < 480 ? {} : { goal: { done: this.throughWave(t), of: 100 } }),
@@ -370,7 +373,7 @@ class Crossfire extends WorldGame<View> {
     f.fade(shown);
     if (a === this.me && this.hitAt) f.spin = Math.sin((this.now - this.hitAt) / 60) * 0.25 * Math.max(0, swing(this.now - this.hitAt, 4, 0));
     let hearts = this.hearts.get(a);
-    if (!hearts) this.hearts.set(a, (hearts = new Hearts(this.stage.scene)));
+    if (!hearts) this.hearts.set(a, (hearts = new Hearts(this.stage.scene, this.full)));
     // Over the head when one is lost, and in the beginning, so that everybody knows whose they are.
     const from = part(this.now - this.beganAt, 700, 950) * (1 - part(this.t, 2600, 2900));
     hearts.show(left, f.at.x, f.at.z, f.me ? 1.02 : 1.32, this.endedAt !== null || (w && w.out !== null && !shown) ? 0 : f.me ? from : 0, this.now);
@@ -452,8 +455,8 @@ class Hearts {
   private drawn = -1;
   private lostAt = -1e9;
 
-  constructor(parent: THREE.Object3D) {
-    [this.canvas.width, this.canvas.height] = [64 * LIVES, 64];
+  constructor(parent: THREE.Object3D, private readonly of: number) {
+    [this.canvas.width, this.canvas.height] = [64 * of, 64];
     this.map.colorSpace = THREE.SRGBColorSpace;
     this.sprite.center.set(0.5, 0);
     this.sprite.renderOrder = 10;
@@ -470,7 +473,7 @@ class Hearts {
     if (!seen) return;
     if (left !== this.drawn) this.draw((this.drawn = left));
     const size = 0.4 * (since < HEARTS_MS ? 1 + 0.5 * (1 - pop(part(since, 0, 380))) : 1);
-    this.sprite.scale.set(size * LIVES, size, 1);
+    this.sprite.scale.set(size * this.of, size, 1);
     this.sprite.position.set(x, y, z);
     this.sprite.material.opacity = seen;
   }
@@ -479,7 +482,7 @@ class Hearts {
     if (!g) return;
     g.resetTransform();
     g.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    for (let i = 0; i < LIVES; i++) {
+    for (let i = 0; i < this.of; i++) {
       g.setTransform(2.4, 0, 0, 2.4, 64 * i + 3.2, 3.2);
       g.beginPath();
       g.moveTo(12, 20.5);

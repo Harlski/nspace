@@ -23,6 +23,8 @@ const hasWorld = (id: string): boolean => {
   return !!game && isPlaceKind(game);
 };
 const switches = new GameSwitches(process.env.NODE_ENV === "production" ? "off" : "all");
+/** It is there, and switched on for everybody. */
+export const communityGameIsOn = (id: string): boolean => addons.has(id) && switches.get(id).state === "all";
 
 let games: CommunityGames | null = null;
 

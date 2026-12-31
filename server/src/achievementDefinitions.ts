@@ -1,6 +1,7 @@
 /** Code-defined achievements (v1 - not admin-editable). */
 
 import type { AchievementFeatureDependency } from "./achievementAvailability.js";
+import { HALL_ACHIEVEMENTS, type HallAchievementEvent, type PlaceAchievementEvent } from "./hall/achievements.js";
 import { HUB_ROOM_ID } from "./roomLayouts.js";
 
 export const ACHIEVEMENT_COLLECTION = "Achievements";
@@ -25,7 +26,8 @@ export type AchievementCategory =
   | "misc"
   | "wilds"
   | "forum"
-  | "land";
+  | "land"
+  | "games";
 
 export type AchievementCategoryGroup = "minigames" | "building";
 
@@ -50,6 +52,8 @@ export type AchievementCounterKey =
   | "forum_likers";
 
 export type AchievementEventKey =
+  | HallAchievementEvent
+  | PlaceAchievementEvent
   | "enter_commons"
   | "open_profile"
   | "open_wardrobe"
@@ -2592,6 +2596,7 @@ export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
     sortOrder: 4300,
     criteria: { type: "event", event: "stats_opened" },
   },
+  ...HALL_ACHIEVEMENTS,
 ];
 
 const definitionById = new Map(

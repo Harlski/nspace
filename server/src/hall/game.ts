@@ -1,6 +1,7 @@
 /** What a game of the hall has to be able to do. The hall looks after rooms, lines, places and boards. */
 import type { HallLayout, Tile } from "./rooms.js";
 import type { ColorCallView } from "./colorCall.js";
+import type { HallRules } from "./shared/rules.js";
 
 export type HallView = ColorCallView;
 
@@ -29,6 +30,8 @@ export type GameSetup = {
   /** Alone: the most points they ever had, or null. */
   best: number | null;
   players: readonly string[];
+  /** With others: what whoever invited made of it. */
+  rules?: HallRules;
 };
 
 export type GameResult = {

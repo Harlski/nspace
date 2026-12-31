@@ -71,6 +71,9 @@ What they do not have: chat, whispers, a profile, a name of their own, rooms, bu
 - **The Daily Challenge** takes an account, as its one try would be worth nothing.
 - **With others:** only people with an account invite. Whoever invites has a switch **Let guests in**, which is off. Only then do guests see that game at all, and can join it. They never see that other games are waiting.
 - **For everybody else, games with guests stand apart,** under **With guests** below the others. Pressing **With others** never leads into one.
+- **With a link** (`/?join=<code>`) they get into that one game also while **Let guests in** is off. See [A link into it](experience-hall.md#the-lobby).
+- **Signing in before the countdown** keeps their place in the invite.
+- **A shared replay** (`/?replay=<code>`) is shown before the front page, to anybody. Its **Play** leads to the card for guests and into the Arcade.
 - An invite is never passed on to a guest. When the last person with an account leaves, it is over, and the guests are told.
 - A win counts when somebody else with an account was in the game.
 - **Big Bounce and Hush** have no invites. Guests share halls with other guests, apart from everybody else.

@@ -108,6 +108,7 @@ import {
   dayNightStateForRoom,
   gamesIn,
   guestCounts,
+  sharedHallReplay,
   isClosedArcade,
   isClosedHall,
   isClosedLand,
@@ -780,6 +781,15 @@ registerGuestRoutes(app, {
   jwtSecret,
   counts: guestCounts,
   hasGames: arcadeHasGames,
+});
+
+/** How a game of the Experience Hall went, for whoever has the link to it, also without an account. */
+app.get("/api/hall/replays/:code", (req, res) => {
+  const replay = sharedHallReplay(req.params.code, jwtAddressFromReq(req) ?? "");
+  if (!replay) return void res.status(404).json({ error: "not_found" });
+  // The names in it are those of now.
+  res.setHeader("Cache-Control", "private, max-age=60");
+  res.json(replay);
 });
 
 /** The room behind the card as it is now: the Hub, or the Arcade for whoever has no account. Public: see `loginScene.ts` for what may go out. */
@@ -4981,6 +4991,16 @@ function waitForEnter(ws: WebSocket, req: IncomingMessage): void {
   });
 }
 
+/** Only whoever holds the session of a guest can take over from them. */
+function isSessionOf(token: string | null, address: string): boolean {
+  if (!token) return false;
+  try {
+    return verifySession(token, jwtSecret).sub === address;
+  } catch {
+    return false;
+  }
+}
+
 function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.url): void {
   const url = new URL(reqUrl || "", "http://localhost");
   let address: string;
@@ -5056,7 +5076,7 @@ function handleGameConnection(ws: WebSocket, req: IncomingMessage, reqUrl = req.
   // guests: they have just signed in, and stay in the room.
   const was = url.searchParams.get("was");
   if (was && isArcadeGuest(was) && guestId === undefined && !streamRequested && arcadeOpen(address)) {
-    const place = placeOfGuest(was);
+    const place = placeOfGuest(was, isSessionOf(url.searchParams.get("wasToken"), was) ? address : null);
     roomId = place.roomId;
     spawnHint = place.spawn;
     explorationDoorSpawn = false;

@@ -11,7 +11,7 @@ import { chance, clamp, easeOut } from "./worlds/things.js";
 
 /** The same as in `server/src/hall/colorCall.ts`. */
 export const SIDE = 9;
-const HALF = (SIDE - 1) / 2;
+export const HALF = (SIDE - 1) / 2;
 /** Each color has a note, in the order of `COLORS`, so that the call can be heard as well. */
 const NOTES = [D5, B5, A5, F5, D6, E6] as const;
 /** Behind two sides of the floor is where people stand who do not play, up to so many tiles from the middle. */
@@ -19,9 +19,9 @@ export const STAND = HALF + 4;
 const GRAVITY = 14;
 const FALL_MS = 1300;
 /** They do not all let go at once. */
-const LETS_GO_MS = 160;
+export const LETS_GO_MS = 160;
 /** So long after the floor let go, a player is far below it. */
-const GONE_MS = 850;
+export const GONE_MS = 850;
 
 const ringOf = (i: number): number => Math.max(Math.abs((i % SIDE) - HALF), Math.abs(Math.floor(i / SIDE) - HALF));
 /** Tiles from the middle to the edge of what is there. */
@@ -34,7 +34,7 @@ export function cracked(cells: string): boolean {
 /** Something is on the floor to see. */
 const drawn = (cells: string): boolean => /[^.n]/.test(cells);
 /** So long until the floor has hidden or shown its colors. */
-const FADE_MS = 220;
+export const FADE_MS = 220;
 
 /** Behind the title: new colors roll over the floor, and after a while all but one of them go out. */
 const ROLLS_MS = 1500;
@@ -50,7 +50,64 @@ export function titleCells(round: number): string {
   }).join("");
 }
 
+/** What the bar says. `safe`: the tile they stand on stays (`safeOn`). */
+export function callTask(run: HallRun, safe: boolean | null): HallTask {
+  const { view: v } = run;
+  const me = run.players.find((p) => p.me);
+  if (run.phase !== "go") return { text: t("hall.getReady"), mark: markOf("*") };
+  if (v.step === "drop" || v.step === "back") {
+    const still = run.players.filter((p) => !p.out);
+    const all = still.length > 1 && still.every((p) => v.fell.includes(p.address));
+    if (v.again) return { text: t("hall.cc.again") };
+    if (v.step === "drop" && all) return { text: t("hall.cc.allFell"), tone: "bad" };
+  }
+  if (v.step === "drop") {
+    if (me && v.fell.includes(me.address)) return { text: t("hall.cc.fell"), tone: "bad" };
+    if (me && !me.out && me.gained) return { text: `+${me.gained}`, mark: markOf("s"), tone: "good", wordless: true };
+  }
+  // After that they watch like everybody else beside the floor.
+  if (me?.out && (v.step === "drop" || v.step === "back")) return { text: t("hall.out") };
+  // Whoever watches still sees which color it was.
+  const hidden = v.step === "move" || v.step === "show" || (v.step === "drop" && v.kind === "call");
+  if (safe !== null) return { text: t(`hall.cc.cracks.${safe ? "safe" : "look"}`), mark: markOf(safe ? "s" : "x"), tone: safe ? "good" : "bad" };
+  const mark = { call: v.call < 0 ? "*" : String(v.call), memory: hidden ? "?" : "s", cracks: "x" }[v.kind];
+  const text = v.step === "look" ? t("hall.cc.memory.look")
+    : !hidden ? t(`hall.cc.next.${v.kind}`)
+    : v.kind === "call" ? (v.step === "move" ? t("hall.cc.find", { color: t(`hall.cc.color.${v.call}`) }) : t(`hall.cc.color.${v.call}`))
+    : v.kind === "memory" ? t("hall.cc.memory.go")
+    : t(`hall.cc.cracks.${cracked(v.cells) ? "look" : "wait"}`);
+  return { text, mark: markOf(mark) };
+}
+
+/** Once the floor cracks: whether the tile they stand on stays. A crack below their own figure is hard to see. */
+export function safeOn({ view: v, phase, players }: HallRun, where: (address: string) => { x: number; z: number } | null): boolean | null {
+  const me = players.find((p) => p.me && !p.out);
+  if (!me || phase !== "go" || v.step !== "move" || v.kind !== "cracks" || !cracked(v.cells)) return null;
+  const at = where(me.address);
+  return at ? v.cells[(Math.round(at.z) + HALF) * SIDE + Math.round(at.x) + HALF] === "n" : null;
+}
+/** The time that counts, while they look or walk. */
+export const callClock = ({ phase, view }: Pick<HallRun, "phase" | "view">): { leftMs: number; totalMs: number } | null =>
+  phase === "go" && (view.step === "look" || view.step === "move") ? view : null;
+
 type Falling = { from: number; tiles: Array<{ x: number; z: number; after: number; spin: number }>; people: string[] };
+
+/** What the next step of a run sounds like to whoever plays. */
+export function callSounds(ear: Ear, { phase, players, view }: HallRun, before: ColorCallView): void {
+  const me = players.find((p) => p.me);
+  if (before.step !== "drop" && view.step === "drop") {
+    const fell = !!me && !me.out && view.fell.includes(me.address);
+    // Whoever stands hears that they stand, and the floor only behind it.
+    ear.air(700, 160, { d: 420, g: fell ? 0.2 : 0.1 });
+    if (fell) ear.glide(D5, D5 / 3, { d: 620, g: 0.1, in: LETS_GO_MS });
+    else if (me && !me.out) ear.bell(NOTES[view.call] ?? A5, { in: 60, g: 0.2 });
+  }
+  if (phase === "go" && before.step !== "move" && view.step === "move") {
+    if (view.kind === "call") ear.bell(NOTES[view.call]!, { g: 0.24, d: 700 });
+    else ear.wood(A5, { g: 0.14, d: 120 });
+  }
+  if (view.step === "move" && before.step === "move" && cracked(view.cells) && !cracked(before.cells)) ear.air(2400, 500, { a: 2, d: 180, g: 0.24 });
+}
 
 export class ColorCallUi implements HallGameUi {
   private readonly root = new THREE.Group();
@@ -129,21 +186,9 @@ export class ColorCallUi implements HallGameUi {
     this.grid.visible = view.step !== "drop";
     this.grid.scale.set(side, 1, side);
     this.grid.material.map!.repeat.set(side, side);
-    const me = run.players.find((p) => p.me);
-    if (before && before.step !== "drop" && view.step === "drop") {
-      this.letGo(before.cells, view, now);
-      const fell = !!me && !me.out && view.fell.includes(me.address);
-      // Whoever stands hears that they stand, and the floor only behind it.
-      this.ear?.air(700, 160, { d: 420, g: fell ? 0.2 : 0.1 });
-      if (fell) this.ear?.glide(D5, D5 / 3, { d: 620, g: 0.1, in: LETS_GO_MS });
-      else if (me && !me.out) this.ear?.bell(NOTES[view.call] ?? A5, { in: 60, g: 0.2 });
-    }
+    if (before && before.step !== "drop" && view.step === "drop") this.letGo(before.cells, view, now);
     if (view.step !== "drop") this.land();
-    if (run.phase === "go" && before && before.step !== "move" && view.step === "move") {
-      if (view.kind === "call") this.ear?.bell(NOTES[view.call]!, { g: 0.24, d: 700 });
-      else this.ear?.wood(A5, { g: 0.14, d: 120 });
-    }
-    if (view.step === "move" && before?.step === "move" && cracked(view.cells) && !cracked(before.cells)) this.ear?.air(2400, 500, { a: 2, d: 180, g: 0.24 });
+    if (this.ear && before) callSounds(this.ear, run, before);
   }
 
   frame(now: number): boolean {
@@ -185,43 +230,14 @@ export class ColorCallUi implements HallGameUi {
   }
 
   task(run: HallRun): HallTask {
-    const { view: v } = run;
-    const me = run.players.find((p) => p.me);
-    if (run.phase !== "go") return { text: t("hall.getReady"), mark: markOf("*") };
-    this.toldSafe = this.safe(run);
-    if (v.step === "drop" || v.step === "back") {
-      const still = run.players.filter((p) => !p.out);
-      const all = still.length > 1 && still.every((p) => v.fell.includes(p.address));
-      if (v.again) return { text: t("hall.cc.again") };
-      if (v.step === "drop" && all) return { text: t("hall.cc.allFell"), tone: "bad" };
-    }
-    if (v.step === "drop") {
-      if (me && v.fell.includes(me.address)) return { text: t("hall.cc.fell"), tone: "bad" };
-      if (me && !me.out && me.gained) return { text: `+${me.gained}`, mark: markOf("s"), tone: "good", wordless: true };
-    }
-    // After that they watch like everybody else beside the floor.
-    if (me?.out && (v.step === "drop" || v.step === "back")) return { text: t("hall.out") };
-    // Whoever watches still sees which color it was.
-    const hidden = v.step === "move" || v.step === "show" || (v.step === "drop" && v.kind === "call");
-    if (this.toldSafe !== null) return { text: t(`hall.cc.cracks.${this.toldSafe ? "safe" : "look"}`), mark: markOf(this.toldSafe ? "s" : "x"), tone: this.toldSafe ? "good" : "bad" };
-    const mark = { call: v.call < 0 ? "*" : String(v.call), memory: hidden ? "?" : "s", cracks: "x" }[v.kind];
-    const text = v.step === "look" ? t("hall.cc.memory.look")
-      : !hidden ? t(`hall.cc.next.${v.kind}`)
-      : v.kind === "call" ? (v.step === "move" ? t("hall.cc.find", { color: t(`hall.cc.color.${v.call}`) }) : t(`hall.cc.color.${v.call}`))
-      : v.kind === "memory" ? t("hall.cc.memory.go")
-      : t(`hall.cc.cracks.${cracked(v.cells) ? "look" : "wait"}`);
-    return { text, mark: markOf(mark) };
+    return callTask(run, (this.toldSafe = this.safe(run)));
   }
 
   turned(run: HallRun): boolean {
     return this.toldSafe !== this.safe(run);
   }
-  /** Once the floor cracks: whether the tile they stand on stays. A crack below their own figure is hard to see. */
-  private safe({ view: v, phase, players }: HallRun): boolean | null {
-    const me = players.find((p) => p.me && !p.out);
-    if (!me || phase !== "go" || v.step !== "move" || v.kind !== "cracks" || !cracked(v.cells)) return null;
-    const at = this.game.getAvatarIdenticonSprite(me.address)?.parent?.position;
-    return at ? v.cells[(Math.round(at.z) + HALF) * SIDE + Math.round(at.x) + HALF] === "n" : null;
+  private safe(run: HallRun): boolean | null {
+    return safeOn(run, (address) => this.game.getAvatarIdenticonSprite(address)?.parent?.position ?? null);
   }
 
   progress(run: HallRun): string {
@@ -232,7 +248,7 @@ export class ColorCallUi implements HallGameUi {
   }
 
   clock({ phase, view }: HallRun): { leftMs: number; totalMs: number } | null {
-    return phase === "go" && (view.step === "look" || view.step === "move") ? view : null;
+    return callClock({ phase, view });
   }
 
   goneAt(run: HallRun): number | null {

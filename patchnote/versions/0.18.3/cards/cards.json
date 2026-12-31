@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-31",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.18.3",
+      "line": ""
+    },
+    {
+      "file": "replays.webp",
+      "title": "Replays",
+      "line": "Watch the best runs, with sound"
+    },
+    {
+      "file": "invite-link.webp",
+      "title": "Invite link",
+      "line": "Friends come right into your game"
+    },
+    {
+      "file": "your-rules.webp",
+      "title": "Your rules",
+      "line": "Speed, lives, time and more"
+    },
+    {
+      "file": "achievements.webp",
+      "title": "36 achievements",
+      "line": "Some are easy, some are not"
+    },
+    {
+      "file": "past-days.webp",
+      "title": "Past days",
+      "line": "The best five of every day"
+    }
+  ]
+}

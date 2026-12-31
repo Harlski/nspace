@@ -2,6 +2,7 @@
 import type Database from "better-sqlite3";
 import { connectedDb } from "../connected/database.js";
 import type { HallGameId } from "./catalog.js";
+import type { HallMode } from "./wire.js";
 
 const ready = new WeakSet<Database.Database>();
 
@@ -37,6 +38,33 @@ function db(): Database.Database {
       at_ms INTEGER NOT NULL,
       PRIMARY KEY (game, wallet)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS hall_replays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      day TEXT NOT NULL,
+      wallet TEXT NOT NULL,
+      points INTEGER NOT NULL,
+      moves INTEGER,
+      who TEXT NOT NULL,
+      at_ms INTEGER NOT NULL,
+      code TEXT NOT NULL UNIQUE,
+      tape BLOB NOT NULL,
+      UNIQUE (game, kind, day, wallet)
+    );
+    CREATE TABLE IF NOT EXISTS hall_shared (
+      code TEXT PRIMARY KEY,
+      game TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      day TEXT NOT NULL,
+      wallet TEXT NOT NULL,
+      points INTEGER NOT NULL,
+      moves INTEGER,
+      who TEXT NOT NULL,
+      at_ms INTEGER NOT NULL,
+      shared_ms INTEGER NOT NULL,
+      tape BLOB NOT NULL
+    );
   `);
   if (!(d.pragma("table_info(hall_daily)") as Array<{ name: string }>).some((c) => c.name === "moves")) d.exec("ALTER TABLE hall_daily ADD COLUMN moves INTEGER");
   ready.add(d);
@@ -92,6 +120,20 @@ function around(b: Board, place: number): Around {
   return top(b, first + AROUND - 1).map((r, i) => ({ ...r, place: i + 1 })).slice(first - 1);
 }
 
+/** `day`: only of a run of the day. `wallet`: with others, whoever won. */
+export type ReplayOf = { game: HallGameId; kind: HallMode; day: string; wallet: string; points: number; moves?: number; /** Everybody who was in it. */ who: readonly string[]; at: number; /** What a link to it says. */ code: string };
+export type ReplayRow = { id: number; wallet: string; points: number; players: number };
+/** So many replays of the best runs are kept: of those alone and those with others for each game, of the others for each day. */
+const REPLAYS: Record<HallMode, number> = { alone: 20, daily: 5, together: 10 };
+export const REPLAY_DAYS = 30;
+/** Of those that somebody has shared the last ones are kept, also when better runs have taken their place on the board. */
+export const SHARED_MOST = 500;
+const REPLAY_COLUMNS = "game, kind, day, wallet, points, moves, who, at_ms";
+type KeptReplay = ReplayOf & { tape: Buffer };
+type ReplayRecord = Omit<ReplayOf, "who" | "moves"> & { who: string; moves: number | null; tape: Buffer };
+const DAY_MS = 86_400_000;
+const REPLAY_ORDER = "points DESC, moves, at_ms, id";
+
 export class HallStore {
   bestTop = (game: HallGameId, limit = 10): BoardRow[] => top(best(game), limit);
   bestOf = (game: HallGameId, wallet: string): Standing => standing(best(game), wallet);
@@ -130,6 +172,67 @@ export class HallStore {
     db()
       .prepare("INSERT INTO hall_daily (game, day, wallet, points, at_ms, moves) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
       .run(dailyKey(game), day, wallet, points, now, moves ?? null);
+  }
+
+  /** So many days before this one on which somebody played, the last one first. */
+  pastDays(game: HallGameId, before: string, limit: number): string[] {
+    const rows = db().prepare("SELECT DISTINCT day FROM hall_daily WHERE game = ? AND day < ? AND points > 0 ORDER BY day DESC LIMIT ?").all(dailyKey(game), before, limit) as Array<{ day: string }>;
+    return rows.map((r) => r.day);
+  }
+
+  /** So many got points on that day. */
+  playedOn(game: HallGameId, day: string): number {
+    return (db().prepare("SELECT COUNT(*) AS n FROM hall_daily WHERE game = ? AND day = ? AND points > 0").get(dailyKey(game), day) as { n: number }).n;
+  }
+
+  /** Whether this run is one of those to be kept, as the board stands now. */
+  wantsReplay({ game, kind, day, wallet, points, moves }: Omit<ReplayOf, "code">): boolean {
+    if (points <= 0) return false;
+    const own = db().prepare("SELECT points FROM hall_replays WHERE game = ? AND kind = ? AND day = ? AND wallet = ?").get(game, kind, day, wallet) as { points: number } | undefined;
+    if (own && (kind === "daily" || own.points >= points)) return false;
+    const ahead = db()
+      .prepare("SELECT COUNT(*) AS n FROM hall_replays WHERE game = ? AND kind = ? AND day = ? AND wallet <> ? AND (points > ? OR (points = ? AND (moves IS NULL OR moves <= ?)))")
+      .get(game, kind, day, wallet, points, points, moves ?? 0) as { n: number };
+    return ahead.n < REPLAYS[kind];
+  }
+
+  keepReplay(r: ReplayOf, tape: Buffer): void {
+    // Another run may have come first while this one was packed.
+    if (!this.wantsReplay(r)) return;
+    const d = db();
+    d.transaction(() => {
+      d.prepare("DELETE FROM hall_replays WHERE game = ? AND kind = ? AND day = ? AND wallet = ?").run(r.game, r.kind, r.day, r.wallet);
+      d.prepare(`INSERT INTO hall_replays (${REPLAY_COLUMNS}, code, tape) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(r.game, r.kind, r.day, r.wallet, r.points, r.moves ?? null, JSON.stringify(r.who), r.at, r.code, tape);
+      d.prepare(`DELETE FROM hall_replays WHERE game = ? AND kind = ? AND day = ? AND id NOT IN (SELECT id FROM hall_replays WHERE game = ? AND kind = ? AND day = ? ORDER BY ${REPLAY_ORDER} LIMIT ?)`)
+        .run(r.game, r.kind, r.day, r.game, r.kind, r.day, REPLAYS[r.kind]);
+      d.prepare("DELETE FROM hall_replays WHERE kind = 'daily' AND day < ?").run(new Date(r.at - REPLAY_DAYS * DAY_MS).toISOString().slice(0, 10));
+    })();
+  }
+
+  /** Without the tapes themselves. The best first. */
+  replays(game: HallGameId, kind: HallMode, day = ""): ReplayRow[] {
+    return db().prepare(`SELECT id, wallet, points, json_array_length(who) AS players FROM hall_replays WHERE game = ? AND kind = ? AND day = ? ORDER BY ${REPLAY_ORDER}`).all(game, kind, day) as ReplayRow[];
+  }
+
+  replay(id: number): KeptReplay | null {
+    return this.oneReplay("hall_replays", "id", id);
+  }
+  /** Whoever has the link sees it for longer than it is on a board. */
+  replayByCode(code: string): KeptReplay | null {
+    return this.oneReplay("hall_shared", "code", code) ?? this.oneReplay("hall_replays", "code", code);
+  }
+  private oneReplay(table: string, key: string, is: number | string): KeptReplay | null {
+    const row = db().prepare(`SELECT game, kind, day, wallet, points, moves, who, at_ms AS at, code, tape FROM ${table} WHERE ${key} = ?`).get(is) as ReplayRecord | undefined;
+    return row ? { ...plain(row), who: JSON.parse(row.who) as string[] } : null;
+  }
+
+  shareReplay(id: number, now: number): void {
+    const d = db();
+    d.transaction(() => {
+      d.prepare(`INSERT OR IGNORE INTO hall_shared (${REPLAY_COLUMNS}, code, shared_ms, tape) SELECT ${REPLAY_COLUMNS}, code, ?, tape FROM hall_replays WHERE id = ?`).run(now, id);
+      d.prepare("DELETE FROM hall_shared WHERE code NOT IN (SELECT code FROM hall_shared ORDER BY shared_ms DESC, rowid DESC LIMIT ?)").run(SHARED_MOST);
+    })();
   }
 
   addGame(game: HallGameId, wallet: string, won: boolean, now: number): void {

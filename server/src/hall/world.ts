@@ -8,6 +8,7 @@
 import type { GameOver, GameSetup, HallGame, HallView } from "./game.js";
 import type { Tile } from "./rooms.js";
 import { seeded, type Rng } from "./random.js";
+import { atPace, ruleOf, type RuleKey } from "./shared/rules.js";
 import { HOP_MS, LAG_MS, Track, WAYS, isDir, packHops, type Dir } from "./shared/hops.js";
 
 export type Person = {
@@ -67,6 +68,15 @@ export abstract class World implements HallGame {
   constructor(protected readonly setup: GameSetup) {
     this.rng = seeded(setup.seed);
     this.together = setup.together;
+  }
+
+  /** As whoever invited wants it, or as usual. */
+  protected rule(game: string, key: RuleKey): number {
+    return ruleOf(game, this.setup.rules ?? {}, key);
+  }
+  /** `ms` at the pace they chose. */
+  protected paced(game: string, ms: number): number {
+    return atPace(ms, game, this.setup.rules ?? {});
   }
 
   /** Once the game knows its first floor. */

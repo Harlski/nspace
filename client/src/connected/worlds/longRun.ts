@@ -334,7 +334,7 @@ class LongRun extends WorldGame<View> {
     if (v.held && t >= v.held.from && t < v.held.from + 2000 && (v.held.light >= 0 ? by === undefined || this.run.players[by]?.address === me : far >= (v.marks[v.reached] ?? 0))) return text(v.held.light < 0 ? "island" : "light", "good");
     // Whoever rests on an island hears when it goes on.
     if (v.held && v.held.light < 0 && t >= v.held.until && t < v.held.until + 2500 && this.tiles.get(keyOf(this.track.last.x, this.track.last.z))?.kind === ISLAND) return text("goes", "bad");
-    if (this.together && t < 5000) return text("race");
+    if (this.together && t < 5000) return { hint: say("hall.hint.long-run.race", { n: Math.round(v.ends / 1000) }) };
     if (t > 5000 && far < 3) return text("start");
     // Whoever runs knows what it is about.
     return { hint: far > 3 ? "" : null };

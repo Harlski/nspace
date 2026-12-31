@@ -25,6 +25,7 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   wilds: "achievements.category.wilds",
   forum: "achievements.category.forum",
   land: "achievements.category.land",
+  games: "achievements.category.games",
 };
 
 const CATEGORY_GROUP_LABEL_KEYS: Record<string, string> = {

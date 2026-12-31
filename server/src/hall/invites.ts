@@ -3,6 +3,19 @@
  * the same lobby, so nobody has to be waited for.
  */
 
+import type { HallRules } from "./shared/rules.js";
+
+/** What stays as it is when the same people play again. */
+export type Party = {
+  /** What a link to it says. */
+  readonly code: string;
+  rules: HallRules;
+  /** Whoever was taken out by the owner does not come in again. */
+  readonly removed: Set<string>;
+  /** Guests who came with the link. They may be in it also while it is not open to all guests. */
+  readonly linked: Set<string>;
+};
+
 export type Invite<Place> = {
   readonly id: number;
   /** The lobby they are all in. */
@@ -11,6 +24,7 @@ export type Invite<Place> = {
   readonly members: string[];
   /** Whoever has no account may come in too. Only its owner says so. */
   guests: boolean;
+  readonly party: Party;
   /** Since when there have been enough to start. */
   enough: number | null;
 };
@@ -20,9 +34,9 @@ export class Invites<Place> {
   private readonly of = new Map<string, Invite<Place>>();
   private nextId = 1;
 
-  raise(at: Place, members: readonly string[], guests = false): Invite<Place> {
+  raise(at: Place, members: readonly string[], party: Party, guests = false): Invite<Place> {
     for (const a of members) this.leave(a);
-    const invite: Invite<Place> = { id: this.nextId++, at, members: [...members], guests, enough: null };
+    const invite: Invite<Place> = { id: this.nextId++, at, members: [...members], guests, party, enough: null };
     this.all.set(invite.id, invite);
     for (const a of members) this.of.set(a, invite);
     return invite;
@@ -54,6 +68,20 @@ export class Invites<Place> {
   close(invite: Invite<Place>): void {
     for (const a of invite.members) this.of.delete(a);
     this.all.delete(invite.id);
+  }
+
+  /** Somebody goes on under another address, and keeps their place. */
+  swap(from: string, to: string): Invite<Place> | null {
+    const invite = this.of.get(from);
+    if (!invite || this.of.has(to)) return null;
+    this.of.delete(from);
+    this.of.set(to, invite);
+    invite.members[invite.members.indexOf(from)] = to;
+    return invite;
+  }
+
+  byCode(code: string): Invite<Place> | null {
+    return [...this.all.values()].find((i) => i.party.code === code) ?? null;
   }
 
   byId(id: unknown): Invite<Place> | null {

@@ -138,6 +138,8 @@ export type GamesHost = {
   /** What happens in a world, for its Room Recording. */
   record(worldId: string, msg: HallMsg): void;
   log(entry: GameLogEntry): void;
+  /** Somebody with an account has so many points. `book`: the game, and how it is played when that is not the usual way. */
+  marked?(address: string, book: string, points: number): void;
 };
 
 type Seat = { ref: Ref; address: string; name: string; awayUntil: number | null; gone: boolean };

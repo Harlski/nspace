@@ -58,6 +58,12 @@ Inventory of major areas as implemented in the repo. Use checkboxes for tracking
 - [x] **Each of these games has a lobby** where people walk about, chat and watch the others play. An invite stands over the head of whoever raised it, others join it, and that person starts the game. If they do nothing for a minute, it passes to somebody else. Whoever does not play cheers with emojis.
 - [x] **A run is a place of its own:** nothing of Space is on screen or to be heard, only one X in the corner. Cards, messages, new versions and achievements wait until the player is back. Each game has its own light, sounds and end, and the end is made of what the player did in that run.
 - [x] **A title screen for each game of the Experience Hall:** its own name, colors and world, in which it is already being played, with the best results of each way to play and **How to play** in the same place. The X in a run leads back to it.
+- [x] **Achievements for every game of the Experience Hall, Big Bounce and Hush:** two for points, one for a full lobby, one for a close win in it. A lobby that one person fills with accounts of their own does not count.
+- [x] **Past days of the Daily Challenge:** the best five of every day that is over, and the own place.
+- [x] **Replays of the best runs,** alone and with others, on the boards, with sound. A run of the day only when the day is over.
+- [x] **A link to a replay:** it opens at once, without signing in, and leads on to playing as a guest.
+- [x] **A link into a game with others,** also for guests. Whoever invites can take somebody out before it begins, and a guest who signs in keeps their place.
+- [x] **Settings and a seed for a game with others:** speed, time, lives and the like. Such a game counts for nothing.
 - [x] Friends, homes, experiences, the Experience Hall and each game in it have a switch under **Admin → Settings → Together** (Off, Admins, Everyone). All of them start off.
 
 ## Playing without an account

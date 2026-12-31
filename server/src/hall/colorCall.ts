@@ -16,6 +16,7 @@
 import type { GameHost, GameMaker, GameResult, GameSetup, HallGame } from "./game.js";
 import type { HallLayout, Painted, Tile } from "./rooms.js";
 import { seeded, type Rng } from "./random.js";
+import { ruleOf } from "./shared/rules.js";
 
 export type RoundKind = "call" | "memory" | "cracks";
 
@@ -176,24 +177,25 @@ function patches(rng: Rng, stays: readonly number[], floor: readonly number[], c
 }
 
 /** What makes a round longer than the way. All of it runs out after round 20, so every run ends. */
-function timeAt(n: number, together: boolean): { think: number; choose: number } {
+function timeAt(n: number, together: boolean, pace: number): { think: number; choose: number } {
   const late = Math.max(0, n - 20);
   const spare = Math.max(0, 500 - 50 * late);
   return {
-    think: spare + (late ? Math.max(250, 700 - 25 * late) : Math.max(700, 3000 * 0.92 ** (n - 1))),
+    think: ((spare + (late ? Math.max(250, 700 - 25 * late) : Math.max(700, 3000 * 0.92 ** (n - 1)))) * 100) / pace,
     // Once the floor hides something: to change the mind, or to follow somebody.
-    choose: spare + (late ? 0 : (together ? 1500 : 500) * 0.93 ** (n - 1)),
+    choose: ((spare + (late ? 0 : (together ? 1500 : 500) * 0.93 ** (n - 1))) * 100) / pace,
   };
 }
 
-export function makeRound(seed: string, n: number, together: boolean): Round {
+/** `pace`: in percent. The way takes as long as ever, but there is less time to look and to think. */
+export function makeRound(seed: string, n: number, together: boolean, pace = 100): Round {
   const rng = seeded(`${seed}:${n}`);
   const kind = kindAt(seed, n);
   const half = halfAt(n);
   const shrinks = halfAt(n + 1) < half;
   const floor = within(half);
   const stays = shrinks ? within(half - 1) : floor;
-  const { think, choose: more } = timeAt(n, together);
+  const { think, choose: more } = timeAt(n, together, pace);
   const share = (first: number, last: number): number => Math.round(stays.length * (first + (last - first) * Math.min(1, (n - 1) / 15)));
   const walk = (steps: number): number => (steps / TILES_PER_SEC) * 1000;
   const holds = ALL.map(() => false);
@@ -228,7 +230,7 @@ export function makeRound(seed: string, n: number, together: boolean): Round {
       break;
     }
   }
-  round.lookMs = Math.round(round.lookMs);
+  round.lookMs = Math.round((round.lookMs * 100) / pace);
   round.moveMs = Math.round(round.moveMs);
   return round;
 }
@@ -327,7 +329,7 @@ class ColorCall implements HallGame {
 
   constructor(private readonly setup: GameSetup) {
     this.host = setup.host;
-    this.round = makeRound(setup.seed, 1, setup.together);
+    this.round = this.make(1);
     this.cells = "n".repeat(ALL.length);
     // Around the middle, as far apart as they fit.
     const turn = (2 * Math.PI) / Math.max(1, setup.players.length);
@@ -416,8 +418,12 @@ class ColorCall implements HallGame {
 
   /* ---------------- a round ---------------- */
 
+  private make(n: number): Round {
+    return makeRound(this.setup.seed, n, this.setup.together, ruleOf("color-call", this.setup.rules ?? {}, "pace"));
+  }
+
   private begin(now: number, n: number): void {
-    this.round = makeRound(this.setup.seed, n, this.setup.together);
+    this.round = this.make(n);
     this.again = false;
     this.fell = [];
     for (const p of this.alive()) p.right = this.right(p.tile) ? now : null;

@@ -8,11 +8,13 @@ import type { ServerMessage } from "../net/ws.js";
 import { notes } from "../ui/notes.js";
 import type { GameCall } from "../ui/gameCallCards.js";
 import { CLOSE_ICON, gameWindow, isLayerOpen, layerOpened } from "../ui/window.js";
+import { topWindow } from "../ui/oneWindow.js";
 import { button, el, icon, redraw } from "./coursesDom.js";
 import { pressAnyhow } from "./press.js";
 import { HallCheers } from "./hallCheers.js";
 import { Demo, type DemoOptions } from "./hallDemo.js";
 import { HallDoorways } from "./hallDoorways.js";
+import { PastDays, boardRow, gamesList } from "./hallBoard.js";
 import { faceOf } from "./hallFaces.js";
 import { GAMES } from "./hallGames.js";
 import { HallInfo, howTo } from "./hallInfo.js";
@@ -23,8 +25,10 @@ import { RoomWalk } from "./hallWalk.js";
 import { HallOver, endingOf, placeText, type EndScreen } from "./hallOver.js";
 import {
   EXPERIENCE_HALL_ROOM_ID, GAME_COLORS, HALL_MODES, isHallRunRoom,
-  type HallArea, type HallBoards, type HallCard, type HallGameId, type HallGameUi, type HallInviteAway, type HallLobby, type HallMessage, type HallMode, type HallRun, type HallStanding, type HallTask,
+  type HallArea, type HallBoards, type HallCard, type HallGameId, type HallGameUi, type HallInviteAway, type HallLobby, type HallMessage, type HallMode, type HallReplay, type HallRun, type HallStanding, type HallTask,
 } from "./hallTypes.js";
+import { gameLink } from "../invite/gameLink.js";
+import { shareLink } from "./hallShare.js";
 import { Show } from "./worlds/show.js";
 import { WorldShell } from "./worlds/shell.js";
 import type { Insets } from "./worlds/stage.js";
@@ -55,6 +59,9 @@ type Came<T> = { is: T; at: number };
 
 /** `from`: the place on the board before, null without one. */
 type Fresh = { game: HallGameId; mode: HallMode; from: number | null };
+
+type Page = "how" | "days" | "games";
+type Seen = { is: { close(): void } | null };
 
 /** What is on screen. `play`: they are in a game. `out`: they are not any more, and it goes on. `watch`: a game in a world of its own. */
 type Shows = "none" | "play" | "end" | "lobby" | "out" | "watch";
@@ -115,8 +122,10 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
   let covered = false;
   /** The way to play that is chosen in the lobby. Null: whichever fits best. */
   let way: HallMode | null = null;
-  /** How it goes takes the place of the results there. */
-  let explains = false;
+  /** What takes the place of the results there: how it goes, days that are over, or the best games with others. */
+  let page: Page | null = null;
+  /** A game that is over is looked at again (`hallReplay.ts`). Null: it is being loaded. */
+  let replay: Seen | null = null;
   /** What goes on behind the title of a game with a world of its own, and since when nobody needs it. */
   let played: { of: HallGameId; is: Show | null } | null = null;
   let leftAt: number | null = null;
@@ -133,7 +142,7 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
   /** Not in the world of a game, which hears the keys itself. */
   const walk = new RoomWalk(game, () => {
     const how = shows();
-    if (info.covers || isOpen || titled()) return false;
+    if (info.covers || isOpen || replay || titled()) return false;
     if (how === "none") return !inRoom && (game.getRoomId() === EXPERIENCE_HALL_ROOM_ID || isArcadeRoom(game.getRoomId())) && !isLayerOpen();
     if (how === "lobby") return true;
     return (how === "play" || how === "out") && !!run && /ready|go/.test(run.is.phase) && !!ui && !ui.is.world && !ui.is.held(run.is);
@@ -146,23 +155,32 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     // In the lobby it is over their own head. Next to the world of a game nobody would see that.
     if (shows() === "watch" || (shows() === "out" && ui?.is.world)) cheers.came(n, host.self() ?? "");
   });
+  const days = new PastDays((id, before) => send({ op: "history", game: id, ...(before ? { before } : {}) }));
+  const turn = (to: Page | null): void => {
+    page = to;
+    // There can be another one since they looked last.
+    if (to === "days") days.forget();
+    renderHud();
+  };
   const panel = new HallLobbyPanel(host.parent, cheers.row, {
     pick: (to) => {
       way = to;
-      explains = false;
-      renderHud();
+      turn(null);
     },
     play: start,
     join,
     quit: () => send({ op: "quit" }),
     start: () => send({ op: "start" }),
     watch: (id) => send({ op: "watch", id }),
-    how: () => {
-      explains = !explains;
-      renderHud();
-    },
+    how: () => turn(page ? null : "how"),
+    more: () => turn(wayNow() === "daily" ? "days" : "games"),
+    replay: look,
     leave,
     guests: (on) => send({ op: "guests", on }),
+    remove: (address) => send({ op: "remove", address }),
+    rules: (rules) => send({ op: "rules", rules }),
+    share: () => void share(),
+    signIn: () => host.signIn?.(),
   });
   const info = new HallInfo(host.parent, (id, together) => demo(id, "page", together, 0, "info"));
   const aboutRun = (): void => {
@@ -221,7 +239,7 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     return r && r.phase !== "choose" && ui?.is.world ? "watch" : lobby ? "lobby" : "none";
   }
   const send = (msg: object): void => {
-    if (!host.send({ type: "hall", ...msg })) host.toast(t("hall.offline"));
+    if (!host.send({ type: "hall", ...msg })) tell(t("hall.offline"));
   };
   function play(id: HallGameId, how: HallMode): void {
     fresh = quitted = null;
@@ -238,10 +256,55 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     if (mine) return void (mine.mine && mine.players.length >= lobby.min && send({ op: "start" }));
     const to = wayNow();
     if (host.signIn && to !== "alone") return host.signIn();
-    explains = false;
+    page = null;
     play(lobby.game, to);
     renderHud();
   }
+  /** Where it is seen: on the title of a game nothing of Space is. */
+  function tell(text: string): void {
+    if (panel.open && !host.covered?.()) panel.tell(text);
+    else host.toast(text);
+  }
+  /** The link to the game that they are in: whoever opens it is brought to it. */
+  async function share(): Promise<void> {
+    const code = party()?.code;
+    if (!code || !lobby) return;
+    await shareLink(name(lobby.game), gameLink(code), t("hall.link.copied"), tell);
+  }
+  /** How a game went, over everything else. */
+  function look(id: number): void {
+    if (replay || playing()) return;
+    send({ op: "replay", id });
+  }
+  function see(said: HallReplay): void {
+    if (replay || playing()) return;
+    const mine: Seen = (replay = { is: null });
+    const over = (): void => {
+      if (replay !== mine) return;
+      replay = null;
+      goElsewhere();
+    };
+    void import("./hallReplay.js").then(({ showReplay }) => showReplay(host.parent, said, over, {
+      shared: () => send({ op: "share", id: said.id }),
+      sound: { desk: () => host.desk?.() ?? null, cue: (what) => host.cue?.(what), countIn: (key, leftMs) => host.countIn?.(key, leftMs) },
+    })).then((is) => {
+      // Something else has begun meanwhile.
+      if (replay !== mine) return is.close();
+      mine.is = is;
+      goElsewhere();
+    }, (error) => {
+      console.error("[hall] a replay cannot be shown", error);
+      over();
+      tell(t("hall.replay.failed"));
+    });
+  }
+  function stopLooking(): void {
+    const was = replay;
+    replay = null;
+    was?.is?.close();
+    goElsewhere();
+  }
+
   /** The invite they are in. */
   const party = () => lobby?.invites.find((i) => i.joined);
   function wayNow(): HallMode {
@@ -435,6 +498,17 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     return [c.waiting && t("hall.waiting", { n: c.waiting }), c.playing && t("hall.playing", { n: c.playing })].filter(Boolean).join(" · ");
   }
 
+  const pastDays = el("div", "cwx-days");
+  /** The same list as long as it says the same, so that nobody loses their place in it. */
+  function daysOf(id: HallGameId): HTMLElement {
+    const { key, is } = days.of(id, look);
+    if (pastDays.dataset.key !== key || !key) {
+      pastDays.dataset.key = key;
+      redraw(pastDays, ...is());
+    }
+    return pastDays;
+  }
+
   function renderGame(c: HallCard): void {
     redraw(tabs, ...HALL_MODES.map((m) => {
       const b = button(`mode-${m}`, "gw__tab", t(`hall.mode.${m}`), () => {
@@ -457,8 +531,11 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
       own && el("p", "cwx-own", mode === "together" ? value(own) : t(mode === "daily" ? "hall.yourToday" : "hall.yourBest", { points: value(own) }), placeText(own) && ` · ${placeText(own)}`),
       el("h3", "gw__heading", t(`hall.board.${mode}`)),
       b && !b[mode].length && el("p", "cw-muted cwx-none", t("hall.boardEmpty")),
-      b && b[mode].length > 0 && el("ol", "cwc-best", ...b[mode].map((r) => el("li", r.me ? "is-me" : "", el("span", "", r.name), el("strong", "", value(r))))),
-      mode === "daily" && b?.yesterday && el("p", "cw-muted cwx-none", t(countsRooms(c.id, mode) ? "hall.yesterdayRooms" : "hall.yesterday", { name: b.yesterday.name, points: value(b.yesterday) }))
+      b && b[mode].length > 0 && el("ol", "cwx-board", ...b[mode].map((r, i) => boardRow(String(i + 1), r, el("b", "", value(r)), look))),
+      mode === "together" && !!b?.games.length && el("h3", "gw__heading", t("hall.games")),
+      mode === "together" && !!b?.games.length && gamesList(b, look),
+      mode === "daily" && el("h3", "gw__heading", t("hall.days")),
+      mode === "daily" && daysOf(c.id)
     );
     redraw(footButtons, button("how", "gw__btn", t("hall.how"), () => info.open(c.id, { mode })), mainButton(c));
   }
@@ -541,6 +618,7 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     if (before?.id !== next?.id) own.classList.remove("is-leaving");
     run = next && { is: next, at: now() };
     if (next && inIt(next) && isOpen && next.phase !== "over") close();
+    if (next && inIt(next) && !/choose|over/.test(next.phase)) stopLooking();
     // What covers the floor is gone when it begins. In the lobby the server says again and again that there is no run yet.
     if ((before && before.phase !== "choose" && before.id !== next?.id) || (next && next.phase !== before?.phase && !/go|choose/.test(next.phase))) info.close();
     // Again starts on the same floor. Everything else is another room.
@@ -550,7 +628,7 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     if (next) bring(next.game);
     // The board of a game can be another one after it.
     if (before && before.id !== next?.id && inIt(before) && before.phase !== "choose") {
-      explains = false;
+      page = null;
       boards.delete(before.game);
     }
     if (next && counted(next) && before?.phase === "ready" && next.phase === "go") goUntil = now() + 450;
@@ -591,9 +669,15 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     else if (at || !(ui?.is instanceof WorldShell)) ui?.is.update(at, now());
     leftAt = at || titled() ? null : (leftAt ?? now());
     game.setWalkHeld(!!at && inIt(at) && (at.phase === "gather" || !!ui?.is.held(at)));
-    if (inRoom !== elsewhere) host.elsewhere?.((elsewhere = inRoom));
+    goElsewhere();
     if (!at) worldShown = false;
     if (inRoom) game.requestRenderFor(400);
+  }
+
+  /** In a game, or in a replay of one: nothing of Space is heard, and nothing comes in between. */
+  function goElsewhere(): void {
+    const yes = inRoom || !!replay?.is;
+    if (yes !== elsewhere) host.elsewhere?.((elsewhere = yes));
   }
 
   /** Next to the card, all of the floor is in sight. */
@@ -732,7 +816,9 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     panel.show({
       game: id, title: name(id), world: titled(), ways, mode, boards: b, invites, runs, min, max, out: isOut, live: !!run && run.is.phase !== "choose", canOpen: !guest && lobby.guests === true,
       worth: (m, r) => (m === "together" ? el("b", "", t("hall.wins", { n: r.points })) : worthOf(r)),
-      how: explains ? howPage(id, mode) : null,
+      page: page === "how" ? howPage(id, mode) : page === "days" ? daysOf(id) : page === "games" && b ? bestGames(b) : null,
+      more: mode === "daily" ? t("hall.days") : mode === "together" && b?.games.length ? t("hall.games") : null,
+      guest,
       fresh: fresh?.game === id && fresh.mode === mode ? { from: fresh.from } : null,
     }, lands, covered);
     honour(id);
@@ -747,13 +833,18 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
   }
   let honoured: Fresh | null = null;
   /** The same page as long as it is about the same thing, so its picture goes on. */
-  let page: { key: string; is: HTMLElement } | null = null;
+  let howIs: { key: string; is: HTMLElement } | null = null;
+  let gamesIs: { of: HallBoards; is: HTMLElement } | null = null;
+  function bestGames(of: HallBoards): HTMLElement {
+    if (gamesIs?.of !== of) gamesIs = { of, is: el("div", "cwx-days", gamesList(of, look)) };
+    return gamesIs.is;
+  }
   function howPage(id: HallGameId, mode: HallMode): HTMLElement {
     const together = mode === "together";
     const picture = demo(id, "page", together, 0, "title");
     const key = `${id}:${mode}:${t("hall.how")}`;
-    if (page?.key !== key) page = { key, is: howTo(id, mode, picture) };
-    return page.is;
+    if (howIs?.key !== key) howIs = { key, is: howTo(id, mode, picture) };
+    return howIs.is;
   }
 
   /** Only what changes with the clock. */
@@ -809,7 +900,8 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
         if (!worldShown) game.requestRenderFor(120);
       }
     }
-    if (titled() && ui) {
+    // Nobody sees it below a replay.
+    if (titled() && ui && !replay?.is) {
       worldShown = ui.is.frame(at);
       if (ui.is instanceof WorldShell && ui.is.ink) panel.sky(ui.is.ink);
       if (fresh && lobby) honour(lobby.game);
@@ -837,7 +929,7 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
       // What still holds is said again right after it.
       lobby = invite = null;
       setRun(null);
-      if (!isHallRunRoom(msg.roomId)) [way, explains] = [null, false];
+      if (!isHallRunRoom(msg.roomId)) [way, page] = [null, null];
       if (isOpen) close();
       renderChip();
       return;
@@ -860,7 +952,7 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
       case "lobby":
         // Sent home by the server: the same way out as by the button.
         if (!m.lobby && inRoom && doorBack()) host.outOf?.(doorBack()!, inPicture());
-        if (m.lobby?.game !== lobby?.game && m.lobby) explains = false;
+        if (m.lobby?.game !== lobby?.game && m.lobby) page = null;
         lobby = m.lobby;
         arrange();
         renderChip();
@@ -870,7 +962,11 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
         return renderChip();
       case "cheer": return cheers.came(m.cheer, m.address);
       case "run": return setRun(m.run);
-      case "note": return host.toast(t(`hall.note.${m.note}`));
+      case "history":
+        days.came(m.game, m.days, m.more);
+        break;
+      case "replay": return see(m);
+      case "note": return tell(t(`hall.note.${m.note}`));
     }
     doorways.say((id) => {
       const c = cardOf(id);
@@ -883,14 +979,15 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
 
   /** "i" says how it goes, also in the middle of it. At the end Enter and Space go again. */
   function keyed(e: KeyboardEvent): void {
+    // Signing in lies over the title.
+    if (replay || (topWindow() && !isOpen)) return;
     const again = e.code === "Enter" || e.code === "Space";
     const step = titled() && !info.isOpen && !isOpen ? STEPS[e.code] : undefined;
     if (step && !(e.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable]")) {
       e.preventDefault();
       e.stopPropagation();
       way = HALL_MODES[(HALL_MODES.indexOf(wayNow()) + step + HALL_MODES.length) % HALL_MODES.length]!;
-      explains = false;
-      return renderHud();
+      return turn(null);
     }
     if ((e.code !== "KeyI" && !again) || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable]")) return;
     const how = shows();
@@ -923,7 +1020,9 @@ export function createHall(host: WorldHost): Required<Pick<WorldController, "ope
     lobby = invite = null;
     way = asked = null;
     fresh = quitted = null;
-    explains = false;
+    page = null;
+    stopLooking();
+    days.forget();
     setRun(null);
     cards = null;
     boards.clear();

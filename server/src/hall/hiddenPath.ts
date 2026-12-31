@@ -8,7 +8,7 @@ import { NOWHERE_LAYOUT } from "./crossfire.js";
 import type { GameMaker, GameSetup } from "./game.js";
 import type { Tile } from "./rooms.js";
 import { LAG_MS, isDir, type Dir } from "./shared/hops.js";
-import { BACK_MS, CROSSED_MS, FIRST_STONES, LAKE_WIDE, LAST_STONES, MORE_STONES, SPLASHES, STEP_MS, TOGETHER_MORE, TOGETHER_STONES, TOLD_MS, WET_MS, restBefore, showMs, walked } from "./shared/lake.js";
+import { BACK_MS, CROSSED_MS, FIRST_STONES, LAKE_WIDE, LAST_STONES, MORE_STONES, SPLASHES, STEP_MS, TOGETHER_MORE, TOLD_MS, WET_MS, restBefore, showMs, walked } from "./shared/lake.js";
 import { World, next, type Person } from "./world.js";
 
 export const STONE_POINTS = 10;
@@ -30,6 +30,9 @@ type Splash = { a: string; x: number; z: number; at: number; /** The stone that 
 type Last = { i: number; goes: number; at: number; picks: Record<string, [number, number]> };
 
 class HiddenPath extends World {
+  /** With others: so often they go, and so quickly it is shown. */
+  private readonly most = this.rule("hidden-path", "crossings");
+  private readonly pace = this.rule("hidden-path", "pace");
   private readonly path: Tile[] = [];
   private coming: Dir[] = [];
   private shape: Dir[] | null = null;
@@ -96,7 +99,7 @@ class HiddenPath extends World {
 
   private show(at: number): void {
     this.showsAt = Math.round(at);
-    this.walksAt = this.showsAt + showMs(this.stones, this.known);
+    this.walksAt = this.showsAt + Math.round(showMs(this.stones, this.known, this.pace));
     this.choice = null;
     if (this.together) this.choose(0, this.walksAt);
     this.say();
@@ -193,7 +196,7 @@ class HiddenPath extends World {
   }
 
   private choose(i: number, from: number): void {
-    this.choice = { i, from: Math.round(from), until: Math.round(from + (i ? CHOOSE_MS : CHOOSE_FIRST_MS)), picks: new Map() };
+    this.choice = { i, from: Math.round(from), until: Math.round(from + this.paced("hidden-path", i ? CHOOSE_MS : CHOOSE_FIRST_MS)), picks: new Map() };
     this.say();
   }
 
@@ -229,7 +232,7 @@ class HiddenPath extends World {
     this.choice = null;
     this.known = this.stones;
     // The last step is seen, too, before it is over.
-    if (this.stones >= TOGETHER_STONES) return void (this.endsAt = settled + 500);
+    if (this.times >= this.most) return void (this.endsAt = settled + 500);
     this.stones += TOGETHER_MORE;
     this.grow(this.stones);
     const back = settled + CROSSED_MS + BACK_MS;
@@ -256,6 +259,8 @@ class HiddenPath extends World {
       shows: this.showsAt,
       walks: this.walksAt,
       times: this.times,
+      ...(this.together ? { of: this.most } : {}),
+      ...(this.pace === 100 ? {} : { pace: this.pace }),
       crossed: this.crossedAt,
       on: this.together ? {} : Object.fromEntries([...this.on].map(([a, { i, from }]) => [a, [i, from]])),
       lost: Object.fromEntries(this.lost),

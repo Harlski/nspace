@@ -403,6 +403,75 @@ describe("the lobby", () => {
     expect(document.querySelector(".cwx-in__guests"), "not while guests cannot play at all").toBeNull();
   });
 
+  it("lets whoever invites change the game, share it and take somebody out, and shows the others what is different", () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const { get, text, press, has, sent } = inside();
+    const code = "color-call-0123456789ab";
+    for (const id of [5, 6]) {
+      // Also in the next one, where the same buttons stand.
+      get(lobby({ invites: [{ ...invite("ADA", "BOB"), id, code }] }));
+      press("rules");
+      expect(has("start"), "one thing at a time").toBe(false);
+      press("pace-60");
+      expect(sent.at(-1)).toMatchObject({ op: "rules", rules: { pace: 60 } });
+      const seed = document.querySelector<HTMLInputElement>(".cwx-rules__seed")!;
+      seed.value = "Friday <night>";
+      seed.dispatchEvent(new Event("input"));
+      expect(seed.value).toBe("Friday night");
+      press("rules-done");
+      expect(sent.at(-1)).toMatchObject({ op: "rules", rules: { pace: 60, seed: "Friday night" } });
+      expect(has("start")).toBe(true);
+      get(lobby({ invites: [{ ...invite("ADA", "BOB"), id, code, rules: { pace: 60, seed: "Friday night" } }] }));
+      expect(text(".cwx-in__rules > span")).toBe("hall.rule.pace ×0.6|hall.rule.seed Friday night");
+      press("rules");
+      press("usual");
+      expect(sent.at(-1)).toEqual({ type: "hall", op: "rules", rules: {} });
+      press("rules-done");
+      get(lobby());
+    }
+    get(lobby({ invites: [{ ...invite("ADA", "BOB"), code }] }));
+    press("share");
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/?join=${code}`);
+    const before = sent.length;
+    press("out-BOB");
+    expect([sent.length, text('[data-id="out-BOB"]')]).toEqual([before, "hall.remove.sure"]);
+    vi.advanceTimersByTime(4000);
+    vi.useRealTimers();
+    press("out-BOB");
+    press("out-BOB");
+    expect(sent.at(-1)).toMatchObject({ op: "remove", address: "BOB" });
+    // Bob sees what it is, and can change none of it.
+    get(lobby({ invites: [{ ...invite("BOB", "ADA"), code, rules: { pace: 60 } }] }));
+    expect([text(".cwx-in__rules > span"), has("rules"), has("share"), has("out-BOB")]).toEqual(["hall.rule.pace ×0.6", false, true, false]);
+  });
+
+  it("goes back through the days that are over, and shows how it went", () => {
+    const { get, text, press, has, sent } = inside();
+    const rows = (n: number, more = {}) => Array.from({ length: n }, (_, i) => ({ name: `p${i}`, points: 90 - i, me: false, ...more }));
+    get({ kind: "boards", game: "color-call", boards: { alone: [{ name: "ada", points: 9, me: true, replay: 41 }], daily: [], together: [], yesterday: null, games: [{ name: "bob", points: 70, me: false, replay: 42, players: 8 }] } });
+    press("replay-41");
+    expect(sent.at(-1)).toMatchObject({ op: "replay", id: 41 });
+    press("way-daily");
+    press("more");
+    expect(sent.at(-1)).toEqual({ type: "hall", op: "history", game: "color-call" });
+    get({ kind: "history", game: "color-call", more: true, days: [{ day: "2026-12-30", rows: rows(5, { replay: 7 }), me: { points: 3, place: 9, of: 9 }, of: 9 }] });
+    expect(document.querySelectorAll(".cwx-day .cwx-board > li").length, "the best five, and this player").toBe(6);
+    press("earlier");
+    expect(sent.at(-1)).toMatchObject({ op: "history", before: "2026-12-30" });
+    get({ kind: "history", game: "color-call", more: false, days: [{ day: "2026-12-28", rows: rows(1), me: null, of: 1 }] });
+    expect([document.querySelectorAll(".cwx-day").length, has("earlier")]).toEqual([2, false]);
+    press("how");
+    press("way-together");
+    press("more");
+    expect(text(".cwx-page .cwx-board > li")).toContain('bob70hall.games.of {"n":8}');
+    press("replay-42");
+    expect(sent.at(-1)).toMatchObject({ op: "replay", id: 42 });
+    get({ kind: "note", note: "noReplay" });
+    expect(text(".cwx-lobby__says")).toBe("hall.note.noReplay");
+  });
+
   it("leaves the results there for whoever joins, and says how it goes with others when they ask", () => {
     const { ui, get, sent, text, press } = inside();
     get(lobby({ game: "hidden-path", invites: [invite("BOB")] }));

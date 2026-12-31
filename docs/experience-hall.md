@@ -11,6 +11,11 @@ Eight small games that belong to the server. They are different every time, have
 | The hall, its doorways, the rooms of runs | [`server/src/hall/rooms.ts`](../server/src/hall/rooms.ts) |
 | Random numbers that can be repeated | [`server/src/hall/random.ts`](../server/src/hall/random.ts) |
 | Tables (`hall_*`) | [`server/src/hall/store.ts`](../server/src/hall/store.ts), in the shared `connected` database (`CONNECTED_SQLITE_PATH`) |
+| What whoever invites can change, and the seed | [`server/src/hall/shared/rules.ts`](../server/src/hall/shared/rules.ts) (the client copy is in `worlds/shared/`; a test compares them), [`client/src/connected/hallRules.ts`](../client/src/connected/hallRules.ts) |
+| Achievements | [`server/src/hall/achievements.ts`](../server/src/hall/achievements.ts) |
+| Replays | [`server/src/hall/tape.ts`](../server/src/hall/tape.ts) (what is kept), [`client/src/connected/hallReplay.ts`](../client/src/connected/hallReplay.ts) (what shows it), `hallReplayFloor.ts` (Color Call in it) |
+| Links to a game and to a replay | [`client/src/invite/gameLink.ts`](../client/src/invite/gameLink.ts), [`client/src/invite/replayLink.ts`](../client/src/invite/replayLink.ts) |
+| Boards with replays, days that are over | [`client/src/connected/hallBoard.ts`](../client/src/connected/hallBoard.ts) |
 | Messages | [`server/src/hall/wire.ts`](../server/src/hall/wire.ts) (the client copy is `hallTypes.ts`; a test compares them) |
 | Color Call | [`server/src/hall/colorCall.ts`](../server/src/hall/colorCall.ts) |
 | What the seven other games share: hops, their clock, judging what arrives late | [`server/src/hall/world.ts`](../server/src/hall/world.ts) |
@@ -38,7 +43,7 @@ Eight small games that belong to the server. They are different every time, have
 | What Color Call shows | `hallColorCall.ts`, `hallColorCallDraw.ts`, `hallColorCallDemo.ts` next to it, and `hallWalk.ts` for the keys |
 | What the seven other games show | [`client/src/connected/worlds/`](../client/src/connected/worlds/): `shell.ts` (window, way out, end), `stage.ts` (canvas, camera, sky), `world.ts` (clock, own and other figures), `steer.ts` (keys, finger, mouse), `ear.ts` (sounds), `things.ts` (figures and blocks), `floats.ts` (a few words over a place, such as "+15"), and one file for each game |
 | Camera that keeps a whole floor in view | [`client/src/game/stageView.ts`](../client/src/game/stageView.ts) |
-| Tests | `server/test/hall.test.ts`, `hallColorCall.test.ts`, `hallWorlds.test.ts`, `hallBlendIn.test.ts`, `hallRooms.test.ts`; `client/src/connected/hall.test.ts`, `hallDemo.test.ts`, `hallMeter.test.ts`, `hallWalk.test.ts`, `worlds/steer.test.ts`, `client/src/replay/rooms/hall.test.ts`, `client/src/game/stageView.test.ts` |
+| Tests | `server/test/hall.test.ts`, `hallRecords.test.ts`, `hallColorCall.test.ts`, `hallWorlds.test.ts`, `hallBlendIn.test.ts`, `hallRooms.test.ts`; `client/src/connected/hall.test.ts`, `hallDemo.test.ts`, `hallMeter.test.ts`, `hallWalk.test.ts`, `worlds/steer.test.ts`, `client/src/replay/rooms/hall.test.ts`, `client/src/game/stageView.test.ts` |
 
 ## Switches
 
@@ -70,15 +75,16 @@ The hall runs in the same loop as all rooms. An error in a game would stop the w
 - **What counts can be seen.** Points, lives and how far they are stand at the upper edge of every game, in the same place ([On screen](#on-screen-while-they-play)).
 - **Everything answers.** Each press of a key, the mouse or a finger can be seen at once, however quickly somebody plays, also when it leads nowhere.
 - **Somewhere else.** From the first moment nothing of Space is on screen or to be heard: no bar, money, messages or music, and chat only in the lobby. Only a lost connection may come in between. What came up meanwhile is shown when the player is back ([below](#nothing-of-space)).
-- **No NIM and no achievements.** Results are names and points. Names are shown, never wallet addresses.
+- **No NIM.** Results are names and points, and [achievements](#achievements). Names are shown, never wallet addresses.
+- **What counts is the same for everybody.** A game that somebody has [changed](#settings-and-seed) gives no win, no achievement and no replay.
 
 ## Playing
 
 | Way | What it is | Board |
 |-----|-----------|-------|
 | **Alone** | another layout every time | the best run of each player |
-| **Daily Challenge** | one layout for everybody, once per day (UTC) | the runs of today, and who won yesterday |
-| **With others** | an invite in the [lobby](#the-lobby), and whoever raised it starts | wins |
+| **Daily Challenge** | one layout for everybody, once per day (UTC) | the runs of today, and the best five of every [day before](#days-that-are-over) |
+| **With others** | an invite in the [lobby](#the-lobby), and whoever raised it starts | wins, and under **Best games** the ten best ones with their [replays](#replays) |
 
 - **Start.** With others the run waits until all screens show the room, 8 seconds at most, then counts down. Alone it starts within a second, because there is nobody to wait for.
 - **Lost connection.** The place is kept for 10 seconds. After that the player is out and the others play on. If too few are left, the game ends without a result, and nobody gets a win because others lost their connection.
@@ -112,6 +118,29 @@ Every game has one: the place where its people meet. In Color Call they walk abo
 2. Others press **Join**, in the list or on the card over the head. One is in one invite at a time. Whoever presses **With others** from outside, or **Again** after a game, comes straight into an invite that is open, and only raises one if there is none. In the lobby **With others** is there as long as nobody has invited.
 3. Whoever invited presses **Start** as soon as there are enough. Nothing starts by itself, so nobody can hold up a game by joining and leaving.
 4. **Nobody keeps the others waiting.** When the owner leaves, it belongs to the next one who came. When there are enough and the owner does nothing for 60 seconds (no step, no word, no press), it passes to somebody who does.
+
+**A link into it.** **Invite link** is there for everybody who is in an invite, and copies `/?join=<code>` (on a phone it opens the menu for sharing). Whoever opens it signs in, or plays as a guest while [guests](guests.md) can play, and is brought to the invite. Guests get in with it also while **Let guests in** is off: somebody has asked them. The code stays the same for the next games of the same group. While they play, whoever comes watches and is told to wait for the next one; when nobody is there any more they get the title of the game. The page keeps the code for 30 minutes, so it lasts through a sign-in.
+
+**Taking somebody out.** Before a game begins, whoever invites has an **×** beside each of the others. The first press asks, the second one does it. The player stays in the lobby, is told, and cannot come back into the invites of this group, neither with the button nor with the link. During a game nobody can be taken out. A guest who starts over as a new guest is somebody new.
+
+**A guest signs in.** In an invite guests have a button for it. Until the countdown begins they keep their place: the page opens a new connection as the account and shows the session of the guest once more (`was` and `wasToken`), and the account takes the place in the lobby, in the invite and in what the link allows (`handOver`).
+
+### Settings and seed
+
+Whoever invites can change the game under **Settings**, before it begins. Everybody in it sees what is different.
+
+| Game | What can be changed |
+|------|--------------------|
+| Color Call | speed |
+| Crossfire | speed, lives, waves |
+| The Long Run, The Vault | speed, time |
+| Slide, Paint Rush | time |
+| Hidden Path | speed, crossings |
+| Blend In | time, people in the crowd |
+
+Speed goes from ×0.6 to ×1.5. It moves what the game does (beams, lamps, blocks that fall, how long a path is shown), never how fast a player hops. A **seed** is any word of up to 24 letters: the same word brings the same game again, whatever the case. `RULES` is the whole list: the server takes nothing that is not in it (`readRules`), and the client draws its buttons from it. The settings stay for the next game of the same group.
+
+A game with settings or a seed is just for fun. It gives no win, achievement or replay, and says so in the lobby and at the end.
 
 In Color Call, a second group that starts while the floor is taken gets a floor of its own.
 
@@ -166,6 +195,40 @@ The layout of a day comes from a random seed (`hall_days`) that the server draws
 
 People without an account play these games from the [Arcade](guests.md): alone, or with others when somebody lets them in. In a lobby, whoever invites has a switch **Let guests in** (`op: "guests"`), and `lobby.guests` tells the client that there is such a switch at all. An invite or a run that has them carries `guests: true`. Guests are only told about those, and everybody else sees them apart from the others. Until somebody lets them in, guests and others are in different lobbies. `invitesFor` is the one place that says who may see an invite. The number of people who wait (`live`) is another one for guests. Their results are in no table.
 
+## Achievements
+
+Four for each game, and two each for Big Bounce and Hush. They are under **Games** (category `games`, group `minigames`) and can be reached while the game is open to the player.
+
+| Kind | What it takes |
+|------|---------------|
+| Good, great | so many points in one run alone, or of the day (not in Slide, which counts rooms there). `HALL_SCORES`. The first one takes an evening or two, the second one somebody who is really good at it. A best from before counts as soon as the player comes back |
+| Full house | a game with every seat taken, played to its end |
+| Close win | to win such a game, with the second one at 80 % of the points or more, and half of the others at 50 % or more |
+
+**Nobody fills a lobby by themselves** (`partyFeats`). Every seat is somebody with an account who stays to the end. They come from at least half as many internet addresses as there are seats, so a family or a table at a meetup counts, and one person with eight windows does not. All but a quarter of them must have at least 25 % of the points of the winner, so accounts that only stand there do not help.
+
+## Days that are over
+
+**Past days** on the Daily Challenge has the five best of every day on which somebody played, the last day first, with how many played and the own place below when it is not one of them. Seven days come at once, and **Earlier days** brings the next ones. The results were always kept in `hall_daily`, so all days since the first are there.
+
+## Replays
+
+The best runs can be watched: a ▶ beside a row of a board leads to it. The server keeps what the players were told, as for [session replay](#in-session-replay), in one packed piece (`hall_replays` in `connected.sqlite`, a few kilobytes for a minute). The game draws it with the same code as a real run. There are pause, a bar to move in it, three speeds, and in a game with others whose eyes it is seen through. Space or **K** pauses, the arrows go 5 seconds back and forward.
+
+| Way | Kept |
+|-----|------|
+| Alone | the 20 best players of each game, one run each |
+| With others | the 10 best games, by the points of whoever won |
+| Daily Challenge | the 5 best of each day, for 30 days |
+
+**A run of the day can only be watched when the day is over:** 30 minutes after midnight UTC, when nobody can still be playing its layout. Until then the server says neither that there is one nor what is in it (`dayIsOver`).
+
+A replay is kept only when its run counts, and from the day this was released: older bests have none.
+
+**Sound.** A replay sounds as the run did for whoever is watched: the game makes its sounds from the recording, and with others there is the count-in. It uses the volume and the switch for effects of the game, which the button next to the way out (or **M**) turns on and off, and the music of the room is silent meanwhile. Nothing sounds while a replay stands still or is moved to another moment (`Ear.hears` and `Ear.cut` in `worlds/ear.ts`, `HallPart.skips`), and at 2× and 4× the sounds come as much sooner. What the recording does not have is not heard either, such as a push against a wall. A browser allows no sound before somebody has touched the page: when a shared link is opened, the button pulses until the first tap or key. A game that makes its sounds with `this.ear` needs nothing more for this.
+
+**A link to it.** The button for sharing in a replay copies `/?replay=<code>`. Whoever opens it sees the replay at once, without signing in (`bootstrapReplay` in `boot.ts`, `GET /api/hall/replays/:code`). At its end there are **Watch again** and **Play**. Play leads to the front page: for somebody new the card for [guests](guests.md), with the Arcade behind it, and for whoever has played as a guest here straight into the Arcade. With an account, or while guests cannot play, it is the login. From the moment somebody shares a replay it is kept in `hall_shared`, also when a better run takes its place on the board; the last 500 are. The link works while the game is open to everybody (or to the admin who opens it), and for a run of the day only when the day is over. A replay shows the names and pictures of everybody in it.
+
 ## The end of a run
 
 There is no list of results. The end is a picture that is made of what the player has just done, and each game has its own. It takes about 1.2 seconds, 3 for a new best run, and a tap finishes it. The third end of the same game in a row, and every one after it, is shorter. **Again** can be pressed from the beginning and starts the next run at once. Enter and Space do the same after 0.9 seconds, so that a last press in the game does not count.
@@ -207,6 +270,7 @@ System admins can watch every run again in [session replay](adr/0032-room-record
 - **Written by** [`server/src/hall/kept.ts`](../server/src/hall/kept.ts), **read by** [`hallStates.ts`](../client/src/replay/rooms/hallStates.ts). `shared/news.ts` says how a difference looks, and is the same file on both sides. If a line is missing, nothing is made up: the next whole state goes on.
 - **Own hops at their time.** The server hears of a hop a moment later than the player made it. In a recording a game gets `recorded: true` and the hops of the next moment (`Told.who[].next`), and `relive()` in `worlds/world.ts` lets the player push off when they did.
 - **Any moment.** For a jump the viewer goes through the run from its first state without showing it, so everything that builds up over time is there. In a long run that can take some pictures, and time waits for it.
+- **Without sound.** Only a [replay](#replays) for players is heard.
 - **A game that remembers something the state does not say** (such as whom a player pointed at) can be told by `did()`, which gets the player's own `hallAct`.
 - **The floor and the end of a game.** What is recorded is the floor of the room. A few seconds after a game with others it is free again, and the next one can begin while somebody still looks at the end of theirs. The server writes down when each player went away (`hallAct` with `left` and the `run`), so through their eyes the end stays that long.
 - **Clips** have the game, what stands over it and its end, laid out as on a phone held upright. The title of the Clip goes below the game, because the game counts at the top.
@@ -279,7 +343,8 @@ What all of them keep to:
 5. **Title.** Its colors and letters in `hall.css` (`.cwx-lobby[data-game="<id>"]`), and a run for behind it: a player for it in `server/scripts/hall-shows.ts`, then `npx tsx server/scripts/hall-shows.ts <id>`.
 6. **Pictures.** `<id>.webp` and `<id>-together.webp` in `worlds/pictures/`: 16 moments of a run, 384 × 288 each, four in a row, a fifth of a second to half a second apart, without text. They are on the banner, on the card and on the ways to play. Choose a stretch that shows what it is about, with the camera closer than in the game. From 16 screenshots: `magick montage 0*.png 1*.png -resize 384x288! -tile 4x4 -geometry +0+0 -quality 74 <id>.webp`. The icon goes into `hallBanners.ts`.
 7. **Texts.** `hall.game.<id>`, `hall.about.<id>` and `hall.how.<id>.1` to `.3` in all languages. `about` is one sentence: it stands there when a run begins, and a screen reader says it for the picture. What to press is in `info` in `hallGames.ts`. What the game counts goes into `meters()`.
-8. **Tests.** Test the rules without a server, as `hallWorlds.test.ts` does: the same seed gives the same run, a run can be won, every layout is fair, nothing hidden is told, and what happens when people leave.
+8. **Settings and achievements.** What whoever invites can change is a line in `RULES` (`shared/rules.ts`, in both places); read it with `ruleOf` and `atPace`. Two scores and four titles go into `achievements.ts`, with their texts in all languages.
+9. **Tests.** Test the rules without a server, as `hallWorlds.test.ts` does: the same seed gives the same run, a run can be won, every layout is fair, nothing hidden is told, and what happens when people leave.
 
 Look at it on a phone, upright and sideways, before it is done. In Color Call the camera keeps the whole floor in view next to the text (`setStageView`); in the others `stage.ts` does.
 
@@ -295,13 +360,14 @@ Switch it off first; that alone hides it everywhere. To delete it, go through th
 | People in a lobby | 24 (`LOBBY_MAX`). Whoever comes then gets into another one; its invites and games are the same |
 | Emojis from one person | 6 at once, then 1.5 per second |
 | Messages per player | 10 at once, then 3 per second; 1 KiB each. `act` has a budget of its own: 40 at once, then 18 per second |
+| Replays | 4 at once, then one every 4 seconds |
 | Run state | to the players of the run and those who watch it, when something changed, and every 3 s |
 | Who waits and who plays | at most once per second, to people in the hall, with the window open, or in a lobby |
 | Who is in a game and the best run, for its banner | at most once per second, to rooms with that banner, when it changed |
 
 ## Messages
 
-`{ type: "hall", op }` from the client: `look` and `away` (the window is open or closed), `boards` `{ game }`, `play` `{ game, mode }` with `alone`, `daily` or `together`, `join` `{ id }` (an invite), `quit` (stop waiting), `start` (the owner of the invite), `watch` `{ id }` (a run) and `unwatch`, `cheer` `{ cheer }` (the number of an emoji), `ready` (this screen shows the room of the run), `choose` (from a run or its results back to the title), `leave` (home), and in the seven games with hops `act` `{ a, … }` with `hop` (a direction and when), `pick`, `point` or `want`. Into a banner one goes with `banner.enter` of the community games ([process.md](process.md)).
+`{ type: "hall", op }` from the client: `look` and `away` (the window is open or closed), `boards` `{ game }`, `play` `{ game, mode }` with `alone`, `daily` or `together`, `join` `{ id }` (an invite), `quit` (stop waiting), `start`, `remove` `{ address }` and `rules` `{ rules }` (the owner of the invite), `guests` `{ on }`, `link` `{ code }` (they came with a link), `history` `{ game, before }` (days that are over), `replay` `{ id }`, `share` `{ id }` (somebody has the link to that replay now), `watch` `{ id }` (a run) and `unwatch`, `cheer` `{ cheer }` (the number of an emoji), `ready` (this screen shows the room of the run), `choose` (from a run or its results back to the title), `leave` (home), and in the seven games with hops `act` `{ a, … }` with `hop` (a direction and when), `pick`, `point` or `want`. Into a banner one goes with `banner.enter` of the community games ([process.md](process.md)).
 
 `{ type: "hall", kind }` from the server:
 
@@ -309,8 +375,10 @@ Switch it off first; that alone hides it everywhere. To delete it, go through th
 |--------|------|
 | `games` | on arrival in the hall and for `look`: every game with own places on the boards, and where the doorways are |
 | `live` | when the number of people who wait or play changes |
-| `boards` | for `boards`: ten best each, and who won yesterday |
-| `lobby` | to everybody in a lobby when something in it changes: the open invites and the runs that can be watched, of all lobbies of this game. `door` is the banner this player came in by. `lobby: null` when they are in none any more; before `run: null` it means that they are sent home |
+| `boards` | for `boards`: ten best each, who won yesterday, and in `games` the best games with others. A row has `replay` when it can be watched. Sent again to those who are there when a replay has been kept |
+| `history` | for `history`: seven days that are over (`HallDay`), and whether there are `more` |
+| `replay` | for `replay`: `tape` has the lines, packed with gzip and in base64, `names` has the names of now, and `code` is what a link to it says. The same comes from `GET /api/hall/replays/:code` |
+| `lobby` | to everybody in a lobby when something in it changes: the open invites and the runs that can be watched, of all lobbies of this game. `door` is the banner this player came in by. The own invite has the `code` for its link, and every invite its `rules` when something is not as usual. `lobby: null` when they are in none any more; before `run: null` it means that they are sent home |
 | `invite` | to people in a room that somebody left to invite others, when it changes; `invite: null` when it is gone |
 | `cheer` | an emoji from somebody who watches, to everybody who sees the game |
 | `run` | the state of the run on the floor or on screen; `run: null` when there is none. `phase` is `choose` (nobody plays on this floor), `gather`, `ready`, `go` or `over`. `watching` is there for whoever does not play. Alone, `beat` `{ own, top }` has the points to beat. `results.climb` `{ from, rows }` is there when this run moved the player on the board, to one of the first ten places: the place before, and up to three rows with their places |

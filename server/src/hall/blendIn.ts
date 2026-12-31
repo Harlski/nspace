@@ -33,8 +33,6 @@ const LOOK_MS = 450;
 /** Whoever has seen enough can go on after this. */
 const ENOUGH_MS = 900;
 /** With others. */
-const WALKERS = 14;
-const TOGETHER_MS = 90_000;
 /** Everybody stands still, and each one sees who they are. */
 export const SHOWN_BEATS = 4;
 /** Beats on the tile, the last one with the hat in the hand. */
@@ -94,6 +92,8 @@ type Hider = { want: Dir | null; place: Tile | null; on: number; /** Beats befor
 type Solved = { at: number; w: number; right: boolean; odd: Odd; from: number; n: number; slow: number; until: number };
 
 class BlendIn extends World {
+  /** With others it takes so long. */
+  private readonly lasts = 1000 * this.rule("blend-in", "time");
   private walkers: Walker[] = [];
   private beats = 0;
   /** When beat 0 of this square was. */
@@ -218,10 +218,10 @@ class BlendIn extends World {
   private gather(): void {
     const { rng } = this;
     // As long as they look who they are it does not run.
-    this.until = FIRST_MS + SHOWN_BEATS * BEAT_MS + TOGETHER_MS;
+    this.until = FIRST_MS + SHOWN_BEATS * BEAT_MS + this.lasts;
     const tiles: Tile[] = [];
     for (let x = 0; x < SQUARE; x++) for (let z = 0; z < SQUARE; z++) if (isFree(x, z)) tiles.push({ x, z });
-    this.walkers = rng.shuffle(tiles).slice(0, WALKERS + this.setup.players.length).map((at) => {
+    this.walkers = rng.shuffle(tiles).slice(0, this.rule("blend-in", "crowd") + this.setup.players.length).map((at) => {
       const dir = rng.int(4) as Dir;
       return { id: this.nextId++, at, face: dir, now: at, dir, did: "", plan: null, goes: 1 + rng.int(4), stands: rng.int(3), of: null };
     });
@@ -385,7 +385,7 @@ class BlendIn extends World {
       wrong: this.wrong,
       solved,
       guesses: this.guesses.slice(-6),
-      search: this.together ? TOGETHER_MS : squareOf(this.level).ms,
+      search: this.together ? this.lasts : squareOf(this.level).ms,
       ...(this.together ? {} : this.hint()),
       ...(h ? this.own(address!, h) : {}),
       // Everybody sees them for a moment.

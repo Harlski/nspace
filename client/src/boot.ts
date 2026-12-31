@@ -29,6 +29,8 @@ import {
   unlockScreenOrientation,
   waitForNimiqPayWebViewHost,
 } from "./ui/pseudoFullscreen.js";
+import { takeGameLink } from "./invite/gameLink.js";
+import { fetchReplay, replayAsked, replayDone } from "./invite/replayLink.js";
 import { WORLDCUP_ENABLED as WORLDCUP_ENABLED_CLIENT } from "./worldcup/config.js";
 
 /** Start on the game right away: this page leads straight into it. */
@@ -133,6 +135,7 @@ async function main(): Promise<void> {
   }
   document.title = "Nimiq Space";
   noteGoldLink(location.pathname);
+  takeGameLink();
   if (isAuthQrLoginPath()) {
     bootstrapAuthQrLogin();
     return;
@@ -149,7 +152,44 @@ async function main(): Promise<void> {
     void bootstrapJoinInvite();
     return;
   }
+  const replay = replayAsked();
+  if (replay) {
+    void bootstrapReplay(replay);
+    return;
+  }
   void bootstrapMainMenuOrResume();
+}
+
+/** A game that somebody has shared: at once, without signing in. The front page comes when they have seen it. */
+async function bootstrapReplay(code: string): Promise<void> {
+  showBackdrop();
+  setRefreshPlace("menu", { engaged: true });
+  let on: Promise<void> | null = null;
+  const goOn = (notice?: string): Promise<void> => {
+    if (!on) replayDone();
+    return (on ??= openFront(notice));
+  };
+  const [said, page, sounds] = await Promise.all([
+    fetchReplay(code), import("./connected/hallReplay.js").catch(() => null), import("./sound/index.js").catch(() => null),
+  ]);
+  if (!said || !page) return goOn(t(said ? "hall.replay.failed" : "hall.note.noReplay"));
+  const sound = sounds?.mountGameSound({ selfPosition: () => null, muted: false });
+  const over = (): void => {
+    sound?.destroy();
+    void goOn();
+  };
+  try {
+    await page.showReplay(document.body, said, over, {
+      ...(sound && { sound: { desk: sound.desk, cue: sound.hall, countIn: (key: string, leftMs: number | null) => (leftMs === null ? sound.countdownOff(key) : sound.countdown(key, leftMs)) } }),
+      // Whoever has played here before goes straight in. That can take longer than anybody looks at a picture.
+      play: () => Promise.race([goOn(), new Promise<void>((r) => setTimeout(r, 4000))]),
+    });
+  } catch (e) {
+    console.error("[replay] cannot be shown", e);
+    sound?.destroy();
+    return goOn(t("hall.replay.failed"));
+  }
+  preloadGame();
 }
 
 async function bootstrapMainMenuOrResume(): Promise<void> {

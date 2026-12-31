@@ -17,7 +17,6 @@ import { World, next, type Person } from "./world.js";
 export const VAULT_ROOMS = 8;
 /** With others only the time ends it: nobody gets through so many. */
 const ENDLESS = 60;
-const TOGETHER_MS = 90_000;
 const BACK_MS = 2600;
 const LEARNS_MS = 1500;
 /** Caught, and it is over: so long they see why. */
@@ -28,8 +27,8 @@ const gemsIn = (n: number): number => Math.min(6, 3 + Math.floor(n / 2));
 
 const cell = (x: number, row: number): number => row * VAULT_WIDE + x;
 
-/** `more`: gems for those who are in it together. */
-export function makeVaultRoom(rng: Rng, n: number, into: number, more = 0): VaultRoom {
+/** `more`: gems for those who are in it together. `pace`: of the lamps, in percent. */
+export function makeVaultRoom(rng: Rng, n: number, into: number, more = 0, pace = 100): VaultRoom {
   const mid = VAULT_WIDE >> 1;
   for (let tries = 0; ; tries++) {
     const out = rng.int(VAULT_WIDE);
@@ -52,13 +51,13 @@ export function makeVaultRoom(rng: Rng, n: number, into: number, more = 0): Vaul
       const [x, row] = [i % VAULT_WIDE, Math.floor(i / VAULT_WIDE)];
       if (room.gems.every((g) => Math.abs((g % VAULT_WIDE) - x) + Math.abs(Math.floor(g / VAULT_WIDE) - row) > 2)) room.gems.push(i);
     }
-    room.lamps = Array.from({ length: lampsIn(n) }, (_, k) => makeLamp(rng, n, k));
+    room.lamps = Array.from({ length: lampsIn(n) }, (_, k) => makeLamp(rng, n, k, pace));
     return room;
   }
 }
 
 /** Along a row, along a column, or around. In the first row it is always dark: from there one can watch. */
-function makeLamp(rng: Rng, n: number, k: number): Lamp {
+function makeLamp(rng: Rng, n: number, k: number, faster: number): Lamp {
   const back = VAULT_DEEP - 3;
   const kind = (k + rng.int(3)) % 3;
   let way: Tile[];
@@ -73,13 +72,15 @@ function makeLamp(rng: Rng, n: number, k: number): Lamp {
     way = [{ x, z }, { x: VAULT_WIDE - 1 - x, z }, { x: VAULT_WIDE - 1 - x, z: back }, { x, z: back }];
   }
   if (rng.int(2)) way.reverse();
-  return { way, pace: 1.5 + Math.min(1.1, n * 0.14) + k * 0.2, wide: n > 5 && k === 0 ? 1.5 : 1.2, turn: rng.int(9000), lost: 0, stops: 0, goes: 0 };
+  return { way, pace: ((1.5 + Math.min(1.1, n * 0.14) + k * 0.2) * faster) / 100, wide: n > 5 && k === 0 ? 1.5 : 1.2, turn: rng.int(9000), lost: 0, stops: 0, goes: 0 };
 }
 
 type Pose = { room: number; lamp: number; from: number; until: number };
 type Thief = { bag: number[]; /** How often a lamp has looked. */ looks: number; pose: Pose | null; /** No lamp looks at them until then. */ rests: number; /** The colors of what was carried out. */ safe: number[] };
 
 class Vault extends World {
+  /** With others it takes so long. */
+  private readonly lasts = 1000 * this.rule("vault", "time");
   private readonly rooms: VaultRoom[] = [];
   private open: (x: number, z: number) => boolean = () => false;
   private readonly thieves = new Map<string, Thief>();
@@ -107,7 +108,7 @@ class Vault extends World {
   private more(until: number): void {
     const last = Math.min(until, this.of - 1);
     if (this.rooms.length > last) return;
-    while (this.rooms.length <= last) this.rooms.push(makeVaultRoom(this.rng, this.rooms.length, this.rooms[this.rooms.length - 1]?.out ?? VAULT_WIDE >> 1, this.setup.players.length - 1));
+    while (this.rooms.length <= last) this.rooms.push(makeVaultRoom(this.rng, this.rooms.length, this.rooms[this.rooms.length - 1]?.out ?? VAULT_WIDE >> 1, this.setup.players.length - 1, this.rule("vault", "pace")));
     this.open = vaultMap(this.rooms);
     this.mention();
   }
@@ -172,7 +173,7 @@ class Vault extends World {
       if (t >= this.closes) this.beat(p, t);
       else if (!this.isDown(p)) this.watch(p, this.thieves.get(p.address)!, t);
     }
-    if (this.together && t >= TOGETHER_MS) this.end();
+    if (this.together && t >= this.lasts) this.end();
   }
 
   private watch(p: Person, thief: Thief, t: number): void {
@@ -242,7 +243,7 @@ class Vault extends World {
       dawns: rooms.flatMap((r) => (this.dawns[r.n] ? [r.n, this.dawns[r.n]!] : [])),
       thieves: [...this.thieves].map(([a, s]) => ({ a, room: this.people.get(a)!.steps, bag: s.bag, safe: s.safe.length, looks: s.looks, pose: s.pose && { room: s.pose.room, lamp: s.pose.lamp, from: s.pose.from, until: s.pose.until } })),
       caught: this.caught.slice(-6),
-      ends: this.together ? TOGETHER_MS : 0,
+      ends: this.together ? this.lasts : 0,
     };
   }
 

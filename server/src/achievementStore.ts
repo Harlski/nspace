@@ -133,6 +133,7 @@ import {
   isAchievementHidden,
   shouldIgnoreAchievementProgress,
   type AchievementFeatureFlags,
+  type AchievementGame,
 } from "./achievementAvailability.js";
 import { nightCanFall } from "./dayNight.js";
 import { forumAchievementFacts } from "./forum/forumStore.js";
@@ -942,6 +943,12 @@ function evaluateDailySetAchievements(
   }
 }
 
+/** Which games are open to a player. The room says it, as it knows of all their switches. */
+let gameOpen: (game: AchievementGame, wallet: string) => boolean = () => false;
+export function setAchievementGames(open: typeof gameOpen): void {
+  gameOpen = open;
+}
+
 function liveFeatureFlags(wallet: string): AchievementFeatureFlags {
   const holiday = currentHolidayState();
   return {
@@ -952,6 +959,7 @@ function liveFeatureFlags(wallet: string): AchievementFeatureFlags {
     dayNight: nightCanFall(),
     christmas: holiday?.theme === "christmas",
     fireworks: holiday?.fireworks === true,
+    game: (game) => gameOpen(game, wallet),
   };
 }
 

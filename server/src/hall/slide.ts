@@ -85,6 +85,8 @@ export function makeRoom(rng: Rng, n: number, into: number): IceRoom {
 type Slider = { room: number; ahead: number; /** Crystals, and so pushes, that are left. */ ice: number; pushes: number[]; since: number };
 
 class Slide extends World {
+  /** With a clock: so long. */
+  private readonly lasts = this.together ? 1000 * this.rule("slide", "time") : TIME_MS;
   private readonly rooms: IceRoom[] = [];
   private open: (x: number, z: number) => boolean = () => false;
   private readonly sliders = new Map<string, Slider>();
@@ -153,7 +155,7 @@ class Slide extends World {
       this.gain(p, this.together ? TOGETHER_POINTS : this.setup.daily ? 1 : roomPoints(room.pushes, used <= room.pushes));
       this.say();
     }
-    if (!this.melts && t >= TIME_MS) this.end();
+    if (!this.melts && t >= this.lasts) this.end();
   }
 
   /** What it took them in the room that they did not get out of does not count against them. */
@@ -171,7 +173,7 @@ class Slide extends World {
     return {
       rooms: this.rooms.filter((r) => r.n >= from && r.n <= Math.max(...at) + 2),
       sliders: [...this.sliders].map(([a, s]) => ({ a, room: s.room, pushes: s.pushes[s.ahead], ice: this.melts ? s.ice : -1, ...(this.setup.daily ? { moves: this.pushesOf(s) } : {}) })),
-      ends: this.melts ? 0 : TIME_MS,
+      ends: this.melts ? 0 : this.lasts,
     };
   }
 

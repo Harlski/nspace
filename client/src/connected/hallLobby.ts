@@ -7,8 +7,11 @@ import { t } from "@nspace/i18n";
 import { layerOpened } from "../ui/window.js";
 import { button, el, icon, type Child } from "./coursesDom.js";
 import { CROWN } from "./hallClimb.js";
+import { boardRow } from "./hallBoard.js";
 import { faceOf } from "./hallFaces.js";
-import type { HallBoards, HallFace, HallGameId, HallInvite, HallMode, HallRow } from "./hallTypes.js";
+import { RulesPanel, rulesSaid } from "./hallRules.js";
+import type { HallBoards, HallFace, HallGameId, HallInvite, HallMode } from "./hallTypes.js";
+import { isCustom, type HallRules } from "./worlds/shared/rules.js";
 
 export type HallWay = {
   mode: HallMode;
@@ -35,8 +38,10 @@ export type LobbyState = {
   boards: HallBoards | undefined;
   /** Results as they are written in this way to play. */
   worth(mode: HallMode, of: { points: number; moves?: number }): HTMLElement;
-  /** How it goes takes the place of the results. */
-  how: Node | null;
+  /** Something else takes the place of the results: how it goes, or days and games that are over. */
+  page: Node | null;
+  /** What there is to look at besides the results. */
+  more: string | null;
   /** The own row on the board has just moved, from this place. */
   fresh?: { from: number | null } | null;
   invites: readonly HallInvite[];
@@ -48,6 +53,8 @@ export type LobbyState = {
   canOpen?: boolean;
   /** Others play on the floor beside it. */
   live: boolean;
+  /** Without an account: they can sign in here, and keep their place. */
+  guest: boolean;
   /** Out of a game that goes on: there is nothing to choose until it is over. */
   out: boolean;
 };
@@ -61,8 +68,17 @@ export type LobbyDoes = {
   watch(id: number): void;
   /** How it goes, or the results again. */
   how(): void;
+  /** What `more` says. */
+  more(): void;
+  replay(id: number): void;
   leave(): void;
   guests(on: boolean): void;
+  /** Only for whoever invites. */
+  remove(address: string): void;
+  rules(rules: HallRules): void;
+  /** The link to the game they are in. */
+  share(): void;
+  signIn(): void;
 };
 
 /** So many of the best are on it. A low window shows fewer (`hall.css`). */
@@ -71,6 +87,9 @@ const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 
 
 /** So many faces next to each other say enough. The number stands beside them. */
 const FACES = 4;
+/** Nobody is taken out by a slip of the finger: it asks once, and so long. */
+const SURE_MS = 3000;
+const SAYS_MS = 5000;
 
 const only = (children: readonly Child[]): Node[] => children.flatMap((c) => (!c ? [] : typeof c === "string" ? [document.createTextNode(c)] : [c]));
 /** Leaves alone what is there already: a press on something that is put in anew gets lost. */
@@ -92,11 +111,20 @@ export class HallLobbyPanel {
   private readonly foot = el("div", "cwx-lobby__foot");
   private readonly go: HTMLButtonElement;
   private readonly how: HTMLButtonElement;
+  private readonly more: HTMLButtonElement;
   private readonly exit: HTMLButtonElement;
   /** Every row and button once, so that it stays the same one while something on it changes. */
   private readonly kept = new Map<string, HTMLElement>();
   private readonly drawn = new WeakMap<HTMLElement, string>();
   private closed: (() => void) | null = null;
+  private readonly settings: RulesPanel;
+  private readonly says = el("p", "cwx-lobby__says");
+  private saysUntil = 0;
+  /** The invite whose settings are open. */
+  private setting: number | null = null;
+  /** Whoever is about to be taken out. */
+  private sure: { address: string; until: number } | null = null;
+  private last: Parameters<HallLobbyPanel["show"]> | null = null;
 
   constructor(parent: HTMLElement, private readonly cheers: HTMLElement, private readonly does: LobbyDoes) {
     this.exit = button("leave", "cwx-lobby__back", null, () => does.leave());
@@ -105,10 +133,14 @@ export class HallLobbyPanel {
     this.modes.setAttribute("role", "tablist");
     this.go = button("go", "cwx-go", null, () => does.play());
     this.how = button("how", "cwx-howto", null, () => does.how());
-    this.foot.append(this.go, this.how);
+    this.more = button("more", "cwx-howto", null, () => does.more());
+    this.foot.append(this.go, this.more, this.how);
+    this.settings = new RulesPanel((rules) => does.rules(rules), () => this.set(null));
     this.root.hidden = true;
     this.side.append(this.title, this.modes, this.people, this.page, this.foot);
-    this.root.append(this.side, this.exit);
+    this.says.hidden = true;
+    this.says.setAttribute("role", "status");
+    this.root.append(this.side, this.exit, this.says);
     parent.append(this.root);
   }
 
@@ -121,6 +153,7 @@ export class HallLobbyPanel {
    * place, so that the world behind it stands still from the beginning, and cannot be seen.
    */
   show(state: LobbyState, lands: boolean, waits = false): void {
+    this.last = [state, lands, waits];
     this.root.classList.toggle("is-waiting", waits);
     if (!this.open) {
       this.root.classList.toggle("is-late", lands);
@@ -135,11 +168,14 @@ export class HallLobbyPanel {
     this.root.dataset.game = state.game;
     this.root.classList.toggle("is-world", state.world);
     this.root.classList.toggle("is-out", state.out);
-    this.root.classList.toggle("is-how", !!state.how);
+    this.root.classList.toggle("is-how", !!state.page);
     this.fill(this.title, state.title, () => state.title.split(" ").flatMap((word, i) => [i > 0 && " ", el("span", "", word)]));
     this.title.style.setProperty("--letters", String(Math.max(...state.title.split(" ").map((w) => w.length))));
     this.title.style.setProperty("--all", String(state.title.length));
     const mine = state.invites.find((i) => i.joined);
+    if (!mine?.mine || state.out || this.setting !== mine.id) this.setting = null;
+    this.root.classList.toggle("is-party", !!mine && !state.out);
+    this.root.classList.toggle("is-setting", this.setting !== null);
     const all = state.invites.filter((i) => !i.joined && i.players.length < state.max);
     // Games with guests are there too, but below what this player came for.
     const apart = <T extends { guests?: true }>(them: readonly T[], guests: boolean): T[] => them.filter((i) => (!!state.canOpen && !!i.guests) === guests);
@@ -164,20 +200,30 @@ export class HallLobbyPanel {
     );
     this.people.hidden = !this.people.childElementCount;
     // With a title there is room for the results while a party waits as well.
-    this.page.hidden = !state.how && (state.out || (!!mine && !state.world));
-    put(this.page, state.how ?? this.board);
-    if (!state.how) this.best(way, state);
-    this.foot.hidden = state.out;
+    this.page.hidden = this.setting !== null || (!state.page && (state.out || (!!mine && !state.world)));
+    put(this.page, state.page ?? this.board);
+    if (!state.page) this.best(way, state);
+    this.foot.hidden = state.out || this.setting !== null;
     this.go.hidden = !!mine;
     this.go.disabled = !!way.done;
     this.fill(this.go, `${way.locked}${way.go}`, () => [way.locked && icon("lock"), el("span", "", way.go)]);
-    this.how.textContent = t(state.how ? "hall.scores" : "hall.how");
+    this.how.textContent = t(state.page ? "hall.scores" : "hall.how");
+    this.more.hidden = !!state.page || !state.more;
+    this.more.textContent = state.more ?? "";
     // In its own world nobody would see over whose head an emoji is, and alone there is nobody to see it.
-    const cheer = !state.world && !state.how && (state.out || state.live || !!mine || together);
+    const cheer = !state.world && !state.page && (state.out || state.live || !!mine || together);
     if (cheer && this.cheers.parentElement !== this.side) this.side.append(this.cheers);
     if (!cheer && this.cheers.parentElement === this.side) this.cheers.remove();
     // An invite or a game that is over does not come back.
     for (const [id, e] of this.kept) if (/^(invite|run)-/.test(id) && !e.isConnected) this.kept.delete(id);
+  }
+
+  /** Something they should know, for as long as it takes to read. */
+  tell(text: string): void {
+    this.says.textContent = text;
+    this.says.hidden = false;
+    window.clearTimeout(this.saysUntil);
+    this.saysUntil = window.setTimeout(() => (this.says.hidden = true), SAYS_MS);
   }
 
   /** What can be read on the sky there is now. */
@@ -187,6 +233,8 @@ export class HallLobbyPanel {
 
   hide(): void {
     if (!this.open) return;
+    this.setting = this.last = this.sure = null;
+    this.says.hidden = true;
     this.root.hidden = true;
     this.closed?.();
     this.closed = null;
@@ -227,17 +275,14 @@ export class HallLobbyPanel {
     this.board.style.setProperty("--rise", String(Math.max(0, rise)));
     this.fill(this.board, JSON.stringify([!!fresh, way.mode, rows ? top : null, last, way.fact, t("hall.yourBest")]), () => [
       ...top.map((r, i) => {
-        const li = this.row(String(i + 1), r, worth(way.mode, r));
+        const li = boardRow(String(i + 1), r, worth(way.mode, r), (id) => this.does.replay(id));
         if (fresh && r.me && !i) li.firstElementChild!.innerHTML = CROWN;
         return li;
       }),
       rows && !top.length && el("li", "is-none", t("hall.boardEmpty")),
-      last && this.row(last.place ? String(last.place) : "", { name: t("hall.you"), points: last.points, me: true }, worth(way.mode, last), last.place !== ROWS + 1),
+      last && boardRow(last.place ? String(last.place) : "", { name: t("hall.you"), points: last.points, me: true }, worth(way.mode, last), () => {}, last.place !== ROWS + 1),
       way.fact && el("li", "is-fact", way.fact),
     ]);
-  }
-  private row(place: string, r: HallRow, worth: HTMLElement, apart = false): HTMLElement {
-    return el("li", `${r.me ? "is-me" : ""}${apart ? " is-apart" : ""}`, el("i", "", place), el("span", "", r.name), worth);
   }
 
   /* ---------------- rows ---------------- */
@@ -274,22 +319,22 @@ export class HallLobbyPanel {
   }
 
   /** Everybody who is in, and who starts. */
-  private mine(i: HallInvite, { min, max, canOpen }: LobbyState): HTMLElement {
+  private mine(i: HallInvite, { game, min, max, canOpen, guest }: LobbyState): HTMLElement {
     const box = this.keep("mine", () => el("div", "cwx-in"));
     const people = this.keep("people", () => el("ol", "cwx-in__people"));
     const says = this.keep("says", () => el("p", "cwx-live"));
-    const buttons = this.keep("buttons", () => el("div", "cwx-in__buttons"));
+    const buttons = this.keep("buttons", () => el("div", "cwx-in__buttons cwx-in__last"));
     const start = this.keep("start", () => button("start", "cw-btn cw-btn--primary", t("hall.invite.start"), () => this.does.start())) as HTMLButtonElement;
     const quit = this.keep("quit", () => button("quit", "cw-btn", t("hall.invite.leave"), () => this.does.quit()));
     const n = i.players.length;
     const missing = Math.max(0, min - n);
-    this.fill(people, JSON.stringify([i.players, missing]), () => [
-      ...i.players.map((p, at) => el("li", at ? "" : "is-first", faceOf(p.address), el("span", "", p.name))),
+    if (this.sure && this.sure.until < performance.now()) this.sure = null;
+    this.fill(people, JSON.stringify([i.players, missing, i.mine, this.sure?.address]), () => [
+      ...i.players.map((p, at) => el("li", at ? "" : "is-first", faceOf(p.address), el("span", "", p.name), i.mine && at > 0 && this.out(p))),
       ...Array.from({ length: missing }, () => el("li", "is-free", el("i"))),
     ]);
     says.textContent = `${t("hall.invite.count", { n, max })}${missing ? ` · ${t("hall.invite.more", { n: missing })}` : i.mine ? ` · ${t("hall.invite.you")}` : ` · ${t("hall.invite.owner", { name: i.players[0]!.name })}`}`;
     start.disabled = missing > 0;
-    put(buttons, i.mine && start, quit);
     const letIn = this.keep("let-in", () => {
       const check = el("input", "sound-modal__switch");
       check.type = "checkbox";
@@ -299,8 +344,56 @@ export class HallLobbyPanel {
     });
     // As the server says it.
     letIn.querySelector("input")!.checked = !!i.guests;
-    put(box, people, says, i.mine && !!canOpen && letIn, buttons);
+    if (this.setting !== null) {
+      this.settings.show(game, i.rules ?? {});
+      put(box, this.settings.root);
+      return box;
+    }
+    const rules = i.rules && isCustom(i.rules) ? i.rules : null;
+    const custom = this.keep("custom", () => el("p", "cwx-in__rules"));
+    if (rules) this.fill(custom, JSON.stringify(rules), () => [...rulesSaid(game, rules).map((s) => el("span", "", s)), el("small", "", t("hall.rules.forFun"))]);
+    const set = this.keep("set", () => button("rules", "cw-btn", t("hall.rules"), () => this.set(this.last?.[0].invites.find((j) => j.joined)?.id ?? null)));
+    const share = this.keep("share", () => {
+      const b = button("share", "cw-btn", icon("share"), () => this.does.share());
+      b.append(el("span", "", t("hall.link")));
+      return b;
+    });
+    const sign = this.keep("sign", () => {
+      const b = button("sign", "cw-btn cwx-in__sign", el("strong", "", t("guest.signIn")), () => this.does.signIn());
+      b.append(el("span", "", t("hall.signIn.stay")));
+      return b;
+    });
+    const tools = this.keep("tools", () => el("div", "cwx-in__buttons"));
+    put(tools, i.mine && !!i.code && share, i.mine && set);
+    put(buttons, i.mine ? start : !!i.code && share, quit);
+    put(box, people, says, !!rules && custom, i.mine && tools, i.mine && !!canOpen && letIn, guest && sign, buttons);
     return box;
+  }
+
+  private set(id: number | null): void {
+    this.setting = id;
+    this.again();
+    // Something else stands there now.
+    this.people.scrollTop = 0;
+  }
+  private again(): void {
+    if (this.open && this.last) this.show(...this.last);
+  }
+  /** For whoever invites, beside each of the others. */
+  private out({ address, name }: HallFace): HTMLElement {
+    const sure = this.sure?.address === address;
+    const b = button(`out-${address}`, `cwx-out${sure ? " is-sure" : ""}`, sure ? t("hall.remove.sure") : "×", () => {
+      if (this.sure?.address === address) {
+        this.sure = null;
+        return this.does.remove(address);
+      }
+      this.sure = { address, until: performance.now() + SURE_MS };
+      window.setTimeout(() => this.again(), SURE_MS + 50);
+      this.again();
+      this.root.querySelector<HTMLElement>(`[data-id="${CSS.escape(`out-${address}`)}"]`)?.focus({ preventScroll: true });
+    });
+    b.setAttribute("aria-label", sure ? t("hall.remove.sure") : t("hall.remove", { name }));
+    return b;
   }
 
   /** A game that others play in a world of its own. */

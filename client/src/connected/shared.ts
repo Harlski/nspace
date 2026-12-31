@@ -48,6 +48,8 @@ export interface WorldHost {
   outOf?(banner: string, over: HTMLCanvasElement | null): void;
   /** The way into a room, or out of it, covers the window. */
   covered?(): boolean;
+  /** They are in a room, and see it. Not while they learn the first steps. */
+  arrived?(): boolean;
   opened(close: () => void): void;
   closed(): void;
 }

@@ -23,9 +23,11 @@ const pop = (p: number): number => (p <= 0 ? 0 : p >= 1 ? 1 : 1 + 2.2 * (p - 1) 
 /** The viewer first, then two others that are always the same. */
 const OTHERS = ["NQ07 0000 0000 0000 0000 0000 0000 0000 0003", "NQ07 0000 0000 0000 0000 0000 0000 0000 0008"];
 /** Height of a tile compared to its width, as the camera of the game sees it. */
-const FLAT = 0.57;
+export const FLAT = 0.57;
 const MAX_FPS = 30;
 
+/** How wide a tile is, and where the middle one lies, for whoever knows that already. */
+export type DemoFit = { w: number; cx: number; cy: number };
 /** Draws a floor and who is on it, as the game looks. Tiles are counted from the middle. */
 export class DemoPen {
   private readonly queue: Array<{ depth: number; draw: () => void }> = [];
@@ -35,10 +37,14 @@ export class DemoPen {
   /** Where the task is, with the clock below it: beside the floor, as pictures are wide and low. */
   private beside: { x: number; y: number; size: number };
 
-  constructor(readonly g: Paint2d, private readonly width: number, private readonly height: number, side: number, private readonly faces: readonly (HTMLImageElement | null)[]) {
+  constructor(readonly g: Paint2d, private readonly width: number, private readonly height: number, side: number, private readonly faces: readonly (HTMLImageElement | null)[], fit?: DemoFit) {
     const size = Math.min(44, height * 0.36);
     const pad = Math.min(14, height * 0.09);
     this.beside = { x: pad, y: pad, size };
+    if (fit) {
+      ({ w: this.w, cx: this.cx, cy: this.cy } = fit);
+      return;
+    }
     // Whoever stands at the back needs room as well, and so does the edge of the floor.
     const most = (height - 8) / (side * FLAT + 0.95);
     this.w = Math.min((width - size - pad * 3) / side, most);
@@ -127,7 +133,7 @@ export class DemoPen {
         const face = this.faces[who];
         if (face) g.drawImage(face, sx - r, y - r, r * 2, r * 2);
         else {
-          g.fillStyle = ["#f5b82e", "#21bca5", "#fc8702"][who]!;
+          g.fillStyle = ["#f5b82e", "#21bca5", "#fc8702"][who % 3]!;
           g.beginPath();
           g.arc(sx, y, r * 0.85, 0, 2 * Math.PI);
           g.fill();

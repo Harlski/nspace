@@ -2,6 +2,7 @@
 import type { HallGameId } from "./catalog.js";
 import type { HallView } from "./game.js";
 import type { Tile } from "./rooms.js";
+import type { HallRules } from "./shared/rules.js";
 import type { Standing } from "./store.js";
 
 /** `alone`: another layout every time. `daily`: the one layout of the day, once. */
@@ -9,9 +10,11 @@ export type HallMode = "alone" | "daily" | "together";
 
 /**
  * `gone`: the invite is not open any more. `full`: nobody else fits in. For guests, `signIn`: it takes an account.
- * `waitForHost`, `hostLeft`: only somebody with an account can invite to a game.
+ * `waitForHost`, `hostLeft`: only somebody with an account can invite to a game. `removed`: whoever invited took them
+ * out. `begun`: the game of this link goes on already. `linkGone`: and that one is over. `noGuests`: the link leads
+ * to a game that guests cannot be in. `noReplay`: it is not kept any more, or its day is not over.
  */
-export type HallNote = "busy" | "gone" | "full" | "dailyDone" | "closed" | "gameClosed" | "failed" | "slowDown" | "signIn" | "waitForHost" | "hostLeft";
+export type HallNote = "busy" | "gone" | "full" | "dailyDone" | "closed" | "gameClosed" | "failed" | "slowDown" | "signIn" | "waitForHost" | "hostLeft" | "removed" | "begun" | "linkGone" | "noGuests" | "noReplay";
 
 export type HallLive = {
   id: HallGameId;
@@ -34,8 +37,11 @@ export type HallCard = HallLive & {
 };
 
 /** `moves`: the points are rooms, and with fewer moves one of two equal results is ahead (Slide, the layout of the day). */
-export type HallRow = { name: string; points: number; moves?: number; me: boolean };
-export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null };
+export type HallRow = { name: string; points: number; moves?: number; me: boolean; /** How it went can be looked at. */ replay?: number };
+/** `games`: the best games with others, by the points of whoever won, with how many were in it. */
+export type HallBoards = Record<HallMode, HallRow[]> & { yesterday: HallRow | null; games: Array<HallRow & { replay: number; players: number }> };
+/** A day that is over: its best, and how this player did if they are not one of them. `of`: so many played. */
+export type HallDay = { day: string; rows: HallRow[]; me: Standing; of: number };
 
 export type HallFace = { address: string; name: string };
 /** An open invite to a game with others. */
@@ -48,6 +54,10 @@ export type HallInvite = {
   mine: boolean;
   /** Guests can come too. */
   guests?: true;
+  /** Only for those who are in it: what a link to it says. */
+  code?: string;
+  /** What is not as usual. Then it counts for nothing. */
+  rules?: HallRules;
 };
 
 /** Where the people of a game meet: they wait there, watch, and choose how to play. */
@@ -88,6 +98,8 @@ export type HallRun = {
   leftMs: number;
   players: HallPlayer[];
   view: HallView;
+  /** With others: what is not as usual. Then it counts for nothing. */
+  rules?: HallRules;
   /** Alone: the points to beat, as they were when it began. `top`: the first on the board of this run. */
   beat?: HallBeat;
   results?: {
@@ -114,6 +126,12 @@ export type HallRecorded = { type: "hallRun"; run: HallRun };
 /** What people who watch can send to those who play. A cheer is the number of one of them. */
 export const HALL_CHEERS = ["👏", "🎉", "🔥", "😂", "😮", "❤️"] as const;
 
+/**
+ * How a game went. `code`: what a link to it says (`GET /api/hall/replays/:code`). `tape`: lines of a recording
+ * (`tape.ts`), packed and in base64. `names`: by address, as they are now.
+ */
+export type HallReplay = { kind: "replay"; id: number; game: HallGameId; mode: HallMode; day?: string; code: string; at: number; names: Record<string, string>; tape: string };
+
 export type HallMessage = { type: "hall" } & (
   | { kind: "games"; games: HallCard[]; dayEndsInMs: number; doorways: Array<{ game: HallGameId; at: Tile; front: Tile }> }
   | { kind: "live"; games: HallLive[] }
@@ -125,5 +143,8 @@ export type HallMessage = { type: "hall" } & (
   /** Somebody who watches sends an emoji (`HALL_CHEERS`) to the ones who play. */
   | ({ kind: "cheer"; cheer: number } & HallFace)
   | { kind: "run"; run: HallRun | null }
+  /** `more`: there are days before these. */
+  | { kind: "history"; game: HallGameId; days: HallDay[]; more: boolean }
+  | HallReplay
   | { kind: "note"; note: HallNote }
 );

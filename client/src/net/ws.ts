@@ -974,6 +974,8 @@ export type ConnectGameWsOptions = {
   signIn?: boolean;
   /** The guest they were until now: they appear where that one stood. */
   was?: string;
+  /** Their session as that guest, which shows that it was them. */
+  wasToken?: string;
   /** Where they chose to begin, on the login card. */
   start?: "hub" | "arcade";
   /** Admin Invisibility at connect (server requires isAdmin). */
@@ -1019,6 +1021,7 @@ export function connectGameWs(
   }
   if (opts?.was) {
     q.set("was", opts.was);
+    if (opts.wasToken) q.set("wasToken", opts.wasToken);
   }
   if (opts?.start) {
     q.set("start", opts.start);

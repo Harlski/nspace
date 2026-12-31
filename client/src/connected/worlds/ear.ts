@@ -12,16 +12,21 @@ export const rung = (n: number): number => LADDER[Math.min(LADDER.length - 1, Ma
 /** `a` and `d`: ms to full, and from there to nothing. `in`: ms from now. `pan`: -1 to 1. */
 export type Say = { a?: number; d?: number; g?: number; in?: number; pan?: number };
 export type Held = { gain(value: number, ms?: number): void; tune(hz: number, ms?: number): void; stop(ms?: number): void };
-const NOTHING: Held = { gain() {}, tune() {}, stop() {} };
 /** At the most so many at a time, so that nothing piles up. */
 const MOST = 26;
+/** Nothing is held back. */
+const CLEAR_HZ = 20_000;
 
 export class Ear {
   private out: GainNode | null = null;
+  /** All that is over by itself. */
+  private shots: GainNode | null = null;
   private pass: BiquadFilterNode | null = null;
   private of: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
   private live = 0;
+  private on = true;
+  private pace = 1;
   private readonly held = new Set<Held>();
   private readonly last = new Map<string, number>();
   /** What the player has earned, to be heard again at the end. */
@@ -36,9 +41,13 @@ export class Ear {
     if (this.of !== d.ctx) {
       this.of = d.ctx;
       this.out = d.ctx.createGain();
+      this.out.gain.value = this.on ? 1 : 0;
+      this.shots = d.ctx.createGain();
+      this.shots.connect(this.out);
+      this.live = 0;
       this.pass = d.ctx.createBiquadFilter();
       this.pass.type = "lowpass";
-      this.pass.frequency.value = 20_000;
+      this.pass.frequency.value = CLEAR_HZ;
       this.out.connect(this.pass).connect(d.out);
       const len = d.ctx.sampleRate;
       this.noise = d.ctx.createBuffer(1, len, len);
@@ -57,9 +66,9 @@ export class Ear {
   }
 
   private voice(s: Say, d: number, make: (ctx: AudioContext, at: number, gain: GainNode) => AudioScheduledSourceNode[]): void {
-    const { ctx } = this;
-    if (!ctx || !this.out || this.live >= MOST) return;
-    const at = ctx.currentTime + 0.003 + Math.max(0, s.in ?? 0) / 1000;
+    const { ctx, shots } = this;
+    if (!ctx || !shots || !this.on || this.live >= MOST) return;
+    const at = ctx.currentTime + 0.003 + Math.max(0, s.in ?? 0) / this.pace / 1000;
     const a = (s.a ?? 5) / 1000;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, at);
@@ -71,12 +80,12 @@ export class Ear {
       pan.pan.value = Math.max(-0.6, Math.min(0.6, s.pan));
       end = gain.connect(pan);
     }
-    end.connect(this.out);
+    end.connect(shots);
     const sources = make(ctx, at, gain);
     this.live++;
     const [first] = sources;
     first!.onended = () => {
-      this.live--;
+      if (shots === this.shots) this.live--;
       end.disconnect();
     };
     for (const n of sources) n.stop(at + a + d / 1000 + 0.03);
@@ -154,10 +163,10 @@ export class Ear {
   }
   /** A warning: it grows up to the moment, and is gone. */
   swell(f: number, ms: number, s: Say = {}): void {
-    const { ctx } = this;
-    if (!ctx || !this.out || this.live >= MOST || ms < 80) return;
+    const { ctx, shots } = this;
+    if (!ctx || !shots || !this.on || this.live >= MOST || ms < 80) return;
     const at = ctx.currentTime + 0.003;
-    const end = at + ms / 1000;
+    const end = at + ms / this.pace / 1000;
     const g = s.g ?? 0.08;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(g / 30, at);
@@ -166,10 +175,10 @@ export class Ear {
     const pan = ctx.createStereoPanner();
     pan.pan.value = Math.max(-0.6, Math.min(0.6, s.pan ?? 0));
     const o = this.tone(ctx, gain, at, "triangle", f);
-    gain.connect(pan).connect(this.out);
+    gain.connect(pan).connect(shots);
     this.live++;
     o.onended = () => {
-      this.live--;
+      if (shots === this.shots) this.live--;
       pan.disconnect();
     };
     o.stop(end + 0.02);
@@ -183,23 +192,35 @@ export class Ear {
   /* ---------------- what goes on for a while ---------------- */
 
   private hold(make: (ctx: AudioContext, to: GainNode) => { stop(at: number): void; tune(hz: number, at: number, sec: number): void }): Held {
-    const { ctx } = this;
-    if (!ctx || !this.out) return NOTHING;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    gain.connect(this.out);
-    const it = make(ctx, gain);
+    let now: { ctx: AudioContext; gain: GainNode; it: ReturnType<typeof make> } | null = null;
+    /** Sound can be switched on in the middle of a game, and then this is heard as well. */
+    const there = (): typeof now => {
+      const { ctx, out } = this;
+      if (now || !ctx || !out || !this.held.has(h)) return now;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(out);
+      return (now = { ctx, gain, it: make(ctx, gain) });
+    };
     const h: Held = {
-      gain: (v, ms = 200) => void gain.gain.setTargetAtTime(v, ctx.currentTime, ms / 3000),
-      tune: (hz, ms = 200) => it.tune(hz, ctx.currentTime, ms / 3000),
+      gain: (v, ms = 200) => {
+        const n = there();
+        n?.gain.gain.setTargetAtTime(v, n.ctx.currentTime, ms / 3000);
+      },
+      tune: (hz, ms = 200) => {
+        const n = there();
+        n?.it.tune(hz, n.ctx.currentTime, ms / 3000);
+      },
       stop: (ms = 300) => {
-        if (!this.held.delete(h)) return;
+        if (!this.held.delete(h) || !now) return;
+        const { ctx, gain, it } = now;
         gain.gain.setTargetAtTime(0, ctx.currentTime, ms / 3000);
         it.stop(ctx.currentTime + ms / 1000 + 0.1);
         setTimeout(() => gain.disconnect(), ms + 300);
       },
     };
     this.held.add(h);
+    there();
     return h;
   }
   /** Two tones that are not quite the same. `apart`: hertz between them. */
@@ -227,7 +248,7 @@ export class Ear {
 
   /** Everything under water, or clear again. */
   muffle(hz: number, ms: number): void {
-    if (!this.ctx || !this.pass) return;
+    if (!this.ctx || !this.pass || (!this.on && hz < CLEAR_HZ)) return;
     this.pass.frequency.cancelScheduledValues(this.of!.currentTime);
     this.pass.frequency.setTargetAtTime(hz, this.of!.currentTime, ms / 3000);
   }
@@ -250,11 +271,31 @@ export class Ear {
     return n * every;
   }
 
+  /* ---------------- in a replay ---------------- */
+
+  /** `on` is false while it stands still, or is on its way to another moment. `pace`: so much faster than it was. */
+  hears(on: boolean, pace: number): void {
+    this.pace = pace;
+    if (on === this.on) return;
+    this.on = on;
+    if (this.of) this.out?.gain.setTargetAtTime(on ? 1 : 0, this.of.currentTime, 0.015);
+  }
+  /** It goes on from another moment: what was still to come is not heard any more. */
+  cut(): void {
+    const { of, out, shots } = this;
+    if (!of || !out || !shots) return;
+    shots.gain.setTargetAtTime(0, of.currentTime, 0.01);
+    setTimeout(() => shots.disconnect(), 100);
+    this.shots = of.createGain();
+    this.shots.connect(out);
+    this.live = 0;
+  }
+
   /** A new run. */
   reset(): void {
     this.earned = [];
     this.hush(120);
-    this.muffle(20_000, 60);
+    this.muffle(CLEAR_HZ, 60);
   }
   hush(ms = 300): void {
     for (const h of [...this.held]) h.stop(ms);
@@ -262,7 +303,7 @@ export class Ear {
   dispose(): void {
     this.hush(60);
     const { out } = this;
-    this.out = null;
+    this.out = this.shots = null;
     this.of = null;
     setTimeout(() => out?.disconnect(), 400);
   }

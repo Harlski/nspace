@@ -20,6 +20,7 @@ const dropsEvery = (t: number): number => Math.max(1100, 2900 - t / 40);
 const SIDES = { alone: 9, few: 11, many: 13 } as const;
 
 class PaintRush extends World {
+  private readonly lasts = this.together ? 1000 * this.rule("paint-rush", "time") : ROUND_MS;
   private floor: Floor;
   private n = 0;
   /** Nobody hurries before the first step. */
@@ -101,7 +102,7 @@ class PaintRush extends World {
     for (const of of dry ? [...cut, p.i] : cut) this.cuts.push({ by: p.i, of, at: Math.round(at) });
     if (closed.length) {
       this.loops.push({ id: this.loops.length, by: p.i, at: Math.round(at), i, n: closed.length });
-      const shade = 1 + Math.min(4, Math.floor(((at - (this.from ?? 0)) / ROUND_MS) * 5));
+      const shade = 1 + Math.min(4, Math.floor(((at - (this.from ?? 0)) / this.lasts) * 5));
       for (const k of closed) this.when[k] = shade;
       p.steps = Math.max(p.steps, closed.length);
       if (!this.together) this.gain(p, loopPoints(closed.length));
@@ -132,7 +133,7 @@ class PaintRush extends World {
   protected judge(t: number): void {
     this.count();
     this.splash(t);
-    if (this.from !== null && t >= this.from + ROUND_MS) this.end();
+    if (this.from !== null && t >= this.from + this.lasts) this.end();
   }
 
   leave(address: string): void {
@@ -149,7 +150,7 @@ class PaintRush extends World {
       n: this.n,
       opens: this.opens,
       from: this.from,
-      ends: this.from === null ? 0 : this.from + ROUND_MS,
+      ends: this.from === null ? 0 : this.from + this.lasts,
       loops: this.loops.slice(-6),
       cuts: this.cuts.slice(-6),
       drops: this.drops.slice(-4).flatMap((d) => [d.i, d.at, d.hit ? 1 : 0]),

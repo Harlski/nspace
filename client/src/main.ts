@@ -2999,6 +2999,7 @@ export function startGame(
     countIn: (key, leftMs) => (leftMs === null ? sound.countdownOff(key) : sound.countdown(key, leftMs)),
     outOf: (banner, over) => communityGames.outOf(banner, over),
     covered: () => communityGames.covers(),
+    arrived: () => !curtain.isUp() && !game.isRoomChangePending() && !game.isRoomWarping() && !communityGames.covers() && normalizeRoomId(game.getRoomId()) !== TUTORIAL_ROOM_ID,
     ...(arcadeGuest ? { signIn: () => signIn.open() } : {}),
   }, (features, hallGames) => {
     communityGames.setHallGames(hallGames);
@@ -3038,7 +3039,7 @@ export function startGame(
     void enterGame(t2, a2, np, {
       ...o,
       ...(o.needsTutorial ? {} : { initialRoomId: !stays ? CHAMBER_ROOM_ID : scene ? room : ARCADE_ROOM_ID }),
-      ...(stays ? { stay: { guest: address, scene } } : {}),
+      ...(stays ? { stay: { guest: address, token, scene } } : {}),
     });
   };
   const signIn = createSignIn(hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, enterWithAccount);
@@ -8550,7 +8551,7 @@ export function startGame(
   const connectToRoom = (
     room: string,
     spawn?: { x: number; z: number },
-    connectOpts?: { resume?: boolean; blackout?: boolean; silent?: boolean; was?: string; start?: "hub" | "arcade" }
+    connectOpts?: { resume?: boolean; blackout?: boolean; silent?: boolean; was?: string; wasToken?: string; start?: "hub" | "arcade" }
   ): void => {
     if (!connectOpts?.resume && tagBlocksRoomChange(room)) return;
     canReturnToLastRoom = false;
@@ -8723,6 +8724,7 @@ export function startGame(
           attempt: myGen,
           autoReconnect: autoAttempt,
           was: connectOpts?.was,
+          wasToken: connectOpts?.wasToken,
           start: connectOpts?.start,
           adminInvisible: Boolean(adminInvisibleWanted && isAdmin(address)),
         }
@@ -9138,7 +9140,7 @@ export function startGame(
       // An explicit room link wins on entry. Later reconnects still resume the current room.
       resume: !useTutorialEntry && !isInviteLobbyRoomId(initialRoomId) && !query.get("room")?.trim(),
       blackout: true,
-      ...(opts?.stay ? { was: opts.stay.guest } : {}),
+      ...(opts?.stay ? { was: opts.stay.guest, wasToken: opts.stay.token } : {}),
       ...(opts?.start ? { start: opts.start } : {}),
     });
   }

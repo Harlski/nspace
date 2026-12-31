@@ -258,11 +258,18 @@ html.nspace-mobile-portrait .cww-end__foot { bottom: calc(max(env(safe-area-inse
   .cwm-goal { gap: 3px; }
   .cwm-goal i { width: 10px; height: 10px; }
   .cwm-lives svg { width: 21px; height: 21px; }
+  .cwm-lives:has(:nth-child(5)) { gap: 1px; }
+  .cwm-lives:has(:nth-child(5)) svg { width: 14px; height: 14px; stroke-width: 2; }
   .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 58px); font-size: 16px; }
   .cwm-people { display: flex; flex-wrap: wrap; margin-right: -100px; }
   .cwm-people span { display: none; }
   .cwm:has(.cwm-people:not([hidden])) .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 92px); }
   .cwm:has(.cwm-people:not([hidden]) > :nth-child(5)) .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 123px); }
+}
+/* Still in one line, also with how far of how much. */
+@media (max-width: 379px) {
+  .cwm-bar { gap: 4px 8px; padding: 4px 10px; }
+  .cwm-stage { font-size: 14px; }
 }
 @media (max-height: 480px) and (orientation: landscape) {
   .cwm { top: calc(env(safe-area-inset-top, 0px) + 6px); right: 60%; }
@@ -270,6 +277,8 @@ html.nspace-mobile-portrait .cww-end__foot { bottom: calc(max(env(safe-area-inse
   .cwm-points { font-size: 22px; line-height: 28px; }
   .cwm-stage { font-size: 14px; line-height: 26px; }
   .cwm-lives svg { width: 21px; height: 21px; }
+  .cwm-lives:has(:nth-child(5)) { gap: 1px; }
+  .cwm-lives:has(:nth-child(5)) svg { width: 14px; height: 14px; stroke-width: 2; }
   .cwm-says { top: calc(env(safe-area-inset-top, 0px) + 6px); left: calc(70% - 56px); max-width: calc(60% - 128px); font-size: 14px; padding: 5px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {

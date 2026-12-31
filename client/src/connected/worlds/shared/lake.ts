@@ -8,9 +8,8 @@ export const STEP_MS = 100;
 export const MORE_STONES = 2;
 export const LAST_STONES = 44;
 export const FIRST_STONES = 4;
-/** With others it grows faster, and is over after this many. */
+/** With others it grows faster. */
 export const TOGETHER_MORE = 4;
-export const TOGETHER_STONES = 12;
 /** Splashes until it is over, alone. */
 export const SPLASHES = 3;
 /** Stones that are known light up quickly, the new ones slowly and in groups of three. */
@@ -19,14 +18,14 @@ export const NEW_MS = 560;
 const GROUP_MS = 380;
 /** Everything is dark for a moment before the first one. */
 export const HUSH_MS = 700;
-/** When a stone lights up, from the start of the showing. */
-export function lightsAt(i: number, known: number): number {
+/** When a stone lights up, from the start of the showing. `pace`: in percent. */
+export function lightsAt(i: number, known: number, pace = 100): number {
   const fresh = Math.max(0, i - known);
-  return HUSH_MS + Math.min(i, known) * KNOWN_MS + (known && fresh ? 200 : 0) + fresh * NEW_MS + Math.floor(fresh / 3) * GROUP_MS;
+  return HUSH_MS + ((Math.min(i, known) * KNOWN_MS + (known && fresh ? 200 : 0) + fresh * NEW_MS + Math.floor(fresh / 3) * GROUP_MS) * 100) / pace;
 }
 /** A long way does not fit into the picture. Then it takes a moment longer until they see where they stand. */
 const FITS = 7;
-export const showMs = (stones: number, known: number): number => lightsAt(stones - 1, known) + NEW_MS + (stones > FITS ? 700 : 250);
+export const showMs = (stones: number, known: number, pace = 100): number => lightsAt(stones - 1, known, pace) + NEW_MS + (stones > FITS ? 700 : 250);
 /** A stone answers when the foot is on it, however quickly they go. With others all of them wait a moment for it. */
 export const TOLD_MS = 350;
 /** After a stone that was wrong: it sinks, and the right one shows itself. Then back on dry ground. */

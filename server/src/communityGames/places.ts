@@ -480,6 +480,7 @@ export class OpenPlaces {
         this.inOrder.delete(id);
       }
       if (run) this.book.run(id, g.address, points, run, now);
+      this.host.marked?.(g.address, id, points);
     }
   }
 

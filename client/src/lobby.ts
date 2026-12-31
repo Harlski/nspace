@@ -23,6 +23,7 @@ import { closeEntrySocket, openEntrySocket } from "./net/entrySocket.js";
 import type { LoginScene } from "./ui/loginScene.js";
 import { isNimiqPayMiniApp } from "./auth/nimiq.js";
 import { mountMainMenu } from "./ui/mainMenu.js";
+import { gameLinkAsked } from "./invite/gameLink.js";
 import { enableMobileBrowserPlayLayout } from "./ui/mobileBrowserPlay.js";
 import {
   defaultForceUnfreezeExtras,
@@ -111,6 +112,9 @@ export function showBackdrop(): void {
 const guestsCouldCome = (): boolean =>
   !isNimiqPayMiniApp() && (wantsGuest() || (location.pathname === "/" && !["room", "stream"].some((k) => new URLSearchParams(location.search).has(k))));
 
+/** They came with a link to somebody's game, and are brought there once they are in. */
+const invited = (): string | undefined => (gameLinkAsked() ? t("hall.link.front") : undefined);
+
 /**
  * What nimiq.space opens with. Somebody without an account gets straight to the game: a card with one button the first
  * time, and nothing at all after that. Whoever has an account here gets the login card.
@@ -148,7 +152,7 @@ function openGuestFront(you: Guest, notice?: string): void {
   unmountMainMenu = mountGuestFront({
     app,
     you,
-    notice,
+    notice: notice || invited(),
     onPlay: () => enterAsGuest(you),
     onSignIn: () => openMainMenu(),
   });
@@ -204,7 +208,7 @@ export function openMainMenu(notice?: string): void {
       nimiqPay: entry.nimiqPay === true || undefined,
     })),
     devBypass: import.meta.env.VITE_DEV_AUTH_BYPASS === "1",
-    notice,
+    notice: notice || invited(),
     // Enter comes next. What it needs from the server is then already here.
     onPicked: (token) => {
       openEntrySocket(token);
@@ -339,7 +343,7 @@ export type EnterGameOptions = {
   /** Where they chose to begin. */
   start?: StartPlace;
   /** They signed in over the game: they go on where this guest stood. `scene`: with that room on screen the whole time. */
-  stay?: { guest: string; scene: LoginScene | null };
+  stay?: { guest: string; /** The session of that guest: with it they keep their place in a game that is about to begin. */ token: string; scene: LoginScene | null };
 };
 
 /** Rejects, with a text for the player, when the game cannot be loaded. */

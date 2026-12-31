@@ -4,7 +4,8 @@ import type { StageView } from "../../game/stageView.js";
 import { el } from "../../connected/coursesDom.js";
 import { GAMES } from "../../connected/hallGames.js";
 import { HallOver, endingOf, type EndScreen } from "../../connected/hallOver.js";
-import type { HallGameUi, HallRun } from "../../connected/hallTypes.js";
+import type { HallCue, HallGameUi, HallRun, HallSound } from "../../connected/hallTypes.js";
+import { Ear } from "../../connected/worlds/ear.js";
 import type { WorldShell } from "../../connected/worlds/shell.js";
 import "../../connected/shared.css";
 import "../../connected/courses.css";
@@ -39,6 +40,8 @@ const OVER_STEP_MS = 100;
 const FAR_STEP_MS = 100;
 /** The way through a long run gets no more steps than this, and longer ones instead. */
 const MOST_STEPS = 2500;
+/** The count-in is only told to a timer now and then: it goes by itself. */
+const COUNT_KEY = "replay";
 /** The way to a moment may take so long in one picture. The rest of it comes with the next ones. */
 const BUDGET_MS = 60;
 const none = hallStates([]);
@@ -72,10 +75,50 @@ export class HallPart implements RoomPart {
   private readonly bar: HallBar;
   private readonly rain: HallRain;
 
-  constructor(private readonly game: Game, private readonly host: HTMLElement) {
-    this.over = new HallOver(host, () => this.now?.run.players.find((p) => p.me)?.address ?? "", () => {}, () => this.t);
-    this.bar = new HallBar(host);
+  /** Null: without a sound, as in session replay. */
+  private readonly ear: Ear | null;
+  private going = false;
+  private pace = 1;
+  /** The picture is on its way to another moment, and what happened until then is not heard. */
+  private onWay = true;
+
+  /**
+   * `floor`: draws a game that is played in a room where there is no such room (`connected/hallReplay.ts`).
+   * `sound`: it is heard as whoever is watched heard it.
+   */
+  constructor(private readonly game: Game | null, private readonly host: HTMLElement, private readonly floor?: (ear: Ear | null) => HallGameUi, private readonly sound?: HallSound) {
+    this.ear = sound ? new Ear(() => sound.desk()) : null;
+    this.over = new HallOver(host, () => this.now?.run.players.find((p) => p.me)?.address ?? "", (what) => this.cue(what), () => this.t);
+    this.bar = new HallBar(host, (level) => this.cue(level === 2 ? "won" : "step"));
     this.rain = new HallRain(host, this.clock);
+  }
+
+  /** It goes on, `pace` times as fast as it was, or stands still. */
+  hears(plays: boolean, pace: number): void {
+    this.going = plays;
+    this.pace = pace;
+    this.listens();
+  }
+  /** The next picture is that of another moment. */
+  skips(): void {
+    this.onWay = true;
+    this.ear?.cut();
+    this.listens();
+  }
+  private get heard(): boolean {
+    return this.going && !this.onWay;
+  }
+  private listens(): void {
+    this.ear?.hears(this.heard, this.pace);
+    if (!this.heard) this.sound?.countIn(COUNT_KEY, null);
+  }
+  private cue(what: HallCue): void {
+    if (this.heard) this.sound?.cue(what);
+  }
+  /** Alone nobody waits for anybody, and nothing counts down. */
+  private countsIn(t: number): void {
+    const { now } = this;
+    if (this.sound && this.heard && now?.run.phase === "ready" && now.run.mode === "together") this.sound.countIn(COUNT_KEY, (now.run.leftMs - (t - now.at)) / this.pace);
   }
 
   clear(scene: Pick<Scene, "shown">): void {
@@ -124,10 +167,16 @@ export class HallPart implements RoomPart {
     const missed = this.done < i && (states[this.done + 1]?.at ?? 0) < this.t;
     const goesOn = this.now && this.done <= i && !missed && t >= this.t && subject === this.subject && (first <= this.done || t - this.t < JUMP_MS);
     this.subject = subject;
+    if (this.sound && !this.onWay && (!goesOn || t - this.t > JUMP_MS)) this.skips();
     if (!goesOn) this.from(first, eye);
     this.ready = this.go(i, t, eye);
     if (!this.ready || !this.ui || !this.now) return;
     this.picture(t, false);
+    if (this.onWay) {
+      this.onWay = false;
+      this.listens();
+    }
+    this.countsIn(t);
     this.rain.draw(this.now.run.phase === "choose" ? [] : this.lines.cheers, t, subject);
     this.clock.run(this.host, t);
   }
@@ -255,7 +304,7 @@ export class HallPart implements RoomPart {
     this.now = { run, at };
     if (this.ui?.of !== run.game) {
       this.ui?.is.dispose();
-      this.ui = { of: run.game, is: GAMES[run.game].ui({ game: this.game, cue: () => {}, parent: this.host }) };
+      this.ui = { of: run.game, is: this.floor?.(this.ear) ?? GAMES[run.game].ui({ game: this.game!, cue: () => {}, parent: this.host, ear: this.ear }) };
       this.world?.rewind(this.seen);
     }
     const { ui, end: over } = this;
@@ -298,6 +347,16 @@ export class HallPart implements RoomPart {
       this.follows = players.reduce<HallRun["players"][number] | undefined>((a, b) => (a && worth(a) >= worth(b) ? a : b), undefined)?.address ?? "";
     }
     return keyOf(this.follows);
+  }
+
+  dispose(): void {
+    this.hears(false, 1);
+    this.wipe();
+    this.ui?.is.dispose();
+    this.ui = null;
+    this.ear?.dispose();
+    this.over.dispose();
+    this.bar.dispose();
   }
 
   /** Nothing is played here. */

@@ -60,7 +60,7 @@ const REACHED: Partial<Record<HallGameId, string>> = {
 };
 
 /** What the results of a run say, to the player who is `me` in it, or to somebody who only watches. */
-export function endingOf({ game, mode, results }: HallRun): Ending {
+export function endingOf({ game, mode, results, rules }: HallRun): Ending {
   const { rows, trail, dropped, record, standing, climb } = results ?? { rows: [], trail: [], dropped: false, record: false, standing: null, climb: undefined };
   const mine = rows.find((r) => r.me);
   const together = mode === "together";
@@ -71,7 +71,7 @@ export function endingOf({ game, mode, results }: HallRun): Ending {
   const rooms = !together && mine?.moves !== undefined ? mine.points : 0;
   const first = climb?.rows.some((r) => r.me && r.place === 1) ?? false;
   const facts = [
-    dropped && say("hall.over.droppedAbout"),
+    (dropped || !!rules) && say("hall.over.droppedAbout"),
     first ? say(mode === "daily" ? "hall.over.firstToday" : "hall.over.first") : record && say("hall.over.record"),
     standing && (together ? mine?.place === 1 && say("hall.wins", { n: standing.points }) : !record && mode === "alone" && say("hall.yourBest", { points: standing.points.toLocaleString() })),
     // The rows of the board say it better.

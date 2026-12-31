@@ -11,14 +11,16 @@ const GO_MS = 450;
 export class HallBar {
   readonly root: HTMLElement;
   private readonly time = el("div", "cww-time", el("i"));
-  private readonly meter = new HallMeter();
+  private readonly meter: HallMeter;
   private readonly card = el("div", "cwx-now");
   private readonly count = el("div", "cwc-count-in");
   private said = "";
   private phase = "";
   private wentAt = -Infinity;
 
-  constructor(parent: HTMLElement) {
+  /** `passed`: as in `HallMeter`. */
+  constructor(parent: HTMLElement, passed?: (level: 1 | 2) => void) {
+    this.meter = new HallMeter(passed);
     this.root = el("section", "cwx-alone", this.time, this.meter.root, this.card, this.count);
     this.root.hidden = true;
     parent.append(this.root);

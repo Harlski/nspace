@@ -90,8 +90,8 @@ html.nspace-mobile-portrait button.cwx-demo { height: clamp(100px, calc(var(--gw
   --hud-below-top-wrap: env(safe-area-inset-top, 0px) !important;
   --hud-above-bottom-band: max(14px, env(safe-area-inset-bottom, 0px)) !important;
 }
-.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls),
-.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls) *,
+.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cwx-replay, .guest-signin, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls),
+.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cwx-replay, .guest-signin, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls) *,
 .hud--game:not(.hud--lobby) > :is(.hud-bottom-left, .game-calls),
 .hud--game:not(.hud--lobby) > :is(.hud-bottom-left, .game-calls) * { visibility: hidden !important; pointer-events: none !important; }
 /* The connection is gone, and the page is trying to get it back. If that does not work, there is the window for it. */
@@ -345,6 +345,23 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 .cwx-board > li > b > small { margin-left: 8px; font-size: .82em; font-weight: 600; opacity: .8; }
 .cwx-board > .is-me { background: color-mix(in srgb, var(--ink) 15%, transparent); font-weight: 900; }
 .cwx-board > li > i > svg { display: block; width: 19px; height: 19px; margin-left: -4px; fill: currentColor; }
+/* How it went can be looked at: all of the row leads there. */
+.cwx-board > .is-kept { grid-template-columns: 24px minmax(0, 1fr) auto 26px; padding-right: 5px; cursor: pointer; }
+.cwx-see { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: color-mix(in srgb, var(--ink) 16%, transparent); cursor: pointer; }
+.cwx-see .cwc-icon { width: 14px; height: 14px; }
+.cwx-see:focus-visible { outline: 3px solid var(--ink); outline-offset: 1px; }
+@media (hover: hover) {
+  .cwx-board > .is-kept:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  .cwx-board > .is-kept:hover > .cwx-see { color: var(--go-ink); background: var(--go); }
+}
+.cwx-day > h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 12px 12px 4px; font-size: 15px; font-weight: 900; }
+.cwx-day:first-child > h3 { margin-top: 2px; }
+.cwx-day small { font-size: 12px; font-weight: 600; opacity: .75; }
+.cwx-days { min-height: 60px; }
+.cwx-days > .cwx-howto { display: block; margin: 8px auto 0; }
+/* The window has the colors of Space. */
+.cwx-win { --ink: #fff; --go: #ffd367; --go-ink: #2b1a5c; }
+.cwx-win .cwx-board > li { font-size: 15px; }
 /* They have just left a run that was better than ever: their row comes up from where it was. */
 .cwx-board.is-fresh > .is-me { position: relative; z-index: 1; color: var(--go-ink); background: var(--go); animation: cwx-rise calc(.5s + var(--rise) * .12s) .7s cubic-bezier(.5, 0, .2, 1) both, cwx-stamp .5s calc(1.2s + var(--rise) * .12s) both; }
 .cwx-board.is-fresh > .is-me > i { opacity: 1; }
@@ -379,12 +396,15 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 .cwx-go .cwc-icon { width: 22px; height: 22px; }
 @media (hover: hover) {
   .cwx-go:hover:not(:disabled) { filter: brightness(1.06); }
-  .cwx-mode:hover:not([aria-selected="true"]), .cwx-howto:hover, .cwx-lobby__back:hover { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+  .cwx-mode:hover:not([aria-selected="true"], [aria-checked="true"]), .cwx-howto:hover, .cwx-lobby__back:hover { background: color-mix(in srgb, var(--ink) 13%, transparent); }
 }
 .cwx-go:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 1px 0 color-mix(in srgb, var(--go) 66%, #000); }
 .cwx-go:disabled { opacity: .55; font-size: 17px; cursor: default; }
 .cwx-howto { min-height: 44px; margin: 0 auto; padding: 0 18px; border: 0; border-radius: 22px; color: inherit; background: none; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; touch-action: manipulation; }
 .cwx-lobby :is(.cwx-go, .cwx-howto, .cwx-mode, .cwx-lobby__back):focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+/* News for whoever is on the title: the notices of Space are not seen there. */
+:is(.cwx-lobby__says, .cwx-replay__says) { position: fixed; z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; width: max-content; max-width: min(440px, calc(100% - 32px)); margin: 0; padding: 12px 20px; border-radius: 16px; color: rgb(var(--ground)); background: var(--ink); font-size: 15px; font-weight: 700; line-height: 1.35; text-align: center; overflow-wrap: anywhere; transform: translateX(-50%); animation: cwx-in .2s both; }
+:is(.cwx-lobby__says, .cwx-replay__says)[hidden] { display: none; }
 /* How it goes, in the same place. */
 .cwx-page .cwx-demo { background: rgb(var(--ground)); }
 .cwx-lobby.is-how .cwx-page { flex: 0 1 auto; overflow: hidden auto; padding-bottom: 12px; scrollbar-width: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }
@@ -411,24 +431,24 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 /* The names. Each word is one, so it works in every language. */
 .cwx-lobby[data-game="color-call"] { --ground: 26, 24, 58; }
 .cwx-lobby[data-game="color-call"] .cwx-lobby__name { text-transform: uppercase; letter-spacing: -.035em; line-height: .88; }
-:is(.cwx-lobby, .cww)[data-game="crossfire"] { --ink: #eceaff; --name: #b9acff; --ground: 12, 15, 34; --go: #b3a5fa; --go-ink: #12162f; --size: 60px; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="crossfire"] { --ink: #eceaff; --name: #b9acff; --ground: 12, 15, 34; --go: #b3a5fa; --go-ink: #12162f; --size: 60px; }
 .cwx-lobby[data-game="crossfire"] .cwx-lobby__name { --fits: calc((var(--cwx-side) - var(--pad)) / var(--letters, 6) * 1.12); font-weight: 300; letter-spacing: .14em; text-transform: uppercase; text-shadow: 0 0 22px rgba(150, 130, 255, .55); }
-:is(.cwx-lobby, .cww)[data-game="long-run"] { --ink: #123a5a; --ground: 158, 214, 244; --go: #7fd86c; --go-ink: #0f3320; --size: 74px; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="long-run"] { --ink: #123a5a; --ground: 158, 214, 244; --go: #7fd86c; --go-ink: #0f3320; --size: 74px; }
 /* The day goes on above the road. */
 .cwx-lobby[data-game="long-run"][data-ink="light"] { --ink: #f0f2ff; --ground: 27, 27, 84; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name { font-style: italic; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name > span { display: block; width: max-content; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name > span:nth-of-type(2) { margin-left: .42em; }
 .cwx-lobby[data-game="long-run"] .cwx-lobby__name > span:nth-of-type(3) { margin-left: .84em; }
-:is(.cwx-lobby, .cww)[data-game="vault"] { --ink: #f7ead0; --name: #ffe3a0; --ground: 34, 17, 11; --go: #ffcf5c; --go-ink: #2b150c; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="vault"] { --ink: #f7ead0; --name: #ffe3a0; --ground: 34, 17, 11; --go: #ffcf5c; --go-ink: #2b150c; }
 .cwx-lobby[data-game="vault"] .cwx-lobby__name { text-transform: uppercase; letter-spacing: -.03em; line-height: .9; text-shadow: 0 0 34px rgba(255, 200, 90, .4); }
-:is(.cwx-lobby, .cww)[data-game="slide"] { --ink: #1a4663; --ground: 224, 238, 245; --go: #1f6f9e; --go-ink: #fff; --size: 104px; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="slide"] { --ink: #1a4663; --ground: 224, 238, 245; --go: #1f6f9e; --go-ink: #fff; --size: 104px; }
 .cwx-lobby[data-game="slide"] .cwx-lobby__name { letter-spacing: .01em; text-transform: lowercase; }
-:is(.cwx-lobby, .cww)[data-game="hidden-path"] { --ink: #e8f6f2; --ground: 24, 50, 60; --go: #f2c56b; --go-ink: #22313a; --size: 66px; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="hidden-path"] { --ink: #e8f6f2; --ground: 24, 50, 60; --go: #f2c56b; --go-ink: #22313a; --size: 66px; }
 .cwx-lobby[data-game="hidden-path"] .cwx-lobby__name { --fits: calc((var(--cwx-side) - var(--pad)) / var(--letters, 6) * 1.25); font-weight: 300; letter-spacing: .08em; line-height: 1.05; }
-:is(.cwx-lobby, .cww)[data-game="paint-rush"] { --ink: #2f2d3d; --ground: 239, 233, 223; --go: #f76592; --go-ink: #241f33; --size: 88px; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="paint-rush"] { --ink: #2f2d3d; --ground: 239, 233, 223; --go: #f76592; --go-ink: #241f33; --size: 88px; }
 .cwx-lobby[data-game="paint-rush"] .cwx-lobby__name { transform: rotate(-3deg); transform-origin: 0 100%; background: linear-gradient(#f76592, #f76592) 0 96% / 74% .16em no-repeat; }
-:is(.cwx-lobby, .cww)[data-game="blend-in"] { --ink: #232a44; --ground: 236, 212, 170; --go: #b8321c; --go-ink: #fff; --size: 80px; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="blend-in"] { --ink: #232a44; --ground: 236, 212, 170; --go: #b8321c; --go-ink: #fff; --size: 80px; }
 .cwx-lobby[data-game="blend-in"] .cwx-lobby__name { font-weight: 600; letter-spacing: 0; }
 
 /* A low window: the name makes room, so that nothing is cut off below. */
@@ -458,9 +478,15 @@ html.nspace-mobile-portrait .cwx-page { min-height: 144px; }
 /* The floor of the room can reach up to here. */
 html.nspace-mobile-portrait .cwx-lobby:not(.is-world) .cwx-modes { background: color-mix(in srgb, var(--ink) 16%, rgb(var(--ground))); }
 html.nspace-mobile-portrait .cwx-board > li { min-height: 30px; }
-html.nspace-mobile-portrait .cwx-board > li:nth-child(n + 4):not(.is-me, .is-fact) { display: none; }
+html.nspace-mobile-portrait .cwx-page > .cwx-board > li:nth-child(n + 4):not(.is-me, .is-fact) { display: none; }
 html.nspace-mobile-portrait .cwx-page .cwx-info__picture button.cwx-demo { height: 22vh; }
 @media (max-height: 660px) and (orientation: portrait) {
+  /* A game that is about to begin needs all of it: the name in one line, and the results later. */
+  html.nspace-mobile-portrait .cwx-lobby.is-party:not(.is-how) .cwx-page { display: none; }
+  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__side { max-height: calc(100% - env(safe-area-inset-top, 0px) - 64px); }
+  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__back span { display: none; }
+  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__name { top: calc(env(safe-area-inset-top, 0px) + 12px); left: 52px; overflow: hidden; font-size: min(30px, calc((100vw - 70px) / var(--all, 10) * 1.5)); line-height: 44px; white-space: nowrap; transform: none; }
+  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__name > span { display: inline-block; margin-left: 0 !important; }
   html.nspace-mobile-portrait .cwx-lobby { --size: 42px; }
   html.nspace-mobile-portrait .cwx-lobby[data-game] { --size: 42px; }
   html.nspace-mobile-portrait .cwx-lobby[data-game="crossfire"] { --size: 34px; }
@@ -481,9 +507,10 @@ html.nspace-mobile-landscape .cwx-lobby__back span { display: none; }
 html.nspace-mobile-landscape .cwx-mode { min-height: 40px; font-size: 13px; }
 html.nspace-mobile-landscape .cwx-page { flex: 0 1 auto; min-height: 92px; overflow: hidden auto; scrollbar-width: none; }
 html.nspace-mobile-landscape .cwx-board > li { min-height: 28px; font-size: 14px; }
-html.nspace-mobile-landscape .cwx-board > li:nth-child(n + 3):not(.is-me, .is-fact) { display: none; }
-html.nspace-mobile-landscape .cwx-lobby__foot { flex-wrap: nowrap; margin-top: auto; }
+html.nspace-mobile-landscape .cwx-page > .cwx-board > li:nth-child(n + 3):not(.is-me, .is-fact) { display: none; }
+html.nspace-mobile-landscape .cwx-lobby__foot { flex-wrap: nowrap; gap: 4px; margin-top: auto; }
 html.nspace-mobile-landscape .cwx-lobby.is-how .cwx-page { min-height: 0; }
+html.nspace-mobile-landscape .cwx-lobby.is-party:not(.is-how) .cwx-page { display: none; }
 html.nspace-mobile-landscape .cwx-lobby .cwx-page ol:not(.cwx-board) { gap: 6px; margin-top: 4px; }
 html.nspace-mobile-landscape .cwx-lobby .cwx-page ol:not(.cwx-board) > li { font-size: 14px; line-height: 1.3; }
 html.nspace-mobile-landscape .cwx-go { flex: 1 1 auto; min-height: 48px; border-radius: 14px; font-size: 19px; }
@@ -530,10 +557,109 @@ html.nspace-mobile-landscape .cwx-page .cwx-info__picture { display: none; }
 .cwx-in__guests strong { font-size: 15px; }
 .cwx-in__guests span span { color: #b9c4e6; }
 .cwx-lobby__guests { margin: 4px 0 -2px; font-size: 13px; font-weight: 700; opacity: .8; }
+.cwx-out { flex: none; min-width: 32px; height: 32px; margin: -4px -4px -4px auto; padding: 0 8px; border: 0; border-radius: 16px; color: inherit; background: none; font: inherit; font-size: 20px; line-height: 1; opacity: .6; cursor: pointer; touch-action: manipulation; }
+.cwx-out:is(:hover, :focus-visible) { opacity: 1; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.cwx-out.is-sure { color: #fff; background: #c8322f; font-size: 13px; font-weight: 800; opacity: 1; }
+.cwx-in__rules { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; font-size: 13px; font-weight: 700; }
+.cwx-in__rules > span { padding: 2px 10px; border-radius: 9px; overflow-wrap: anywhere; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.cwx-in__rules > small { flex: 1 1 100%; font-size: 12px; font-weight: 500; line-height: 1.35; opacity: .85; }
+.cwx-in__buttons .cwc-icon { width: 18px; height: 18px; margin-right: 6px; vertical-align: -4px; }
+.cwx-lobby .cwx-in .cwx-in__sign { display: grid; gap: 1px; min-height: 48px; padding: 6px 10px; color: var(--ink); background: color-mix(in srgb, var(--go) 30%, transparent); font-size: 15px; }
+.cwx-in__sign > span { font-size: 12px; font-weight: 600; opacity: .85; }
+/* What whoever invites can change. */
+/* However much stands above it: what goes on is always there. */
+.cwx-lobby .cwx-in__last { position: sticky; z-index: 1; bottom: 0; margin: -6px -4px -4px; padding: 6px 4px 4px; background: linear-gradient(transparent, rgba(var(--ground), .92) 10px); }
+.cwx-lobby .cwx-in__last .cw-btn:not(.cw-btn--primary) { background: color-mix(in srgb, var(--ink) 14%, rgb(var(--ground))); }
+.cwx-rules, .cwx-rules__rows { display: grid; gap: 12px; }
+.cwx-rule { display: grid; gap: 5px; font-size: 14px; }
+.cwx-rule__of { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.cwx-rule__of > .cwx-mode { flex: 1 1 0; min-height: 40px; padding: 4px 2px; font-variant-numeric: tabular-nums; }
+.cwx-mode[aria-checked="true"] { color: rgb(var(--ground)); background: var(--ink); }
+label.cwx-rule > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+label.cwx-rule > span > span { font-size: 12px; opacity: .8; }
+.cwx-rules__seed { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--ink) 13%, transparent); font: inherit; font-size: 16px; font-weight: 700; user-select: text; -webkit-user-select: text; }
+.cwx-rules__seed:focus-visible { outline: 3px solid var(--ink); }
+.cwx-rules__says { margin: 0; font-size: 12px; line-height: 1.4; opacity: .85; }
+.cwx-in__buttons .cw-btn:disabled { opacity: .5; }
 .cwx-in__buttons { display: flex; gap: 8px; }
 .cwx-in__buttons .cw-btn { flex: 1; min-height: 46px; padding: 8px; border-radius: 10px; font-size: 15px; font-weight: 700; }
 .cwx-in__buttons .cw-btn--primary { flex: 1.4; font-size: 18px; }
 
+
+/* --- A game that is over, looked at again (`hallReplay.ts`) -------------------------------------------- */
+.cwx-replay {
+  --ink: #fff;
+  --ground: 14, 19, 38;
+  --go: #fff;
+  --go-ink: #1b2038;
+  --hud-below-top-wrap: env(safe-area-inset-top, 0px);
+  --hud-above-bottom-band: 14px;
+  position: fixed;
+  z-index: 70;
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  overflow: hidden;
+  color: var(--ink);
+  background: rgb(var(--ground));
+  font-family: inherit;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: cwx-in .2s both;
+}
+.cwx-replay[data-game="color-call"] { --ground: 26, 24, 58; }
+.cwx-replay__stage { position: relative; isolation: isolate; grid-area: 1 / 1; min-height: 0; overflow: hidden; }
+.cwx-replay__stage .cww { position: absolute; }
+.cwx-replay__stage :is(.cwx-buttons, .cww-exit, .cww-info, .cww-climb) { display: none; }
+.cwx-replay__floor { position: absolute; inset: 0; width: 100%; height: 100%; background: radial-gradient(120% 90% at 50% 40%, #2a2a62, #12132c); }
+.cwx-replay__floor[hidden] { display: none; }
+.cwx-replay.is-loading .cwx-replay__stage { opacity: .75; }
+.cwx-replay__foot { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px calc(env(safe-area-inset-right, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 10px) calc(env(safe-area-inset-left, 0px) + 16px); background: rgb(var(--ground)); box-shadow: 0 -1px color-mix(in srgb, var(--ink) 18%, transparent); }
+.cwx-replay__who { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; line-height: 1.25; }
+.cwx-replay__who > span { display: grid; min-width: 0; }
+.cwx-replay__who strong { overflow: hidden; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.cwx-replay__eyes { display: flex; gap: 2px; }
+.cwx-replay__eyes[hidden] { display: none; }
+.cwx-replay__eye { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; opacity: .55; cursor: pointer; touch-action: manipulation; }
+.cwx-replay__eye[aria-checked="true"] { background: color-mix(in srgb, var(--ink) 22%, transparent); box-shadow: inset 0 0 0 2px var(--ink); opacity: 1; }
+.cwx-replay__keys { display: flex; flex: 1 1 320px; align-items: center; gap: 12px; min-width: 0; }
+.cwx-replay__go { display: grid; flex: none; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; color: var(--go-ink); background: var(--go); cursor: pointer; touch-action: manipulation; }
+.cwx-replay__go svg { width: 24px; height: 24px; }
+.cwx-replay__bar { flex: 1 1 0; width: 0; min-width: 0; height: 44px; margin: 0; background: none; appearance: none; -webkit-appearance: none; cursor: pointer; }
+.cwx-replay__bar::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--ink) calc(var(--at, 0) * 100%), color-mix(in srgb, var(--ink) 25%, transparent) 0); }
+.cwx-replay__bar::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--ink) calc(var(--at, 0) * 100%), color-mix(in srgb, var(--ink) 25%, transparent) 0); }
+.cwx-replay__bar::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -6px; border: 0; border-radius: 50%; background: var(--ink); appearance: none; -webkit-appearance: none; }
+.cwx-replay__bar::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--ink); }
+.cwx-replay__time { flex: none; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cwx-replay__fast { flex: none; min-width: 48px; height: 44px; padding: 0 6px; border: 0; border-radius: 22px; color: inherit; background: color-mix(in srgb, var(--ink) 14%, transparent); font: inherit; font-size: 15px; font-weight: 900; cursor: pointer; touch-action: manipulation; }
+.cwx-replay :is(.cwx-replay__go, .cwx-replay__fast, .cwx-replay__eye, .cwx-replay__bar):focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.cwx-replay > .cww-exit { opacity: .8; }
+.cwx-replay__sound { right: calc(env(safe-area-inset-right, 0px) + 58px); }
+.cwx-replay__sound svg { width: 24px; height: 24px; }
+.cwx-replay__sound[aria-pressed="true"] .is-mute, .cwx-replay__sound:not([aria-pressed="true"]) .is-loud { display: none; }
+.cwx-replay > .cwx-replay__sound.is-waiting { opacity: 1; animation: cwx-waits 1.4s ease-out 6; }
+@keyframes cwx-waits { from { box-shadow: 0 0 0 0 rgba(255, 255, 255, .75); } to { box-shadow: 0 0 0 16px rgba(255, 255, 255, 0); } }
+.cwx-replay__share { display: grid; place-items: center; }
+.cwx-replay__share svg { width: 21px; height: 21px; }
+.cwx-replay__next { position: relative; z-index: 2; grid-area: 1 / 1; align-self: end; display: flex; justify-content: center; gap: 12px; padding: 0 16px 18px; animation: cwx-in .3s both; }
+.cwx-replay__next[hidden] { display: none; }
+.cwx-replay__next button { min-width: min(150px, 40vw); min-height: 58px; padding: 8px 20px; border: 0; border-radius: 29px; font: inherit; font-size: 18px; font-weight: 800; cursor: pointer; touch-action: manipulation; transition: transform .1s, opacity .2s; }
+.cwx-replay__next button:active { transform: scale(.96); }
+.cwx-replay__next button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.cwx-replay__once { color: var(--ink); background: color-mix(in srgb, var(--ink) 16%, rgb(var(--ground))); }
+.cwx-replay__play { color: var(--go-ink); background: var(--go); font-size: 22px !important; }
+.cwx-replay.is-leaving .cwx-replay__next { opacity: .6; }
+@media (max-width: 379px) {
+  .cwx-replay__keys { gap: 8px; }
+  .cwx-replay__fast { min-width: 44px; }
+  .cwx-replay__time { font-size: 12px; }
+}
+html.nspace-mobile-landscape .cwx-replay__foot { flex-wrap: nowrap; gap: 14px; padding-block: 4px calc(env(safe-area-inset-bottom, 0px) + 4px); }
+html.nspace-mobile-landscape .cwx-replay__who { max-width: 240px; }
+html.nspace-mobile-landscape .cwx-replay__eye { width: 34px; height: 34px; }
+html.nspace-mobile-landscape .cwx-replay__go { width: 42px; height: 42px; }
+@media (prefers-reduced-motion: reduce) { .cwx-replay, .cwx-replay > .cwx-replay__sound.is-waiting { animation: none; } }
 
 /* --- Emojis for those who play, and where they come up next to the game (`hallCheers.ts`) ------------ */
 .cwx-cheers { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 16px; background: rgba(16, 21, 42, .72); }

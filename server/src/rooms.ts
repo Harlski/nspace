@@ -21,8 +21,10 @@ import { Homes, type HomesHost } from "./connected/homes.js";
 import { homeBlockProps, sceneBlock, type HomeBlock } from "./connected/homesLooks.js";
 import { Courses, COURSES_MESSAGE_MAX_BYTES } from "./connected/courses.js";
 // hall: games of our own, each run in a room of its own (docs/experience-hall.md - grep "hall:")
-import { HALL_GAMES, behindHallBanner, hallBannerId } from "./hall/catalog.js";
+import { placeEvents } from "./hall/achievements.js";
+import { HALL_GAMES, behindHallBanner, hallBannerId, hallGameSwitch } from "./hall/catalog.js";
 import { ExperienceHall, HALL_MESSAGE_MAX_BYTES } from "./hall/hall.js";
+import type { HallReplay } from "./hall/wire.js";
 import { ARCADE_ROOM_ID, ARCADE_ROOM_IDS, arcadePlan, isArcadeRoomId, planArcade } from "./guests/arcadeRoom.js";
 import { isArcadeGuest } from "./guests/ids.js";
 import { guestNameFor } from "./guests/names.js";
@@ -256,7 +258,9 @@ import {
   type MatchEndParticipantInput,
   getPublicAchievementSummary,
   countAchievementSeenWithPrefix,
+  setAchievementGames,
 } from "./achievementStore.js";
+import type { AchievementEventKey } from "./achievementDefinitions.js";
 import { hueBucketFromColorRgb, terrainShapeKindFromPrism } from "./worldcraftAchievementEvaluator.js";
 import { recordLoginStreakForWallet } from "./loginStreakStore.js";
 import {
@@ -414,6 +418,7 @@ import {
 import { isGameWorldRoomId } from "./gameWorlds.js";
 import {
   ADDON_CALL_MAX_BYTES,
+  communityGameIsOn,
   createCommunityGames,
   type GamesMsg,
   type GamesWelcome,
@@ -5428,6 +5433,10 @@ export const communityGames = createCommunityGames(
       open: (viewer, id) => hallGameOpen(behindHallBanner(id)!.id, viewer.startsWith("guest:") && !isArcadeGuest(viewer) ? "" : viewer),
     },
     record: (worldId, msg) => roomRecorder.message(worldId, msg),
+    marked: (address, book, points) => {
+      const what = placeEvents(book, points);
+      if (what.length) achieved(address, what);
+    },
     log: ({ address, roomId, event, ...rest }) => {
       const c = rooms.get(roomId)?.get(address);
       if (c) logGameplayEvent(c.sessionId, address, roomId, `community_game_${event}`, rest);
@@ -5994,6 +6003,22 @@ const hall = new ExperienceHall({
     const c = roomId && rooms.get(roomId)?.get(address);
     if (c) logGameplayEvent(c.sessionId, address, roomId, `hall_${event}`, data);
   },
+  achieved,
+  from: (address) => findConnByWallet(address)?.clientIp ?? null,
+});
+
+/** A replay that somebody has shared, for whoever has the link. `address`: empty without an account. */
+export const sharedHallReplay = (code: string, address: string): HallReplay | null => hall.sharedReplay(code, address);
+
+/** In a game: an achievement for each of these that they do not have yet. */
+function achieved(address: string, what: readonly AchievementEventKey[]): void {
+  const onUnlock = achievementUnlockHandlerForAddress(address);
+  for (const event of what) fireAchievementEvent(address, event, onUnlock);
+}
+setAchievementGames((game, wallet) => {
+  if (game === "game:big-bounce" || game === "game:hush") return communityGameIsOn(game.slice("game:".length));
+  const info = HALL_GAMES.find((g) => hallGameSwitch(g.id) === game);
+  return !!info && hallGameOpen(info.id, wallet);
 });
 
 /** Whoever has no account goes to the Arcade instead: `teleportPlayer` sees to that. */
@@ -13476,8 +13501,17 @@ function recentPlace(address: string): PlayerLastSession | null {
   return last && Date.now() - last.disconnectedAt <= PLAYER_RECONNECT_GRACE_MS ? last : null;
 }
 
-/** guests: whoever signs in over the game goes on where they stood without an account, and nowhere but in the Arcade. */
-export function placeOfGuest(guest: string): { roomId: string; spawn?: { x: number; z: number } } {
+/**
+ * guests: whoever signs in over the game goes on where they stood without an account, in the Arcade or in the lobby of
+ * a game. `account`: who they are now, once they have shown that they were this guest. They take over the place in a
+ * game that has not begun.
+ */
+export function placeOfGuest(guest: string, account: string | null = null): { roomId: string; spawn?: { x: number; z: number } } {
+  if (account !== null) {
+    hall.handOver(guest, account);
+    const lobby = hall.lobbyRoom(account);
+    if (lobby) return { roomId: lobby };
+  }
   const here = findPlayerRoom(guest);
   const conn = here ? rooms.get(here)?.get(guest) : undefined;
   const at = here && conn ? { roomId: here, x: conn.player.x, z: conn.player.z } : isArcadeGuest(guest) ? recentPlace(guest) : null;

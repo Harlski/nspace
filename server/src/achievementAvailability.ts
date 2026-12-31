@@ -4,6 +4,8 @@
  * Distinct from Football seasonal pause, which does not use this label.
  */
 
+import type { HallGameSwitch } from "./hall/catalog.js";
+
 export type AchievementAvailability =
   | "complete"
   | "in_progress"
@@ -16,7 +18,12 @@ export type AchievementFeatureDependency =
   | "land"
   | "dayNight"
   | "christmas"
-  | "fireworks";
+  | "fireworks"
+  | AchievementGame;
+
+/** One game: its switch in the Experience Hall, or a community game. */
+export type AchievementGame = HallGameSwitch | "game:big-bounce" | "game:hush";
+const isGame = (d: AchievementFeatureDependency): d is AchievementGame => d.includes(":");
 
 /** Which features are on for one player right now. Left out = off. */
 export type AchievementFeatureFlags = {
@@ -29,6 +36,8 @@ export type AchievementFeatureFlags = {
   christmas?: boolean;
   /** It is a New Year fireworks day. */
   fireworks?: boolean;
+  /** This player can play this game. */
+  game?: (game: AchievementGame) => boolean;
 };
 
 /**
@@ -54,7 +63,7 @@ export function isFeatureDependencyOff(opts: {
     case "shaper":
       return !opts.shaperReachable;
     default:
-      return !opts[opts.featureDependency];
+      return isGame(opts.featureDependency) ? !opts.game?.(opts.featureDependency) : !opts[opts.featureDependency];
   }
 }
 
@@ -64,7 +73,7 @@ export function isAchievementHidden(opts: {
   featureDependency?: AchievementFeatureDependency;
 } & AchievementFeatureFlags): boolean {
   if (opts.completed || !opts.featureDependency) return false;
-  return HIDDEN_WHILE_OFF.has(opts.featureDependency) && isFeatureDependencyOff(opts);
+  return (isGame(opts.featureDependency) || HIDDEN_WHILE_OFF.has(opts.featureDependency)) && isFeatureDependencyOff(opts);
 }
 
 export function achievementAvailability(opts: {
