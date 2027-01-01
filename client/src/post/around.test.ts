@@ -42,6 +42,21 @@ describe("whether the app of X lies over the page", () => {
   ])("not %s", (_name, o) => expect(covered(o)).toBe(false));
 });
 
+describe("when the post is pulled down", () => {
+  it("is bigger from the first press below where the post was", async () => {
+    setSharedTranslator(createTranslator("en"));
+    const { around } = await import("./around.js");
+    around();
+    const root = document.documentElement;
+    expect(root.classList.contains("is-pulled")).toBe(false);
+    document.querySelector<HTMLElement>(".around-bigger")!.click();
+    expect(root.classList.contains("is-pulled")).toBe(true);
+    expect(document.querySelector(".around-bigger")).toBeNull();
+    root.classList.remove("is-pulled");
+    document.body.innerHTML = "";
+  });
+});
+
 describe("the way to the full site", () => {
   beforeEach(() => {
     vi.useFakeTimers();

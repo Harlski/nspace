@@ -1,7 +1,7 @@
 /**
  * Around a game in the app of X on a phone. X opens the page in a window of its own there and lays the post over the
- * lower part of it. Nobody can move that away, and it would do the same to Nimiq Space. So `play.html` has the game in
- * a frame above it, and this is what stands below the frame: the way to the full site, in a browser of their own.
+ * lower part of it. It can be pulled down, but not away, and it would do the same to Nimiq Space. So `play.html` has the
+ * game in a frame above it, and this is what stands below the frame: the way to the full site, in a browser of their own.
  */
 import "./around.css";
 import { t } from "@nspace/i18n";
@@ -11,6 +11,7 @@ import { OUT } from "./inPost.js";
 const SITE = "/";
 const TRIED_MS = 3000;
 const OUTWARD = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 16L17 7M9 7h8v8"/></svg>';
+const TALLER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M6.5 9.5L12 4l5.5 5.5M6.5 14.5L12 20l5.5-5.5"/></svg>';
 const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15M5.5 13l6.5 6.5 6.5-6.5"/></svg>';
 
 /** Some apps open the browser when a page asks for it. Where this one does not, nothing happens: it asks in a frame that nobody sees. */
@@ -30,6 +31,14 @@ export function around(): void {
   const site = button("site", "around-site", t("post.site"), () => show(true));
   site.insertAdjacentHTML("beforeend", OUTWARD);
 
+  // The app does not tell the page when somebody pulls the post down. This lies below the post until then, so whoever
+  // can press it has pulled it down.
+  const bigger = button("bigger", "around-bigger", t("post.bigger"), () => {
+    document.documentElement.classList.add("is-pulled");
+    bigger.remove();
+  });
+  bigger.insertAdjacentHTML("afterbegin", TALLER);
+
   const says = el("p", "", t("post.siteHow"));
   says.insertAdjacentHTML("beforeend", DOWN);
   const how = el("div", "around-how", says);
@@ -47,5 +56,5 @@ export function around(): void {
   }
   document.addEventListener("visibilitychange", () => document.hidden && show(false));
   window.addEventListener("message", (e) => e.origin === location.origin && e.data === OUT && show(true));
-  document.body.append(site, how);
+  document.body.append(site, bigger, how);
 }

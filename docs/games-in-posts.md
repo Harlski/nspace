@@ -57,13 +57,14 @@ X puts the page into a frame with `allow-scripts allow-same-origin allow-popups 
 
 ## In the app of X on a phone
 
-The app opens the page in a window of its own, and lays the post over the lower part: 177 pixels, and three round buttons above it that end at 225. Nobody can move it away, and nothing tells the page about it: not its height, not `visualViewport`, not the safe area. So `play.html` takes the lower 230 pixels as gone, and puts the whole game into a **frame** of the same page above them. In there every button is in view, in every game and also in the ones that are entered from the Arcade, because the frame is simply a smaller screen. It is the same as in a post on a computer.
+The app opens the page in a window of its own, and lays the post over the lower part. On the phone this was measured on, the page is 788 pixels high. The post covers the lower 153 of them, and three round buttons above it end at 201. It can be pulled down, and then it covers 43 and the buttons end at 85, but it does not go away. Nothing tells the page about any of this: not its height, not `visualViewport`, and the safe area is wrong: it is the bar of the phone (48), and the page ends above that already. So `play.html` takes the lower 206 pixels as gone, and puts the whole game into a **frame** of the same page above them. In there every button is in view, in every game and also in the ones that are entered from the Arcade, because the frame is simply a smaller screen. It is the same as in a post on a computer.
 
 - **Who gets the frame** is decided by the first script of `play.html`, before anything is drawn. A browser that says its name has all of the screen, and so have apps that we know. Everything else on a phone gets the frame: better a strip too many than a button nobody can press.
 - **Open the full site** is between the frame and the buttons of X ([`around.ts`](../client/src/post/around.ts)). Nimiq Space would open below the post again, so it shows how to open it in a browser: the menu beside the address, right below. As long as that is open the page has the address `/`, because that is what the app hands to the browser. It also asks the phone to open the browser. Whether the app of X allows that is not known; where it does not, nothing happens. Links in the game to Nimiq Space lead to the same.
-- On a screen lower than 640 pixels there is no room for that button, and below 520 the game has all of it.
+- **Bigger** is for whoever pulls the post down. The button lies where the post was, so until then nobody can see or press it, and a press on it is how the page knows. The game is 116 pixels higher from then on, until the page is loaded again. A game in which a life can be lost waits after that press, with its play button.
+- On a screen lower than 640 pixels there is no room for these buttons, and below 520 the game has all of it.
 
-The sizes come from one phone with Android. Others report 64 pixels for the buttons on an iPhone, and nobody has measured the post there.
+The sizes come from one phone with Android. Others report 64 pixels for the buttons on an iPhone, and nobody has measured the post there. So an iPhone still gives away 230 and its safe area, and has no **Bigger**. To measure a phone, take a screenshot in the app: the picture behind the game fills the page, so its size says how high the page is.
 
 ## Big Bounce
 
@@ -108,5 +109,5 @@ A new game of the hall with a world of its own needs an entry in `HALL_POST_GAME
 
 - **Here:** run the game server and the client as usual, set Guests, the hall and the game to Everyone, and open `/play/slide`. To see it in a frame, put `/play.html?slide` into an `<iframe>` with the sandbox above on a page of the same address.
 - **Never load the front page in there.** It has bars beside the room, and it offers to sign in. When `play.html` cannot read its address it leads there, but inside a post it only shows a link.
-- **As in the app of X:** open it with the tools of a browser as a phone that is 411 wide and 812 high, with `Twitter` in the user agent.
+- **As in the app of X:** open it with the tools of a browser as a phone that is 411 wide and 788 high, with `Twitter` in the user agent.
 - **On X:** only with the real address, after a release. Post the link in a regular post from any account. X keeps what it read for a link, so after a change use `https://nimiq.space/play/slide?v=2`.

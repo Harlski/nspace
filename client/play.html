@@ -19,9 +19,15 @@
       /* In the app of X: the game is above the post, and the picture, out of focus, goes on below it. */
       #post-above { position: fixed; z-index: 91; inset: 0 0 auto; width: 100%; border: 0; background: #0e1322; }
       .is-covered #post-cover img { transform: scale(1.15); filter: blur(22px) brightness(0.45); }
-      /* The post is about 177 high there, and the three buttons over it end at 225. On a low screen there is no room to give away. */
+      /* On Android the three buttons of X end 201 above the end of the page, and 85 when the post is pulled down (`src/post/around.ts`).
+         The safe area is the bar of the phone, and the page ends above that already. Nobody has measured an iPhone yet.
+         On a low screen there is no room to give away. */
       html { --post-under: 0px; }
-      @media (min-height: 520px) { html { --post-under: calc(230px + env(safe-area-inset-bottom, 0px)); } }
+      @media (min-height: 520px) {
+        html { --post-under: 206px; }
+        html.is-pulled { --post-under: 90px; }
+        @supports (-webkit-touch-callout: none) { html { --post-under: calc(230px + env(safe-area-inset-bottom, 0px)); } }
+      }
       #post-above { height: calc(100% - var(--post-under)); }
       /* With the way to the full site between the two (`src/post/around.ts`). */
       @media (min-height: 640px) { #post-above { height: calc(100% - var(--post-under) - 50px); border-radius: 0 0 20px 20px; } }
