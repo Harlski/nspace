@@ -3,6 +3,7 @@ import { Game } from "../game/Game.js";
 import { terrainObstacleHeight } from "../game/grid.js";
 import { stageCamera, type StageView } from "../game/stageView.js";
 import type { PlayerState } from "../types.js";
+import { Fingers } from "../util/fingers.js";
 import type { Look, MarkKind, RoomLayout, Walk } from "./api.js";
 import { drawBanners } from "./banners.js";
 import { HeatScale } from "./heatScale.js";
@@ -663,42 +664,43 @@ export class ReplayStage {
       this.input.addEventListener(type, fn as EventListener, opts);
       this.unlisten.push(() => this.input.removeEventListener(type, fn as EventListener, opts));
     };
-    const pointers = new Map<number, { x: number; y: number }>();
+    const pointers = new Fingers();
     /** The right button, or Shift, turns the view as in the game. */
     let turning = false;
     let pressed: { x: number; y: number } | null = null;
     let fingers: TwoFingers | null = null;
-    const both = (): [{ x: number; y: number }, { x: number; y: number }] => [...pointers.values()] as never;
+    const pinching = (): TwoFingers | null => (pointers.size === 2 ? new TwoFingers(...pointers.pair()!) : null);
     on("contextmenu", (e) => e.preventDefault());
     on("pointerdown", (e) => {
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      pointers.down(e, { x: e.clientX, y: e.clientY });
       this.input.setPointerCapture(e.pointerId);
       turning = e.button === 2 || e.shiftKey;
       pressed = pointers.size === 1 && !turning ? { x: e.clientX, y: e.clientY } : null;
-      fingers = pointers.size === 2 ? new TwoFingers(...both()) : null;
+      fingers = pinching();
     });
     on("pointermove", (e) => {
-      const was = pointers.get(e.pointerId);
-      if (!was) return;
+      const was = pointers.move(e, { x: e.clientX, y: e.clientY });
+      if (!was) return void (fingers = pinching());
       if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < (e.pointerType === "touch" ? TAP_PX : CLICK_PX)) return;
+      // What was under the finger when it landed stays under it.
+      const from = pressed ?? was;
       pressed = null;
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (fingers) {
-        const m = fingers.move(...both());
+        const m = fingers.move(...pointers.pair()!);
         if (m && m.spread !== 1) this.zoom(1 / m.spread, m.x, m.y);
         else if (m && (m.turn || m.slide)) this.swing(m.turn, m.slide * DRAG_TILT);
       } else if (turning) this.swing((was.x - e.clientX) * DRAG_TURN, (e.clientY - was.y) * DRAG_TILT);
-      else if (pointers.size === 1) this.pan(was, { x: e.clientX, y: e.clientY });
+      else if (pointers.size === 1) this.pan(from, { x: e.clientX, y: e.clientY });
     });
     on("pointerup", (e) => {
-      pointers.delete(e.pointerId);
+      pointers.lift(e.pointerId);
       fingers = null;
       const who = pressed && this.pickPerson(e.clientX, e.clientY);
       pressed = null;
       if (who) this.onPick(who);
     });
     on("pointercancel", (e) => {
-      pointers.delete(e.pointerId);
+      pointers.lift(e.pointerId);
       pressed = fingers = null;
     });
     on("wheel", (e) => {

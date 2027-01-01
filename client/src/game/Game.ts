@@ -337,6 +337,7 @@ import {
 import { STAGE_ZOOM_MAX, stageCamera, type StageView } from "./stageView.js";
 import { notes } from "../ui/notes.js";
 import { isMobilePortraitDocument } from "../ui/pseudoFullscreen.js";
+import { Fingers } from "../util/fingers.js";
 import { TELESCOPE_HOLD_ZOOM_MS } from "../telescope/constants.js";
 import {
   INTEREST_CHUNK_TILES,
@@ -2631,10 +2632,7 @@ export class Game {
   private readonly gateNeighborOkMat: THREE.MeshBasicMaterial;
   private readonly gateNeighborBadMat: THREE.MeshBasicMaterial;
   /** Active touch pointers on the canvas (for two-finger pinch zoom). */
-  private readonly touchPointers = new Map<
-    number,
-    { x: number; y: number }
-  >();
+  private readonly touchPointers = new Fingers();
   /** Previous inter-touch distance (px) while pinching; 0 = not established yet. */
   private pinchLastDistancePx = 0;
   /**
@@ -3390,6 +3388,8 @@ export class Game {
     window.addEventListener("pointerup", this.onWindowTouchPointerEnd, true);
     window.addEventListener("pointercancel", this.onWindowTouchPointerEnd, true);
     window.addEventListener("pointerdown", this.onWindowTouchPointerDown, true);
+    window.addEventListener("touchend", this.onWindowTouchEnd, { capture: true, passive: true });
+    window.addEventListener("touchcancel", this.onWindowTouchEnd, { capture: true, passive: true });
     document.addEventListener("visibilitychange", this.onDocumentVisibilityChange);
     window.addEventListener("pagehide", this.onWindowPageHide);
 
@@ -6928,6 +6928,12 @@ export class Game {
     this.releaseTouchPointerId(e.pointerId);
   };
 
+  /** Whatever the single fingers said: none is left. */
+  private readonly onWindowTouchEnd = (e: TouchEvent): void => {
+    if (e.touches.length > 0) return;
+    for (const id of this.touchPointers.ids()) this.releaseTouchPointerId(id);
+  };
+
   private readonly onDocumentVisibilityChange = (): void => {
     if (document.visibilityState === "hidden") {
       this.flushTouchPointerGestureState();
@@ -6947,7 +6953,7 @@ export class Game {
     const hadTwoTouches = this.touchPointers.size >= 2;
     const endingRotateOrbit =
       hadTwoTouches && this.touchTwoFingerMode === "rotate";
-    this.touchPointers.delete(pointerId);
+    this.touchPointers.lift(pointerId);
     if (this.touchPointers.size < 2) {
       this.pinchLastDistancePx = 0;
       this.touchTwoFingerMode = null;
@@ -6981,24 +6987,12 @@ export class Game {
     return d;
   }
 
-  private sortedTouchPair(): [
-    { x: number; y: number },
-    { x: number; y: number },
-  ] | null {
-    if (this.touchPointers.size < 2) return null;
-    const arr = [...this.touchPointers.entries()].sort((u, v) => u[0] - v[0]);
-    const a = arr[0]?.[1];
-    const b = arr[1]?.[1];
-    if (!a || !b) return null;
-    return [a, b];
-  }
-
   /** Inter-touch distance and line angle (stable pointer order) for pinch vs twist. */
   private twoTouchScreenGeometry(): {
     dist: number;
     angleRad: number;
   } | null {
-    const pair = this.sortedTouchPair();
+    const pair = this.touchPointers.pair();
     if (!pair) return null;
     const [p0, p1] = pair;
     const dx = p1.x - p0.x;
@@ -14544,7 +14538,9 @@ export class Game {
       return;
     }
     if (e.pointerType === "touch") {
-      this.touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const before = this.touchPointers.size;
+      this.touchPointers.move(e, { x: e.clientX, y: e.clientY });
+      if (this.touchPointers.size > Math.max(1, before)) this.startTwoFingers();
     }
     if (this.pendingPrimaryWalk && e.pointerId === this.pendingPrimaryWalk.pointerId) {
       const p = this.pendingPrimaryWalk;
@@ -14910,6 +14906,20 @@ export class Game {
     this.performClaimBlockAtWorld(bx!, bz!, by, { claimIntent });
   }
 
+  /** From here on they zoom or turn, and what the first one had begun is off. */
+  private startTwoFingers(): void {
+    this.canvasPointerTool?.cancel();
+    this.clearPendingPrimaryWalk();
+    this.clearPendingBuildPlace();
+    this.cancelPrefabPlacePreview();
+    this.clearSelfEmojiTouchSession();
+    this.clearOtherProfileTouchSession();
+    this.pinchLastDistancePx = 0;
+    this.touchTwoFingerMode = null;
+    this.touchTwistPrevAngleValid = false;
+    this.cameraOrbitEase = null;
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     if (this.catalogPreviewActive || this.roomChangePending) return;
     this.requestRender(250);
@@ -14935,6 +14945,8 @@ export class Game {
     }
     if (e.button !== 0) return;
     if (e.pointerType === "touch") {
+      for (const id of this.touchPointers.lostAt(e)) this.releaseTouchPointerId(id);
+      if (e.isPrimary && this.worldcupStick?.pointerId !== e.pointerId) this.endWorldcupStick();
       // worldcup: while the floating joystick owns a finger, ignore any other finger so a
       // second touch can't start a two-finger camera/zoom mid-run.
       if (this.worldcupStick && e.pointerId !== this.worldcupStick.pointerId) {
@@ -14942,18 +14954,9 @@ export class Game {
         e.stopPropagation();
         return;
       }
-      this.touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.touchPointers.down(e, { x: e.clientX, y: e.clientY });
       if (this.touchPointers.size >= 2) {
-        this.canvasPointerTool?.cancel();
-        this.clearPendingPrimaryWalk();
-        this.clearPendingBuildPlace();
-        this.cancelPrefabPlacePreview();
-        this.clearSelfEmojiTouchSession();
-        this.clearOtherProfileTouchSession();
-        this.pinchLastDistancePx = 0;
-        this.touchTwoFingerMode = null;
-        this.touchTwistPrevAngleValid = false;
-        this.cameraOrbitEase = null;
+        this.startTwoFingers();
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -15667,6 +15670,8 @@ export class Game {
       true
     );
     window.removeEventListener("pointerdown", this.onWindowTouchPointerDown, true);
+    window.removeEventListener("touchend", this.onWindowTouchEnd, true);
+    window.removeEventListener("touchcancel", this.onWindowTouchEnd, true);
     document.removeEventListener(
       "visibilitychange",
       this.onDocumentVisibilityChange

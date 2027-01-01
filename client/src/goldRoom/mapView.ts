@@ -1,9 +1,9 @@
 /** The map in the gift window: every Space drawn the way up the game shows them, to pan, zoom and tap. */
 import { LAND_GAP, boundsOf, landOwnerHue, type LandRect } from "../land/rules.js";
+import { Fingers, type Point } from "../util/fingers.js";
 import type { GoldPlaces, GoldSpace } from "./types.js";
 
 type Room = GoldPlaces["rooms"][number];
-type Point = { x: number; y: number };
 
 const NS = "http://www.w3.org/2000/svg";
 const FLAT = 0.54;
@@ -45,7 +45,7 @@ export class GoldMap {
   /** Middle of the view and its width, in map units. */
   private view = { x: 0, y: 0, w: 60 };
   private widest = 60;
-  private readonly fingers = new Map<number, Point>();
+  private readonly fingers = new Fingers();
   private moved = 0;
   private readonly resize = new ResizeObserver(() => this.draw());
 
@@ -159,16 +159,15 @@ export class GoldMap {
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     this.svg.addEventListener("pointerdown", (e) => {
-      if (this.fingers.size === 0) this.moved = 0;
-      this.fingers.set(e.pointerId, at(e));
+      this.fingers.down(e, at(e));
+      if (this.fingers.size === 1) this.moved = 0;
       this.svg.setPointerCapture(e.pointerId);
     });
     this.svg.addEventListener("pointermove", (e) => {
-      const from = this.fingers.get(e.pointerId);
-      if (!from) return;
       const to = at(e);
-      const other = [...this.fingers].find(([id]) => id !== e.pointerId)?.[1];
-      this.fingers.set(e.pointerId, to);
+      const from = this.fingers.move(e, to);
+      if (!from) return;
+      const other = this.fingers.other(e.pointerId);
       this.moved += Math.hypot(to.x - from.x, to.y - from.y);
       if (this.moved < TAP_PX) return;
       const perPx = this.view.w / this.size().width;
@@ -183,7 +182,7 @@ export class GoldMap {
       this.draw();
     });
     const up = (e: PointerEvent): void => {
-      if (!this.fingers.delete(e.pointerId) || e.type !== "pointerup" || this.moved >= TAP_PX || this.fingers.size > 0) return;
+      if (!this.fingers.lift(e.pointerId) || e.type !== "pointerup" || this.moved >= TAP_PX || this.fingers.size > 0) return;
       // The pointer is captured, so ask what is really under it.
       const hit = document.elementsFromPoint(e.clientX, e.clientY).find((n): n is SVGPathElement => n instanceof SVGPathElement && n.dataset.id !== undefined);
       const space = hit && this.room?.spaces.find((s) => s.id === Number(hit.dataset.id));

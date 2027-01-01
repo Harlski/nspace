@@ -11,6 +11,7 @@ import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import type { ServerMessage } from "../net/ws.js";
 import { isMobilePlayHostDocument } from "../ui/pseudoFullscreen.js";
 import { CLOSE_ICON, gameWindow } from "../ui/window.js";
+import { Fingers } from "../util/fingers.js";
 import { drawAtlas, islandAt, roomColor, type Scene, type Shown } from "./atlasDraw.js";
 import {
   boxOf, CORE_REGION, fitCamera, holdCamera, neighbour, placeOf, routesOf, toMap, zoomAt,
@@ -663,22 +664,21 @@ export function createAtlas(host: WorldHost): WorldController {
     }
 
     // ---- hands -----------------------------------------------------------------------------------
-    const fingers = new Map<number, Point>();
+    const fingers = new Fingers();
     let moved = 0;
     let speed = { x: 0, y: 0, at: 0 };
 
     canvas.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       canvas.setPointerCapture?.(e.pointerId);
-      if (fingers.size === 0) moved = 0;
-      else moved = 99;
-      fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+      fingers.down(e, { x: e.offsetX, y: e.offsetY });
+      moved = fingers.size === 1 ? 0 : 99;
       glide = null;
       speed = { x: 0, y: 0, at: 0 };
     });
     canvas.addEventListener("pointermove", (e) => {
-      const was = fingers.get(e.pointerId);
       const now = { x: e.offsetX, y: e.offsetY };
+      const was = fingers.move(e, now);
       if (!was) {
         if (!camera || e.pointerType === "touch") return;
         const over = islandAt(scene(), now.x, now.y, camera, size);
@@ -688,8 +688,7 @@ export function createAtlas(host: WorldHost): WorldController {
         return draw();
       }
       if (!camera) return;
-      const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
-      fingers.set(e.pointerId, now);
+      const other = fingers.other(e.pointerId);
       moved += Math.hypot(now.x - was.x, now.y - was.y);
       if (moved < 5) return;
       canvas.classList.add("is-dragging");
@@ -711,7 +710,7 @@ export function createAtlas(host: WorldHost): WorldController {
       setCamera({ ...camera, x: camera.x - (now.x - was.x) / camera.scale, y: camera.y - (now.y - was.y) / camera.scale });
     });
     const lift = (e: PointerEvent): void => {
-      if (!fingers.delete(e.pointerId) || fingers.size > 0 || !camera) return;
+      if (!fingers.lift(e.pointerId) || fingers.size > 0 || !camera) return;
       canvas.classList.remove("is-dragging");
       if (e.type === "pointercancel") return;
       if (moved < 5) {

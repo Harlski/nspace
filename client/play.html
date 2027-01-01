@@ -8,7 +8,8 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="preload" href="/fonts/mulish-v18-latin.woff2" as="font" type="font/woff2" crossorigin />
     <style>
-      html { background: #0e1322; }
+      /* Two fingers zoom the world, never the page: over the world there would be no way to zoom that out again. */
+      html { background: #0e1322; touch-action: pan-x pan-y; }
       /* The picture they have just pressed in the post, until the game itself is there. */
       #post-cover { position: fixed; inset: 0; z-index: 90; pointer-events: none; transition: opacity 0.45s; }
       #post-cover.is-gone { opacity: 0; }

@@ -87,6 +87,7 @@ It is the same client. Only what does not belong in a post is different, and ask
 - **The card** has who they are, **Play**, and what they agree to. A guest is recorded, here as on the front page, so nobody is in the room before that press. Whoever has agreed once is in without the card, as far as their browser keeps anything for a page inside X.
 - **Full screen:** a button beside the sound. X allows it (`allow="fullscreen"`), a browser only after a press, and where it cannot be done there is no button (`document.fullscreenEnabled`, so not in Safari on an iPhone). Nothing takes the whole screen by itself.
 - **The wheel** scrolls the page of X. With Ctrl it zooms, and always on the full screen.
+- **Two fingers** zoom the world and never the page (`touch-action` in `play.html`): a page that is zoomed in could not be zoomed out again over the world.
 - **The back button** belongs to X: the game adds nothing to the history.
 - **Nobody signs in from in there.** Somebody inside another page cannot see whom they give their login to. The button at the top, the gateway and everything that takes an account lead to nimiq.space in a tab of its own.
 - **Whoever scrolls it away** or goes to another tab gives up their place after 45 seconds, as there are only so many ([`GUESTS_MAX`](guests.md#limits), for posts and the website together). When they look at it again they are back in, on their own.
