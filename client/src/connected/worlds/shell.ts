@@ -23,7 +23,7 @@ export type ShellHost = {
   /** For a replay that is heard as well. */
   ear?: Ear | null;
   /** Missing in a recording: nobody plays, and without an `ear` nothing sounds. */
-  play?: { act(msg: object): void; leave(): void; desk(): Desk | null; /** How it goes, beside the game. */ info?(): void };
+  play?: { act(msg: object): void; leave(): void; desk(): Desk | null; /** How it goes, beside the game. */ info?(): void; /** What to say when they get past the points they were given. */ beaten?(): string; /** It waits for their first press: what it is about is there until then, and not in the next runs. What stands over it meanwhile. */ waits?(): Insets | null };
 };
 /** A run that goes on behind the title of its game (`show.ts`), with nobody at the controls. */
 export type Idle = { feed(now: number, take: (run: HallRun, now: number) => void): { turning: boolean }; /** What the title leaves free. */ insets(): Insets };
@@ -65,7 +65,7 @@ export class WorldShell implements HallGameUi {
   /** A thin line along the upper edge: the time that is left, in games against others. */
   private readonly time = el("div", "cww-time", el("i"));
   private readonly info: HTMLButtonElement;
-  private readonly meter = new HallMeter((level) => this.live?.gotAhead(level));
+  private readonly meter: HallMeter;
   /** Since when they are on their way out: the world stands still, and it gets dark. */
   private leftAt = -Infinity;
   /** A run that they left was better than ever: the world behind the title says so. */
@@ -75,6 +75,7 @@ export class WorldShell implements HallGameUi {
   private awaitedAt = -Infinity;
 
   constructor(readonly id: string, private readonly load: () => Promise<{ default: WorldMaker }>, private readonly host: ShellHost) {
+    this.meter = new HallMeter((level) => this.live?.gotAhead(level), host.play?.beaten);
     this.root = el("section", "cww");
     this.root.dataset.game = id;
     this.root.hidden = true;
@@ -117,7 +118,7 @@ export class WorldShell implements HallGameUi {
       if (this.gone || this.place !== stage) return;
       this.live = make((this.kit = {
         game: this.id, stage, ear: this.ear!, steer: this.steer!, watched: this.watched, recorded: !this.host.play, ends: () => this.over.seen,
-        act: (msg) => this.host.play?.act(msg), insets: () => this.idle?.insets() ?? null,
+        act: (msg) => this.host.play?.act(msg), insets: () => this.idle?.insets() ?? this.host.play?.waits?.() ?? null,
       }));
       for (const { run, now } of this.early.splice(0)) this.live.take(run, now);
     }, (error) => {
@@ -325,8 +326,9 @@ export class WorldShell implements HallGameUi {
   /** Points, lives and the like, and what to do. At the end the picture says it all. */
   private measure(run: HallRun, live: WorldGame, now: number): void {
     const on = !live.ended && (run.phase === "go" || run.phase === "ready" || (run.phase === "gather" && run.mode !== "together"));
-    const first = run.phase !== "go" || now - this.wentAt < TASK_MS;
-    const about = on && first && !this.watched && this.over.seen < TASKS ? say(`hall.about.${run.game}`) : null;
+    const waits = !!this.host.play?.waits;
+    const first = run.phase !== "go" || (!waits && now - this.wentAt < TASK_MS);
+    const about = on && first && !this.watched && this.over.seen < (waits ? 1 : TASKS) ? say(`hall.about.${run.game}`) : null;
     this.meter.show(on ? run : null, on ? { ...live.meters(), about } : {}, this.watched);
   }
 

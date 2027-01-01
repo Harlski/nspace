@@ -1,0 +1,79 @@
+/* A game inside a post on X (`entry.ts`). The game itself has the looks of the hall: `world.css` and `hall.css`. */
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: auto; }
+body { font-family: Mulish, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+body button { font-family: inherit; }
+
+/* There is nothing to leave here. */
+.cww > .cww-exit:not(.cww-info) { display: none; }
+.post-sound {
+  position: absolute; z-index: 2;
+  top: calc(env(safe-area-inset-top, 0px) + 6px); right: calc(env(safe-area-inset-right, 0px) + 8px);
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  color: #fff; background: rgba(8, 10, 24, .5); opacity: .8; cursor: pointer;
+}
+.post-sound svg { width: 24px; height: 24px; }
+.post-sound:is(:hover, :focus-visible) { opacity: 1; }
+.post-sound:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.post-sound[aria-pressed="true"] .is-mute, .post-sound[aria-pressed="false"] .is-loud { display: none; }
+
+/* What to press, until they do. */
+.post-hint {
+  position: absolute; z-index: 1; bottom: calc(max(env(safe-area-inset-bottom, 0px), 14px) + 4px); left: 50%;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; box-sizing: border-box; width: max-content; max-width: calc(100% - 24px);
+  margin: 0; padding: 9px 18px; border-radius: 22px; color: #fff; background: rgba(8, 10, 24, .72);
+  font-size: 16px; font-weight: 700; line-height: 1.3; text-align: center; pointer-events: none;
+  transform: translateX(-50%); transition: opacity .25s; animation: post-hint 1.8s ease-in-out infinite;
+}
+.post-hint[hidden] { display: none; }
+.post-hint:is(.is-gone, .is-calm) { animation: none; }
+.post-hint.is-gone { opacity: 0; }
+@keyframes post-hint { 50% { transform: translateX(-50%) translateY(-5px); } }
+
+.post-goal {
+  position: absolute; z-index: 1; left: calc(env(safe-area-inset-left, 0px) + 12px); top: calc(env(safe-area-inset-top, 0px) + 58px);
+  margin: 0; padding: 3px 14px; border-radius: 14px; color: #14203a; background: #ffd978; font-size: 15px; font-weight: 800; line-height: 24px; pointer-events: none;
+}
+.post-goal[hidden], .cww:not([data-phase="ready"], [data-phase="go"]) > :is(.post-goal, .post-hint) { display: none; }
+.cww > .post-goal { transition: opacity .3s; }
+.post-goal.is-done { opacity: 0; }
+/* What they have may take two rows here. */
+@media (max-width: 420px) { .post-goal { left: auto; right: calc(env(safe-area-inset-right, 0px) + 10px); } }
+/* A small post: the game needs the room more than the words. */
+@media (max-height: 420px) {
+  .cwm-says { font-size: 14px; line-height: 1.25; padding: 5px 14px; }
+  .post-hint { padding: 6px 14px; font-size: 14px; }
+}
+/* One below the other. */
+@media (max-width: 760px) { .cww:has(> .post-goal:not([hidden], .is-done)) .cwm-says { margin-top: 36px; } }
+
+.post-gate { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; width: 100%; padding: 0; border: 0; color: #fff; background: none; cursor: pointer; }
+.post-gate[hidden] { display: none; }
+.post-gate svg { box-sizing: border-box; width: 84px; height: 84px; padding: 20px 17px 20px 23px; border-radius: 50%; background: rgba(8, 10, 24, .72); transition: transform .15s; }
+.post-gate:hover svg { transform: scale(1.06); }
+.post-gate.is-held { background: rgba(8, 10, 24, .45); }
+.post-gate:focus-visible { outline: 3px solid #fff; outline-offset: -6px; }
+/* They can still turn the sound off. */
+.cww:has(> .post-gate:not([hidden])) > .post-sound { z-index: 4; }
+
+.cww-end .cwx-buttons a.cw-btn { text-decoration: none; }
+.cww-end .cwx-buttons .cw-btn { white-space: nowrap; }
+@media (max-width: 420px) { .cww-end .cwx-buttons { gap: 6px; } .cww-end .cwx-buttons .cw-btn { min-width: 0; padding: 10px 15px; font-size: 15px; } }
+
+.post-failed { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; font-weight: 800; }
+@media (prefers-reduced-motion: reduce) { .post-hint { animation: none; } }
+
+/* Big Bounce (`bounce.ts`): the game is in a frame, and this lies over it. */
+.post-bounce { position: fixed; inset: 0; overflow: hidden; background: #5fb4ea; color: #fff; }
+.post-bounce > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; }
+.post-top {
+  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: calc(env(safe-area-inset-left, 0px) + 12px);
+  display: grid; justify-items: start; gap: 8px; pointer-events: none;
+}
+.post-best { display: inline-flex; align-items: center; gap: 6px; height: 36px; margin: 0; padding: 0 12px 0 4px; border-radius: 18px; background: rgba(8, 10, 24, .62); font-size: 16px; font-variant-numeric: tabular-nums; }
+.post-best img { display: block; width: 28px; height: 28px; }
+.post-top .post-goal { position: static; transition: background .3s; }
+.post-top .post-goal.is-done { opacity: 1; background: #a5f0b4; }
+/* At the beginning of a run, and out of the way once they fly high. */
+.post-ways { display: flex; gap: 6px; transition: opacity .25s, visibility .25s; }
+.post-top > .is-away { opacity: 0; visibility: hidden; }
+.post-ways .cw-btn { min-height: 40px; border: 0; border-radius: 20px; padding: 6px 16px; background: rgba(8, 10, 24, .72); font-size: 15px; font-weight: 800; text-decoration: none; white-space: nowrap; pointer-events: auto; }

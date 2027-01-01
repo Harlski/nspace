@@ -8,7 +8,7 @@ import { pressAnyhow } from "../connected/press.js";
 import "./gameWorld.css";
 import { t } from "@nspace/i18n";
 import { CLOSE_ICON, layerOpened } from "../ui/window.js";
-import { limitFrames, openFrame, type GameFrame, type Inset } from "./frame.js";
+import { faceBitmap, limitFrames, openFrame, type GameFrame, type Inset } from "./frame.js";
 import { FLY_MS, GONE_MS, GROW_MS, HexWindow, POP_MS, type Point } from "./hexWindow.js";
 import { button, el, type PanelHost } from "./panel.js";
 import { Passage, type Seen } from "./passage.js";
@@ -45,18 +45,6 @@ const LAST_LOOK_MS = 2200;
 
 /** So many faces at the top: you, and the best of the others. */
 const FACES_SHOWN = 4;
-const FACE_PX = 160;
-
-/** The picture of a player in pixels, which is all that a game gets of them. */
-async function faceBitmap(url: string): Promise<ImageBitmap> {
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = FACE_PX;
-  canvas.getContext("2d")!.drawImage(img, 0, 0, FACE_PX, FACE_PX);
-  return createImageBitmap(canvas);
-}
 
 /** You first, then whoever got furthest. */
 export function placeFaces(people: PlaceGuest[], me: string | null): { shown: PlaceGuest[]; more: number } {

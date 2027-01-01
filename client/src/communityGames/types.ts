@@ -1,4 +1,5 @@
 import { getSharedTranslator, t } from "@nspace/i18n";
+import { heightText } from "../../../server/src/communityGames/heights.js";
 
 /** What the server says about community games. Same shapes as `server/src/communityGames/engine.ts`. */
 export type Ref = "p1" | "p2";
@@ -74,17 +75,11 @@ export type AddonListEntry = {
   /** It has a `banner.webp`: so many pictures in a second, and where people stand in it, from its top down. */
   banner?: { fps: number; floor?: number };
 };
-const LIGHT_YEAR = 9.4607e15;
-const raised = (n: number): string => [...String(n)].map((d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(d)]).join("");
 
 /** Points as people read them. Tenths are meters, and there is no end to how many. */
 export function pointsText(points: number, addon: Pick<AddonListEntry, "tenths"> | undefined): string {
   if (!addon?.tenths) return String(points);
-  const meters = points / 10;
-  if (meters < 1000) return meters.toFixed(1);
-  const [n, unit] = meters < LIGHT_YEAR ? [meters / 1000, "km"] : [meters / LIGHT_YEAR, t("games.lightYears")];
-  const text = n < 1e15 ? new Intl.NumberFormat(getSharedTranslator().getLocale(), { notation: "compact", maximumSignificantDigits: 3 }).format(n) : `10${raised(Math.floor(Math.log10(n)))}`;
-  return `${text} ${unit}`;
+  return points < 10_000 ? (points / 10).toFixed(1) : heightText(points, getSharedTranslator().getLocale(), t("games.lightYears"));
 }
 
 export type RoomGame = { gameId: string; addonId: string; phase: GamePhase; players: string[] };

@@ -56,6 +56,9 @@ export function hallGameInArcade(game: HallGameId): boolean {
   return forAll(KEYS.hall) && forAll(hallGameSwitch(game));
 }
 
+/** Everybody can come there without an account. */
+export const arcadeForAnybody = (): boolean => getConnectedModeSetting("guestMode") === "on";
+
 /** Tells a client which of them to show. Sent on arrival and whenever a switch changes. */
 export type ConnectedFeaturesMessage = { type: "connectedFeatures"; /** Games of the hall that are open to them: these can be behind a banner. */ hallGames: HallGameId[] } & Record<ConnectedFeature, boolean>;
 

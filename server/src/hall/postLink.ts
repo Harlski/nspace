@@ -1,0 +1,41 @@
+/**
+ * Links to a game that is played in a post on X (docs/games-in-posts.md). `/play/<game>` is a new layout every
+ * time. `/play/<game>/<seed>-<points>` is the layout somebody else had, with their points to beat. The server makes
+ * the page that X reads from it, and the page that is played in the post reads the same. Nobody checks the points:
+ * such a run counts for nothing, and a link can only say a number.
+ */
+import type { HallGameId } from "./catalog.js";
+
+/** Those of the hall with a world of their own. Color Call is played on the floor of a room, which is not there in a post. */
+export const HALL_POST_GAMES = ["slide", "hidden-path", "crossfire", "long-run", "vault", "paint-rush", "blend-in"] as const satisfies readonly HallGameId[];
+export type HallPostGameId = (typeof HALL_POST_GAMES)[number];
+/** With Big Bounce, a game of `addons/`. Its points are tenths of a meter. */
+export const POST_GAMES = [...HALL_POST_GAMES, "big-bounce"] as const;
+export type PostGameId = (typeof POST_GAMES)[number];
+export const isPostGame = (id: unknown): id is PostGameId => POST_GAMES.some((g) => g === id);
+
+/** `infinite`: the way to play Big Bounce that has no end, and neither have its points. */
+export type Dare = { seed: string; points: number; infinite?: true };
+const DARE = /^([a-z0-9]{4,12})-([1-9]\d{0,6})(?:(e\d{1,3})?(-infinite))?$/;
+
+/** Three digits of a number that can have three hundred. Rounded down, so that whoever gets as far again is never told otherwise. */
+function short(points: number): string {
+  const e = Math.floor(Math.log10(points)) - 2;
+  return e < 5 ? String(points) : `${Math.floor(points / 10 ** e)}e${e}`;
+}
+export const dareCode = ({ seed, points, infinite }: Dare): string => `${seed}-${infinite ? `${short(points)}-infinite` : points}`;
+export function readDare(game: PostGameId, code: unknown): Dare | null {
+  const m = typeof code === "string" ? DARE.exec(code) : null;
+  if (!m || (m[4] && game !== "big-bounce")) return null;
+  const points = Number(m[2]! + (m[3] ?? ""));
+  return Number.isFinite(points) ? { seed: m[1]!, points, ...(m[4] ? { infinite: true as const } : {}) } : null;
+}
+export const postPath = (game: PostGameId, dare?: Dare | null): string => `/play/${game}${dare ? `/${dareCode(dare)}` : ""}`;
+/** What is loaded into the post: the same after the "?", and never an "&" that somebody could read wrong. */
+export const playerPath = (game: PostGameId, dare?: Dare | null): string => postPath(game, dare).replace("/play/", "/play.html?");
+export function readPlayer(search: string): { game: PostGameId; dare: Dare | null } | null {
+  const [game, code] = search.replace(/^\?/, "").split("&")[0]!.split("/");
+  return isPostGame(game) ? { game, dare: readDare(game, code) } : null;
+}
+/** Never the seed of a Daily Challenge (`hall.ts`), so nobody can practise that one here. */
+export const postSeed = (game: PostGameId, seed: string): string => `post:${game}:${seed}`;

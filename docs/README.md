@@ -15,6 +15,7 @@ Start with **[getting-started.md](getting-started.md)** to install, run, and exp
 | [experiences.md](experiences.md) | Building and playing an experience in a player room |
 | [experience-hall.md](experience-hall.md) | Games of the server itself: lines, runs, leaderboards, how to add one |
 | [guests.md](guests.md) | Playing without an account: the front page, the Arcade, what guests can do |
+| [games-in-posts.md](games-in-posts.md) | Games of the hall that are played inside a post on X |
 | [world-map.md](world-map.md) | World map, previews, live activities and bookmarks |
 | [build.md](build.md) | Stack, world model, authority, rendering, high-level message flow |
 | [build_menu.md](build_menu.md) | **Build bottom dock** — component names, selection vs placement, how to reference UI in feedback |

@@ -73,8 +73,8 @@ export class HallMeter {
   private readonly bar = el("div", "cwm-bar", this.lives, el("span", "cwm-count", this.crown, this.points, this.unit, this.plus), this.store, this.stage, this.goal);
   private was = { run: 0, points: 0, lives: 0, store: 0, said: "", drawn: "", beaten: 0 as Beaten };
 
-  /** `passed`: they have just got past their own best (1), or everybody on the board (2). */
-  constructor(private readonly passed: (level: 1 | 2) => void = () => {}) {
+  /** `passed`: they have just got past their own best (1), or everybody on the board (2). `tells`: what to say then, when it was something else that they beat. */
+  constructor(private readonly passed: (level: 1 | 2) => void = () => {}, private readonly tells?: () => string) {
     this.root.hidden = true;
     this.crown.innerHTML = CROWN;
     this.crown.hidden = true;
@@ -120,7 +120,7 @@ export class HallMeter {
     if (again) this.beat.classList.remove("is-on");
     // Whoever comes back to a run is not told again.
     if (level > (again ? 2 : this.was.beaten)) {
-      this.beat.textContent = t(level === 2 ? (run.mode === "daily" ? "hall.over.firstToday" : "hall.over.first") : "hall.over.record");
+      this.beat.textContent = this.tells?.() ?? t(level === 2 ? (run.mode === "daily" ? "hall.over.firstToday" : "hall.over.first") : "hall.over.record");
       restart(this.beat, "is-on");
       if (!watched) this.passed(level as 1 | 2);
     }

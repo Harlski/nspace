@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -14,10 +14,10 @@ function staticImports(entry: string): Map<string, string> {
     for (const [, clause, from] of code.matchAll(/^(?:import|export)\s+([^;"']*?)(?:from\s+)?"([^"]+)";/gm)) {
       if (clause!.startsWith("type ")) continue;
       const path = resolve(dirname(resolve(SRC, file)), from!.replace(/\.js$/, ".ts"));
-      const next = from!.startsWith(".") && existsSync(path) ? path.slice(SRC.length + 1) : from!;
+      const next = from!.startsWith(".") && existsSync(path) ? relative(SRC, path) : from!;
       if (seen.has(next)) continue;
       seen.set(next, file);
-      if (next.endsWith(".ts") && !next.startsWith(".")) queue.push(next);
+      if (next.endsWith(".ts")) queue.push(next);
     }
   }
   return seen;

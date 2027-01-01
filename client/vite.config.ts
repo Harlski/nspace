@@ -219,6 +219,8 @@ export default defineConfig({
         tacs: resolve(__dirname, "tacs.html"),
         privacy: resolve(__dirname, "privacy.html"),
         forum: resolve(__dirname, "forum.html"),
+        /** Games in a post on X (docs/games-in-posts.md). */
+        play: resolve(__dirname, "play.html"),
       },
     },
   },

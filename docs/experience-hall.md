@@ -195,6 +195,10 @@ The layout of a day comes from a random seed (`hall_days`) that the server draws
 
 People without an account play these games from the [Arcade](guests.md): alone, or with others when somebody lets them in. In a lobby, whoever invites has a switch **Let guests in** (`op: "guests"`), and `lobby.guests` tells the client that there is such a switch at all. An invite or a run that has them carries `guests: true`. Guests are only told about those, and everybody else sees them apart from the others. Until somebody lets them in, guests and others are in different lobbies. `invitesFor` is the one place that says who may see an invite. The number of people who wait (`live`) is another one for guests. Their results are in no table.
 
+### In a post on X
+
+Seven of the games can also be played inside a post on X, alone and without the server. The rules are the same files, so a change to a game is in both. See [games-in-posts.md](games-in-posts.md).
+
 ## Achievements
 
 Four for each game, and two each for Big Bounce and Hush. They are under **Games** (category `games`, group `minigames`) and can be reached while the game is open to the player.

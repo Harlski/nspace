@@ -9,6 +9,10 @@
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {
+      "source": "/play.html",
+      "headers": [{ "key": "Content-Security-Policy", "value": "frame-ancestors 'self' https://x.com https://*.x.com https://twitter.com https://*.twitter.com" }]
+    },
+    {
       "source": "/addons/(.*)",
       "headers": [
         {
@@ -70,6 +74,10 @@
     {
       "source": "/docs/:path*",
       "destination": "https://api.nimiq.space/docs/:path*"
+    },
+    {
+      "source": "/play/:path*",
+      "destination": "https://api.nimiq.space/play/:path*"
     },
     {
       "source": "/llms.txt",

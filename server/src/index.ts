@@ -256,7 +256,7 @@ import { adminHeaderPageHtml } from "./adminHeaderPage.js";
 import { adminFeedbackPageHtml } from "./adminFeedbackPage.js";
 import { adminGamesPageHtml } from "./adminGamesPage.js";
 import { adminSoundPageHtml } from "./adminSoundPage.js";
-import { communityGameStates, flushPlaceStore, registerCommunityGameRoutes, serveAddonFiles } from "./communityGames/index.js";
+import { communityGameIsOn, communityGameStates, flushPlaceStore, registerCommunityGameRoutes, serveAddonFiles } from "./communityGames/index.js";
 import { SoundFeedbackStore } from "./sound/feedbackStore.js";
 import { registerSoundFeedbackRoutes } from "./sound/routes.js";
 import { registerForumRoutes } from "./forum/forumRoutes.js";
@@ -532,7 +532,8 @@ import {
 } from "./moderationStore.js";
 import { listMiningPayoutHeldWalletKeys } from "./payoutMiningGate.js";
 import { clientIpFromProxyRequest } from "./miningChallenge.js";
-import { arcadeOpen } from "./connected/access.js";
+import { arcadeForAnybody, arcadeOpen, hallGameInArcade } from "./connected/access.js";
+import { registerPostRoutes } from "./hall/postPages.js";
 import { ARCADE_ROOM_ID } from "./guests/arcadeRoom.js";
 import { isArcadeGuest } from "./guests/ids.js";
 import { forgetGuestLogin, GUESTS_MAX, GUESTS_PER_IP, registerGuestRoutes } from "./guests/sessions.js";
@@ -1852,6 +1853,8 @@ app.get("/advertise", (_req, res) => {
 });
 
 registerDocsRoutes(app);
+// Games in a post on X: whatever everybody can play in the Arcade.
+registerPostRoutes(app, resolvePublicBaseUrl(NODE_ENV), (game) => arcadeForAnybody() && (game === "big-bounce" ? communityGameIsOn(game) : hallGameInArcade(game)));
 
 app.get("/advertise/how-it-works", (_req, res) => {
   res.type("html").send(advertiseGuidePageHtml());

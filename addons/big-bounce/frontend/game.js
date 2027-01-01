@@ -810,8 +810,8 @@ function drawHints(g, view, seconds) {
     words(g, space.t("alone") + more, middle, view.top + (way.endless ? 68 : 26), 14, { weight: 600 });
     g.globalAlpha = 1;
   }
-  // On a low screen it would cover them, so it is beside them there.
-  const x = middle + (view.height < 440 ? 130 : 0);
+  // On a low screen it would cover them, so it is beside them there, and all of it in view.
+  const x = middle + (view.height < 440 ? Math.min(130, (view.right - view.left) / 2 - 68) : 0);
   const y = Math.min(view.bottom - 58, cam.row(-1) + 46);
   const knows = s.best.ever > (way.endless ? 1000 : 150);
   if (!knows && landed < (way.endless ? 4 : 3)) {

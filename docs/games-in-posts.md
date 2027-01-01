@@ -1,0 +1,73 @@
+# Games in a post on X
+
+Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game, and whoever presses it plays right there in the post: no title, no sign-in, no waiting. It is the same game as in the [Experience Hall](experience-hall.md), with the same rules, for everybody and without an account. [Big Bounce](addons/open-places.md) can do it as well.
+
+| Part | Where |
+|------|-------|
+| The links, and which games can do it | [`server/src/hall/postLink.ts`](../server/src/hall/postLink.ts), shared with the client |
+| The page that X reads | [`server/src/hall/postPages.ts`](../server/src/hall/postPages.ts) |
+| The page that is played | [`client/play.html`](../client/play.html), [`client/src/post/entry.ts`](../client/src/post/entry.ts) |
+| A game of the hall, and its run without a server | [`client/src/post/hall.ts`](../client/src/post/hall.ts), [`solo.ts`](../client/src/post/solo.ts), [`games.ts`](../client/src/post/games.ts) |
+| Big Bounce, and its cloth without a server | [`client/src/post/bounce.ts`](../client/src/post/bounce.ts), [`bounceSolo.ts`](../client/src/post/bounceSolo.ts) |
+| Sound, "How to play", how it looks | [`speaker.ts`](../client/src/post/speaker.ts), [`howTo.ts`](../client/src/post/howTo.ts), [`post.css`](../client/src/post/post.css) |
+| The pictures | `client/public/post-pictures/<game>.jpg` |
+| Tests | `server/test/postPages.test.ts`, `client/src/post/solo.test.ts`, `bounceSolo.test.ts` |
+
+## The addresses
+
+- **`/play/<game>`** is what people post. It is a new layout every time.
+- **`/play/<game>/<seed>-<points>`** is a challenge: the same layout as somebody else had, with their points to beat. **Challenge** at the end of a run makes one. For Big Bounce the points are tenths of a meter, and a challenge in the way to play without an end has `-infinite` behind it. Such points can have hundreds of digits, so the link has the first three: `k3v9x2a-320e15-infinite`.
+- **`/play.html?<game>`** and **`/play.html?<game>/<seed>-<points>`** are what X loads into the post. Nobody has to know them.
+
+The first two come from the game server, because X reads a page without running its scripts. People who open such a link are sent on to the page that is played. `play.html` is a file of the client, so a post needs the game server only when X reads the link, never while somebody plays.
+
+Slide, Hidden Path, Crossfire, The Long Run, The Vault, Paint Rush, Blend In and Big Bounce can be in a post. Color Call is played on the floor of a room, so it cannot.
+
+## Which games are open
+
+There is no switch of its own. A game has a page when everybody can play it without an account: **Guests** and the **Experience Hall** are on for everyone, and the game is as well. For Big Bounce it is **Guests**, and **Everyone** in Admin → Community → Games. Otherwise `/play/<game>` leads to the front page.
+
+Switching a game off only stops new links from being read. X keeps what it has read for a link, and `play.html` is a plain file, so a post that is already out goes on working.
+
+## What X needs
+
+1. The page of the link says `twitter:card` = `player`, with `twitter:player` (an `https` address), its width and height, and `twitter:image`.
+2. The page that is loaded allows it in a **header**: `Content-Security-Policy: frame-ancestors … https://x.com https://*.x.com …`. In a `<meta>` it does not count. The header is in three places that have to be the same, and a test compares them: `postPages.ts`, `vercel.json` and `client/vercel.json`. Only `/play.html` has it.
+
+X puts the page into a frame with `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox`. So there are no forms and no dialogs of the browser, and a link has to open a new tab.
+
+**This is not documented by X any more, and can change any day.** As other developers reported it in October and November 2026: on a computer the game is played inside the post. In the app on a phone, pressing it opens the page in a window of its own inside the app. Articles on X do not show it. A report from December 2025 did not see it work inside the post at all.
+
+## What makes it feel like a part of the post
+
+- The picture of the post stays until the first frame of the game, then it fades into it. About 390 kB are loaded in all.
+- The game stands still until the first press, and that press is already the first move. Hidden Path and Blend In begin with watching, so there the first press only starts them.
+- What to do is said in one line that goes with the first press. The keys are only mentioned after a click, because a browser does not give them to a frame earlier.
+- Scrolled away, in another tab or after a click beside it, the game stops and waits. Slide has no clock, so it never stops.
+- Sound begins with the first press, and one button turns it off.
+- At the end: **Again** begins at once, **Challenge** opens a post on X with the link, **Nimiq Space** opens the front page, where everybody can play as a guest.
+
+## Big Bounce
+
+It is the game of `addons/`, in the same closed frame as in Space. Where the server would be, `bounceSolo.ts` has the cloth of the server with one player on it, and answers the frame.
+
+- It begins at once and in **Standard**, without the question how they want to play. The button for the other way to play is where it always is.
+- They bounce by themselves until they hold for the first time, because there is nothing to lose down there.
+- A fall begins the next run in less than a second, so there is no end. **Nimiq Space** and **Challenge** are in view at the beginning of a run instead, from ten meters on, and go when they fly high.
+- The height to beat hangs in the sky, with a face beside it, as the marks of others do in Space.
+- Scrolled away they rest, which ends the run, and they bounce again when somebody looks. After a press beside the post it goes on without sound.
+- Nobody else is there. Others, and the best of today, would need a connection from every post.
+
+## What it does not do
+
+- **Nothing is kept or sent.** No account, no connection, no cookie, no storage, no counting. We do not know how often a game is played in a post.
+- **Nothing counts.** A run is played in the browser alone, and nobody checks it. It is on no leaderboard, earns nothing and is not a run of a Daily Challenge: its layouts begin with `post:`, so none of them is ever one of a day. The points in a challenge are only what the link says.
+
+## Adding a game
+
+A new game of the hall with a world of its own needs an entry in `HALL_POST_GAMES` and in `games.ts`, and a picture: square, 1000 pixels, a moment of the game with its title at the top and nothing important in the middle, because X puts its play button there. `server/test/postPages.test.ts` says what is missing.
+
+## Trying it
+
+- **Here:** run the game server and the client as usual, set Guests, the hall and the game to Everyone, and open `/play/slide`. To see it in a frame, put `/play.html?slide` into an `<iframe>` with the sandbox above on a page of the same address.
+- **On X:** only with the real address, after a release. Post the link in a regular post from any account. X keeps what it read for a link, so after a change use `https://nimiq.space/play/slide?v=2`.

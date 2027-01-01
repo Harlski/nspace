@@ -48,6 +48,18 @@ export class Faces {
   }
 }
 
+const FACE_PX = 160;
+/** The picture of a player in pixels, which is all that a game gets of them. */
+export async function faceBitmap(url: string): Promise<ImageBitmap> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = FACE_PX;
+  canvas.getContext("2d")!.drawImage(img, 0, 0, FACE_PX, FACE_PX);
+  return createImageBitmap(canvas);
+}
+
 const framePeople = (people: PlaceState["people"], faces: Faces) => people.map(({ ref, name, here, points, address }) => ({ ref, name, here, points, face: faces.of(address) }));
 const frameModes = (modes: PlaceMode[], faces: Faces) =>
   modes.map(({ people, best, ...m }) => ({
