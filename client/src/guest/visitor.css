@@ -104,6 +104,14 @@ html:is(.nspace-window-open, .nspace-player-drawer-open) .letterbox:has(.hud--vi
   color: #eef1ff;
 }
 
+.visitor__screen {
+  left: calc(env(safe-area-inset-left, 0px) + var(--visitor-gap) + 124px);
+}
+
+.visitor__screen[hidden] {
+  display: none;
+}
+
 .visitor__sound svg {
   width: 26px;
   height: 26px;

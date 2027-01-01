@@ -1853,8 +1853,8 @@ app.get("/advertise", (_req, res) => {
 });
 
 registerDocsRoutes(app);
-// Games in a post on X: whatever everybody can play in the Arcade.
-registerPostRoutes(app, resolvePublicBaseUrl(NODE_ENV), (game) => arcadeForAnybody() && (game === "big-bounce" ? communityGameIsOn(game) : hallGameInArcade(game)));
+// In a post on X: whatever everybody can play in the Arcade, and the Arcade.
+registerPostRoutes(app, resolvePublicBaseUrl(NODE_ENV), (place) => arcadeForAnybody() && (place === "arcade" ? arcadeHasGames() : place === "big-bounce" ? communityGameIsOn(place) : hallGameInArcade(place)));
 
 app.get("/advertise/how-it-works", (_req, res) => {
   res.type("html").send(advertiseGuidePageHtml());

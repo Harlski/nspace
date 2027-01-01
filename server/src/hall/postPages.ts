@@ -5,7 +5,7 @@
 import type { Express } from "express";
 import { createTranslator } from "@nspace/i18n/all";
 import { heightText } from "../communityGames/heights.js";
-import { isPostGame, playerPath, postPath, readDare, type Dare, type PostGameId } from "./postLink.js";
+import { isPostGame, playerPath, POST_ARCADE, postPath, readDare, type Dare, type PostPlaceId } from "./postLink.js";
 
 /** Only X may put the game into a page of its own. `frame-ancestors` counts in a header alone. The same is in both `vercel.json`. */
 export const POST_FRAME_CSP = "frame-ancestors 'self' https://x.com https://*.x.com https://twitter.com https://*.twitter.com";
@@ -15,15 +15,22 @@ const HANDLE = "@nimiqspace";
 /** The page is in English. The games of the hall have their texts with us, this one brings its own. */
 const BOUNCE = { name: "Big Bounce", about: "Hold to turn, and let go to land on your feet. The better you land, the higher you fly." };
 
+const ARCADE = { name: "Nimiq Space X Arcade", about: "Walk around with everybody who is here, and jump into a game. Right in this post." };
+
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function postPageHtml(site: string, game: PostGameId, dare: Dare | null): string {
+/** What it is called, and what it is about without the part for games with others. */
+function named(game: PostPlaceId): { name: string; about: string } {
+  if (game === POST_ARCADE) return ARCADE;
+  if (game === "big-bounce") return BOUNCE;
   const { t } = createTranslator("en");
-  const bounces = game === "big-bounce";
-  const name = bounces ? BOUNCE.name : t(`hall.game.${game}`);
-  const title = dare ? `${name}: ${t("post.toBeat", { points: bounces ? heightText(dare.points, "en", t("games.lightYears")) : dare.points.toLocaleString("en") })}` : name;
-  // What it is about, without the part for games with others.
-  const about = bounces ? BOUNCE.about : t(game === "blend-in" ? "hall.how.blend-in.1" : `hall.about.${game}`);
+  return { name: t(`hall.game.${game}`), about: t(game === "blend-in" ? "hall.how.blend-in.1" : `hall.about.${game}`) };
+}
+
+export function postPageHtml(site: string, game: PostPlaceId, dare: Dare | null): string {
+  const { t } = createTranslator("en");
+  const { name, about } = named(game);
+  const title = dare ? `${name}: ${t("post.toBeat", { points: game === "big-bounce" ? heightText(dare.points, "en", t("games.lightYears")) : dare.points.toLocaleString("en") })}` : name;
   const player = `${site}${playerPath(game, dare)}`;
   const picture = `${site}/post-pictures/${game}.jpg`;
   const meta = (kind: "name" | "property", entries: Record<string, string | number>): string =>
@@ -57,16 +64,16 @@ ${meta("property", { "og:type": "website", "og:site_name": "Nimiq Space", "og:ti
 `;
 }
 
-/** `open`: everybody can play it without an account, so it can have a banner in the Arcade. */
-export function registerPostRoutes(app: Express, site: string, open: (game: PostGameId) => boolean): void {
+/** `open`: everybody can play it without an account, so it can have a banner in the Arcade. The Arcade itself: there is such a game. */
+export function registerPostRoutes(app: Express, site: string, open: (game: PostPlaceId) => boolean): void {
   app.use("/play.html", (_req, res, next) => {
     res.set("Content-Security-Policy", POST_FRAME_CSP);
     next();
   });
   app.get("/play/:game/:dare?", (req, res) => {
     const { game, dare: code } = req.params as { game: string; dare?: string };
-    if (!isPostGame(game) || !open(game)) return void res.set("Cache-Control", "no-store").redirect(302, "/");
-    const dare = readDare(game, code);
+    if (!(isPostGame(game) || game === POST_ARCADE) || !open(game)) return void res.set("Cache-Control", "no-store").redirect(302, "/");
+    const dare = game === POST_ARCADE ? null : readDare(game, code);
     if (code !== undefined && !dare) return void res.redirect(302, postPath(game));
     res.set("Cache-Control", "public, max-age=300").type("html").send(postPageHtml(site, game, dare));
   });

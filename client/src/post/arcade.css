@@ -1,0 +1,45 @@
+/* The Arcade inside a post on X (`arcade.ts`). The room has all of it, and as little as possible lies over it. */
+html.nspace-in-post, html.nspace-in-post body { height: 100%; margin: 0; overflow: hidden; }
+.nspace-in-post .game-frame { background: none; }
+.nspace-in-post .letterbox { border-radius: 0; box-shadow: none; }
+
+/* Over the way into the game as well, which has a layer of its own (`ui/enterCurtain.ts`). */
+.nspace-in-post #post-cover { z-index: 10070; }
+
+/* The card: who they are, and Play beside it. */
+.nspace-in-post .main-menu.front { padding: 14px; }
+.nspace-in-post .front__content { width: min(430px, 100%); }
+.nspace-in-post .front__title { justify-content: center; font-size: clamp(1rem, 6vw, 1.5rem); line-height: 1.05; }
+.front__arcade { flex-basis: 100%; color: #ffc45c; font-size: 2.1em; letter-spacing: 0.02em; white-space: nowrap; }
+.nspace-in-post .front__card { grid-template-columns: 1fr auto; align-items: center; gap: 10px 14px; padding: 12px 14px; }
+.nspace-in-post .front__card > :is(.main-menu__notice, .front__terms) { grid-column: 1 / -1; }
+.nspace-in-post .front__you { min-width: 0; }
+.nspace-in-post .front__face { width: 52px; height: 52px; }
+.nspace-in-post .front__name { font-size: 1.1rem; white-space: nowrap; }
+.nspace-in-post .front__play { min-width: 128px; min-height: 50px; padding-inline: 26px; }
+.nspace-in-post .front__terms { font-size: 0.75rem; line-height: 1.35; }
+.nspace-in-post .front--nobody .front__card { grid-template-columns: 1fr 1fr; }
+.front--nobody :is(.front__you, .front__terms) { display: none; }
+.front__meanwhile { display: grid; place-items: center; text-decoration: none; }
+/* A narrow post, as in the browser of a phone. */
+@media (max-width: 400px) and (max-height: 480px) {
+  .nspace-in-post .main-menu.front { padding: 8px; }
+  .nspace-in-post .front__card { gap: 6px 10px; padding: 8px 10px; }
+  .nspace-in-post .front__lead { display: none; }
+  .nspace-in-post .front__face { width: 38px; height: 38px; }
+  .nspace-in-post .front__you { gap: 8px; }
+  .nspace-in-post .front__name { font-size: 0.95rem; }
+  .nspace-in-post .front__play { min-width: 0; min-height: 44px; padding-inline: 20px; font-size: 1.1rem; }
+  .nspace-in-post .front__terms { font-size: 0.68rem; }
+}
+
+/* The way out is there, but it is not what they came for. */
+.nspace-in-post .visitor__signin { min-height: 40px; padding-inline: 16px; background: rgba(16, 20, 44, 0.88); color: #eef1ff; font-size: 14px; }
+.nspace-in-post .visitor__signin::after { content: "\2197"; margin-left: 6px; font-weight: 700; }
+.nspace-in-post .visitor__online { height: 40px; }
+.nspace-in-post .guest-signin a.gw__btn { display: grid; place-items: center; text-decoration: none; }
+.nspace-in-post .visitor__emojis { grid-template-columns: repeat(7, minmax(0, 46px)); max-width: calc(100% - 2 * var(--visitor-gap)); box-sizing: border-box; }
+@media (max-height: 480px) and (orientation: landscape) {
+  .nspace-in-post .front__face { width: 40px; height: 40px; }
+  .nspace-in-post .front__play { min-width: 0; padding-inline: 20px; }
+}

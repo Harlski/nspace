@@ -326,6 +326,7 @@ import { copyOf, keepRoom } from "./guest/stay.js";
 import { mountVisitorHud, type VisitorHud } from "./guest/hud.js";
 import { ARCADE_ROOM_ID, forgetGuest, isArcadeGuest, isArcadeRoom, savedGuest } from "./guest/session.js";
 import { createSignIn, type Account } from "./guest/signIn.js";
+import { inPost, onAway } from "./post/inPost.js";
 import type { EnterCurtain } from "./ui/enterCurtain.js";
 import { rememberAccountName } from "./auth/accountNames.js";
 import { viewAcrossWindow, type LoginScene } from "./ui/loginScene.js";
@@ -638,6 +639,8 @@ function isPixelRoomId(roomId: string): boolean {
   return normalizeRoomId(roomId) === PIXEL_ROOM_ID;
 }
 
+/** In a post on X: whoever has not looked at it for so long gives up their place. They are back in it once they look again. */
+const POST_AWAY_MS = 45_000;
 /** As long as in `style.css` (`letterbox--here`), delay and all. */
 const HUD_ARRIVES_MS = 1200;
 
@@ -3044,7 +3047,7 @@ export function startGame(
   };
   const signIn = createSignIn(hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, enterWithAccount);
   const visitor: VisitorHud | null = arcadeGuest
-    ? mountVisitorHud({ hud: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, say: (emoji) => say(emoji), signIn: () => signIn.open() })
+    ? mountVisitorHud({ hud: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, say: (emoji) => say(emoji), signIn: () => (inPost() ? void window.open("/", "_blank", "noopener") : signIn.open()) })
     : null;
   const gateway = new Gateway(game, { says: () => t("guest.gateway"), here: () => hud.triggerPortalEnter() });
   const crowdNames = mountCrowdNames(game);
@@ -3393,7 +3396,8 @@ export function startGame(
     openSaleDisplayBuy(wire);
   });
 
-  const uninstallShell = installInputShell(hudRoot, { overlayBack });
+  // In a post the way back belongs to the page of X.
+  const uninstallShell = installInputShell(hudRoot, inPost() ? {} : { overlayBack });
 
   const isCoarsePointer =
     typeof window !== "undefined" &&
@@ -4040,6 +4044,7 @@ export function startGame(
     voxelTextEditor.dispose();
     persistLastSessionRoomHint();
     visitor?.dispose();
+    stopAway?.();
     signIn.close();
     roomMinimap.dispose();
     wilds.dispose();
@@ -4060,6 +4065,15 @@ export function startGame(
     hud.destroy();
     return scene;
   }
+
+  const stopAway = inPost()
+    ? onAway(POST_AWAY_MS, () => {
+        if (disposed) return;
+        disposed = true;
+        cleanupResources();
+        void openFront();
+      })
+    : null;
 
   function disposeToMenu(notice?: string): void {
     if (disposed) return;
@@ -6444,7 +6458,7 @@ export function startGame(
       if (arcadeGuest && beforeGateway) signIn.open({ through: true });
       beforeGateway = false;
       hud.setPortalEnterLabel(
-        arcadeGuest ? t("guest.signIn") : portalLabel({
+        arcadeGuest ? t(inPost() ? "guest.gateway" : "guest.signIn") : portalLabel({
           hereRoomId: game.getRoomId(),
           targetRoomId: standingDoor.targetRoomId,
           rooms: knownRooms,

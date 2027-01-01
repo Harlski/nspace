@@ -24,6 +24,8 @@ import type { LoginScene } from "./ui/loginScene.js";
 import { isNimiqPayMiniApp } from "./auth/nimiq.js";
 import { mountMainMenu } from "./ui/mainMenu.js";
 import { gameLinkAsked } from "./invite/gameLink.js";
+import { coverUntilThere } from "./post/cover.js";
+import { inPost, seen } from "./post/inPost.js";
 import { enableMobileBrowserPlayLayout } from "./ui/mobileBrowserPlay.js";
 import {
   defaultForceUnfreezeExtras,
@@ -120,6 +122,7 @@ const invited = (): string | undefined => (gameLinkAsked() ? t("hall.link.front"
  * time, and nothing at all after that. Whoever has an account here gets the login card.
  */
 export async function openFront(notice?: string): Promise<void> {
+  if (inPost()) return openPostFront(notice);
   if (!guestsCouldCome() || (listCachedSessions().length > 0 && !wantsGuest())) return openMainMenu(notice);
   const mine = ++front;
   if (!document.querySelector("#app .main-menu")) showBackdrop();
@@ -141,7 +144,32 @@ export async function openFront(notice?: string): Promise<void> {
   openGuestFront(you, notice);
 }
 
-function openGuestFront(you: Guest, notice?: string): void {
+/** In a post on X there is only the Arcade. An account, and everything else, is on the page itself. */
+async function openPostFront(notice?: string): Promise<void> {
+  const mine = ++front;
+  if (!document.querySelector("#app .main-menu")) {
+    showBackdrop();
+    coverUntilThere();
+  }
+  loadGame().catch(() => {});
+  // They may have scrolled on. A place in the Arcade is for somebody who looks at it.
+  const [status] = await Promise.all([askGuestStatus(), seen()]);
+  if (mine !== front) return;
+  const known = savedGuest();
+  const you = known ?? status.you;
+  if (!status.open || status.full || !you) return openGuestFront(null, t(status.full ? "post.full" : "post.closed"));
+  if (notice === undefined && known && knowsTerms(known)) {
+    try {
+      return await enterAsGuest(known);
+    } catch (e) {
+      notice = e instanceof Error ? e.message : undefined;
+    }
+  }
+  openGuestFront(you, notice);
+}
+
+/** `you`: nobody while there is no place for them. */
+function openGuestFront(you: Guest | null, notice?: string): void {
   const app = document.getElementById("app");
   if (!app) return;
   front++;
@@ -153,7 +181,8 @@ function openGuestFront(you: Guest, notice?: string): void {
     app,
     you,
     notice: notice || invited(),
-    onPlay: () => enterAsGuest(you),
+    // Without a place: it may be different by now.
+    onPlay: () => (you ? enterAsGuest(you) : openFront()),
     onSignIn: () => openMainMenu(),
   });
   setRefreshPlace("menu", { engaged: notice !== undefined });
@@ -177,6 +206,7 @@ async function enterAsGuest(as: Guest): Promise<void> {
 }
 
 export function openMainMenu(notice?: string): void {
+  if (inPost()) return void openPostFront(notice ?? "");
   unlockScreenOrientation();
   enableMobileBrowserPlayLayout();
   syncPayTouchDebug(lobbyTouchDebugHooks);

@@ -4,12 +4,12 @@ import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 import express from "express";
 import { HALL_GAMES } from "../src/hall/catalog.js";
-import { POST_GAMES, dareCode, isPostGame, playerPath, postPath, postSeed, readDare, readPlayer, type PostGameId } from "../src/hall/postLink.js";
+import { POST_GAMES, dareCode, isPostGame, playerPath, postPath, postSeed, readDare, readPlayer, type PostPlaceId } from "../src/hall/postLink.js";
 import { POST_FRAME_CSP, postPageHtml, registerPostRoutes } from "../src/hall/postPages.js";
 
 const SITE = "https://nimiq.space";
 const root = new URL("../../", import.meta.url);
-let closed = new Set<PostGameId>();
+let closed = new Set<PostPlaceId>();
 const app = express();
 registerPostRoutes(app, SITE, (g) => !closed.has(g));
 app.get("/play.html", (_req, res) => void res.type("html").send("the game"));
@@ -47,6 +47,22 @@ test("a challenge keeps its layout and its points all the way into the post", as
   assert.match(metaOf(html, "twitter:title")!, /1,240/);
   assert.equal(readPlayer("?color-call"), null);
   assert.equal(readPlayer(""), null);
+});
+
+test("the Arcade can be in a post as well, and never with points to beat", async () => {
+  const res = await get("/play/arcade");
+  const html = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(metaOf(html, "twitter:player"), `${SITE}/play.html?arcade`);
+  assert.equal(metaOf(html, "twitter:title"), "Nimiq Space X Arcade");
+  assert.ok(existsSync(new URL("client/public/post-pictures/arcade.jpg", root)));
+  for (const s of ["?arcade", "?arcade=&autoplay=1"]) assert.deepEqual(readPlayer(s), { game: "arcade" });
+  const dared = await get("/play/arcade/3uilq3u-137");
+  assert.deepEqual([dared.status, dared.headers.get("location")], [302, "/play/arcade"]);
+  closed = new Set(["arcade"]);
+  assert.equal((await get("/play/arcade")).headers.get("location"), "/");
+  assert.equal((await get("/play/slide")).status, 200);
+  closed = new Set();
 });
 
 test("whatever X does to the address, the game is still in it", () => {

@@ -1,6 +1,6 @@
 # Games in a post on X
 
-Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game, and whoever presses it plays right there in the post: no title, no sign-in, no waiting. It is the same game as in the [Experience Hall](experience-hall.md), with the same rules, for everybody and without an account. [Big Bounce](addons/open-places.md) can do it as well.
+Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game, and whoever presses it plays right there in the post: no title, no sign-in, no waiting. It is the same game as in the [Experience Hall](experience-hall.md), with the same rules, for everybody and without an account. [Big Bounce](addons/open-places.md) can do it as well. And `https://nimiq.space/play/arcade` is a whole room in a post, [with everybody who is in it](#nimiq-space-x-arcade).
 
 | Part | Where |
 |------|-------|
@@ -10,22 +10,24 @@ Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game
 | A game of the hall, and its run without a server | [`client/src/post/hall.ts`](../client/src/post/hall.ts), [`solo.ts`](../client/src/post/solo.ts), [`games.ts`](../client/src/post/games.ts) |
 | Big Bounce, and its cloth without a server | [`client/src/post/bounce.ts`](../client/src/post/bounce.ts), [`bounceSolo.ts`](../client/src/post/bounceSolo.ts) |
 | Sound, "How to play", how it looks | [`speaker.ts`](../client/src/post/speaker.ts), [`howTo.ts`](../client/src/post/howTo.ts), [`post.css`](../client/src/post/post.css) |
+| The Arcade | [`arcade.ts`](../client/src/post/arcade.ts), [`arcade.css`](../client/src/post/arcade.css), [`cover.ts`](../client/src/post/cover.ts), and [`inPost.ts`](../client/src/post/inPost.ts), which the rest of the game asks |
 | The pictures | `client/public/post-pictures/<game>.jpg` |
-| Tests | `server/test/postPages.test.ts`, `client/src/post/solo.test.ts`, `bounceSolo.test.ts` |
+| Tests | `server/test/postPages.test.ts`, `client/src/post/solo.test.ts`, `bounceSolo.test.ts`, `inPost.test.ts` |
 
 ## The addresses
 
 - **`/play/<game>`** is what people post. It is a new layout every time.
 - **`/play/<game>/<seed>-<points>`** is a challenge: the same layout as somebody else had, with their points to beat. **Challenge** at the end of a run makes one. For Big Bounce the points are tenths of a meter, and a challenge in the way to play without an end has `-infinite` behind it. Such points can have hundreds of digits, so the link has the first three: `k3v9x2a-320e15-infinite`.
+- **`/play/arcade`** is the Arcade.
 - **`/play.html?<game>`** and **`/play.html?<game>.<seed>-<points>`** are what X loads into the post. Nobody has to know them. X writes the part after the `?` anew and adds to it, so only characters that stay as they are may be in it. Until 0.18.4 there was a `/` in place of the dot, which came back as `%2F`; the page still reads that, because X keeps what it has read for a link.
 
-The first two come from the game server, because X reads a page without running its scripts. People who open such a link are sent on to the page that is played. `play.html` is a file of the client, so a post needs the game server only when X reads the link, never while somebody plays.
+The first three come from the game server, because X reads a page without running its scripts. People who open such a link are sent on to the page that is played. `play.html` is a file of the client, so a post with a game needs the game server only when X reads the link, never while somebody plays. The Arcade needs it all the time.
 
 Slide, Hidden Path, Crossfire, The Long Run, The Vault, Paint Rush, Blend In and Big Bounce can be in a post. Color Call is played on the floor of a room, so it cannot.
 
 ## Which games are open
 
-There is no switch of its own. A game has a page when everybody can play it without an account: **Guests** and the **Experience Hall** are on for everyone, and the game is as well. For Big Bounce it is **Guests**, and **Everyone** in Admin → Community → Games. Otherwise `/play/<game>` leads to the front page.
+There is no switch of its own. A game has a page when everybody can play it without an account: **Guests** and the **Experience Hall** are on for everyone, and the game is as well. For Big Bounce it is **Guests**, and **Everyone** in Admin → Community → Games. Otherwise `/play/<game>` leads to the front page. The Arcade has a page while **Guests** is on for everyone and there is a game to play.
 
 Switching a game off only stops new links from being read. X keeps what it has read for a link, and `play.html` is a plain file, so a post that is already out goes on working.
 
@@ -63,7 +65,25 @@ It is the game of `addons/`, in the same closed frame as in Space. Where the ser
 - Scrolled away they rest, which ends the run, and they bounce again when somebody looks. After a press beside the post it goes on without sound.
 - Nobody else is there. Others, and the best of today, would need a connection from every post.
 
+## Nimiq Space X Arcade
+
+The Arcade in a post is not a copy. It is the [Arcade for guests](guests.md#the-arcade) with its connection to the game server, so people from any post and from nimiq.space stand in the same room, see each other walk, wave and say emojis, and jump into the games from there. The connection goes from the browser straight to our server. X only shows the page.
+
+It is the same client. Only what does not belong in a post is different, and asks `inPost()`:
+
+- **The room has all of the window.** There are no bars beside it, whatever shape the window has (`layoutLetterbox` in `ui/hud.ts`).
+- **The picture of the post** lies over it until the room is there (`cover.ts`). About 1.1 MB are loaded until somebody can press Play, and 1.8 MB until they see the room, without the music.
+- **The card** has who they are, **Play**, and what they agree to. A guest is recorded, here as on the front page, so nobody is in the room before that press. Whoever has agreed once is in without the card, as far as their browser keeps anything for a page inside X.
+- **Full screen:** a button beside the sound. X allows it (`allow="fullscreen"`), a browser only after a press, and where it cannot be done there is no button (`document.fullscreenEnabled`, so not in Safari on an iPhone). Nothing takes the whole screen by itself.
+- **The wheel** scrolls the page of X. With Ctrl it zooms, and always on the full screen.
+- **The back button** belongs to X: the game adds nothing to the history.
+- **Nobody signs in from in there.** Somebody inside another page cannot see whom they give their login to. The button at the top, the gateway and everything that takes an account lead to nimiq.space in a tab of its own.
+- **Whoever scrolls it away** or goes to another tab gives up their place after 45 seconds, as there are only so many ([`GUESTS_MAX`](guests.md#limits), for posts and the website together). When they look at it again they are back in, on their own.
+- **When it is full or does not answer,** the card says so, with **Try again** and Big Bounce, which needs no place.
+
 ## What it does not do
+
+This is about the games on their own. In the Arcade it is as in [guests.md](guests.md).
 
 - **Nothing is kept or sent.** No account, no connection, no cookie, no storage, no counting. We do not know how often a game is played in a post.
 - **Nothing counts.** A run is played in the browser alone, and nobody checks it. It is on no leaderboard, earns nothing and is not a run of a Daily Challenge: its layouts begin with `post:`, so none of them is ever one of a day. The points in a challenge are only what the link says.
@@ -75,5 +95,5 @@ A new game of the hall with a world of its own needs an entry in `HALL_POST_GAME
 ## Trying it
 
 - **Here:** run the game server and the client as usual, set Guests, the hall and the game to Everyone, and open `/play/slide`. To see it in a frame, put `/play.html?slide` into an `<iframe>` with the sandbox above on a page of the same address.
-- **Never load all of Space in there.** When `play.html` cannot read its address it leads to the front page, but inside a post it only shows a link.
+- **Never load the front page in there.** It has bars beside the room, and it offers to sign in. When `play.html` cannot read its address it leads there, but inside a post it only shows a link.
 - **On X:** only with the real address, after a release. Post the link in a regular post from any account. X keeps what it read for a link, so after a change use `https://nimiq.space/play/slide?v=2`.

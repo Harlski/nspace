@@ -2,7 +2,7 @@
 
 Somebody who opens nimiq.space for the first time is one button away from playing. They get a picture and a name, press **Play**, and stand in the **Arcade**: a room with a banner for every game that is open. They walk up to one, or press it, and jump in. At the top of the Arcade is a gateway to the rest of Nimiq Space, and that takes an account.
 
-The games they can play can also be played [in a post on X](games-in-posts.md), without even coming here.
+The games they can play can also be played [in a post on X](games-in-posts.md), without even coming here, and so can [the Arcade itself](games-in-posts.md#nimiq-space-x-arcade): people in a post stand in the same room as people on the website.
 
 Guests of a **Play Space** (`/join/…`) are something else and work as before. They come by a link and stay in the room they were invited to. In code, `isArcadeGuest` is only true for guests of the Arcade.
 

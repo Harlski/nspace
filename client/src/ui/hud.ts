@@ -128,6 +128,7 @@ import { createPanelIntent } from "./panelIntent.js";
 import { quietRefresh } from "./quietRefresh.js";
 import { createOnlinePlayersMenu } from "./onlinePlayersMenu.js";
 import type { OnlinePlayerWire } from "../net/ws.js";
+import { inPost } from "../post/inPost.js";
 import { answerLimit } from "../net/answerLimit.js";
 import { createObjectPrefabAuthoringUi, type ObjectPrefabAuthoringUi } from "./objectPrefabAuthoring.js";
 import { createPrefabDockPickerUi } from "./prefabDockPicker.js";
@@ -17055,7 +17056,7 @@ function layoutLetterbox(
   const fw = frame.clientWidth;
   const fh = frame.clientHeight;
   if (!fw || !fh) return;
-  if (fillViewport || payMode === "portrait") {
+  if (fillViewport || payMode === "portrait" || inPost()) {
     letter.style.width = `${fw}px`;
     letter.style.height = `${fh}px`;
     return;

@@ -75,6 +75,7 @@ Inventory of major areas as implemented in the repo. Use checkboxes for tracking
 - [x] Whoever invites to a game of the Experience Hall can **let guests in**. Guests only see those games, and for everybody else they stand apart under **With guests**. Guests never invite, and are on no leaderboard. Their best results stay in their browser.
 - [x] Terms and Privacy Policy cover guests. They agree before anything is recorded, and the version is in the log of each visit.
 - [x] **Games in a post on X** ([games-in-posts.md](games-in-posts.md)): a link such as `/play/slide` shows a picture on X, and pressing it plays the game in the post, without an account. Seven games of the Experience Hall and Big Bounce, each while guests can play it. At the end, a challenge with the same layout and the points to beat. Nothing is recorded or counted.
+- [x] **Nimiq Space X Arcade** ([games-in-posts.md](games-in-posts.md#nimiq-space-x-arcade)): `/play/arcade` is the Arcade inside a post on X, with everybody who is in it. It fills the window, has a button for the full screen, and lets go of the place of whoever scrolls on.
 
 ## Rooms and travel
 

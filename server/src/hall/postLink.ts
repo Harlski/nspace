@@ -13,6 +13,9 @@ export type HallPostGameId = (typeof HALL_POST_GAMES)[number];
 export const POST_GAMES = [...HALL_POST_GAMES, "big-bounce"] as const;
 export type PostGameId = (typeof POST_GAMES)[number];
 export const isPostGame = (id: unknown): id is PostGameId => POST_GAMES.some((g) => g === id);
+/** Not a game but the room in front of them, with everybody who is in it right now (`client/src/post/arcade.ts`). */
+export const POST_ARCADE = "arcade";
+export type PostPlaceId = PostGameId | typeof POST_ARCADE;
 
 /** `infinite`: the way to play Big Bounce that has no end, and neither have its points. */
 export type Dare = { seed: string; points: number; infinite?: true };
@@ -30,16 +33,17 @@ export function readDare(game: PostGameId, code: unknown): Dare | null {
   const points = Number(m[2]! + (m[3] ?? ""));
   return Number.isFinite(points) ? { seed: m[1]!, points, ...(m[4] ? { infinite: true as const } : {}) } : null;
 }
-export const postPath = (game: PostGameId, dare?: Dare | null): string => `/play/${game}${dare ? `/${dareCode(dare)}` : ""}`;
+export const postPath = (game: PostPlaceId, dare?: Dare | null): string => `/play/${game}${dare ? `/${dareCode(dare)}` : ""}`;
 /**
  * What is loaded into the post. X writes the part after the "?" anew and adds to it: `a/b` comes back as
  * `a%2Fb=&autoplay=1`. So there are only characters in it that stay as they are.
  */
-export const playerPath = (game: PostGameId, dare?: Dare | null): string => `/play.html?${game}${dare ? `.${dareCode(dare)}` : ""}`;
-export function readPlayer(search: string): { game: PostGameId; dare: Dare | null } | null {
+export const playerPath = (game: PostPlaceId, dare?: Dare | null): string => `/play.html?${game}${dare ? `.${dareCode(dare)}` : ""}`;
+export function readPlayer(search: string): { game: PostGameId; dare: Dare | null } | { game: typeof POST_ARCADE } | null {
   for (const key of new URLSearchParams(search).keys()) {
     // X keeps what it has read for a link, and until 0.18.4 that had a "/" in place of the dot.
     const [game, code] = key.split(/[./]|%2F/i);
+    if (game === POST_ARCADE) return { game };
     if (isPostGame(game)) return { game, dare: readDare(game, code) };
   }
   return null;

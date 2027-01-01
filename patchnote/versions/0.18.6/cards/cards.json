@@ -1,0 +1,30 @@
+{
+  "date": "2027-01-01",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.18.6",
+      "line": ""
+    },
+    {
+      "file": "x-arcade.webp",
+      "title": "X Arcade",
+      "line": "A room inside a post on X"
+    },
+    {
+      "file": "full-screen.webp",
+      "title": "Full screen",
+      "line": "One button, and it is big"
+    },
+    {
+      "file": "games-in-a-post.webp",
+      "title": "Games in a post",
+      "line": "Press the picture and play"
+    },
+    {
+      "file": "challenge.webp",
+      "title": "Challenge",
+      "line": "Your score, for others to beat"
+    }
+  ]
+}

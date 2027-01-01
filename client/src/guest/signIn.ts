@@ -10,6 +10,7 @@ import { runQrPayLoginDesktop } from "../auth/qrPayLoginDesktop.js";
 import { isTokenExpired, listCachedSessions, saveCachedSession } from "../auth/session.js";
 import { runUsernamePromptGate } from "../auth/usernamePromptGate.js";
 import { identiconDataUrl } from "../game/identiconDataUrl.js";
+import { inPost } from "../post/inPost.js";
 import { TERMS_PRIVACY_DOCS_VERSION } from "../termsPrivacyVersion.js";
 import { hudBarIcon } from "../ui/hudBarIcons.js";
 import { windowClosed, windowOpened } from "../ui/oneWindow.js";
@@ -57,6 +58,13 @@ export function createSignIn(parent: HTMLElement, into: (account: Account, throu
     const say = (text: string): void => {
       says.textContent = text;
     };
+    if (inPost()) {
+      // Never from inside another page: there they could not see whom they give it to.
+      it.body.append(list);
+      it.foot.append(Object.assign(document.createElement("a"), { className: "gw__btn gw__btn--primary", href: "/", target: "_blank", rel: "noopener", textContent: t("post.open") }));
+      it.root.hidden = false;
+      return;
+    }
     say(t("guest.signIn.new"));
     const known = listCachedSessions().filter((s) => !isTokenExpired(s.token)).slice(0, KNOWN_MAX);
     it.body.append(list, ...known.map((s) => account(s.address, () => run(say, async () => ({ token: s.token, address: s.address, nimiqPay: s.nimiqPay })))), says);

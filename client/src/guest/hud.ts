@@ -5,8 +5,10 @@
  */
 import { getSharedTranslator, t } from "@nspace/i18n";
 import { ACTION_WHEEL_EMOTES } from "../ui/emoteWheelEmotes.js";
+import { inPost } from "../post/inPost.js";
 import { getSoundSettings, onSoundSettings, setSoundChannel } from "../sound/settings.js";
 import { appendTextWithFlags } from "../ui/flags.js";
+import { tryRequestFullscreen } from "../ui/pseudoFullscreen.js";
 import { layerOpened } from "../ui/window.js";
 import "./visitor.css";
 
@@ -15,6 +17,9 @@ const MANY = 3;
 const FEW = 2;
 const SPEAKER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/>';
 const SOUND_ON = `${SPEAKER}<path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>`;
+const CORNERS = (d: string): string => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const WIDE = CORNERS("M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5");
+const NARROW = CORNERS("M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5");
 const SOUND_OFF = `${SPEAKER}<path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>`;
 
 export type VisitorHud = {
@@ -50,6 +55,9 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
     for (const channel of ["music", "effects"] as const) setSoundChannel(channel, { on });
   });
   const hears = (): boolean => getSoundSettings().music.on || getSoundSettings().effects.on;
+  /** Out of a post on X and over the whole screen. Not every browser lets a page in a page do that. */
+  const screen = button("visitor__sound visitor__screen", () => void (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : tryRequestFullscreen()));
+  screen.hidden = !inPost() || !document.fullscreenEnabled;
   const panel = document.createElement("div");
   panel.className = "visitor__emojis";
   panel.setAttribute("role", "group");
@@ -86,7 +94,11 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
     sound.innerHTML = hears() ? SOUND_ON : SOUND_OFF;
     sound.setAttribute("aria-label", to);
     sound.title = to;
-    signIn.textContent = t("guest.signIn");
+    const wide = document.fullscreenElement !== null;
+    screen.innerHTML = wide ? NARROW : WIDE;
+    screen.title = t(wide ? "post.narrow" : "post.wide");
+    screen.setAttribute("aria-label", screen.title);
+    signIn.textContent = t(inPost() ? "guest.gateway" : "guest.signIn");
     open.setAttribute("aria-label", t("guest.emojis"));
     open.title = t("guest.emojis");
     panel.setAttribute("aria-label", t("guest.emojis"));
@@ -94,7 +106,8 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
   label();
   const unlabel = getSharedTranslator().subscribe(label);
   const unhear = onSoundSettings(label);
-  o.hud.append(people, signIn, open, sound, panel);
+  document.addEventListener("fullscreenchange", label);
+  o.hud.append(people, signIn, open, sound, screen, panel);
   return {
     online(n) {
       count = n;
@@ -106,7 +119,8 @@ export function mountVisitorHud(o: { hud: HTMLElement; say: (emoji: string) => v
       toggle(false);
       unlabel();
       unhear();
-      for (const e of [people, signIn, open, sound, panel]) e.remove();
+      document.removeEventListener("fullscreenchange", label);
+      for (const e of [people, signIn, open, sound, screen, panel]) e.remove();
       o.hud.classList.remove("hud--visitor");
     },
   };

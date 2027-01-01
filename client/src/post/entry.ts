@@ -34,7 +34,12 @@ function wayOut(href: string): void {
 }
 
 const asked = readPlayer(location.search);
-if (asked) {
+if (asked?.game === "arcade") {
+  void import("./arcade.js").then((m) => m.openArcade()).catch((e: unknown) => {
+    console.error("[post] the Arcade did not open", e);
+    wayOut("/");
+  });
+} else if (asked) {
   void open(asked.game, asked.dare).catch((e: unknown) => {
     console.error("[post] the game did not start", e);
     wayOut(postPath(asked.game));

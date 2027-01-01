@@ -1,3 +1,4 @@
+import { inPost } from "../post/inPost.js";
 import {
   createLayoutRound,
   getMobilePlayViewportSize,
@@ -58,14 +59,15 @@ function applyMobileBrowserImmersivePolicy(): void {
 
   if (portrait) {
     unlockScreenOrientation();
-    if (document.fullscreenElement) {
+    if (document.fullscreenElement && !inPost()) {
       void document.exitFullscreen().catch(() => {});
     }
     scheduleMobilePlayLayoutResync();
     return;
   }
 
-  if (document.fullscreenElement) return;
+  // In a post they have a button for it (`guest/hud.ts`), and it is never taken by itself.
+  if (document.fullscreenElement || inPost()) return;
 
   void tryRequestFullscreen().then(lockLandscapeBestEffort);
 }

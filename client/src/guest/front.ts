@@ -4,12 +4,14 @@
  */
 import { t } from "@nspace/i18n";
 import { identiconDataUrl } from "../game/identiconDataUrl.js";
+import { inPost } from "../post/inPost.js";
 import type { Guest } from "./session.js";
 import "../ui/front.css";
 
 export type GuestFrontOptions = {
   app: HTMLElement;
-  you: Guest;
+  /** Nobody, while there is no place for them: then the button asks again (only in a post on X). */
+  you: Guest | null;
   notice?: string;
   /** Rejects with a text for the player. */
   onPlay: () => Promise<void>;
@@ -38,9 +40,11 @@ export function mountGuestFront(o: GuestFrontOptions): () => void {
     </div>`;
   const at = <T extends HTMLElement>(cls: string): T => root.querySelector<T>(`.${cls}`)!;
   at("front__lead").textContent = t("guest.youAre");
-  at("front__name").textContent = o.you.name;
-  const face = at<HTMLImageElement>("front__face");
-  void identiconDataUrl(o.you.address).then((url) => (face.src = url), () => (face.hidden = true));
+  if (o.you) {
+    at("front__name").textContent = o.you.name;
+    const face = at<HTMLImageElement>("front__face");
+    void identiconDataUrl(o.you.address).then((url) => (face.src = url), () => (face.hidden = true));
+  } else root.classList.add("front--nobody");
 
   const notice = at("main-menu__notice");
   const say = (text: string): void => {
@@ -56,7 +60,7 @@ export function mountGuestFront(o: GuestFrontOptions): () => void {
 
   const play = at<HTMLButtonElement>("front__play");
   const signIn = at<HTMLButtonElement>("front__link");
-  play.textContent = t("guest.play");
+  play.textContent = t(o.you ? "guest.play" : "post.again");
   signIn.textContent = t("guest.haveAccount");
   play.addEventListener("click", () => {
     play.disabled = signIn.disabled = true;
@@ -68,9 +72,16 @@ export function mountGuestFront(o: GuestFrontOptions): () => void {
     });
   });
   signIn.addEventListener("click", o.onSignIn);
+  if (inPost()) {
+    // Nobody signs in from inside a post.
+    signIn.remove();
+    at("front__title").append(Object.assign(document.createElement("span"), { className: "front__arcade", textContent: "X ARCADE" }));
+    // This one needs neither a place nor a connection.
+    if (!o.you) play.before(Object.assign(document.createElement("a"), { className: "front__second front__meanwhile", href: "/play.html?big-bounce", textContent: "Big Bounce" }));
+  }
   o.app.append(root);
   // Only for whoever plays with a keyboard: on a phone nothing should look pressed.
-  if (matchMedia("(pointer: fine)").matches) play.focus({ preventScroll: true });
+  if (!inPost() && matchMedia("(pointer: fine)").matches) play.focus({ preventScroll: true });
   return () => root.remove();
 }
 
