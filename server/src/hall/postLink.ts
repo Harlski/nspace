@@ -31,11 +31,18 @@ export function readDare(game: PostGameId, code: unknown): Dare | null {
   return Number.isFinite(points) ? { seed: m[1]!, points, ...(m[4] ? { infinite: true as const } : {}) } : null;
 }
 export const postPath = (game: PostGameId, dare?: Dare | null): string => `/play/${game}${dare ? `/${dareCode(dare)}` : ""}`;
-/** What is loaded into the post: the same after the "?", and never an "&" that somebody could read wrong. */
-export const playerPath = (game: PostGameId, dare?: Dare | null): string => postPath(game, dare).replace("/play/", "/play.html?");
+/**
+ * What is loaded into the post. X writes the part after the "?" anew and adds to it: `a/b` comes back as
+ * `a%2Fb=&autoplay=1`. So there are only characters in it that stay as they are.
+ */
+export const playerPath = (game: PostGameId, dare?: Dare | null): string => `/play.html?${game}${dare ? `.${dareCode(dare)}` : ""}`;
 export function readPlayer(search: string): { game: PostGameId; dare: Dare | null } | null {
-  const [game, code] = search.replace(/^\?/, "").split("&")[0]!.split("/");
-  return isPostGame(game) ? { game, dare: readDare(game, code) } : null;
+  for (const key of new URLSearchParams(search).keys()) {
+    // X keeps what it has read for a link, and until 0.18.4 that had a "/" in place of the dot.
+    const [game, code] = key.split(/[./]|%2F/i);
+    if (isPostGame(game)) return { game, dare: readDare(game, code) };
+  }
+  return null;
 }
 /** Never the seed of a Daily Challenge (`hall.ts`), so nobody can practise that one here. */
 export const postSeed = (game: PostGameId, seed: string): string => `post:${game}:${seed}`;

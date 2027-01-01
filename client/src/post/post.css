@@ -59,7 +59,6 @@ body button { font-family: inherit; }
 .cww-end .cwx-buttons .cw-btn { white-space: nowrap; }
 @media (max-width: 420px) { .cww-end .cwx-buttons { gap: 6px; } .cww-end .cwx-buttons .cw-btn { min-width: 0; padding: 10px 15px; font-size: 15px; } }
 
-.post-failed { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; font-weight: 800; }
 @media (prefers-reduced-motion: reduce) { .post-hint { animation: none; } }
 
 /* Big Bounce (`bounce.ts`): the game is in a frame, and this lies over it. */

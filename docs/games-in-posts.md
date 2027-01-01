@@ -17,7 +17,7 @@ Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game
 
 - **`/play/<game>`** is what people post. It is a new layout every time.
 - **`/play/<game>/<seed>-<points>`** is a challenge: the same layout as somebody else had, with their points to beat. **Challenge** at the end of a run makes one. For Big Bounce the points are tenths of a meter, and a challenge in the way to play without an end has `-infinite` behind it. Such points can have hundreds of digits, so the link has the first three: `k3v9x2a-320e15-infinite`.
-- **`/play.html?<game>`** and **`/play.html?<game>/<seed>-<points>`** are what X loads into the post. Nobody has to know them.
+- **`/play.html?<game>`** and **`/play.html?<game>.<seed>-<points>`** are what X loads into the post. Nobody has to know them. X writes the part after the `?` anew and adds to it, so only characters that stay as they are may be in it. Until 0.18.4 there was a `/` in place of the dot, which came back as `%2F`; the page still reads that, because X keeps what it has read for a link.
 
 The first two come from the game server, because X reads a page without running its scripts. People who open such a link are sent on to the page that is played. `play.html` is a file of the client, so a post needs the game server only when X reads the link, never while somebody plays.
 
@@ -36,7 +36,12 @@ Switching a game off only stops new links from being read. X keeps what it has r
 
 X puts the page into a frame with `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox`. So there are no forms and no dialogs of the browser, and a link has to open a new tab.
 
-**This is not documented by X any more, and can change any day.** As other developers reported it in October and November 2026: on a computer the game is played inside the post. In the app on a phone, pressing it opens the page in a window of its own inside the app. Articles on X do not show it. A report from December 2025 did not see it work inside the post at all.
+**This is not documented by X any more, and can change any day.** What we know:
+
+- On a computer the game is played inside the post (seen on 2027-01-01 with a post of ours). The frame is as wide as the post and has the shape that the page asks for, but is never taller than wide.
+- X does not load our page directly. Between the post and the game is a page of X, `x.com/i/cards-frame/…`.
+- The website of X has a switch, `responsive_web_card_player_allowlist_enabled`. When it is on, only YouTube and SoundCloud play inside a post, and everything else is a link. It was off for us.
+- In the app on a phone, pressing it opens the page in a window of its own inside the app, as other developers reported in October and November 2026. Articles on X do not show it.
 
 ## What makes it feel like a part of the post
 
@@ -70,4 +75,5 @@ A new game of the hall with a world of its own needs an entry in `HALL_POST_GAME
 ## Trying it
 
 - **Here:** run the game server and the client as usual, set Guests, the hall and the game to Everyone, and open `/play/slide`. To see it in a frame, put `/play.html?slide` into an `<iframe>` with the sandbox above on a page of the same address.
+- **Never load all of Space in there.** When `play.html` cannot read its address it leads to the front page, but inside a post it only shows a link.
 - **On X:** only with the real address, after a release. Post the link in a regular post from any account. X keeps what it read for a link, so after a change use `https://nimiq.space/play/slide?v=2`.

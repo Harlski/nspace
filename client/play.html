@@ -12,6 +12,8 @@
       /* The picture they have just pressed in the post, until the game itself is there. */
       #post-cover { position: fixed; inset: 0; z-index: 90; pointer-events: none; transition: opacity 0.45s; }
       #post-cover.is-gone { opacity: 0; }
+      /* In place of a game, so it cannot wait for the styles of one. */
+      .post-failed { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 800 20px Mulish, system-ui, sans-serif; }
       #post-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
     </style>
   </head>

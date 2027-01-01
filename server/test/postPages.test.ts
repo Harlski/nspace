@@ -45,10 +45,28 @@ test("a challenge keeps its layout and its points all the way into the post", as
   const player = new URL(metaOf(html, "twitter:player")!);
   assert.deepEqual(readPlayer(player.search), { game: "crossfire", dare });
   assert.match(metaOf(html, "twitter:title")!, /1,240/);
-  // X adds things of its own to an address now and then.
-  assert.deepEqual(readPlayer(`${new URL(SITE + playerPath("slide")).search}&t=5`), { game: "slide", dare: null });
   assert.equal(readPlayer("?color-call"), null);
   assert.equal(readPlayer(""), null);
+});
+
+test("whatever X does to the address, the game is still in it", () => {
+  const code = "3uilq3u-137";
+  const dare = { seed: "3uilq3u", points: 137 };
+  /** As `URL` writes it once somebody has added something. */
+  const anew = (search: string): string => {
+    const u = new URL(`${SITE}/play.html${search}`);
+    u.searchParams.set("autoplay", "1");
+    return u.search;
+  };
+  for (const g of POST_GAMES) {
+    const [plain, dared] = [playerPath(g), playerPath(g, dare)].map((p) => new URL(SITE + p).search) as [string, string];
+    assert.ok(anew(dared).startsWith(dared), "nothing in it is written in another way");
+    for (const s of [plain, `${plain}=`, `${plain}&t=5`, anew(plain), `?autoplay=1&${plain.slice(1)}`]) assert.deepEqual(readPlayer(s), { game: g, dare: null }, s);
+    // The second row is how it was until 0.18.4. Posts from then stay as they are.
+    for (const s of [dared, `${dared}=`, anew(dared), encodeURIComponent(dared.slice(1)),
+      `?${g}/${code}`, `?${g}%2F${code}`, `?${g}%2f${code}=`, `?${g}%252F${code}`, anew(`?${g}/${code}`)]) assert.deepEqual(readPlayer(s), { game: g, dare }, s);
+  }
+  for (const s of ["?", "?autoplay=1", "?x=slide", "?slides", "?%"]) assert.equal(readPlayer(s), null, s);
 });
 
 test("a challenge of Big Bounce is in meters, and can have any number of them", async () => {

@@ -26,12 +26,19 @@ async function open(game: PostGameId, dare: Dare | null): Promise<void> {
   return play(game, dare);
 }
 
+/** In place of the game. */
+function wayOut(href: string): void {
+  const link = Object.assign(document.createElement("a"), { className: "post-failed", textContent: "Nimiq Space", href, target: "_blank", rel: "noopener" });
+  document.getElementById("app")!.replaceChildren(link);
+  document.getElementById("post-cover")?.classList.add("is-gone");
+}
+
 const asked = readPlayer(location.search);
 if (asked) {
   void open(asked.game, asked.dare).catch((e: unknown) => {
     console.error("[post] the game did not start", e);
-    const link = Object.assign(document.createElement("a"), { className: "post-failed", textContent: "Nimiq Space", href: postPath(asked.game), target: "_blank", rel: "noopener" });
-    document.getElementById("app")!.replaceChildren(link);
-    document.getElementById("post-cover")?.classList.add("is-gone");
+    wayOut(postPath(asked.game));
   });
-} else location.replace("/");
+} else if (window.top === window) location.replace("/");
+// Never all of Space inside a post.
+else wayOut("/");
