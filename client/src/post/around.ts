@@ -3,9 +3,9 @@
  * lower part of it. It can be pulled down, but not away, and it would do the same to Nimiq Space. So `play.html` has the
  * game in a frame above it, and this is what stands below the frame: the way to the full site, in a browser of their own.
  */
-import "./around.css";
 import { t } from "@nspace/i18n";
 import { button, el } from "../connected/coursesDom.js";
+import style from "./around.css?inline";
 import { OUT } from "./inPost.js";
 
 const SITE = "/";
@@ -56,5 +56,8 @@ export function around(): void {
   }
   document.addEventListener("visibilitychange", () => document.hidden && show(false));
   window.addEventListener("message", (e) => e.origin === location.origin && e.data === OUT && show(true));
-  document.body.append(site, bigger, how);
+  // X goes through the page and moves what it finds near the bottom. It does not look into here.
+  const inside = el("div", "").attachShadow({ mode: "open" });
+  inside.append(el("style", "", style), site, bigger, how);
+  document.body.append(inside.host);
 }

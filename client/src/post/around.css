@@ -1,7 +1,7 @@
 /* Below a game in the app of X (`around.ts`). The height of it all is in `play.html`. */
-body { margin: 0; overflow: hidden; font-family: Mulish, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+/* From the top, and nothing is `fixed`: X lifts what is fixed to the bottom of a page, and leaves it there (`around.ts`). */
 .around-site {
-  position: fixed; z-index: 92; bottom: calc(var(--post-under) + 4px); left: 50%; transform: translateX(-50%);
+  position: absolute; z-index: 92; top: calc(100% - var(--post-under) - 46px); left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 16px 0 20px; border: 0; border-radius: 21px;
   color: #20140a; background: radial-gradient(100% 100% at 100% 100%, #fc8702, #ffa92e); font: 800 16px/1 Mulish, system-ui, sans-serif; white-space: nowrap;
 }
@@ -10,18 +10,19 @@ body { margin: 0; overflow: hidden; font-family: Mulish, system-ui, sans-serif; 
 .around-site:active { filter: brightness(0.9); }
 /* Below the upper edge of the post, which is 153 above the end of the page, and above the buttons of X once it is pulled down. */
 .around-bigger {
-  position: fixed; z-index: 92; bottom: 92px; left: 50%; transform: translateX(-50%);
+  position: absolute; z-index: 92; top: calc(100% - 142px); left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 24px 0 18px; border: 0; border-radius: 25px;
   color: #fff; background: rgba(8, 10, 24, 0.6); font: 800 18px/1 Mulish, system-ui, sans-serif; white-space: nowrap;
 }
-.around-bigger::before { content: ""; position: absolute; inset: -6px -100vw; }
+/* Nothing may reach past the edges of the screen: a phone then shows the whole page smaller. */
+.around-bigger::before { content: ""; position: absolute; inset: -6px -40px; }
 .around-bigger svg { width: 24px; height: 24px; }
 /* Where the post is on an iPhone is not known. */
 @supports (-webkit-touch-callout: none) { .around-bigger { display: none; } }
 /* No room for them there. The links in the game still lead to the same. */
 @media (max-height: 639px) { .around-site, .around-bigger { display: none; } }
 
-.around-how { position: fixed; z-index: 93; inset: 0; background: rgba(8, 10, 24, 0.66); }
+.around-how { position: absolute; z-index: 93; inset: 0; background: rgba(8, 10, 24, 0.66); }
 .around-how[hidden] { display: none; }
 /* Right above the buttons of X, and its arrow points at the one in the middle. */
 .around-how p {

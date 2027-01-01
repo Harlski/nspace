@@ -42,6 +42,14 @@ describe("whether the app of X lies over the page", () => {
   ])("not %s", (_name, o) => expect(covered(o)).toBe(false));
 });
 
+/** What stands around the game is out of reach for the scripts of X. */
+const inside = (): ShadowRoot => [...document.body.children].map((e) => e.shadowRoot).find((r) => !!r)!;
+
+it("has nothing that X would move", () => {
+  const css = readFileSync(path.resolve(__dirname, "around.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(css).not.toMatch(/position:\s*(fixed|sticky)/);
+});
+
 describe("when the post is pulled down", () => {
   it("is bigger from the first press below where the post was", async () => {
     setSharedTranslator(createTranslator("en"));
@@ -49,9 +57,9 @@ describe("when the post is pulled down", () => {
     around();
     const root = document.documentElement;
     expect(root.classList.contains("is-pulled")).toBe(false);
-    document.querySelector<HTMLElement>(".around-bigger")!.click();
+    inside().querySelector<HTMLElement>(".around-bigger")!.click();
     expect(root.classList.contains("is-pulled")).toBe(true);
-    expect(document.querySelector(".around-bigger")).toBeNull();
+    expect(inside().querySelector(".around-bigger")).toBeNull();
     root.classList.remove("is-pulled");
     document.body.innerHTML = "";
   });
@@ -75,8 +83,8 @@ describe("the way to the full site", () => {
     const { around } = await import("./around.js");
     const { OUT } = await import("./inPost.js");
     around();
-    const how = document.querySelector<HTMLElement>(".around-how")!;
-    const site = document.querySelector<HTMLElement>(".around-site")!;
+    const how = inside().querySelector<HTMLElement>(".around-how")!;
+    const site = inside().querySelector<HTMLElement>(".around-site")!;
     const at = (): string => location.pathname + location.search;
     expect(how.hidden).toBe(true);
     site.click();

@@ -18,6 +18,7 @@
       #post-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
       /* In the app of X: the game is above the post, and the picture, out of focus, goes on below it. */
       #post-above { position: fixed; z-index: 91; inset: 0 0 auto; width: 100%; border: 0; background: #0e1322; }
+      .is-covered body { margin: 0; overflow: hidden; font-family: Mulish, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
       .is-covered #post-cover img { transform: scale(1.15); filter: blur(22px) brightness(0.45); }
       /* On Android the three buttons of X end 201 above the end of the page, and 85 when the post is pulled down (`src/post/around.ts`).
          The safe area is the bar of the phone, and the page ends above that already. Nobody has measured an iPhone yet.
