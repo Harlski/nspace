@@ -74,7 +74,7 @@ export function sameView(a: SceneView, b: SceneView): boolean {
 }
 
 /** As in `front.css`. */
-const CARD_BESIDE = "(min-width: 900px), (max-height: 480px) and (orientation: landscape)";
+const CARD_BESIDE = "(min-width: 900px), (max-height: 480px) and (min-width: 480px) and (orientation: landscape)";
 
 /** A frame slower than this counts against the device... */
 const SLOW_FRAME_MS = 45;

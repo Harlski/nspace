@@ -1,0 +1,24 @@
+/* Below a game in the app of X (`around.ts`). The height of it all is in `play.html`. */
+body { margin: 0; overflow: hidden; font-family: Mulish, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+.around-site {
+  position: fixed; z-index: 92; bottom: calc(var(--post-under) + 4px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 16px 0 20px; border: 0; border-radius: 21px;
+  color: #20140a; background: radial-gradient(100% 100% at 100% 100%, #fc8702, #ffa92e); font: 800 16px/1 Mulish, system-ui, sans-serif; white-space: nowrap;
+}
+.around-site[hidden] { display: none; }
+.around-site svg { width: 20px; height: 20px; }
+.around-site:active { filter: brightness(0.9); }
+/* No room for it there. The links in the game still lead to the same. */
+@media (max-height: 639px) { .around-site { display: none; } }
+
+.around-how { position: fixed; z-index: 93; inset: 0; background: rgba(8, 10, 24, 0.66); }
+.around-how[hidden] { display: none; }
+/* Right above the buttons of X, and its arrow points at the one in the middle. */
+.around-how p {
+  position: absolute; bottom: calc(var(--post-under) + 46px); left: 50%; transform: translateX(-50%);
+  box-sizing: border-box; width: min(340px, calc(100% - 32px)); margin: 0; padding: 18px 20px; border-radius: 18px;
+  color: #14203a; background: #fff; font-size: 18px; font-weight: 800; line-height: 1.35; text-align: center; text-wrap: balance;
+}
+.around-how svg { position: absolute; top: calc(100% + 4px); left: calc(50% - 19px); width: 38px; height: 38px; color: #ffa92e; animation: around-down 1s ease-in-out infinite alternate; }
+@keyframes around-down { to { transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .around-how svg { animation: none; } }

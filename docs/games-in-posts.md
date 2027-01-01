@@ -11,8 +11,9 @@ Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game
 | Big Bounce, and its cloth without a server | [`client/src/post/bounce.ts`](../client/src/post/bounce.ts), [`bounceSolo.ts`](../client/src/post/bounceSolo.ts) |
 | Sound, "How to play", how it looks | [`speaker.ts`](../client/src/post/speaker.ts), [`howTo.ts`](../client/src/post/howTo.ts), [`post.css`](../client/src/post/post.css) |
 | The Arcade | [`arcade.ts`](../client/src/post/arcade.ts), [`arcade.css`](../client/src/post/arcade.css), [`cover.ts`](../client/src/post/cover.ts), and [`inPost.ts`](../client/src/post/inPost.ts), which the rest of the game asks |
+| Around a game in the app of X | [`around.ts`](../client/src/post/around.ts), [`around.css`](../client/src/post/around.css), and the frame in [`play.html`](../client/play.html) |
 | The pictures | `client/public/post-pictures/<game>.jpg` |
-| Tests | `server/test/postPages.test.ts`, `client/src/post/solo.test.ts`, `bounceSolo.test.ts`, `inPost.test.ts` |
+| Tests | `server/test/postPages.test.ts`, `client/src/post/solo.test.ts`, `bounceSolo.test.ts`, `inPost.test.ts`, `around.test.ts` |
 
 ## The addresses
 
@@ -43,7 +44,7 @@ X puts the page into a frame with `allow-scripts allow-same-origin allow-popups 
 - On a computer the game is played inside the post (seen on 2027-01-01 with a post of ours). The frame is as wide as the post and has the shape that the page asks for, but is never taller than wide.
 - X does not load our page directly. Between the post and the game is a page of X, `x.com/i/cards-frame/…`.
 - The website of X has a switch, `responsive_web_card_player_allowlist_enabled`. When it is on, only YouTube and SoundCloud play inside a post, and everything else is a link. It was off for us.
-- In the app on a phone, pressing it opens the page in a window of its own inside the app, as other developers reported in October and November 2026. Articles on X do not show it.
+- In the app on a phone, pressing it opens the page in a window of its own inside the app (seen on Android on 2027-01-01), with [the post over the lower part of it](#in-the-app-of-x-on-a-phone). Articles on X do not show it.
 
 ## What makes it feel like a part of the post
 
@@ -53,6 +54,16 @@ X puts the page into a frame with `allow-scripts allow-same-origin allow-popups 
 - Scrolled away, in another tab or after a click beside it, the game stops and waits. Slide has no clock, so it never stops.
 - Sound begins with the first press, and one button turns it off.
 - At the end: **Again** begins at once, **Challenge** opens a post on X with the link, **Nimiq Space** opens the front page, where everybody can play as a guest.
+
+## In the app of X on a phone
+
+The app opens the page in a window of its own, and lays the post over the lower part: 177 pixels, and three round buttons above it that end at 225. Nobody can move it away, and nothing tells the page about it: not its height, not `visualViewport`, not the safe area. So `play.html` takes the lower 230 pixels as gone, and puts the whole game into a **frame** of the same page above them. In there every button is in view, in every game and also in the ones that are entered from the Arcade, because the frame is simply a smaller screen. It is the same as in a post on a computer.
+
+- **Who gets the frame** is decided by the first script of `play.html`, before anything is drawn. A browser that says its name has all of the screen, and so have apps that we know. Everything else on a phone gets the frame: better a strip too many than a button nobody can press.
+- **Open the full site** is between the frame and the buttons of X ([`around.ts`](../client/src/post/around.ts)). Nimiq Space would open below the post again, so it shows how to open it in a browser: the menu beside the address, right below. As long as that is open the page has the address `/`, because that is what the app hands to the browser. It also asks the phone to open the browser. Whether the app of X allows that is not known; where it does not, nothing happens. Links in the game to Nimiq Space lead to the same.
+- On a screen lower than 640 pixels there is no room for that button, and below 520 the game has all of it.
+
+The sizes come from one phone with Android. Others report 64 pixels for the buttons on an iPhone, and nobody has measured the post there.
 
 ## Big Bounce
 
@@ -96,4 +107,5 @@ A new game of the hall with a world of its own needs an entry in `HALL_POST_GAME
 
 - **Here:** run the game server and the client as usual, set Guests, the hall and the game to Everyone, and open `/play/slide`. To see it in a frame, put `/play.html?slide` into an `<iframe>` with the sandbox above on a page of the same address.
 - **Never load the front page in there.** It has bars beside the room, and it offers to sign in. When `play.html` cannot read its address it leads there, but inside a post it only shows a link.
+- **As in the app of X:** open it with the tools of a browser as a phone that is 411 wide and 812 high, with `Twitter` in the user agent.
 - **On X:** only with the real address, after a release. Post the link in a regular post from any account. X keeps what it read for a link, so after a change use `https://nimiq.space/play/slide?v=2`.

@@ -4,6 +4,17 @@
  */
 export const inPost = (): boolean => location.pathname === "/play.html";
 
+/** From the game to the page around it in the app of X: they want all of Nimiq Space (`around.ts`). */
+export const OUT = "nspace:out";
+
+/** All of Nimiq Space, in a tab of its own. A link, because those are looked after everywhere (`entry.ts`). */
+export function openSpace(): void {
+  const link = Object.assign(document.createElement("a"), { href: "/", target: "_blank", rel: "noopener" });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
 /** With less of it on the screen, nobody looks at it any more. */
 const SEEN = 0.2;
 

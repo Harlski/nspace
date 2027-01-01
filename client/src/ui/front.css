@@ -369,7 +369,7 @@
 }
 
 /* Wide enough for both: the room on the left, the card on the right (`CARD_BESIDE` of `ui/loginScene.ts`). */
-@media (min-width: 900px), (max-height: 480px) and (orientation: landscape) {
+@media (min-width: 900px), (max-height: 480px) and (min-width: 480px) and (orientation: landscape) {
   .main-menu.front {
     justify-content: flex-end;
     padding-inline: max(9vw, env(safe-area-inset-right));
@@ -380,7 +380,7 @@
   }
 }
 
-@media (max-height: 480px) and (orientation: landscape) {
+@media (max-height: 480px) and (min-width: 480px) and (orientation: landscape) {
   .main-menu.front {
     padding-block: 0.5rem;
     padding-inline: max(1rem, env(safe-area-inset-right));

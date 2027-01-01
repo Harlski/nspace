@@ -7,6 +7,7 @@ import "../gameFonts.css";
 import { createTranslator, loadCatalog, resolveLocale, setSharedTranslator } from "@nspace/i18n";
 import { postPath, readPlayer, type Dare, type PostGameId } from "../../../server/src/hall/postLink.js";
 import { GAMES } from "./games.js";
+import { OUT } from "./inPost.js";
 
 /** Only to read: nothing is kept in a post, not even the language. */
 async function speak(): Promise<void> {
@@ -33,8 +34,21 @@ function wayOut(href: string): void {
   document.getElementById("post-cover")?.classList.add("is-gone");
 }
 
+/** In the app of X on a phone the game is in a frame of this same page, above the post (`play.html`). */
+const above = document.getElementById("post-above");
+if (window.frameElement?.id === "post-above") {
+  // Nimiq Space would open below the post again, so the page around it shows the way into a browser.
+  window.addEventListener("click", (e) => {
+    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[target=_blank]") : null;
+    if (link?.origin !== location.origin || link.pathname !== "/") return;
+    e.preventDefault();
+    window.parent.postMessage(OUT, location.origin);
+  }, true);
+}
+
 const asked = readPlayer(location.search);
-if (asked?.game === "arcade") {
+if (above) void Promise.all([import("./around.js"), speak()]).then(([{ around }]) => around());
+else if (asked?.game === "arcade") {
   void import("./arcade.js").then((m) => m.openArcade()).catch((e: unknown) => {
     console.error("[post] the Arcade did not open", e);
     wayOut("/");

@@ -1513,6 +1513,8 @@
   "post.open": "Nimiq Space'i aç",
   "post.wide": "Tam ekran",
   "post.narrow": "Tam ekrandan çık",
+  "post.site": "Sitenin tamamını aç",
+  "post.siteHow": "Aşağıda “nimiq.space” yanındaki menüye bas, sonra tarayıcında aç.",
   "hall.guests": "Misafirlerle",
   "hall.guests.letIn": "Misafirler girebilsin",
   "hall.guests.about": "Hesabı olmayan herkes katılabilir. Senin bağlantınla her zaman katılabilirler.",

@@ -39,7 +39,7 @@ html.nspace-in-post, html.nspace-in-post body { height: 100%; margin: 0; overflo
 .nspace-in-post .visitor__online { height: 40px; }
 .nspace-in-post .guest-signin a.gw__btn { display: grid; place-items: center; text-decoration: none; }
 .nspace-in-post .visitor__emojis { grid-template-columns: repeat(7, minmax(0, 46px)); max-width: calc(100% - 2 * var(--visitor-gap)); box-sizing: border-box; }
-@media (max-height: 480px) and (orientation: landscape) {
+@media (max-height: 480px) and (min-width: 480px) and (orientation: landscape) {
   .nspace-in-post .front__face { width: 40px; height: 40px; }
   .nspace-in-post .front__play { min-width: 0; padding-inline: 20px; }
 }

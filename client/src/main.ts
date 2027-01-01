@@ -326,7 +326,7 @@ import { copyOf, keepRoom } from "./guest/stay.js";
 import { mountVisitorHud, type VisitorHud } from "./guest/hud.js";
 import { ARCADE_ROOM_ID, forgetGuest, isArcadeGuest, isArcadeRoom, savedGuest } from "./guest/session.js";
 import { createSignIn, type Account } from "./guest/signIn.js";
-import { inPost, onAway } from "./post/inPost.js";
+import { inPost, onAway, openSpace } from "./post/inPost.js";
 import type { EnterCurtain } from "./ui/enterCurtain.js";
 import { rememberAccountName } from "./auth/accountNames.js";
 import { viewAcrossWindow, type LoginScene } from "./ui/loginScene.js";
@@ -3047,7 +3047,7 @@ export function startGame(
   };
   const signIn = createSignIn(hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, enterWithAccount);
   const visitor: VisitorHud | null = arcadeGuest
-    ? mountVisitorHud({ hud: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, say: (emoji) => say(emoji), signIn: () => (inPost() ? void window.open("/", "_blank", "noopener") : signIn.open()) })
+    ? mountVisitorHud({ hud: hudRoot.querySelector<HTMLElement>(".hud") ?? hudRoot, say: (emoji) => say(emoji), signIn: () => (inPost() ? openSpace() : signIn.open()) })
     : null;
   const gateway = new Gateway(game, { says: () => t("guest.gateway"), here: () => hud.triggerPortalEnter() });
   const crowdNames = mountCrowdNames(game);

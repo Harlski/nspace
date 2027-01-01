@@ -1513,6 +1513,8 @@
   "post.open": "Abrir Nimiq Space",
   "post.wide": "Pantalla completa",
   "post.narrow": "Salir de pantalla completa",
+  "post.site": "Abrir el sitio completo",
+  "post.siteHow": "Pulsa el menú junto a “nimiq.space” aquí abajo y ábrelo en tu navegador.",
   "hall.guests": "Con invitados",
   "hall.guests.letIn": "Dejar entrar a invitados",
   "hall.guests.about": "Cualquiera sin cuenta puede unirse. Con tu enlace siempre pueden.",

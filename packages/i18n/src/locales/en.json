@@ -2533,6 +2533,8 @@
   "post.open": "Open Nimiq Space",
   "post.wide": "Full screen",
   "post.narrow": "Leave full screen",
+  "post.site": "Open the full site",
+  "post.siteHow": "Press the menu beside “nimiq.space” down here, then open it in your browser.",
   "hall.guests": "With guests",
   "hall.guests.letIn": "Let guests in",
   "hall.guests.about": "Anybody without an account can join. With your link they always can.",
