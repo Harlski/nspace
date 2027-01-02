@@ -2,6 +2,7 @@
  * What all games with a world of their own share: the clock of the server, the own hops that are there before the
  * server has heard of them, the others a moment later, and the end, which each game draws in its own world.
  */
+import { Vector3 } from "three";
 import type { HallRun } from "../hallTypes.js";
 import { A5, D6, type Ear } from "./ear.js";
 import type { Box, Insets, Stage } from "./stage.js";
@@ -10,13 +11,15 @@ import type { Meters } from "../hallMeter.js";
 import { Glory, type Honour } from "./glory.js";
 import { Goal } from "./goal.js";
 import { Bits, Figure, Moth, clamp, part } from "./things.js";
-import { Track, WAYS, isDir, unpackHops, wayTo, type Dir, type Hop, type Tile } from "./shared/hops.js";
+import { HOP_MS, Track, WAYS, isDir, keyOf, unpackHops, wayTo, type Dir, type Hop, type Tile } from "./shared/hops.js";
 
 /** What every view has (`server/src/hall/world.ts`). */
 export type Told = {
   t: number | null; heard: number;
   /** `next`: only in session replay (`replay/rooms/hallStates.ts`): the hops that come after `h`. */
   who: Array<{ a: string; h: number[]; next?: number[]; out: number | null; down: number }>;
+  /** Nobody plays yet: the tiles that people walk about on until somebody starts it, `x, z` after each other. */
+  waits?: number[];
 };
 
 export type WorldKit = {
@@ -34,6 +37,8 @@ export type WorldKit = {
   ends(): number;
   /** Behind the title of the game: what that leaves free. Null in a run. */
   insets?(): Insets | null;
+  /** So high is what stands at the lower edge once it is over: the buttons, and other games above them (`guest/gameTiles.ts`). */
+  foot?(): number;
 };
 /** In pixels of the window. `size`: how large the face is there. */
 export type OnScreen = { x: number; y: number; size: number };
@@ -51,7 +56,10 @@ const CORNER_MS = 220;
 const CORNER_TILES = 2;
 /** A hop that is so much longer or shorter was not made by this player. */
 const SAME_MS = 60;
-type Pending = { n: number; hop: Hop; from: Tile };
+/** What is seen coming is not more than so much before or after what the server says. */
+const FORESEEN_MS = 600;
+/** `until`: this player did not do it, it was done to them, and the server says so a moment later. */
+type Pending = { n: number; hop: Hop; from: Tile; until?: number };
 
 export abstract class WorldGame<V extends Told = Told> {
   protected readonly stage: Stage;
@@ -125,15 +133,19 @@ export abstract class WorldGame<V extends Told = Told> {
     return true;
   }
   protected tapped(on: Tile, _x: number, _y: number): void {
+    this.walkTo(on, (x, z) => this.stands(x, z), (x, z) => this.avoids(x, z));
+  }
+  /** Over the tiles that `stands` says, to the one that was tapped. */
+  private walkTo(on: Tile, stands: (x: number, z: number) => boolean, avoids: (x: number, z: number) => boolean): void {
     const to = { x: Math.round(on.x), z: Math.round(on.z) };
     const { last } = this.track;
     // Beside the floor, or on a wall: the nearest tile on the way there.
     const far = Math.max(1, Math.ceil(Math.hypot(to.x - last.x, to.z - last.z)));
     for (let i = 0; i < far; i++) {
       const goal = { x: Math.round(to.x + ((last.x - to.x) * i) / far), z: Math.round(to.z + ((last.z - to.z) * i) / far) };
-      const way = wayTo(last, goal, (x, z) => this.stands(x, z));
+      const way = wayTo(last, goal, stands);
       if (!way || (i && !way.length)) continue;
-      const around = wayTo(last, goal, (x, z) => this.stands(x, z) && !this.avoids(x, z));
+      const around = wayTo(last, goal, (x, z) => stands(x, z) && !avoids(x, z));
       this.way = around && around.length <= way.length + 2 ? around : way;
       return this.mark(goal);
     }
@@ -148,6 +160,27 @@ export abstract class WorldGame<V extends Told = Told> {
   protected floorAt(_x: number, _z: number): number {
     return 0;
   }
+  /* Before it begins, those who wait walk about on its floor. */
+  private waitFloor: ReadonlySet<string> | null = null;
+  /** Nobody plays yet. */
+  protected get waiting(): boolean {
+    return this.waitFloor !== null;
+  }
+  /** Where a hop leads then, by the same rules as on the server. */
+  protected waitLeads(from: Tile, dir: Dir): (Tile & { ms: number }) | null {
+    const to = nextTo(from, dir);
+    return this.waitsOn(to.x, to.z) ? { ...to, ms: HOP_MS } : null;
+  }
+  protected waitsOn(x: number, z: number): boolean {
+    return this.waitFloor?.has(keyOf(x, z)) ?? false;
+  }
+  protected waitTapped(on: Tile): void {
+    this.walkTo(on, (x, z) => this.waitsOn(x, z), () => false);
+  }
+  protected waitHopped(_hop: Hop, _dir: Dir): void {
+    this.ear.wood(A5 / 2, { g: 0.05, d: 60 });
+  }
+
   /** This player has just pushed off. */
   protected hopped(_hop: Hop, _dir: Dir): void {}
   /** Pressed, but there is nowhere to go. */
@@ -196,6 +229,7 @@ export abstract class WorldGame<V extends Told = Told> {
     this.v = v;
     this.now = now;
     this.me = run.players.find((p) => p.me)?.address ?? "";
+    this.waitFloor = v.waits ? new Set(Array.from({ length: v.waits.length / 2 }, (_, i) => keyOf(v.waits![2 * i]!, v.waits![2 * i + 1]!))) : null;
     if (again) {
       this.began = true;
       this.pending = [];
@@ -225,7 +259,9 @@ export abstract class WorldGame<V extends Told = Told> {
     this.sync(v.t, now);
     this.t = this.timeAt(now);
     for (const w of v.who) this.placed(w, now);
-    if (this.walks) for (const p of run.players) if (!this.figures.has(p.address) && v.who.some((w) => w.a === p.address)) this.figures.set(p.address, this.figure(p.address, p.me, p.me && !(this.kit.watched && run.players.length > 1) ? "" : p.name));
+    // They come and go while others wait.
+    if (this.waiting) for (const a of [...this.tracks.keys()]) if (!v.who.some((w) => w.a === a)) this.tracks.delete(a);
+    if (this.walks || this.waiting) for (const p of run.players) if (!this.figures.has(p.address) && v.who.some((w) => w.a === p.address)) this.figures.set(p.address, this.figure(p.address, p.me, p.me && !(this.kit.watched && run.players.length > 1) ? "" : p.name));
     if (again) this.begin();
     this.told(v, before);
     if (run.phase === "over" && this.endedAt === null) {
@@ -266,7 +302,10 @@ export abstract class WorldGame<V extends Told = Told> {
     const known = this.tracks.has(w.a);
     // What the server has not heard of yet still comes after what it says.
     const { last } = track;
-    this.pending = this.pending.filter((p) => (this.kit.recorded ? p.hop.at > last.at : p.n > this.v.heard));
+    this.pending = this.pending.filter(({ n, hop, until }) => {
+      if (until !== undefined) return this.t < until && !track.hops.some((h) => h.x === hop.x && h.z === hop.z && Math.abs(h.at - hop.at) < FORESEEN_MS);
+      return this.kit.recorded ? hop.at > last.at : n > this.v.heard;
+    });
     this.coming = unpackHops(w.next ?? []);
     for (const p of this.pending) {
       const { x, z } = track.last;
@@ -288,6 +327,13 @@ export abstract class WorldGame<V extends Told = Told> {
   rewind(): void {
     this.began = false;
   }
+  /** Something happens to this player that the server has not told yet: they see it at once. */
+  protected foresee(to: Tile, ms: number): Hop {
+    const { x, z } = this.track.last;
+    const hop = this.track.add(to, Math.round(this.t), ms);
+    this.pending.push({ n: 0, hop, from: { x, z }, until: this.t + 2 * FORESEEN_MS });
+    return hop;
+  }
   /** In a recording: this player did something else than a hop, as they told the server. */
   did(_msg: Record<string, unknown>): void {}
 
@@ -303,7 +349,8 @@ export abstract class WorldGame<V extends Told = Told> {
     this.t = this.timeAt(now);
     const k = 0.5 ** (this.dt / 45);
     this.off = { x: this.off.x * k, z: this.off.z * k };
-    const live = this.run.phase === "go" && this.endedAt === null;
+    const waits = this.waiting;
+    const live = (this.run.phase === "go" || waits) && this.endedAt === null;
     this.stage.insets = this.kit.insets?.() ?? this.insets();
     this.steer.on = !this.kit.watched && !this.kit.recorded && (live || this.endedAt !== null || this.run.phase === "ready" || this.soon);
     if (this.soon) this.steer.stay(performance.now());
@@ -313,7 +360,7 @@ export abstract class WorldGame<V extends Told = Told> {
       this.tapped(on, x, y);
     }
     if (live && this.kit.recorded) this.relive();
-    else if (live && !this.kit.watched && this.walks) this.drive();
+    else if (live && !this.kit.watched && (this.walks || waits)) this.drive();
     if (this.endedAt !== null) {
       const { tilt } = this.stage;
       const back = 0.5 ** (this.dt / 500);
@@ -360,26 +407,31 @@ export abstract class WorldGame<V extends Told = Told> {
 
   private drive(): void {
     const w = this.mine;
-    if (!w || w.out !== null || !this.free()) {
+    if (!w || w.out !== null || !(this.waiting || this.free())) {
       this.way = [];
       return;
     }
     const lands = this.track.landsAt;
     if (this.t < lands || this.t < w.down) return;
     const clock = performance.now();
-    const pressed = this.steer.peek(clock);
+    let pressed = this.steer.peek(clock);
+    if (pressed !== null && this.turnsLater(pressed)) {
+      this.steer.stay(clock);
+      pressed = null;
+    }
     const { holds } = this.steer;
     if (pressed !== null || holds.length) this.way = [];
     const moved = this.track.hops.length > 1 && this.t - lands < SEAMLESS_MS;
     const at = Math.round(moved ? lands : this.t);
-    const can = (dir: Dir): (Tile & { ms: number }) | null => this.leads(this.track.last, dir, at);
+    const can = (dir: Dir): (Tile & { ms: number }) | null => (this.waiting ? this.waitLeads(this.track.last, dir) : this.leads(this.track.last, dir, at));
     // The newest wish first. Where it leads nowhere, whatever else is held still counts.
     let dir = [pressed, ...holds].find((d): d is Dir => d !== null && !!can(d)) ?? null;
     if (pressed !== null && dir !== pressed) {
       dir ??= this.toCorner(pressed, at);
       if (dir === null) {
         this.steer.take(clock);
-        return this.bumped(pressed);
+        if (!this.waiting) this.bumped(pressed);
+        return;
       }
       this.steer.later(clock);
     } else if (pressed !== null) this.steer.take(clock);
@@ -394,7 +446,13 @@ export abstract class WorldGame<V extends Told = Told> {
     const hop = this.track.add(to, at, to.ms);
     this.pending.push({ n: ++this.n, hop, from });
     this.kit.act({ a: "hop", d: dir, at, n: this.n });
-    this.hopped(hop, dir);
+    if (this.waiting) this.waitHopped(hop, dir);
+    else this.hopped(hop, dir);
+  }
+
+  /** They go on by themselves, and have said already where they want to turn, but that is further on. */
+  protected turnsLater(_wish: Dir): boolean {
+    return false;
   }
 
   /** The recording has what the server heard. They saw their own hops at once, and what these did. */
@@ -417,7 +475,7 @@ export abstract class WorldGame<V extends Told = Told> {
   private toCorner(wish: Dir, at: number): Dir | null {
     const { hops, last, landsAt } = this.track;
     const before = hops[hops.length - 2];
-    if (!this.corners || !before || this.t - landsAt > CORNER_MS) return null;
+    if (!this.corners || this.waiting || !before || this.t - landsAt > CORNER_MS) return null;
     const on = WAYS.findIndex((w) => w.x === Math.sign(last.x - before.x) && w.z === Math.sign(last.z - before.z)) as Dir;
     if (!isDir(on) || on % 2 === wish % 2) return null;
     let from: Tile = last;
@@ -436,10 +494,12 @@ export abstract class WorldGame<V extends Told = Told> {
   protected insets(): Insets {
     const { w, h } = this.stage;
     if (this.endedAt === null) return { top: h > w ? 100 : h < 480 ? 38 : 60, right: 12, bottom: 18, left: 12 };
-    if (h < 480 && w > h) return { top: 14, right: 20, bottom: 14, left: w * 0.4 };
+    const foot = this.kit.foot?.() ?? 0;
+    // The buttons alone are at the left there.
+    if (h < 480 && w > h) return { top: 14, right: 20, bottom: foot > h * 0.3 ? foot + 6 : 14, left: w * 0.4 };
     // The rows of the board stand below the number.
     const rows = this.run.results?.climb?.rows.length ?? 0;
-    return { top: h * 0.22 + (rows ? rows * 32 + 8 : 0), right: w * 0.05, bottom: h * 0.17, left: w * 0.05 };
+    return { top: h * 0.22 + (rows ? rows * 32 + 8 : 0), right: w * 0.05, bottom: Math.max(h * 0.17, foot + 6), left: w * 0.05 };
   }
 
   /** Something else than a hop, that counts at the moment it was done. */
@@ -505,7 +565,8 @@ export abstract class WorldGame<V extends Told = Told> {
 
   tap(on: Tile, x: number, y: number): void {
     if (this.endedAt !== null) return;
-    if (this.run.phase === "go") this.tapped(on, x, y);
+    if (this.waiting) this.waitTapped(on);
+    else if (this.run.phase === "go") this.tapped(on, x, y);
     else if (this.soon) this.early = { on, x, y };
   }
   /** Alone nobody counts down. They see the world, so whoever is quick has to be heard already. */
@@ -514,6 +575,22 @@ export abstract class WorldGame<V extends Told = Told> {
   }
   /** Tapped before it began. */
   private early: { on: Tile; x: number; y: number } | null = null;
+
+  /** Over the head of somebody, in pixels of the window. Null when they are not in the picture. */
+  headOf(a: string): OnScreen | null {
+    const f = this.figures.get(a);
+    if (!f?.root.visible || !f.body.visible || !this.stage.w) return null;
+    // A face is always turned to whoever looks: also from above, its upper edge is where up is in the picture.
+    const up = this.stage.up.clone();
+    f.root.updateWorldMatrix(true, false);
+    const foot = f.root.localToWorld(new Vector3(0, f.body.position.y, 0));
+    const [low, high] = [0, f.size].map((far) => this.stage.onScreen(foot.x + up.x * far, foot.y + up.y * far, foot.z + up.z * far)) as [{ x: number; y: number }, { x: number; y: number }];
+    return { ...high, size: Math.hypot(high.x - low.x, high.y - low.y) };
+  }
+  /** They have gone away from the end: `p` of them, from 0 to 1, is not there any more. */
+  withdraw(a: string, p: number): void {
+    this.figures.get(a)?.fade(1 - p);
+  }
 
   /** The figure of this player is not in the picture yet: they are on their way into it. */
   without(render: () => void): void {

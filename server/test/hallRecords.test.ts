@@ -106,13 +106,13 @@ test("achievements: they come at the end of a run, also for a best from before",
   };
   once(a, "alone");
   assert.deepEqual(w.achieved, []);
-  points = [2600];
+  points = [3100];
   once(a, "alone");
   assert.deepEqual(w.achieved.splice(0), [[a, "hall_color-call_good", "hall_color-call_great"]]);
   points = [100];
   once(a, "alone");
   assert.deepEqual(w.achieved.splice(0), [[a, "hall_color-call_good", "hall_color-call_great"]], "it is said again, and the store knows that it is not new");
-  points = [1200];
+  points = [1600];
   once(b, "daily");
   assert.deepEqual(w.achieved.splice(0), [[b, "hall_color-call_good"]]);
   w.say(a, { op: "look" });

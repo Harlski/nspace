@@ -29,8 +29,9 @@ export type GameState = {
 };
 
 /** A game in a world of its own. As in `server/src/communityGames/places.ts`. */
-export type PlaceGuest = { ref: GuestRef; address: string; name: string; here: boolean; points: number };
-export type PlaceMark = { address: string; name: string; points: number; ever: boolean; ref?: GuestRef };
+export type PlaceGuest = { ref: GuestRef; address: string; name: string; here: boolean; points: number; /** What they have on their head, for somebody who plays alone (`guest/hats.ts`). */ hat?: string };
+/** `level`: no mark of anybody, but the next goal of somebody who plays alone (`guest/levels.ts`). */
+export type PlaceMark = { address: string; name: string; points: number; ever: boolean; ref?: GuestRef; level?: number; /** A present hangs there (`guest/gifts.ts`). */ gift?: true };
 /** One of the halls that begin on the clock, and who waits in it. */
 export type PlaceRoom = { startsAt: number; inMs: number; people: { address: string; name: string }[]; mine: boolean };
 /** One way to play it, and who does so now. */

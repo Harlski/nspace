@@ -22,6 +22,8 @@ const LOADS: Partial<Record<HallGameId, () => Promise<{ default: unknown }>>> = 
   "hidden-path": () => import("./shows/hidden-path.json"),
   "paint-rush": () => import("./shows/paint-rush.json"),
   "blend-in": () => import("./shows/blend-in.json"),
+  skid: () => import("./shows/skid.json"),
+  overboard: () => import("./shows/overboard.json"),
 };
 
 /** Runs of a show have numbers of their own, so none is taken for one of the server. */

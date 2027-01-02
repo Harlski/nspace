@@ -5,6 +5,7 @@ import type { Meters } from "../hallMeter.js";
 import { rung } from "./ear.js";
 import { Arc, FIGURE, Many, chance, easeBoth, easeOut, flatPlane, light, mix, part, softTexture, swing, type Figure } from "./things.js";
 import type { Insets } from "./stage.js";
+import { Beside } from "./beside.js";
 import { WorldGame, nextTo, type Told, type WorldMaker } from "./world.js";
 import { keyOf, wayTo, type Dir, type Hop, type Tile } from "./shared/hops.js";
 import { BACK_MS, CROSSED_MS, LAKE_WIDE, LAST_STONES, MORE_STONES, RESTS, SPLASHES, STEP_MS, WET_MS, lightsAt, restBefore, walked } from "./shared/lake.js";
@@ -13,15 +14,20 @@ import { BACK_MS, CROSSED_MS, LAKE_WIDE, LAST_STONES, MORE_STONES, RESTS, SPLASH
 type Splash = Tile & { a: string; at: number; i: number };
 type View = Told & {
   path: number[]; known: number; shows: number; walks: number; times: number; crossed: number; /** With others: crossings in all. */ of?: number; /** In percent, where it is not as usual. */ pace?: number;
-  /** Alone: the last stone that has answered, and from when on hops count for the next one. */
+  /** The last stone that has answered, and from when on hops count for the next one. */
   on: Record<string, [number, number]>;
   lost: Record<string, number>; splashes: Splash[];
-  choice: { i: number; from: number; until: number; chose: string[]; mine: number[] | null } | null;
-  last: { i: number; goes: number; at: number; picks: Record<string, [number, number]> } | null;
+  /** With others: when it closes, whether somebody is across already, and who. Which way they went, nobody is told. */
+  closes?: number; rushes?: boolean; across?: string[];
+  /** With others: how the last crossing was for this player. `place`: from 0 on, -1 for whoever did not get across. */
+  got?: { stones: number; place: number; extra: number };
+  /** In recordings from when everybody chose the next stone at the same time. */
+  choice?: { i: number; from: number; until: number; chose: string[]; mine: number[] | null } | null;
+  last?: { i: number; goes: number; at: number; picks: Record<string, [number, number]> } | null;
   end?: { path: number[] };
 };
-/** `went`: with others, all of them go to what they chose, and hear who was right. */
-type Phase = "watch" | "turn" | "wet" | "went" | "across";
+/** `there`: across before the others. `went`: all of them went to what they had chosen at the same time (old recordings). */
+type Phase = "watch" | "turn" | "wet" | "there" | "went" | "across";
 
 /** With others, as long as nobody has chosen something else. */
 const CROSSINGS = 3;
@@ -36,6 +42,10 @@ const EARLY_MS = 300;
 const SOON_MS = 900;
 /** Rows that are in the picture at once. Further ones come when they are walked. */
 const DEEPEST = 11;
+/** With others: the last moments of the time there is. */
+const LAST_MS = 8000;
+/** The rows that can be walked on until somebody starts it. */
+const WAIT_ROWS = 3;
 
 class HiddenPath extends WorldGame<View> {
   private readonly stones: Many;
@@ -110,15 +120,34 @@ class HiddenPath extends WorldGame<View> {
     this.fresh = true;
     this.u.night.value = 0;
     // Those who were here before got their full size back.
-    if (this.together) for (const f of this.figures.values()) f.size = FIGURE * 0.72;
+    for (const [a, f] of this.figures) f.size = this.sizeOf(a);
+    this.rush = null;
+    this.sides.clear();
   }
   private over = false;
   private get together(): boolean {
     return this.run.mode === "together";
   }
+  /** Everybody chose the next stone at the same time, and went there together. Only in old recordings. */
+  private get turns(): boolean {
+    return this.together && this.v.choice !== undefined;
+  }
+  /** Each at their own pace, over the same stones. */
+  private get race(): boolean {
+    return this.together && !this.turns && !this.waiting;
+  }
+  /** The others are smaller, so that they cover no stone. */
+  private sizeOf(a: string): number {
+    return this.turns || (this.together && a !== this.me) ? FIGURE * 0.72 : FIGURE;
+  }
+  private readonly sides = new Beside();
+  /** Somebody is across: since when, and until when the others can go on. */
+  private rush: { from: number; until: number } | null = null;
 
   protected told(v: View): void {
     this.path = tilesOf(v.path);
+    if (!v.rushes || !v.closes) this.rush = null;
+    else if (this.rush?.until !== v.closes) this.rush = { from: this.rush?.from ?? this.t, until: v.closes };
     if (this.pick && this.pick.i !== v.choice?.i) this.pick = null;
     if (this.wish && this.wish.i !== v.choice?.i) this.wish = null;
   }
@@ -135,6 +164,7 @@ class HiddenPath extends WorldGame<View> {
 
   /** What the stones said to the steps of the one who walks. It comes from the steps, so however quickly they come, each has its answer. */
   private steps(): { on: number; wrong: Splash | null; from: number } {
+    if (this.waiting) return { on: -1, wrong: null, from: 0 };
     const [i, from] = this.v.on[this.hero] ?? [-1, 0];
     const track = this.kit.watched ? this.tracks.get(this.hero) : this.track;
     const { on, wrong, answers } = walked(this.path, i, (track?.hops ?? []).filter((h) => h.at >= from));
@@ -147,7 +177,7 @@ class HiddenPath extends WorldGame<View> {
 
   /** All that sank, also the last one that the server has not judged yet. */
   private falls(): Splash[] {
-    const wrong = this.together ? null : this.steps().wrong;
+    const wrong = this.turns ? null : this.steps().wrong;
     return wrong ? [...this.v.splashes, wrong] : this.v.splashes;
   }
   /** They are under water, or on their way back. */
@@ -164,24 +194,40 @@ class HiddenPath extends WorldGame<View> {
     return v.crossed ? { at: v.crossed, of: v.known, told: true } : null;
   }
 
+  /** With others: when they got across themselves. Until all are, or the time is over, they see how the others do. */
+  private there(): number | null {
+    if (!this.race) return null;
+    const { on, from } = this.steps();
+    return on === this.path.length - 1 ? this.answerOf(on, from) : null;
+  }
+
+  /** The last crossing, for somebody who was in it. */
+  private get got(): View["got"] {
+    return this.race ? this.v.got : undefined;
+  }
+
   private phase(): Phase {
     const { v, at: t } = this;
+    if (this.waiting) return "turn";
     const l = v.last;
     // The next choice is told at once, and begins when this one is over.
-    if (this.together && l && t >= l.goes - 500 && t < (v.choice?.i ? v.choice.from : v.crossed)) return "went";
+    if (this.turns && l && t >= l.goes - 500 && t < (v.choice?.i ? v.choice.from : v.crossed)) return "went";
     const c = this.across();
     if (c && t >= c.at && t < c.at + CROSSED_MS + BACK_MS) return "across";
     if (t < v.walks) return "watch";
-    return !this.together && this.fall(this.hero) ? "wet" : "turn";
+    const there = this.there();
+    if (there !== null && t >= there) return "there";
+    return !this.turns && this.fall(this.hero) ? "wet" : "turn";
   }
 
   /** Stones that are done, from the bank on. */
   private done(phase: Phase): { done: number; of: number } {
     const { v, at: t, path } = this;
     if (phase === "watch") return { done: 0, of: path.length };
-    if (phase === "across") return { done: this.across()!.of, of: this.across()!.of };
+    if (phase === "across") return { done: this.got?.stones ?? this.across()!.of, of: this.across()!.of };
+    if (phase === "there") return { done: path.length, of: path.length };
     if (phase === "went") return { done: v.last!.i + (t >= v.last!.at ? 1 : 0), of: v.choice?.i ? path.length : v.known };
-    if (this.together) return { done: v.choice?.i ?? 0, of: path.length };
+    if (this.turns) return { done: v.choice?.i ?? 0, of: path.length };
     const { on, from } = this.steps();
     const wet = this.fall(this.hero);
     return { done: wet ? (t < wet.at + WET_MS ? wet.i : restBefore(wet.i) + 1) : on + (this.answerOf(on, from) > t ? 0 : 1), of: path.length };
@@ -192,14 +238,19 @@ class HiddenPath extends WorldGame<View> {
     const phase = this.phase();
     // With others the last stone is counted a moment before anybody sees it.
     const n = v.times + (v.crossed && t < v.crossed + CROSSED_MS + BACK_MS ? 0 : 1);
-    const wrong = this.together ? null : this.steps().wrong;
+    const wrong = this.turns ? null : this.steps().wrong;
     return {
       lives: this.together ? undefined : { left: Math.max(0, SPLASHES - (v.lost[this.hero] ?? 0) - (wrong && t >= wrong.at ? 1 : 0)), of: SPLASHES },
+      ...(this.race ? { people: this.ranks() } : {}),
       stage: this.together ? say("hall.stage.crossingOf", { n, of: v.of ?? CROSSINGS })
         : this.roomy ? say("hall.stage.crossing", { n }) : undefined,
       goal: this.done(phase),
       ...this.hint(phase),
     };
+  }
+  /** By their points, with a mark at whoever is across. */
+  private ranks(): Array<{ a: string; text: string }> {
+    return [...this.run.players].sort((a, b) => b.points - a.points).map((p) => ({ a: p.address, text: `${this.v.across?.includes(p.address) ? "✓ " : ""}${p.points.toLocaleString()}` }));
   }
   /** There is room for more words beside the stones. */
   private get roomy(): boolean {
@@ -212,6 +263,12 @@ class HiddenPath extends WorldGame<View> {
     const bad = (key: string) => ({ hint: say(`hall.hint.hidden-path.${key}`), tone: "bad" as const });
     const good = (key: string, vars = {}) => ({ hint: say(`hall.hint.hidden-path.${key}`, vars), tone: "good" as const });
     const plain = (key: string, vars = {}) => ({ hint: say(`hall.hint.hidden-path.${key}`, vars) });
+    if (phase === "across" && this.race) {
+      const got = this.got;
+      if (!got) return { hint: null };
+      if (got.place < 0) return plain("timeUp", { n: got.stones, of: v.known });
+      return !got.extra ? good("done") : got.place ? good("nth", { place: got.place + 1, n: got.extra }) : good("firstAcross", { n: got.extra });
+    }
     if (phase === "across") return more > 0 ? good("across", { n: more }) : good("done");
     if (phase === "watch") {
       if (now - this.shook < 1300) return bad("wait");
@@ -219,13 +276,20 @@ class HiddenPath extends WorldGame<View> {
       return !v.known ? plain("watch") : this.roomy ? plain("more", { n: more }) : plain("moreIn", { n: more, crossing: v.times + 1 });
     }
     if (phase === "wet") return bad("wrong");
+    if (phase === "there") {
+      // The server hears of it a moment later.
+      const rest = this.run.players.filter((p) => !p.out && p.address !== this.hero && !v.across?.includes(p.address)).length;
+      return rest > 0 ? good("there", { n: rest }) : good("done");
+    }
+    if (this.rush && !(now - this.stepwise < 1600)) return plain("rush");
+    if (this.race && !this.rush && v.closes && t < v.closes && v.closes - t < LAST_MS) return plain("soon");
     if (phase === "went") {
       const pick = v.last!.picks[this.hero];
       const right = this.path[v.last!.i]!;
       if (t < v.last!.at || (!this.me && this.kit.watched)) return { hint: null };
       return !pick ? bad("late") : pick[0] === right.x && pick[1] === right.z ? good("right") : bad("wrong");
     }
-    if (this.together) {
+    if (this.turns) {
       if (this.kit.watched || !v.choice || t < v.choice.from || t > v.choice.until) return { hint: null };
       return this.picked() ? good("chosen") : plain(v.choice.i ? "choose" : "first");
     }
@@ -240,9 +304,13 @@ class HiddenPath extends WorldGame<View> {
   }
 
   timeLeft(): number | null {
-    const { choice } = this.v;
-    const { at: t } = this;
-    return this.together && choice && t >= choice.from && t < choice.until ? this.left(choice) : null;
+    const { choice, closes, walks } = this.v;
+    const { at: t, rush } = this;
+    if (this.race) {
+      if (!closes || t < walks || t >= closes) return null;
+      return rush ? (closes - t) / Math.max(1, rush.until - rush.from) : closes - t < LAST_MS ? (closes - t) / LAST_MS : null;
+    }
+    return this.turns && choice && t >= choice.from && t < choice.until ? this.left(choice) : null;
   }
   /** It gets less evenly, also when everybody has chosen and the end comes closer all at once. */
   private left(c: NonNullable<View["choice"]>): number {
@@ -252,7 +320,7 @@ class HiddenPath extends WorldGame<View> {
   /* ---------------- walking ---------------- */
 
   private get ready(): boolean {
-    if (this.together) return false;
+    if (this.turns) return false;
     const { on, wrong, from } = this.steps();
     return this.t >= Math.max(this.v.walks, from) && !wrong && on < this.path.length - 1;
   }
@@ -268,6 +336,7 @@ class HiddenPath extends WorldGame<View> {
     return x >= 0 && x < LAKE_WIDE && z <= 1 && z >= this.far - 1;
   }
   private get far(): number {
+    if (this.waiting) return 1 - WAIT_ROWS;
     // The longer way is there when the old one is done.
     const seen = this.at < this.v.crossed ? this.path.slice(0, this.v.known) : this.path;
     return Math.min(0, ...seen.map((p) => p.z));
@@ -287,7 +356,7 @@ class HiddenPath extends WorldGame<View> {
 
   protected tapped(on: Tile): void {
     const to = { x: Math.round(on.x), z: Math.round(on.z) };
-    if (this.together) return this.pointed(to);
+    if (this.turns) return this.pointed(to);
     const way = this.ready ? this.leadsOver(to) : null;
     this.mark(to, way !== null);
     if (way) this.way = way;
@@ -370,15 +439,15 @@ class HiddenPath extends WorldGame<View> {
   }
   protected figure(address: string, me: boolean, name: string): Figure {
     const f = super.figure(address, me, name);
-    // All of them on one stone.
-    if (this.together) f.size = FIGURE * 0.72;
+    f.size = this.sizeOf(address);
     return f;
   }
   protected beside(a: string): Tile {
     const since = this.now - this.shook;
     const shakes = a === this.me && since < 240 && !this.stage.still ? Math.sin(since / 20) * 0.07 * (1 - since / 240) : 0;
     const n = this.run.players.length;
-    if (!this.together || n < 2) return { x: shakes, z: 0 };
+    if (!this.turns) return a === this.me || n < 2 ? { x: shakes, z: 0 } : this.sides.of(a);
+    if (n < 2) return { x: shakes, z: 0 };
     // On the bank everybody has a stone of their own.
     const { from, to, p } = (a === this.me && !this.kit.watched ? this.track : (this.tracks.get(a) ?? this.track)).pose(this.seenAt(a));
     const k = mix(from.z === 1 ? 0 : 1, to.z === 1 ? 0 : 1, p);
@@ -412,9 +481,9 @@ class HiddenPath extends WorldGame<View> {
     if (this.once(`t${v.walks}`, v.walks)) {
       this.ear.wood(587, { g: 0.12 });
       this.ear.wood(880, { g: 0.12, in: 110 });
-      if (!this.together) this.ripples.push({ x: this.track.last.x, z: 1, at: v.walks, big: false });
+      if (!this.turns) this.ripples.push({ x: this.track.last.x, z: 1, at: v.walks, big: false });
     }
-    if (this.together) {
+    if (this.turns) {
       const l = v.last;
       if (l && this.once(`l${l.at}`, l.at) && Object.values(l.picks).some(([x, z]) => same({ x, z }, this.path[l.i]!))) this.right(l.i, l.at);
     } else {
@@ -422,8 +491,18 @@ class HiddenPath extends WorldGame<View> {
       for (let i = 0; i <= on; i++) if (this.once(`r${from}:${i}`, this.answerOf(i, from))) this.right(i, this.answerOf(i, from));
     }
     for (const s of this.falls()) if (this.once(`f${s.a}:${s.at}`, s.at) && s.z <= 0) this.splash(s, s.a === this.me);
+    // Across before the others: that is their own moment. When all of them go back, it is one more only for those who did not get there.
+    const there = this.there();
+    if (there !== null && this.once(`w${v.times}`, there)) {
+      this.sung.add(`own${v.times}`);
+      this.crossed(this.path.length);
+    }
     const c = this.across();
-    if (c && this.once(`a${c.at}`, c.at)) this.crossed(c.of);
+    if (c && this.once(`a${c.at}`, c.at)) {
+      if (this.sung.has(`own${v.times - 1}`)) this.ear.chord({ g: 0.07 });
+      else if ((this.got?.place ?? 0) < 0) this.theWay(c.of);
+      else this.crossed(c.of);
+    }
   }
 
   private splash({ x, z, at }: Splash, mine: boolean): void {
@@ -436,7 +515,7 @@ class HiddenPath extends WorldGame<View> {
     const p = this.path[i]!;
     this.ripples.push({ ...p, at, big: false });
     this.ear.earn(this.note(i), "bell", { g: 0.18 });
-    if (this.together || i % RESTS !== RESTS - 1) return;
+    if (this.turns || i % RESTS !== RESTS - 1) return;
     this.ear.bell(this.note(i) / 2, { g: 0.1, d: 900 });
     this.bits.burst({ x: p.x + LAMP.x, y: LAMP.y, z: p.z + LAMP.z, n: 7, color: [WARM, 0xffffff], speed: 0.6, up: 1.6, g: 3, ms: 700, size: 0.06 }, this.now);
   }
@@ -447,6 +526,10 @@ class HiddenPath extends WorldGame<View> {
       this.bits.burst({ x: p.x, y: 0.1, z: p.z, n: 5, color: [GLOW, 0xffffff], speed: 0.7, up: 2.6, g: 3, ms: 1100, size: 0.07 }, this.now);
     });
     this.ear.chord({ g: 0.1, in: 850 });
+  }
+  /** Somebody who did not get there hears how it goes, and nobody pretends that they did. */
+  private theWay(of: number): void {
+    for (let i = 0; i < of; i++) this.ear.bell(this.note(i) / 2, { g: 0.07, d: 320, in: 180 + (i * 620) / of });
   }
   /** Up and to the right it goes up, so the way is a tune. */
   private note(i: number): number {
@@ -477,11 +560,11 @@ class HiddenPath extends WorldGame<View> {
     // The one that would have been right, and all that was right before it.
     const wet = this.fall(this.hero);
     if (wet && i === wet.i) {
-      const p = part(t, wet.at + 330, wet.at + 480) * (this.together ? 1 : 1 - part(t, wet.at + WET_MS, wet.at + WET_MS + BACK_MS));
+      const p = part(t, wet.at + 330, wet.at + 480) * (this.turns ? 1 : 1 - part(t, wet.at + WET_MS, wet.at + WET_MS + BACK_MS));
       return { k: p * (this.stage.still ? 1 : 0.8 + 0.2 * Math.cos((t - wet.at) / 80)), gold: true };
     }
-    if (wet && !this.together) return { k: i < wet.i ? 0.55 * (i <= restBefore(wet.i) ? 1 : 1 - part(t, wet.at + WET_MS, wet.at + WET_MS + BACK_MS)) : 0, gold: false };
-    if (this.together) return { k: i < this.done(phase).done ? (v.last?.i === i ? flash(v.last.at) : 0.55) : 0, gold: false };
+    if (wet && !this.turns) return { k: i < wet.i ? 0.55 * (i <= restBefore(wet.i) ? 1 : 1 - part(t, wet.at + WET_MS, wet.at + WET_MS + BACK_MS)) : 0, gold: false };
+    if (this.turns) return { k: i < this.done(phase).done ? (v.last?.i === i ? flash(v.last.at) : 0.55) : 0, gold: false };
     const { on, from } = this.steps();
     return { k: i <= on ? flash(this.answerOf(i, from)) : 0, gold: false };
   }
@@ -490,13 +573,13 @@ class HiddenPath extends WorldGame<View> {
     const { now, v, at: t } = this;
     if (this.endedAt !== null) return;
     this.u.time.value = this.stage.still ? 0 : now;
-    if (this.together && !this.kit.watched) this.chosen();
+    if (this.turns && !this.kit.watched) this.chosen();
     const phase = this.phase();
     // Whoever cannot wait is told so. A press right before it starts counts.
-    if (phase === "watch" && !this.together && !this.kit.watched && v.walks - t > EARLY_MS && this.steer.take(performance.now()) !== null) this.nudge();
+    if (phase === "watch" && !this.turns && !this.kit.watched && v.walks - t > EARLY_MS && this.steer.take(performance.now()) !== null) this.nudge();
     // What they pressed too much is not for the next time.
     const wet = phase === "wet" ? this.fall(this.hero) : null;
-    if (phase === "across" || (wet && t < wet.at + WET_MS + BACK_MS - EARLY_MS)) this.steer.skip();
+    if (phase === "across" || phase === "there" || (wet && t < wet.at + WET_MS + BACK_MS - EARLY_MS)) this.steer.skip();
     this.events(phase);
     const { stones, glow, rings } = this;
     for (const m of [stones, glow, rings, this.bank, this.lamps, this.lines]) m.clear();
@@ -505,14 +588,14 @@ class HiddenPath extends WorldGame<View> {
     const sunk = this.falls().filter((s) => t >= s.at && t < s.at + WET_MS + 900);
     // What is beside them, while they walk on their own.
     const { last } = this.kit.watched ? (this.tracks.get(this.hero) ?? this.track) : this.track;
-    const near = phase === "turn" && !this.together;
+    const near = phase === "turn" && !this.turns;
     const soft = (goal: number, was: number): number => was + (goal - was) * (this.rests ? 1 : Math.min(1, this.dt / 160));
     this.bright = soft(phase === "watch" ? 0 : 1, this.bright);
     for (let z = 0; z >= back; z--) {
       for (let x = 0; x < LAKE_WIDE; x++) {
         const i = at.get(`${x},${z}`);
         const { k, gold } = i === undefined ? { k: 0, gold: false } : this.shine(i, phase);
-        const large = !this.together && phase !== "watch" && i !== undefined && i % RESTS === RESTS - 1 && k > 0;
+        const large = !this.turns && phase !== "watch" && i !== undefined && i % RESTS === RESTS - 1 && k > 0;
         const down = Math.max(0, ...sunk.filter((s) => same(s, { x, z })).map((s) => easeBoth(part(t, s.at, s.at + 420)) * (1 - easeBoth(part(t, s.at + WET_MS + 200, s.at + WET_MS + 800)))));
         const size = 0.94 + chance(x * 5 + z * 3) * 0.12 + (large ? 0.16 : 0);
         const y = -0.05 + (this.stage.still ? 0 : Math.sin(now / 900 + x * 2 + z) * 0.012) + k * 0.03 - this.pressed(x, z) - down * 0.75;
@@ -529,6 +612,7 @@ class HiddenPath extends WorldGame<View> {
     this.waves();
     this.chooser(phase);
     this.haze();
+    this.sides.frame([this.me, ...[...this.tracks.keys()].filter((a) => a !== this.me)].flatMap((a) => (this.tracks.has(a) ? [[a, (a === this.me ? this.track : this.tracks.get(a)!).tile(this.seenAt(a))] as const] : [])), this.dt);
     this.walkAll();
     for (const [a, f] of this.figures) this.drown(a, f, phase);
     this.chose(phase);
@@ -559,7 +643,7 @@ class HiddenPath extends WorldGame<View> {
       this.color.setHex(x % 2 ? 0x8a8f86 : 0x7d837c).lerp(this.dark.setHex(0x3c4a4c), 0.45 * (1 - this.bright)).lerp(this.dark.setHex(WARM), lit * 0.45);
       this.stones.put({ x, y: 0, z: 1, sx: 1.12, sy: 1.3, ry: x, color: this.color });
     }
-    if (!this.together) this.lamp(-0.95, 0.62, 1.05, 0.26);
+    if (!this.turns) this.lamp(-0.95, 0.62, 1.05, 0.26);
   }
 
   /** Dry land in front, with reeds along its edge. */
@@ -588,7 +672,7 @@ class HiddenPath extends WorldGame<View> {
     const { choice, last } = this.v;
     const { at: t, now } = this;
     this.timer.show(0);
-    if (!this.together) return;
+    if (!this.turns) return;
     if (this.wish) this.rings.put({ x: this.wish.x, y: 0.04, z: this.wish.z, sx: 1.1, color: this.color.setHex(0xffffff).multiplyScalar(0.7) });
     if (phase === "went") {
       // Now everybody sees where everybody goes.
@@ -613,7 +697,7 @@ class HiddenPath extends WorldGame<View> {
 
   /** A light over everybody who has chosen. What, nobody is told. */
   private chose(phase: Phase): void {
-    if (!this.together || phase !== "turn") return;
+    if (!this.turns || phase !== "turn") return;
     const all = new Set(this.v.choice?.chose);
     if (this.pick) all.add(this.me);
     for (const a of all) {
@@ -648,7 +732,7 @@ class HiddenPath extends WorldGame<View> {
     const t = this.seenAt(a);
     const s = this.fall(a);
     // Nor over the stones to choose from.
-    if (f.name) f.name.visible = (f.at.z > 0.5 && phase !== "watch" && !(this.together && phase === "turn")) || (phase === "went" && this.apart(a)) || this.endedAt !== null;
+    if (f.name) f.name.visible = this.waiting || (f.at.z > 0.5 && !/watch|turn|wet/.test(phase)) || (/went|there|across/.test(phase) && this.apart(a)) || this.endedAt !== null;
     // Not their turn yet: they are only half there, and do not cover the stones.
     if (!s || s.z > 0) {
       f.lift = 0;

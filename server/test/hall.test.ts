@@ -323,7 +323,7 @@ test("nobody has to press anything after a result: they go back by themselves", 
   play(w, a, "alone");
   begin(w, a);
   w.jump(a);
-  w.run(70_000);
+  w.run(75_000);
   assert.deepEqual([w.at.get(a)!.roomId, w.rooms.size], ["chamber", 0]);
 });
 
@@ -460,7 +460,7 @@ test("a recording has all that the one who plays is told, also what they are tol
     const who = <T extends object>(p: T): T => ({ ...p, name: "", me: false });
     return { ...run, view: { ...view, leftMs: 0 }, players: players.map(who), ...(results && { results: unnamed({ ...results, rows: results.rows.map(who) }) }) };
   };
-  for (const game of ["color-call", "crossfire", "long-run", "vault", "slide", "hidden-path", "paint-rush", "blend-in"]) {
+  for (const game of ["color-call", "crossfire", "long-run", "vault", "slide", "hidden-path", "paint-rush", "blend-in", "skid", "overboard"]) {
     const w = world();
     const a = w.person();
     w.say(a, { op: "play", game, mode: "alone" });
@@ -537,7 +537,8 @@ for (const { id } of HALL_GAMES) {
         }
       }
       assert.ok(phases.has("go"));
-      assert.equal(own > 0, mode === "together" && (id === "blend-in" || phases.has("over")), "only what differs is beside it");
+      const won = state!.run.results?.rows.some((r) => r.points > 0) ?? false;
+      assert.equal(own > 0, mode === "together" && (id === "blend-in" || won), "only what differs is beside it");
     });
   }
 }

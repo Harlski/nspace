@@ -121,6 +121,19 @@ class Slide extends World {
     return { x: to.x, z: to.z, ms: slideMs(to.tiles) };
   }
 
+  /** The first room, with its door closed: so everybody gets to know the ice. */
+  protected waitsOn(): Tile[] {
+    const { rocks } = this.rooms[0]!;
+    return Array.from({ length: WIDE * DEEP }, (_, i) => i).filter((i) => !rocks.includes(i)).map((i) => ({ x: i % WIDE, z: Math.floor(i / WIDE) - (DEEP - 1) }));
+  }
+  protected waitHop(_p: Person, from: Tile, dir: Dir): (Tile & { ms: number }) | null {
+    const to = slide(this.open, from, dir);
+    return to.tiles && to.z > -DEEP ? { x: to.x, z: to.z, ms: slideMs(to.tiles) } : null;
+  }
+  protected waitLook(): object {
+    return { rooms: this.rooms.slice(0, 2), sliders: [...this.people.keys()].map((a) => ({ a, room: 0, pushes: 0, ice: -1 })), ends: 0 };
+  }
+
   /** Without a clock, every push costs a crystal. */
   private get melts(): boolean {
     return !this.together && !this.setup.daily;

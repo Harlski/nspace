@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import type { HallGameId } from "../hallTypes.js";
 import type { Stage } from "./stage.js";
-import { Many, chance, easeOut, light, part, softTexture } from "./things.js";
+import { Many, chance, easeOut, light, part, softTexture, starShape } from "./things.js";
 
 /** 1: their own best. 2: the first place. */
 export type Honour = { level: 1 | 2; /** Since it began. */ ms: number };
@@ -69,6 +69,8 @@ const KINDS: Partial<Record<HallGameId, Kind>> = {
   "hidden-path": { shape: () => new THREE.PlaneGeometry(1, 1), colors: [0xffc46b, 0xffe9bd, 0x7fe8d6], n: 60, size: 0.2, glows: true, flat: true, fly: rises },
   "paint-rush": { shape: () => new THREE.SphereGeometry(0.5, 12, 8), colors: [0xf43f7f, 0x2563eb, 0xf59e0b, 0x10b981, 0x8b5cf6], n: 90, size: 0.058, fly: thrown },
   "blend-in": { shape: hat, colors: [0x2b2f45, 0xb8321c, 0x2f6b6b, 0xe9c46a, 0x5b3a2e], n: 54, size: 0.1, fly: thrown },
+  skid: { shape: starShape, colors: [0xffc933, 0xffe9a8, 0xffffff, 0x8fe3ff], n: 74, size: 0.085, fly: rains(0.9) },
+  overboard: { shape: () => new THREE.SphereGeometry(0.5, 12, 8), colors: [0xffffff, 0x8fdcff, 0x2aa5dd, 0xff6b4a, 0xffe08a], n: 90, size: 0.06, fly: thrown },
 };
 const UP = new THREE.Vector3();
 const SIDE = new THREE.Vector3();

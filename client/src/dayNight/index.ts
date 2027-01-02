@@ -16,7 +16,7 @@ export function mountDayNight(game: Game): {
   show: (fromServer: DayNightState | null | undefined) => Promise<void>;
   /** Take over the clouds and stars of another sky, as they are when this one next draws. */
   continueFrom: (other: { layer: () => SkyLayer | null }) => void;
-  /** No fade-in for the sky of the first room: something else is about to fade away over it. */
+  /** The sky is there at once, and does not turn into it from another one: something else is about to fade away over it. */
   startWhole: () => void;
   layer: () => SkyLayer | null;
   destroy: () => void;
@@ -71,7 +71,10 @@ export function mountDayNight(game: Game): {
       const from = before?.layer();
       before = null;
       if (from) layer.continueFrom(from);
-      else if (whole) layer.appear();
+      else if (whole) {
+        layer.appear();
+        shown = changed = null;
+      }
       whole = false;
       const { state } = wanted;
       if (shown && shown.of !== state.look) changed = { from: shown.look, at: nowMs };

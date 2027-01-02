@@ -1,5 +1,6 @@
 /** Everything there is to see. Heights and widths are in meters; `cam` turns them into pixels. */
 import { airAt as farAirAt, heavens, hueOf, orb } from "./cosmos.js";
+import { starry } from "./places.js";
 import { noise, swellAt, B } from "./rules.js";
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -29,10 +30,10 @@ const AIR = [
   [150, [14, 12, 44]],
 ];
 
-function airAt(h) {
+function airAt(h, air) {
   let i = 0;
-  while (i < AIR.length - 2 && h > AIR[i + 1][0]) i++;
-  const [a, b] = [AIR[i], AIR[i + 1]];
+  while (i < air.length - 2 && h > air[i + 1][0]) i++;
+  const [a, b] = [air[i], air[i + 1]];
   const k = clamp((h - a[0]) / (b[0] - a[0]), 0, 1);
   return `rgb(${a[1].map((v, j) => Math.round(mix(v, b[1][j], k))).join()})`;
 }
@@ -103,18 +104,19 @@ const clouds = Array.from({ length: 22 }, (_, i) => ({ x: (noise(i * 5 + 900) - 
 const sea = Array.from({ length: 34 }, (_, i) => ({ x: (noise(i * 5 + 700) - 0.5) * 90, y: 65 + noise(i * 5 + 701) * 7, s: 1.6 + noise(i * 5 + 702) * 2.6, far: 0.4 + noise(i * 5 + 703) * 0.6 }));
 const stars = Array.from({ length: 130 }, (_, i) => ({ x: noise(i * 3 + 40), y: 62 + noise(i * 3 + 41) ** 1.4 * 190, s: 0.8 + noise(i * 3 + 42) * 1.6 }));
 
-/** `endless`: there is something above it all. `fast`: pixels that the world went by since the last picture. */
-export function sky(g, cam, ms, calm, endless = false, fast = 0) {
+/** `place`: see `places.js`. `endless`: there is something above it all. `fast`: pixels that the world went by since the last picture. */
+export function sky(g, cam, ms, calm, place, endless = false, fast = 0) {
   const { width: W, height: H } = cam;
   const ground = Math.min(cam.ground, H);
   const air = g.createLinearGradient(0, 0, 0, ground);
-  const colorAt = endless ? farAirAt : airAt;
+  const colorAt = endless ? farAirAt : (h) => airAt(h, place.air ?? AIR);
   for (let i = 0; i <= 8; i++) air.addColorStop(i / 8, colorAt(cam.heightAt((ground * i) / 8)));
   g.fillStyle = air;
   g.fillRect(0, 0, W, H);
   const seconds = calm ? 0 : ms / 1000;
 
   if (endless) heavens(g, cam, seconds, calm ? 0 : fast);
+  if (place.stars && !endless) starry(g, cam, seconds, place.stars);
   g.fillStyle = "#fff";
   for (const s of endless ? [] : stars) {
     const y = cam.Y(s.y);
@@ -127,7 +129,7 @@ export function sky(g, cam, ms, calm, endless = false, fast = 0) {
   // The sun low over the edge, and the moon far up.
   const sun = [W * 0.76 - cam.x * 1.5, cam.Y(6.5)];
   const wide = Math.max(60, cam.k * 3.6);
-  if (sun[1] < H + wide) {
+  if (!place.air && sun[1] < H + wide) {
     const glow = g.createRadialGradient(...sun, 0, ...sun, wide);
     glow.addColorStop(0, "rgba(255,244,214,.95)");
     glow.addColorStop(0.16, "rgba(255,232,180,.5)");
@@ -136,7 +138,7 @@ export function sky(g, cam, ms, calm, endless = false, fast = 0) {
     g.fillRect(0, 0, W, ground);
   }
   const moon = cam.Y(118);
-  if (moon > -80 && !endless) {
+  if (moon > -80 && !endless && !place.air) {
     const r = clamp(cam.k * 7, 26, 70);
     g.fillStyle = "#f4efdf";
     hexagon(g, W * 0.24 - cam.x * 1.2, moon, r);
@@ -148,7 +150,7 @@ export function sky(g, cam, ms, calm, endless = false, fast = 0) {
     }
   }
 
-  for (const c of islands) {
+  for (const c of place.islands ? islands : []) {
     const y = cam.Y(c.y) + Math.sin(seconds * 0.5 + c.seed) * 4;
     const w = clamp(cam.k * c.size, 60, 260) * 1.5;
     const x = W / 2 + (c.x - cam.x) * Math.max(cam.k, 9) * c.far;
@@ -159,20 +161,23 @@ export function sky(g, cam, ms, calm, endless = false, fast = 0) {
     g.globalAlpha = 1;
   }
 
-  for (const c of endless ? [...clouds.slice(0, 13), ...sea] : clouds) {
+  const [light, mid, dark] = place.clouds ?? [];
+  for (const c of !light ? [] : endless ? [...clouds.slice(0, 13), ...sea] : clouds) {
     const y = cam.Y(c.y);
     const s = clamp(cam.k * c.s, 8, 46);
     const span = 100 * Math.max(cam.k, 8) * c.far;
     const x = W / 2 + ((((c.x - cam.x + seconds * 0.35 * c.far + 50) * Math.max(cam.k, 8) * c.far) % span) + span) % span - span / 2;
     if (y < -60 || y > ground + 20 || x < -90 || x > W + 90) continue;
     g.globalAlpha = 0.9;
-    for (const [dx, dy, r, color] of [[-1.1, 0.12, 0.72, "#dcebf8"], [1.15, 0.1, 0.66, "#dcebf8"], [0, 0.2, 0.95, "#e8f3fb"], [-0.45, -0.3, 0.75, "#fff"], [0.5, -0.38, 0.88, "#fff"]]) {
+    for (const [dx, dy, r, color] of [[-1.1, 0.12, 0.72, dark], [1.15, 0.1, 0.66, dark], [0, 0.2, 0.95, mid], [-0.45, -0.3, 0.75, light], [0.5, -0.38, 0.88, light]]) {
       g.fillStyle = color;
       hexagon(g, x + dx * s, y + dy * s, r * s, 0.82);
       g.fill();
     }
     g.globalAlpha = 1;
   }
+  const horizon = cam.row(3.4);
+  if (!endless && horizon < H + 10) place.far(g, cam, horizon, seconds);
 }
 
 /** Something great swims through the sky, the same for everybody, about every four minutes. */
@@ -220,7 +225,8 @@ export class Cloth {
     // Tied at both ends.
     return y * clamp((this.width / 2 - Math.abs(x)) / 2.5, 0, 1);
   }
-  draw(g, cam, ms) {
+  draw(g, cam, ms, place) {
+    const patches = place.patches ?? PATCHES;
     const now = performance.now();
     while (this.rings[0] && now - this.rings[0].at > 5000) this.rings.shift();
     const { width: W, height: H, ground } = cam;
@@ -240,11 +246,11 @@ export class Cloth {
     g.fillStyle = pit;
     g.fillRect(0, cam.row(3), W, H);
     // Beyond it the meadow goes on.
-    g.fillStyle = "#4c9468";
+    g.fillStyle = place.beyond;
     const [a, b] = [cam.X(-half) - 6, cam.X(half) + 6];
     if (a > 0) g.fillRect(0, cam.row(3), a, H);
     if (b < W) g.fillRect(b, cam.row(3), W - b, H);
-    this.field(g, cam, deep);
+    this.field(g, cam, deep, place);
     const seen = [];
     // Fine enough for a round wave, and not finer than can be seen.
     const parts = cam.k > 26 ? 4 : 2;
@@ -255,7 +261,7 @@ export class Cloth {
         const piece = seen.slice(i, i + parts + 1);
         if (piece[parts][0] <= piece[0][0]) continue;
         const col = Math.round(piece[0][1] / size);
-        const color = PATCHES[Math.floor(noise(col * 17 + r * 71 + 4) * PATCHES.length)];
+        const color = patches[Math.floor(noise(col * 17 + r * 71 + 4) * patches.length)];
         // Lit where it rises, dark where it sinks.
         g.fillStyle = shade(color, 0.92 + clamp(piece[parts / 2][2], -0.5, 0.9) * 0.34);
         g.beginPath();
@@ -284,7 +290,7 @@ export class Cloth {
     }
   }
   /** The meadow in front of it: blocks, row after row. */
-  field(g, cam, top) {
+  field(g, cam, top, { field, grows }) {
     const s = clamp(cam.k * 0.75, 21, 40);
     const y = top + s * 0.95;
     const start = Math.floor((cam.left * cam.k) / (2 * s));
@@ -292,18 +298,95 @@ export class Cloth {
       for (let i = start - 1; (i - start) * 2 * s < cam.width + 4 * s; i++) {
         const r = noise(i * 7 + row * 1001 + 77);
         const x = (i + (row % 2 ? 0.5 : 0)) * 2 * s - cam.left * cam.k + s;
-        block(g, x, y + row * s * 0.5 - (r > 0.86 ? s * 0.35 : 0), s, s * 0.9, ["#5fb37c", "#69bd85", "#57aa74"][Math.floor(r * 3)]);
-        if (r > 0.6 && r < 0.63) block(g, x, y + row * s * 0.5 - s * 0.35, s * 0.22, s * 0.3, r > 0.615 ? "#f2b632" : "#ff9be0");
+        block(g, x, y + row * s * 0.5 - (r > 0.86 ? s * 0.35 : 0), s, s * 0.9, field[Math.floor(r * 3)]);
+        if (r > 0.6 && r < 0.63) block(g, x, y + row * s * 0.5 - s * 0.35, s * 0.22, s * 0.3, grows[r > 0.615 ? 0 : 1]);
       }
   }
 }
 
 const SKIN = ["#e8743b", "#3f8efc", "#e9b213", "#8a63d2", "#d94f70", "#2ba6b8", "#a0724a", "#7d8bb0"];
 
+const SLEEVE = "#232a47";
+/** From the body to a hand or a foot, with a bend, as if it were made of rubber. Everything in radii. */
+function limb(g, r, [x, y], [bx, by], [ex, ey], wide) {
+  g.lineWidth = r * wide;
+  g.beginPath();
+  g.moveTo(x * r, y * r);
+  g.quadraticCurveTo(bx * r, by * r, ex * r, ey * r);
+  g.stroke();
+}
+
+/**
+ * Arms and legs, behind the picture. They say what somebody feels: stretched on the way up, all over the
+ * place on the way down, pulled in while they turn, and kicking when they stand on their head.
+ * `rise`: 1 up, -1 down. `kick`: 0 to 1, they landed on their head. `t`: seconds.
+ */
+function limbs(g, r, { tuck, rise, kick, t, ghost }) {
+  const open = 1 - tuck;
+  const fall = clamp(-rise, 0, 1) * open;
+  const up = clamp(rise, 0, 1) * open;
+  const skin = ghost ? "rgba(255,255,255,.55)" : SLEEVE;
+  g.lineCap = "round";
+  g.strokeStyle = skin;
+  const ends = [];
+  for (const s of [-1, 1]) {
+    const flap = Math.sin(t * 19 + s * 1.1);
+    const run = Math.sin(t * 15 + (s > 0 ? Math.PI : 0));
+    // At rest the arms hang a little away from the body.
+    const hand = [
+      s * mix(mix(mix(1.42, 1.3, up), 1.5 + 0.1 * flap, fall), 0.62, tuck),
+      mix(mix(mix(0.42, 0.86, up), -0.78 + 0.34 * flap, fall), 0.62, tuck) + kick * (0.1 + 0.05 * flap),
+    ];
+    limb(g, r, [s * 0.72, 0.12], [s * mix(1.34, 1.02, tuck), mix(0.3, 0.5, tuck) - fall * 0.1], hand, 0.17);
+    const foot = [
+      s * mix(0.36 + fall * 0.26 + kick * 0.16, 0.34, tuck) + (fall * 0.14 + kick * 0.34) * run,
+      mix(1.36 + up * 0.2 - fall * (0.08 + 0.12 * run) + kick * (0.3 - 0.2 * Math.abs(run)), 0.98, tuck),
+    ];
+    limb(g, r, [s * 0.3, 0.7], [s * (0.34 + fall * 0.24) + kick * 0.2 * run, 1.05], foot, 0.2);
+    ends.push([hand, foot, s]);
+  }
+  for (const [[hx, hy], [fx, fy], s] of ends) {
+    g.fillStyle = ghost ? skin : "#fff";
+    g.strokeStyle = ghost ? skin : SLEEVE;
+    g.lineWidth = Math.max(1, r * 0.07);
+    g.beginPath();
+    g.arc(hx * r, hy * r, r * 0.18, 0, 7);
+    g.fill();
+    if (!ghost) g.stroke();
+    g.fillStyle = ghost ? skin : "#f2b632";
+    g.beginPath();
+    g.ellipse((fx + s * 0.08) * r, (fy + 0.02) * r, r * 0.27, r * 0.17, 0, 0, 7);
+    g.fill();
+    if (!ghost) g.stroke();
+  }
+}
+
+/** Little stars that go round over somebody who landed badly. */
+export function dizzy(g, x, y, r, t) {
+  for (let i = 0; i < 4; i++) {
+    const a = t * 5 + (i * Math.PI) / 2;
+    const [px, py] = [x + Math.cos(a) * r * 1.25, y + Math.sin(a) * r * 0.34];
+    const s = r * (0.2 + 0.07 * Math.sin(a));
+    g.beginPath();
+    for (let j = 0; j < 10; j++) {
+      const b = (j * Math.PI) / 5 - Math.PI / 2 + t * 2;
+      g.lineTo(px + Math.cos(b) * s * (j % 2 ? 0.46 : 1), py + Math.sin(b) * s * (j % 2 ? 0.46 : 1));
+    }
+    g.closePath();
+    g.lineWidth = Math.max(2, r * 0.07);
+    g.lineJoin = "round";
+    g.strokeStyle = "rgba(35,42,71,.7)";
+    g.stroke();
+    g.fillStyle = "#ffd75e";
+    g.fill();
+  }
+}
+
 /**
  * Somebody. Their picture is a hexagon with a face, so it says which way is up, and the feet say it again.
  * `o`: `sx`, `sy`, `rim`, `ghost` (a run from earlier), `tuck` (0 to 1), `blur` (degrees they turned lately),
- * `spun` (0 to 1: they turn so fast that nobody can see how they lie), `still` (and then nothing moves).
+ * `spun` (0 to 1: they turn so fast that nobody can see how they lie), `still` (and then nothing moves),
+ * `rise` and `kick` (see `limbs`), `hat` (a picture) and `hatSize`, `bare` (only the picture, for a face at the edge).
  */
 export function figure(g, picture, key, x, y, r, angle, o = {}) {
   const a = (angle * Math.PI) / 180;
@@ -328,16 +411,16 @@ export function figure(g, picture, key, x, y, r, angle, o = {}) {
   g.rotate(a);
   g.scale(o.sx ?? 1, o.sy ?? 1);
   const tuck = o.tuck ?? 0;
-  if (tuck < 0.95) {
-    g.fillStyle = o.ghost ? "rgba(255,255,255,.5)" : "#2a2f45";
-    for (const side of [-1, 1]) {
-      g.beginPath();
-      g.ellipse(side * r * 0.3, r * (0.98 - tuck * 0.3), r * 0.2, r * 0.13, 0, 0, 7);
-      g.fill();
-    }
-  }
+  if (!o.bare) limbs(g, r, { tuck, rise: o.rise ?? 0, kick: o.kick ?? 0, t: o.still ? 0 : performance.now() / 1000 + (key % 7), ghost: o.ghost });
   body(g, picture, key, r * (1 - tuck * 0.1), o);
+  if (o.hat) hat(g, o.hat, r * (1 - tuck * 0.1), o.hatSize ?? 1);
   g.restore();
+}
+
+/** The picture of it is a little wider than a head, and the middle of the head is nearly at its lower edge. */
+function hat(g, picture, r, size) {
+  const side = 2.2 * r * size;
+  g.drawImage(picture, -side / 2, -r * 0.8 * (1 - size) - side * 0.92, side, side);
 }
 
 const discs = new WeakMap();
@@ -435,6 +518,25 @@ export function words(g, text, x, y, size, { color = "#fff", align = "center", w
   g.strokeText(text, x, y);
   g.fillStyle = color;
   g.fillText(text, x, y);
+}
+
+/** What somebody says who has just landed on their head. It is the same in every language. */
+export function swears(g, x, y, size) {
+  g.font = `900 ${size}px system-ui, sans-serif`;
+  const text = "#@%!";
+  const w = g.measureText(text).width + size * 1.1;
+  const h = size * 1.75;
+  g.fillStyle = "#fff";
+  g.beginPath();
+  g.roundRect(x, y - h / 2, w, h, h / 2);
+  g.moveTo(x + size * 0.7, y + h * 0.3);
+  g.lineTo(x - size * 0.2, y + h * 0.95);
+  g.lineTo(x + size * 1.5, y + h * 0.45);
+  g.fill();
+  g.fillStyle = "#232a47";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, x + w / 2, y + size * 0.06);
 }
 
 /** The name of somebody whose run is from an earlier day, with an arrow that goes round. */

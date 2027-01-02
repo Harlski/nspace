@@ -20,6 +20,10 @@ export function world() {
   const rooms = new Map<string, Set<string>>();
   const busy = new Set<string>();
   const apart = new Set<string>();
+  /** Pairs of friends, and people who do not want to be seen, or to be asked. */
+  const friends = new Set<string>();
+  const hidden = new Set<string>();
+  const alone = new Set<string>();
   const bubbles: string[][] = [];
   const shut = new Set<string>();
   /** Closed for everybody. */
@@ -39,6 +43,8 @@ export function world() {
     where: (a) => at.get(a) ?? null,
     busy: (a) => busy.has(a),
     apart: (a, b) => apart.has(`${a} ${b}`) || apart.has(`${b} ${a}`),
+    between: (viewer, other) => (hidden.has(other) || apart.has(`${viewer} ${other}`) || apart.has(`${other} ${viewer}`) ? null : alone.has(other) ? "see" : "ask"),
+    friends: (a) => [...friends].flatMap((k) => { const [x, y] = k.split(" ") as [string, string]; return x === a ? [y] : y === a ? [x] : []; }),
     bubble: (r, a, text) => void bubbles.push([r, a, text]),
     people: (r) => [...at].flatMap(([a, s]) => (s.roomId === r ? [a] : [])),
     lay: (r, l) => void rooms.set(r, new Set(l.floor.map((t) => `${t.x},${t.z}`))),
@@ -80,7 +86,7 @@ export function world() {
     for (const end = now + ms; now < end; now += 50) hall.tick(now);
   };
   return {
-    achieved, from, leaps, boards, scores, apart, bubbles,
+    achieved, from, leaps, boards, scores, apart, friends, hidden, alone, bubbles,
     hall, store, at, rooms, busy, shut, closed, inbox, recorded, last, run, go,
     say: (a: string, msg: object) => hall.message(a, { type: "hall", ...msg }),
     /** Somebody new in a room. */
@@ -95,8 +101,10 @@ export function world() {
     pass: (ms: number) => void (now += ms),
     now: () => now,
     record: (on: boolean) => void (recording = on),
-    /** Off the floor when the round ends, so they fall. */
+    /** Off the floor when the round ends, so they fall. With their last life, so they are out. */
     jump(a: string): void {
+      const { game } = (hall as unknown as { runOf: Map<string, { game: unknown }> }).runOf.get(a)!;
+      (game as { players: Map<string, { lives: number }> }).players.get(a)!.lives = 1;
       const s = at.get(a)!;
       s.x = 99;
       hall.walked(a, [{ x: 99, z: 0 }]);

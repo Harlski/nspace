@@ -10,8 +10,10 @@ import { blendIn } from "../src/hall/blendIn.js";
 import { crossfire } from "../src/hall/crossfire.js";
 import { hiddenPath } from "../src/hall/hiddenPath.js";
 import { longRun } from "../src/hall/longRun.js";
+import { overboard } from "../src/hall/overboard.js";
 import { paintRush } from "../src/hall/paintRush.js";
 import { seeded, type Rng } from "../src/hall/random.js";
+import { skid } from "../src/hall/skid.js";
 import { slideGame } from "../src/hall/slide.js";
 import { vault } from "../src/hall/vault.js";
 import { crosses, unpackBeams } from "../src/hall/shared/beams.js";
@@ -19,7 +21,9 @@ import { HOP_MS, WAYS, keyOf, unpackHops, wayTo, type Dir, type Tile } from "../
 import * as ice from "../src/hall/shared/ice.js";
 import { VAULT_DEEP, tileIn, vaultAt, vaultFront, vaultMap } from "../src/hall/shared/lamps.js";
 import { newsOf } from "../src/hall/shared/news.js";
+import * as rink from "../src/hall/shared/rink.js";
 import { BLINKS, blinkLeft, unpackRoad } from "../src/hall/shared/road.js";
+import { isPlace, placesOf, reachesAt, type Wave } from "../src/hall/shared/tide.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a player only reads what the game tells everybody */
 type View = any;
@@ -176,6 +180,42 @@ const points: Player = (s) => {
   return { act: { a: "point", w: v.level >= 5 ? other : (odd ?? other) } };
 };
 
+/** By the shortest way, and sometimes by another one. */
+const skids: Player = (s) => {
+  const { view: v, me, t } = s;
+  if (!v.star || t < v.star.from + 200 || me.lands + 90 > t || !may(s, 330)) return null;
+  if (s.rng.int(7) === 0) return go(s.rng.int(4) as Dir);
+  const seen = new Set([keyOf(me.x, me.z)]);
+  const queue: Array<Tile & { first: Dir | null }> = [{ ...me, first: null }];
+  for (const at of queue) for (const d of [0, 1, 2, 3] as Dir[]) {
+    const to = rink.skate(v.rink, at, d);
+    if (!to.tiles) continue;
+    if (rink.passes(at, { ...to, at: 0, ms: 1 }, v.star) !== null) return go(at.first ?? d);
+    if (seen.has(keyOf(to.x, to.z))) continue;
+    seen.add(keyOf(to.x, to.z));
+    queue.push({ x: to.x, z: to.z, first: at.first ?? d });
+  }
+  return null;
+};
+
+/** To the next raft that is free, or to one that is not. */
+const boards: Player = (s) => {
+  const { view: v, me, t } = s;
+  const w: Wave | undefined = [...v.waves].reverse().find((k: Wave) => k.from <= t);
+  if (!w || me.lands > t || t < w.from + 330 || t < s.next) return null;
+  const others: Tile[] = v.crabs.map((c: any) => unpackHops(c.h).at(-1)!);
+  const far = (a: Tile, b: Tile): number => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+  const on = (k: Tile): boolean => others.some((o) => far(o, k) === 0);
+  // With time to spare they get somebody else off a raft, too.
+  const spare = reachesAt(w, me.z) - t > 1700;
+  if (isPlace(w, me.x, me.z) && !(spare && s.rng.int(40) === 0)) return null;
+  const cost = (k: Tile): number => far(me, k) + (on(k) ? 2 : 0) + (reachesAt(w, k.z) - t < far(me, k) * 180 ? 50 : 0);
+  const [to] = placesOf(w).filter((k) => far(me, k)).sort((a, b) => cost(a) - cost(b));
+  const ways = to ? WAYS.flatMap((way, d) => (far({ x: me.x + way.x, z: me.z + way.z }, to) < far(me, to) ? [d as Dir] : [])) : [];
+  s.next = t + 30;
+  return go(ways[s.rng.int(Math.max(1, ways.length))]);
+};
+
 /** After so many seconds they do nothing any more, and most games end by that. The others just stop there. */
 const SHOWS: Record<string, { maker: GameMaker; plays: Player; stops: number }> = {
   crossfire: { maker: crossfire, plays: dodges, stops: 26 },
@@ -185,6 +225,8 @@ const SHOWS: Record<string, { maker: GameMaker; plays: Player; stops: number }> 
   "hidden-path": { maker: hiddenPath, plays: remembers, stops: 60 },
   "paint-rush": { maker: paintRush, plays: paints, stops: 34 },
   "blend-in": { maker: blendIn, plays: points, stops: 60 },
+  skid: { maker: skid, plays: skids, stops: 26 },
+  overboard: { maker: overboard, plays: boards, stops: 60 },
 };
 /** Fewer seconds than this are not worth watching. */
 const LEAST = 18;

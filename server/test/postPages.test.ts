@@ -18,8 +18,8 @@ after(() => void server.close());
 const get = (path: string) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { redirect: "manual" });
 const metaOf = (html: string, name: string): string | undefined => new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`).exec(html)?.[1];
 
-test("every game of the hall can be in a post, except Color Call, which needs a room", () => {
-  assert.deepEqual(HALL_GAMES.map((g) => g.id).filter((g) => !isPostGame(g)), ["color-call"]);
+test("every game of the hall can be in a post, except Color Call, which needs a room, and the two newest", () => {
+  assert.deepEqual(HALL_GAMES.map((g) => g.id).filter((g) => !isPostGame(g)), ["color-call", "skid", "overboard"]);
   for (const g of POST_GAMES) assert.ok(existsSync(new URL(`client/public/post-pictures/${g}.jpg`, root)), `${g} has a picture`);
 });
 

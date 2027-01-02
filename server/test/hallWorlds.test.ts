@@ -7,6 +7,7 @@ import { crossfire, makeWave, passable, SIDE } from "../src/hall/crossfire.js";
 import type { GameMaker, HallGame } from "../src/hall/game.js";
 import { hiddenPath } from "../src/hall/hiddenPath.js";
 import { longRun } from "../src/hall/longRun.js";
+import { overboard } from "../src/hall/overboard.js";
 import { paintRush } from "../src/hall/paintRush.js";
 import { seeded } from "../src/hall/random.js";
 import { LIVES, SAFE_MS, crosses, hitBy, unpackBeams, type Beam } from "../src/hall/shared/beams.js";
@@ -16,10 +17,11 @@ import { STEP_MS as LAKE_STEP } from "../src/hall/shared/lake.js";
 import { FREEZE_MS, VAULT_DEEP, VAULT_WIDE, isLit, lampAt, tileIn, vaultAt, vaultFront, vaultMap, type VaultRoom } from "../src/hall/shared/lamps.js";
 import { newFloor, tread } from "../src/hall/shared/paint.js";
 import { BLINKS, CRACKED, SHAKES_MS, blinkLeft, unpackRoad } from "../src/hall/shared/road.js";
+import { skid } from "../src/hall/skid.js";
 import { makeRoom, slideGame, solve } from "../src/hall/slide.js";
 import { makeVaultRoom, vault } from "../src/hall/vault.js";
 
-const ALL: Record<string, GameMaker> = { crossfire, longRun, vault, slideGame, hiddenPath, paintRush, blendIn };
+const ALL: Record<string, GameMaker> = { crossfire, longRun, vault, slideGame, hiddenPath, paintRush, blendIn, skid, overboard };
 const NAMES = ["ADA", "BEN", "CY", "DOT"];
 type View = Record<string, any> & { t: number | null; who: Array<{ a: string; h: number[]; out: number | null; down: number }> };
 
@@ -847,38 +849,100 @@ test("Hidden Path: nobody gets away from a wrong stone by being quick, and one t
   assert.equal(run.view().on.ADA[0], 1);
 });
 
-test("Hidden Path: with others it goes on as soon as everybody has chosen, and shows what they chose only then", () => {
+/** Where `viewer` sees somebody: the stone, -1 on the bank, and undefined next to the path. */
+const stoneSeen = (run: Run, viewer: string | null, who: string): number | undefined => {
+  const last = unpackHops(run.view(viewer).who.find((w) => w.a === who)!.h).filter((h) => h.at + h.ms <= run.t).at(-1)!;
+  if (last.z === 1) return -1;
+  const i = lakePath(run.view(viewer)).findIndex((s) => s.x === last.x && s.z === last.z);
+  return i < 0 ? undefined : i;
+};
+/** Walks as one of several, with this much time between two steps, until `stop` says that it is far enough. */
+const racer = (a: string, everyMs: number, stop: (on: number) => boolean = () => false, forgets: (i: number) => boolean = () => false) => {
+  let next = 0;
+  return (run: Run): void => {
+    const v = run.view(a);
+    const me = run.at(a);
+    if (run.t < v.walks || run.t < next || me.lands > run.t) return;
+    const path = lakePath(v);
+    const on = me.z === 1 ? -1 : path.findIndex((p) => p.x === me.x && p.z === me.z);
+    const to = path[on + 1];
+    if (!to || stop(on)) return;
+    const right = WAYS.findIndex((w) => (me.z === 1 && to.x !== me.x ? w.z === 0 && Math.sign(to.x - me.x) === w.x : me.x + w.x === to.x && me.z + w.z === to.z));
+    const aside = [1, 3].find((d) => d !== right && me.x + WAYS[d]!.x >= 0 && me.x + WAYS[d]!.x < 5 && !path.some((p) => p.x === me.x + WAYS[d]!.x && p.z === me.z))!;
+    run.act({ a: "hop", d: forgets(on + 1) && on >= 0 ? aside : right }, a);
+    next = run.t + everyMs;
+  };
+};
+const all = (...bots: Array<(run: Run) => void>) => (run: Run): void => bots.forEach((b) => b(run));
+
+test("Hidden Path: with others everybody goes as quickly as alone, and nobody is seen ahead of oneself", () => {
   const run = new Run(hiddenPath, 2, "h").play(1);
-  while (run.t < run.view().choice.from + 300) run.play(50);
-  const { until } = run.view().choice;
-  const [first] = lakePath(run.view());
-  run.act({ a: "pick", x: first!.x }, "ADA");
-  assert.deepEqual([run.view("BEN").choice.chose, run.view("BEN").choice.mine, run.view("ADA").choice.mine], [["ADA"], null, [first!.x, 0]]);
-  assert.equal(run.view().choice.until, until);
-  run.act({ a: "pick", x: (first!.x + 1) % 5 }, "BEN");
-  assert.ok(run.view().choice.until < run.t + 500);
-  run.play(1000);
-  const { last } = run.view();
-  assert.deepEqual(last.picks, { ADA: [first!.x, 0], BEN: [(first!.x + 1) % 5, 0] });
-  assert.ok(last.goes >= run.t - 400, "they all hear of it before they go");
-  // The points say nothing before the stones do.
-  assert.equal(run.points("ADA"), 0);
-  while (run.t < last.at) run.play(50);
-  run.play(350);
-  assert.deepEqual([run.points("ADA"), run.points("BEN")], [10, 0]);
+  while (run.t < run.view().walks) run.play(25);
+  const began = run.t;
+  // Ada runs to the end. Ben has not made a step.
+  run.play(2500, racer("ADA", 0, () => false), 25);
+  const { across } = run.view("ADA");
+  assert.deepEqual(across, ["ADA"]);
+  const last = unpackHops(run.game.view("ADA", run.now).who.find((w: { a: string }) => w.a === "ADA")!.h).at(-1)!;
+  assert.ok(last.at + last.ms - began < 1300, `${last.at + last.ms - began} ms for four stones and the way along the bank`);
+  const ben = run.view("BEN");
+  assert.deepEqual([stoneSeen(run, "BEN", "ADA"), ben.across, ben.on.ADA, ben.lost.ADA], [-1, ["ADA"], undefined, undefined], "it is said that they are across, and nothing of the way");
+  assert.equal(run.points("ADA"), 0, "nor do the points");
+  assert.ok(!JSON.stringify(ben).includes(`${last.at}`), "or when they got there");
+  assert.equal(stoneSeen(run, null, "ADA"), 3, "whoever watches sees everything");
+  // With every stone Ben finds, Ada comes along to it.
+  for (let far = 0; far < 4; far++) {
+    run.play(900, racer("BEN", 0, (on) => on >= far), 25);
+    assert.deepEqual([stoneSeen(run, "BEN", "BEN"), stoneSeen(run, "BEN", "ADA")], [far, far]);
+  }
+  // Now it is said who was first, and everybody goes back for a longer one.
+  assert.deepEqual([run.points("ADA"), run.points("BEN")], [70, 60]);
+  run.play(2500);
+  assert.deepEqual([run.view().times, run.view().path.length / 2, run.at("ADA").z, run.at("BEN").z], [1, 8, 1, 1]);
+  assert.deepEqual([stoneSeen(run, "BEN", "ADA"), stoneSeen(run, "ADA", "BEN")], [-1, -1]);
+  assert.deepEqual(["ADA", "BEN"].map((a) => run.view(a).got), [{ stones: 4, place: 0, extra: 30 }, { stones: 4, place: 1, extra: 20 }]);
 });
 
-test("Hidden Path: with others everybody chooses at the same time, and nobody is out", () => {
-  const run = new Run(hiddenPath, 3, "h").play(240_000, (r) => {
-    const v = r.view();
-    if (!v.choice || r.t > v.choice.until) return;
-    const [x, z] = v.path.slice(2 * v.choice.i, 2 * v.choice.i + 2);
-    const pick = v.choice.i ? { d: WAYS.findIndex((w) => w.x === x - v.path[2 * v.choice.i - 2] && w.z === z - v.path[2 * v.choice.i - 1]) } : { x };
-    r.act({ a: "pick", ...pick }, "BEN");
-    if (v.choice.i % 2 === 0) r.act({ a: "pick", ...pick }, "ADA");
-  });
-  const { results } = run.game.over!;
-  assert.deepEqual(results.map((r) => [r.address, r.place]), [["BEN", 1], ["ADA", 2], ["CY", 3]]);
+test("Hidden Path: a splash of somebody else is only seen by whoever knows which stone was right", () => {
+  const run = new Run(hiddenPath, 3, "h").play(1);
+  while (run.t < run.view().walks) run.play(25);
+  // Cy has found three stones, Ben one, and Ada goes wrong after the second one.
+  run.play(1300, all(racer("CY", 0, (on) => on >= 2), racer("BEN", 0, (on) => on >= 0), racer("ADA", 0, () => false, (i) => i === 2)), 25);
+  const of = (a: string): number => run.view(a).splashes.filter((s: { a: string }) => s.a === "ADA").length;
+  assert.deepEqual([of("ADA"), of("CY"), of("BEN")], [1, 1, 0]);
+  assert.ok(["ADA", "CY"].every((a) => stoneSeen(run, a, "ADA") === undefined), "next to the path");
+  assert.equal(stoneSeen(run, "BEN", "ADA"), 0, "still with them on their stone");
+  // Then she is back on the bank for all of them, and was never seen to go to and fro.
+  run.play(1500);
+  for (const a of ["BEN", "CY"]) assert.ok(run.view(a).who.find((w) => w.a === "ADA")!.h.length <= 4 * 6, a);
+  assert.deepEqual(["ADA", "BEN", "CY"].map((a) => stoneSeen(run, a, "ADA")), [-1, -1, -1]);
+});
+
+test("Hidden Path: the others have a while when the first one is across, and nobody waits forever", () => {
+  const run = new Run(hiddenPath, 2, "h").play(1);
+  while (run.t < run.view().walks) run.play(25);
+  const { closes } = run.view("BEN");
+  assert.ok(closes - run.t > 15_000);
+  run.play(2500, racer("ADA", 0), 25);
+  const v = run.view("BEN");
+  assert.ok(v.rushes && v.closes < closes && v.closes - run.t > 7000, `${v.closes - run.t}`);
+  while (run.view().times === 0) run.play(50);
+  assert.ok(run.t >= v.closes && run.t < v.closes + 400, `${run.t - v.closes}`);
+  assert.deepEqual([run.points("ADA"), run.points("BEN")], [70, 0]);
+  assert.deepEqual([run.view("BEN").got, run.view(null).got], [{ stones: 0, place: -1, extra: 0 }, undefined], "nobody is told that they were across when they were not");
+  // Nobody does anything any more, and it still comes to an end.
+  run.play(200_000);
+  assert.deepEqual(run.game.over!.results.map((r) => [r.address, r.place]), [["ADA", 1], ["BEN", 2]]);
+});
+
+test("Hidden Path: when all who are left are across, it goes on at once", () => {
+  const run = new Run(hiddenPath, 3, "h").play(1);
+  while (run.t < run.view().walks) run.play(25);
+  run.play(2500, all(racer("ADA", 0), racer("BEN", 0)), 25);
+  assert.equal(run.view().times, 0);
+  run.game.leave("CY");
+  run.play(300);
+  assert.equal(run.view().times, 1);
 });
 
 /* ---------------- Paint Rush ---------------- */

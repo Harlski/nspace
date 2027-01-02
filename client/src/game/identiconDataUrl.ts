@@ -23,6 +23,14 @@ export function identiconCacheKey(address: string): string {
 const dataUrlPending = new Map<string, Promise<string>>();
 const dataUrlResolved = new Map<string, string>();
 
+/** Faces that are drawn by hand, for somebody who is no person and has no address. */
+const drawn = new Map<string, { url: string; large: number }>();
+/** `large`: so much larger it is shown in a world, because there is more in the picture than a face. */
+export function drawnFace(address: string, url: string, large = 1): void {
+  drawn.set(identiconCacheKey(address), { url, large });
+}
+export const largeOf = (address: string): number => drawn.get(identiconCacheKey(address))?.large ?? 1;
+
 /**
  * SVG data URL for `<img src>` (e.g. lobby).
  * `@nimiq/identicons` composes the face from embedded sprite paths into one SVG document;
@@ -31,7 +39,7 @@ const dataUrlResolved = new Map<string, string>();
 export function identiconDataUrl(address: string): Promise<string> {
   const key = identiconCacheKey(address);
   if (!key) return Promise.resolve("");
-  const resolved = dataUrlResolved.get(key);
+  const resolved = drawn.get(key)?.url ?? dataUrlResolved.get(key);
   if (resolved) return Promise.resolve(resolved);
   let pending = dataUrlPending.get(key);
   if (!pending) {

@@ -708,6 +708,8 @@ class BlendIn extends WorldGame<View> {
   /** With others: the own face over the own head, and those who were seen, for a moment. */
   private faces(): void {
     const { v, t, now } = this;
+    // There is no crowd yet to be hidden in.
+    if (this.waiting) return this.walkAll();
     const large = this.readable(0.8, 40);
     for (const [a, f] of this.figures) {
       const m = v.unmasked.find((k) => k.a === a && k.until > t);

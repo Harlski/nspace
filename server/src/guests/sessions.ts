@@ -27,6 +27,8 @@ export type GuestHttpDeps = {
   counts(): GuestCounts;
   /** There is a game to play. */
   hasGames(): boolean;
+  /** Those that somebody new plays right from the front page, in their order. */
+  firstGames(): string[];
 };
 
 /** As forgiving as every other place that reads it (`bearerToken` in `index.ts`), or a guest could get past this one. */
@@ -61,7 +63,7 @@ export function registerGuestRoutes(app: Express, d: GuestHttpDeps): void {
   /**
    * `open`: whoever comes now can play. The front page shows the login first when not. `you`: who they would be, for
    * a page that has no guest of its own yet. Nothing is kept about them: the ticket is a session that has run out,
-   * and only counts once they press Play.
+   * and only counts once they press Play. `first`: the games that Play starts for them.
    */
   app.get("/api/guest/status", (req, res) => {
     const preview = previews(req);
@@ -73,7 +75,7 @@ export function registerGuestRoutes(app: Express, d: GuestHttpDeps): void {
       open,
       full: d.counts().all >= GUESTS_MAX,
       terms: TERMS_PRIVACY_DOCS_VERSION,
-      ...(id ? { you: { token: signGuestSession(id, name, d.jwtSecret, { ttlSec: -1 }), address: guestSub(id), name } } : {}),
+      ...(id ? { first: d.firstGames(), you: { token: signGuestSession(id, name, d.jwtSecret, { ttlSec: -1 }), address: guestSub(id), name } } : {}),
     });
   });
 

@@ -17,8 +17,8 @@ export const isArcadeGuest = (address: string): boolean => /^guest:arcade-/i.tes
 
 /** `terms`: the version they said yes to, and nothing before their first game. */
 export type Guest = { token: string; address: string; name: string; terms?: string };
-/** `you`: who a new guest would be. */
-export type GuestStatus = { open: boolean; full: boolean; you?: Guest };
+/** `you`: who a new guest would be, and `first` the games that Play starts for them, one after the other. */
+export type GuestStatus = { open: boolean; full: boolean; you?: Guest; first?: string[] };
 
 /** Without storage, a guest is new after every reload. */
 let here: Guest | null = null;
@@ -72,7 +72,7 @@ export async function askGuestStatus(): Promise<GuestStatus> {
     const res = await fetch(apiUrl(`/api/guest/status${savedGuest() ? "" : "?new=1"}`), { headers: asAdmin(), cache: "no-store", signal: ctrl.signal });
     if (!res.ok) return { open: false, full: false };
     const s = (await res.json()) as GuestStatus;
-    return { open: s.open === true, full: s.full === true, ...(s.you ? { you: s.you } : {}) };
+    return { open: s.open === true, full: s.full === true, ...(s.you ? { you: s.you } : {}), ...(Array.isArray(s.first) && s.first.length ? { first: s.first } : {}) };
   } catch {
     // No answer, or a server from before this existed.
     return { open: false, full: false };

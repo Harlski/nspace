@@ -4,6 +4,7 @@ import { identiconDataUrl } from "../game/identiconDataUrl.js";
 import type { ServerMessage } from "../net/ws.js";
 import { gameWindow } from "../ui/window.js";
 import { walletDisplayName } from "../walletDisplayName.js";
+import { GAME_COLORS } from "./hallTypes.js";
 import type { WorldController, WorldHost } from "./shared.js";
 import "./friends.css";
 
@@ -18,6 +19,10 @@ export type FriendWire = PersonWire & {
   place: string | null;
   here: boolean;
   canGo: boolean;
+  /** The game of the Experience Hall they are in, when this player can come to it. */
+  game?: string;
+  /** For others to play with. */
+  waits?: true;
 };
 export type OnlinePersonWire = PersonWire & {
   place: string | null;
@@ -77,6 +82,8 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
   /** Friend whose extra buttons are open, and whether removing them is being confirmed. */
   let expanded = "";
   let removing = false;
+  /** They are choosing what to play with that friend. */
+  let choosing = false;
   let refresh: ReturnType<typeof setInterval> | null = null;
   const faces = new Map<string, string>();
 
@@ -184,6 +191,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
 
   function friendSub(f: FriendWire): string {
     if (f.here) return t("friends.status.here");
+    if (f.game) return t(f.waits ? "friends.waiting" : "friends.playing", { game: t(`hall.game.${f.game}`) });
     const status = t(`friends.status.${f.status}`);
     return f.place ? `${status} · ${f.place}` : status;
   }
@@ -196,15 +204,28 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
         "cwf__extras",
         el("span", "cwf__ask", t("friends.removeSure", { name: f.name })),
         button(`keep:${f.address}`, t("friends.keep"), () => {
-          removing = false;
+          removing = choosing = false;
           render(`remove:${f.address}`);
         }),
         button(`sure:${f.address}`, t("friends.remove"), () => {
           act("friendsRemove", f);
-          removing = false;
+          removing = choosing = false;
           expanded = "";
           render();
         }, { kind: "danger" })
+      );
+    }
+    if (choosing) {
+      return el(
+        "div",
+        "cwf__extras cwf__games",
+        ...(host.games?.() ?? []).map((game) => {
+          const b = button(`game:${game}`, t(`hall.game.${game}`), () => {
+            if (send({ type: "hall", op: "to", address: f.address, game })) close();
+          }, { label: t("friends.playWithLabel", { name: f.name, game: t(`hall.game.${game}`) }) });
+          b.style.setProperty("--cwx-color", GAME_COLORS[game]);
+          return b;
+        })
       );
     }
     const party = state?.party;
@@ -213,6 +234,11 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     return el(
       "div",
       "cwf__extras",
+      // Whoever is in a game already has the button for that beside their name.
+      f.status === "online" && !f.game && !!host.games?.().length && button(`games:${f.address}`, t("friends.playWith"), () => {
+        choosing = true;
+        render(`game:${host.games?.()[0]}`);
+      }, { kind: "primary" }),
       host.visitHome && button(`home:${f.address}`, t("world.visitHome"), () => host.visitHome?.(f.address)),
       canInvite && button(`invite:${f.address}`, t("friends.party.invite"), () => act("friendsInvite", f)),
       button(`remove:${f.address}`, t("friends.remove"), () => {
@@ -231,20 +257,28 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     star.setAttribute("aria-pressed", String(f.favourite));
     const more = button(`more:${f.address}`, "⋯", () => {
       expanded = open ? "" : f.address;
-      removing = false;
+      removing = choosing = false;
       render();
       const again = content.querySelector(`[data-k="more:${f.address}"]`);
       if (again) pages.show(again.closest("li")!);
     }, { label: t("friends.more", { name: f.name }) });
     more.classList.add("cwf__icon");
     more.setAttribute("aria-expanded", String(open));
+    // Right into their game: to play with them, or to watch until the next one begins. Whoever does not wait for anybody is asked.
+    const { game } = f;
+    const play =
+      game &&
+      button(`play:${f.address}`, t(f.waits ? "friends.joinGame" : "friends.playWith"), () => {
+        if (send({ type: "hall", op: "to", address: f.address })) close();
+      }, { kind: "primary", label: t(f.waits ? "friends.joinGameLabel" : "friends.playWithLabel", { name: f.name, game: t(`hall.game.${game}`) }) });
     const go =
+      !play &&
       f.canGo &&
       button(`go:${f.address}`, t("friends.go"), () => {
         close();
         host.follow(f.address);
       }, { kind: "primary", label: t("friends.goLabel", { name: f.name, place: f.place ?? "" }) });
-    const li = row(f, friendSub(f), [go, star, more], f.status === "offline" ? " cwf__row--away" : "");
+    const li = row(f, friendSub(f), [play, go, star, more], f.status === "offline" ? " cwf__row--away" : "");
     if (open) li.append(friendExtras(f));
     return li;
   }
@@ -435,7 +469,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     tab = next;
     focused = "";
     expanded = "";
-    removing = false;
+    removing = choosing = false;
     pages.first();
     render();
     tabButtons[TABS.indexOf(next)]!.focus({ preventScroll: true });
@@ -446,7 +480,7 @@ export function createFriends(host: WorldHost): WorldController & { openPlayer(a
     focused = address;
     tab = "friends";
     expanded = address;
-    removing = false;
+    removing = choosing = false;
     if (root.hidden) {
       root.hidden = false;
       host.opened(close);

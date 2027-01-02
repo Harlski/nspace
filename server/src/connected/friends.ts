@@ -62,6 +62,9 @@ export type FriendWire = PersonWire & {
   place: string | null;
   here: boolean;
   canGo: boolean;
+  /** The game of the Experience Hall they are in, when this player can come to it. `waits`: for others to play with. */
+  game?: string;
+  waits?: true;
 };
 export type OnlinePersonWire = PersonWire & {
   place: string | null;
@@ -113,6 +116,8 @@ export type FriendsHost = {
   /** `by` blocked `who` (`playerBlocks.ts`). The blocked one must not be able to tell. */
   blocked(by: string, who: string): boolean;
   send(wallet: string, msg: FriendsMessage): void;
+  /** The game of the Experience Hall that `wallet` is in and `viewer` may come to. */
+  gameOf?(wallet: string, viewer: string): { id: string; waits: boolean } | null;
   now?(): number;
 };
 
@@ -201,6 +206,28 @@ export function createFriendsService(host: FriendsHost) {
 
   const keptApart = (a: string, b: string): boolean => host.blocked(a, b) || host.blocked(b, a);
 
+  /** For games: may `viewer` ask them, only see them, or neither? Then they look like somebody who is not there. */
+  function between(viewerAddress: string, targetAddress: string): "ask" | "see" | null {
+    const viewer = friendKey(viewerAddress);
+    const target = friendKey(targetAddress);
+    // Guests have no settings, and nobody has blocked them.
+    if (!viewer || !target) return "ask";
+    if (keptApart(viewer, target)) return null;
+    if (mayVisitKey(target, viewer)) return "ask";
+    return seesOnline(target, viewer) ? "see" : null;
+  }
+
+  /** Friends who are here now, and whoever is in the same party, by the address they are connected with. */
+  function company(address: string): string[] {
+    const me = friendKey(address);
+    if (!me || !host.open(me)) return [];
+    const all = new Set([...linksOf(me).map((l) => l.friend), ...(partyOf.get(me)?.members.keys() ?? [])]);
+    all.delete(me);
+    if (!all.size) return [];
+    const online = onlineNow();
+    return [...all].flatMap((w) => (online.has(w) && host.open(w) ? [online.get(w)!.address] : []));
+  }
+
   /** `hidden` must look the same as somebody who is not there. */
   function visitProblem(targetAddress: string, viewerAddress: string): "hidden" | "closed" | null {
     const target = friendKey(targetAddress);
@@ -242,7 +269,9 @@ export function createFriendsService(host: FriendsHost) {
       return { ...person(friend), favourite, status: "offline", place: null, here: false, canGo: false };
     }
     // Blocked, either way: like somebody in a private room.
-    const place = mayVisitKey(friend, viewer) && !keptApart(friend, viewer) ? placeOf(at.roomId) : null;
+    const visits = mayVisitKey(friend, viewer) && !keptApart(friend, viewer);
+    const place = visits ? placeOf(at.roomId) : null;
+    const game = visits && !here ? host.gameOf?.(at.address, online.get(viewer)?.address ?? viewer) : null;
     return {
       ...person(friend),
       favourite,
@@ -250,6 +279,7 @@ export function createFriendsService(host: FriendsHost) {
       place,
       here,
       canGo: place !== null && !here,
+      ...(game ? { game: game.id, ...(game.waits ? { waits: true as const } : {}) } : {}),
     };
   }
 
@@ -673,5 +703,5 @@ export function createFriendsService(host: FriendsHost) {
   /** Send a player their list as it is now. */
   const refresh = (address: string): void => sendState(friendKey(address));
 
-  return { handle, travel, visitProblem, screenOnline, connected, disconnected, moved, sweep, accessChanged, refresh };
+  return { handle, travel, between, company, visitProblem, screenOnline, connected, disconnected, moved, sweep, accessChanged, refresh };
 }

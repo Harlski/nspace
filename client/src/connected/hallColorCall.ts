@@ -4,8 +4,9 @@ import { t } from "@nspace/i18n";
 import type { Game } from "../game/Game.js";
 import { CELL_PX, colorOf, drawCell, gridTile, markOf } from "./hallColorCallDraw.js";
 import type { Meters } from "./hallMeter.js";
-import type { ColorCallView, HallArea, HallGameUi, HallRun, HallTask } from "./hallTypes.js";
+import type { ColorCallView, HallArea, HallGameUi, HallPlayer, HallRun, HallTask } from "./hallTypes.js";
 import { A5, B5, D5, D6, E6, F5, type Ear } from "./worlds/ear.js";
+import { Beside } from "./worlds/beside.js";
 import { Goal } from "./worlds/goal.js";
 import { chance, clamp, easeOut } from "./worlds/things.js";
 
@@ -50,6 +51,23 @@ export function titleCells(round: number): string {
   }).join("");
 }
 
+/** What somebody has left. Null in a recording from before there were lives. */
+const livesOf = ({ view }: HallRun, address: string): number | null => view.lives?.left[address] ?? null;
+/** What stands at the upper edge. With others also who is still in it, and who is ahead. */
+export function callMeters(run: HallRun): Meters {
+  const me = run.players.find((p) => p.me);
+  const { lives } = run.view;
+  const stage = t("hall.round", { n: run.view.round });
+  if (!lives) return { stage };
+  const worth = (p: HallPlayer): number => (p.out ? 0 : 1e9) + p.points;
+  return {
+    stage,
+    ...(me && lives.of > 1 ? { lives: { left: livesOf(run, me.address) ?? 0, of: lives.of } } : {}),
+    // With one life there is nothing to count: whoever is out is seen to be.
+    ...(run.mode === "together" ? { people: [...run.players].sort((a, b) => worth(b) - worth(a)).map((p) => ({ a: p.address, text: `${lives.of > 1 ? "♥".repeat(livesOf(run, p.address) ?? 0) : ""} ${p.points.toLocaleString()}`.trim() })) } : {}),
+  };
+}
+
 /** What the bar says. `safe`: the tile they stand on stays (`safeOn`). */
 export function callTask(run: HallRun, safe: boolean | null): HallTask {
   const { view: v } = run;
@@ -57,12 +75,13 @@ export function callTask(run: HallRun, safe: boolean | null): HallTask {
   if (run.phase !== "go") return { text: t("hall.getReady"), mark: markOf("*") };
   if (v.step === "drop" || v.step === "back") {
     const still = run.players.filter((p) => !p.out);
-    const all = still.length > 1 && still.every((p) => v.fell.includes(p.address));
+    const all = still.length > 1 && still.every((p) => v.fell.includes(p.address) && !livesOf(run, p.address));
     if (v.again) return { text: t("hall.cc.again") };
     if (v.step === "drop" && all) return { text: t("hall.cc.allFell"), tone: "bad" };
   }
   if (v.step === "drop") {
-    if (me && v.fell.includes(me.address)) return { text: t("hall.cc.fell"), tone: "bad" };
+    const left = me ? livesOf(run, me.address) : null;
+    if (me && v.fell.includes(me.address)) return { text: left ? t("hall.lives", { n: left }) : t("hall.cc.fell"), tone: "bad" };
     if (me && !me.out && me.gained) return { text: `+${me.gained}`, mark: markOf("s"), tone: "good", wordless: true };
   }
   // After that they watch like everybody else beside the floor.
@@ -120,6 +139,11 @@ export class ColorCallUi implements HallGameUi {
   private readonly boxes: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshLambertMaterial>;
   /** Where they walk to. */
   private readonly aim = new Goal(this.root);
+  /** Names are gone while everybody looks for a tile: this is which one they are. */
+  private readonly own = [[0.345, 0.465, 0x1b2038, 0.34], [0.37, 0.44, 0xffffff, 0.95]].map(([inner, outer, color, opacity]) => new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false })));
+  /** Everybody runs to the same color. On one tile they stand next to each other, and nobody covers this player. */
+  private readonly sides = new Beside();
+  private readonly aside = new Set<string>();
   private aimed = "";
   private run: HallRun | null = null;
   private view: ColorCallView | null = null;
@@ -157,7 +181,12 @@ export class ColorCallUi implements HallGameUi {
     this.boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.98, 0.16, 0.98), new THREE.MeshLambertMaterial(), SIDE * SIDE);
     this.boxes.frustumCulled = false;
     this.boxes.count = 0;
-    this.root.add(this.grid, this.marks, this.boxes);
+    this.own.forEach((ring, i) => {
+      ring.position.y = 0.04 + i * 0.004;
+      ring.renderOrder = 1.5;
+      ring.visible = false;
+    });
+    this.root.add(this.grid, this.marks, this.boxes, ...this.own);
   }
 
   update(run: HallRun | null, now: number): void {
@@ -167,6 +196,7 @@ export class ColorCallUi implements HallGameUi {
       this.view = this.titled = null;
       this.aim.clear();
       this.land();
+      this.standAlone();
       this.showNames();
       this.root.removeFromParent();
       return;
@@ -176,6 +206,7 @@ export class ColorCallUi implements HallGameUi {
     this.view = view;
     if (!this.root.parent) this.game.overlayView().scene.add(this.root);
     if (run.phase === "choose") {
+      if (!this.titled) this.standAlone();
       this.titled ??= { from: now, drawn: "" };
       this.fade = null;
     } else if (before?.cells !== view.cells || this.titled) {
@@ -193,7 +224,9 @@ export class ColorCallUi implements HallGameUi {
 
   frame(now: number): boolean {
     if (this.titled) return this.drawTitle(this.titled, now);
+    const since = Math.min(100, now - this.lastFrame);
     const named = [this.dimNames(now), this.fadeMarks(now), this.mark(now)].some(Boolean);
+    this.standBeside(since);
     const f = this.falling;
     if (!f) return named;
     const t = now - f.from;
@@ -244,7 +277,7 @@ export class ColorCallUi implements HallGameUi {
     return t("hall.round", { n: run.view.round });
   }
   meters(run: HallRun): Meters {
-    return run.phase === "go" ? { stage: this.progress(run) } : {};
+    return run.phase === "go" || run.phase === "ready" ? callMeters(run) : {};
   }
 
   clock({ phase, view }: HallRun): { leftMs: number; totalMs: number } | null {
@@ -253,7 +286,8 @@ export class ColorCallUi implements HallGameUi {
 
   goneAt(run: HallRun): number | null {
     const f = this.falling;
-    return f && run.mode !== "together" && run.players.some((p) => p.me && f.people.includes(p.address)) ? f.from + GONE_MS : null;
+    // With a life left they stand on the floor again right after it.
+    return f && run.mode !== "together" && run.players.some((p) => p.me && f.people.includes(p.address) && !livesOf(run, p.address)) ? f.from + GONE_MS : null;
   }
 
   held(run: HallRun): boolean {
@@ -276,6 +310,10 @@ export class ColorCallUi implements HallGameUi {
     this.marks.geometry.dispose();
     this.marks.material.dispose();
     this.texture.dispose();
+    for (const ring of this.own) {
+      ring.geometry.dispose();
+      ring.material.dispose();
+    }
     this.boxes.geometry.dispose();
     this.boxes.material.dispose();
     this.boxes.dispose();
@@ -383,6 +421,42 @@ export class ColorCallUi implements HallGameUi {
     }
     this.boxes.count = 0;
     this.falling = null;
+  }
+
+  private standBeside(dt: number): void {
+    const { run, falling } = this;
+    if (!run || run.mode !== "together") return;
+    const all = run.phase === "over" ? [] : run.players.filter((p) => !p.out && !falling?.people.includes(p.address)).sort((a, b) => Number(b.me) - Number(a.me));
+    const bodies = all.flatMap((p) => {
+      const body = this.game.getAvatarIdenticonSprite(p.address);
+      return body?.parent ? [{ p, body, at: body.parent.position }] : [];
+    });
+    this.sides.frame(bodies.map(({ p, at }) => [p.address, { x: Math.round(at.x), z: Math.round(at.z) }]), dt);
+    for (const { p, body } of bodies) {
+      const { x, z } = this.sides.of(p.address);
+      [body.position.x, body.position.z] = [x, z];
+      body.renderOrder = p.me ? 3 : 2;
+      this.aside.add(p.address);
+    }
+    // Out, and on the stand again.
+    for (const a of this.aside) if (!all.some((p) => p.address === a) && !falling?.people.includes(a)) this.straight(a);
+    const me = bodies.find(({ p }) => p.me);
+    for (const ring of this.own) {
+      ring.visible = !!me && this.shownNames < 0.5;
+      if (me) [ring.position.x, ring.position.z] = [me.at.x, me.at.z];
+    }
+  }
+  private standAlone(): void {
+    for (const address of this.aside) this.straight(address);
+    this.sides.clear();
+    for (const ring of this.own) ring.visible = false;
+  }
+  private straight(address: string): void {
+    this.aside.delete(address);
+    const body = this.game.getAvatarIdenticonSprite(address);
+    if (!body) return;
+    [body.position.x, body.position.z] = [0, 0];
+    body.renderOrder = 2;
   }
 
   /** Names cover the tiles in front of a player, so they are gone while everybody looks for one. On the stand they are in nobody's way. */

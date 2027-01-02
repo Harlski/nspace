@@ -132,10 +132,14 @@ export class Stage {
     for (const key of ["x", "y", "z", "dist", "yaw", "pitch"] as const) this.at[key] += (this.goal[key] - this.at[key]) * k;
   }
 
-  /** From the point the camera looks at, to the right on the screen, and up. */
+  /** In the world, what is to the right on the screen, and what is up on it. */
   get side(): THREE.Vector3 {
     this.axes(this.at.yaw + this.tilt.yaw, this.at.pitch);
     return RIGHT;
+  }
+  get up(): THREE.Vector3 {
+    this.axes(this.at.yaw + this.tilt.yaw, this.at.pitch);
+    return UP;
   }
 
   render(): void {

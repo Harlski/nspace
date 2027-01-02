@@ -22,7 +22,7 @@ import { homeBlockProps, sceneBlock, type HomeBlock } from "./connected/homesLoo
 import { Courses, COURSES_MESSAGE_MAX_BYTES } from "./connected/courses.js";
 // hall: games of our own, each run in a room of its own (docs/experience-hall.md - grep "hall:")
 import { placeEvents } from "./hall/achievements.js";
-import { HALL_GAMES, behindHallBanner, hallBannerId, hallGameSwitch } from "./hall/catalog.js";
+import { HALL_GAMES, behindHallBanner, hallBannerId, hallGameSwitch, type HallWorldId } from "./hall/catalog.js";
 import { ExperienceHall, HALL_MESSAGE_MAX_BYTES } from "./hall/hall.js";
 import type { HallReplay } from "./hall/wire.js";
 import { ARCADE_ROOM_ID, ARCADE_ROOM_IDS, arcadePlan, isArcadeRoomId, planArcade } from "./guests/arcadeRoom.js";
@@ -5834,6 +5834,12 @@ const arcadeGames = (): Array<{ id: string; rgb: number }> => [
 /** Games that people without an account can see behind the banners of a room. */
 export const gamesIn = (roomId: string): AddonListEntry[] => communityGames.list(roomId);
 export const arcadeHasGames = (): boolean => arcadeGames().length > 0;
+/**
+ * What somebody new plays before they see the Arcade, one after the other, as far as it is open. All of these run in
+ * the browser alone. Before these comes Big Bounce. None looks like the one before.
+ */
+const FIRST_GAMES = ["slide", "overboard", "crossfire", "skid", "paint-rush", "vault", "blend-in", "hidden-path", "long-run"] as const satisfies readonly HallWorldId[];
+export const firstGuestGames = (): string[] => FIRST_GAMES.filter(hallGameInArcade);
 
 const arcadesLaid = new Set<string>();
 function layArcade(roomId: string): void {
@@ -5937,6 +5943,8 @@ const hall = new ExperienceHall({
     );
   },
   apart: keptApart,
+  between: (viewer, other) => (findConnByWallet(other)?.adminInvisible ? null : friends.between(viewer, other)),
+  friends: (address) => friends.company(address),
   people: (roomId) => [...(rooms.get(roomId)?.keys() ?? [])].filter((a) => courseConn(roomId, a)),
   lay: (roomId, layout) => {
     keepHallLayout(roomId, layout);
@@ -7673,6 +7681,7 @@ const friends = createFriendsService({
   },
   connected: (wallet) => playingConn(wallet) !== null,
   blocked: hasBlockedEvenAway,
+  gameOf: (wallet, viewer) => hall.gameOf(viewer, wallet),
   send(wallet, msg) {
     const c = playingConn(wallet);
     if (c) wsSafeSend(c.ws, msg);

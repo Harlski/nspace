@@ -54,14 +54,22 @@
   flex: 1 1 64px;
   min-width: 0;
 }
-.cwf__name, .cwf__sub { display: block; }
-.cwf__text > * {
+.cwf__name { display: block; }
+.cwf__name {
   overflow: hidden;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cwf__name { font-weight: 600; }
-.cwf__sub { font-size: 12px; }
+/* Two lines, so that the name of a game somebody waits in is not cut off. */
+.cwf__sub {
+  overflow: hidden;
+  display: -webkit-box;
+  font-size: 12px;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .cwf__buttons, .cwf__actions, .cwf__extras {
   display: flex;
   align-items: center;
@@ -76,6 +84,10 @@
   padding: 2px 0 4px;
 }
 .cwf__ask { flex-basis: 100%; }
+/* What to play with a friend: each game with its color. */
+.cwf__games { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.cwf__games .cw-btn { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; text-align: left; }
+.cwf__games .cw-btn::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 4px; background: var(--cwx-color); }
 .cwf__tag { padding: 0 8px; font-size: 13px; }
 .cwf__hint { margin: 6px 0 0; font-size: 13px; line-height: 1.35; }
 .cwf__empty { padding: 20px 0; text-align: center; }

@@ -1,6 +1,7 @@
 /** What the worlds of the games are made of: blocks, small bits that fly, soft disks, and the figures of the players. */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { largeOf } from "../../game/identiconDataUrl.js";
 import { loadIdenticonTexture } from "../../game/identiconTexture.js";
 import { WAYS, type Track } from "./shared/hops.js";
 import type { Stage } from "./stage.js";
@@ -216,6 +217,7 @@ export class Figure {
   readonly at = new THREE.Vector3();
   landedAt = -1e9;
   private wasIn = 1;
+  private readonly large: number;
 
   constructor(private readonly stage: Stage, address: string, readonly me: boolean, name = "", ringColor = 0xffffff) {
     const material = new THREE.SpriteMaterial({ transparent: true, opacity: 0, toneMapped: false, fog: false });
@@ -226,6 +228,7 @@ export class Figure {
         "diffuseColor.rgb = mix(diffuseColor.rgb, uStone * (0.35 + 0.8 * dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), uGray);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uWhite);\n#include <alphatest_fragment>"
       );
     };
+    this.large = largeOf(address);
     this.body = new THREE.Sprite(material);
     this.body.center.set(0.5, 0.08);
     // On one tile with others, this player is the one in front.
@@ -277,11 +280,12 @@ export class Figure {
     const high = up + this.lift;
     this.body.position.y = high;
     this.body.material.rotation = this.lean + this.spin;
-    this.body.scale.set(this.size * (1 + flat * 0.8), this.size * (1 - flat), 1);
+    this.body.scale.set(this.size * this.large * (1 + flat * 0.8), this.size * this.large * (1 - flat), 1);
     const far = clamp(1 - high * 0.5, 0.25, 1);
     this.shade.position.y = 0.012;
     this.shade.scale.setScalar(this.size * 1.05 * far);
-    if (this.name) this.name.position.y = high + this.size * 1.02;
+    // Above the face in the picture: seen from above, that is not above it in the world.
+    if (this.name) this.name.position.copy(this.stage.up).multiplyScalar(this.size).setY(this.name.position.y + high);
     if (this.ring) this.ring.position.y = 0.02;
   }
   private lean = 0;
@@ -410,4 +414,14 @@ export function forget(root: THREE.Object3D): void {
     for (const k of [m.material ?? []].flat()) k.dispose();
     if (o instanceof THREE.InstancedMesh) o.dispose();
   });
+}
+
+/** A star that stands up, with its points rounded off a little. */
+export function starShape(): THREE.BufferGeometry {
+  const points = Array.from({ length: 10 }, (_, i) => {
+    const r = i % 2 ? 0.235 : 0.5;
+    const a = (i * Math.PI) / 5 + Math.PI / 2;
+    return new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r);
+  });
+  return new THREE.ExtrudeGeometry(new THREE.Shape(points), { depth: 0.12, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 2 }).translate(0, 0, -0.06);
 }

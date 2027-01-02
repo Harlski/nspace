@@ -24,7 +24,7 @@ Somebody posts `https://nimiq.space/play/slide`. X shows the picture of the game
 
 The first three come from the game server, because X reads a page without running its scripts. People who open such a link are sent on to the page that is played. `play.html` is a file of the client, so a post with a game needs the game server only when X reads the link, never while somebody plays. The Arcade needs it all the time.
 
-Slide, Hidden Path, Crossfire, The Long Run, The Vault, Paint Rush, Blend In and Big Bounce can be in a post. Color Call is played on the floor of a room, so it cannot.
+Slide, Hidden Path, Crossfire, The Long Run, The Vault, Paint Rush, Blend In and Big Bounce can be in a post. Color Call is played on the floor of a room, so it cannot. Skid and Overboard are not there yet: they would need a picture for the post.
 
 ## Which games are open
 
@@ -77,6 +77,8 @@ It is the game of `addons/`, in the same closed frame as in Space. Where the ser
 - The height to beat hangs in the sky, with a face beside it, as the marks of others do in Space.
 - Scrolled away they rest, which ends the run, and they bounce again when somebody looks. After a press beside the post it goes on without sound.
 - Nobody else is there. Others, and the best of today, would need a connection from every post.
+
+On the front page Big Bounce runs in the same way, as [the first game](guests.md#big-bounce-as-the-first-game) of somebody new. Levels, presents, hats and the robot are only there, and not in a post.
 
 ## Nimiq Space X Arcade
 

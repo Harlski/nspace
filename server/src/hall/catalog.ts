@@ -1,5 +1,8 @@
 /** The games of the Experience Hall, in the order they stand in there. How to add one: docs/experience-hall.md. */
-export type HallGameId = "color-call" | "crossfire" | "long-run" | "vault" | "slide" | "hidden-path" | "paint-rush" | "blend-in";
+export type HallGameId = "color-call" | "crossfire" | "long-run" | "vault" | "slide" | "hidden-path" | "paint-rush" | "blend-in" | "skid" | "overboard";
+
+/** Those with a world of their own. All of them can run in a browser alone (`client/src/post/solo.ts`). */
+export type HallWorldId = Exclude<HallGameId, "color-call">;
 
 export type HallGameInfo = {
   id: HallGameId;
@@ -23,6 +26,8 @@ export const HALL_GAMES: readonly HallGameInfo[] = [
   { id: "hidden-path", name: "Hidden Path", rgb: 0x2dd4bf, min: 2, max: 5, world: true },
   { id: "paint-rush", name: "Paint Rush", rgb: 0xf472b6, min: 2, max: 6, world: true },
   { id: "blend-in", name: "Blend In", rgb: 0xe9c46a, min: 3, max: 8, world: true },
+  { id: "skid", name: "Skid", rgb: 0x7c8cff, min: 2, max: 8, world: true },
+  { id: "overboard", name: "Overboard", rgb: 0x2f8df0, min: 2, max: 8, world: true },
 ];
 
 /** Every game has a switch of its own in `/admin/settings`, next to the one of the hall. */

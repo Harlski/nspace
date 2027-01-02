@@ -21,11 +21,11 @@ type GameParts = {
   load?(): Promise<unknown>;
   info: GameInfo;
 };
-/** What to press, for `hallInfo.ts`: go from tile to tile, push off once, or point at somebody. */
+/** What to press, for `hallInfo.ts`: go from tile to tile, go on with one pull until they turn, push off once, or point at somebody. */
 /** `tile`: walks on the floor of a room, where a finger that pulls moves the view. */
-type Moves = "walk" | "tile" | "push" | "point";
-/** `alone`: when it is something else then. `together`: with others it has lines of its own. */
-type GameInfo = { moves: Moves; alone?: Moves; together?: true };
+type Moves = "walk" | "run" | "tile" | "push" | "point";
+/** `alone`: when it is something else then. `together`: with others it has lines of its own. `day`: in the Daily Challenge the third one is another. */
+type GameInfo = { moves: Moves; alone?: Moves; together?: true; day?: true };
 
 /** A game with a world of its own (`worlds/`), which is loaded when somebody plays it. */
 const world = (id: HallGameId, load: ConstructorParameters<typeof WorldShell>[1], info: GameInfo = { moves: "walk" }): GameParts => ({
@@ -42,8 +42,10 @@ export const GAMES: Record<HallGameId, GameParts> = {
   crossfire: world("crossfire", () => import("./worlds/crossfire.js"), { moves: "walk", together: true }),
   "long-run": world("long-run", () => import("./worlds/longRun.js")),
   vault: world("vault", () => import("./worlds/vault.js"), { moves: "walk", together: true }),
-  slide: world("slide", () => import("./worlds/slide.js"), { moves: "push", together: true }),
+  slide: world("slide", () => import("./worlds/slide.js"), { moves: "push", together: true, day: true }),
   "hidden-path": world("hidden-path", () => import("./worlds/hiddenPath.js"), { moves: "walk", together: true }),
   "paint-rush": world("paint-rush", () => import("./worlds/paintRush.js"), { moves: "walk", together: true }),
   "blend-in": world("blend-in", () => import("./worlds/blendIn.js"), { moves: "walk", alone: "point", together: true }),
+  skid: world("skid", () => import("./worlds/skid.js"), { moves: "push", together: true, day: true }),
+  overboard: world("overboard", () => import("./worlds/overboard.js"), { moves: "run", together: true }),
 };

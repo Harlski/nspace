@@ -1,6 +1,6 @@
 {
   "id": "big-bounce",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": "1",
   "icon": "🤸",
   "frontend": "frontend/index.html",
@@ -13,7 +13,7 @@
     "cloth": { "width": 48, "lights": 30 }
   },
   "storage": "none",
-  "budgets": { "callsPerSecond": 12, "bundleKB": 130, "memoryMB": 50 },
+  "budgets": { "callsPerSecond": 12, "bundleKB": 160, "memoryMB": 50 },
   "strings": {
     "en": { "title": "Big Bounce", "standard": "Standard", "infinite": "Infinite", "lightYears": "ly", "playing": "{n} playing", "hold": "Hold", "letGo": "Let go", "steer": "Slide to drift", "drift": "Drift", "alone": "Only you right now", "today": "{n} here today" },
     "es": { "title": "Gran Rebote", "standard": "Estándar", "infinite": "Infinito", "lightYears": "a. l.", "playing": "{n} jugando", "hold": "Mantén", "letGo": "Suelta", "steer": "Desliza para moverte", "drift": "Muévete", "alone": "Ahora solo tú", "today": "{n} hoy aquí" },

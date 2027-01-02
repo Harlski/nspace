@@ -54,6 +54,10 @@ export class Steer {
   /** The end is there: a finger moves the picture. */
   turns = false;
   on = false;
+  /** How far the floor is turned in the picture, for the way a pull means. */
+  yaw = YAW;
+  /** The last press came from a finger that pulled. */
+  pulled = false;
 
   constructor(private readonly stage: Stage, private readonly host: SteerHost) {
     const { canvas } = stage;
@@ -111,7 +115,8 @@ export class Steer {
     if (this.finger) this.finger.dir = null;
   }
 
-  private press(dir: Dir): void {
+  private press(dir: Dir, pulled = false): void {
+    this.pulled = pulled;
     this.wanted.push({ dir, at: performance.now() });
     if (this.wanted.length > this.ahead) this.wanted.shift();
     this.host.touched();
@@ -119,6 +124,8 @@ export class Steer {
 
   private readonly key = (e: KeyboardEvent): void => {
     if (!this.on || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Whoever writes to the others while they wait does not walk.
+    if ((e.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable]")) return;
     if ((e.code === "Space" || e.code === "Enter") && !this.turns) {
       stop(e);
       e.stopPropagation();
@@ -167,6 +174,7 @@ export class Steer {
     if (!on || this.finger?.over === over) return;
     this.led = !!this.finger?.over;
     if (this.finger) this.finger.over = over;
+    this.pulled = false;
     this.host.touched();
     this.host.tap(on, e.clientX, e.clientY);
   }
@@ -188,12 +196,12 @@ export class Steer {
     const dir = this.dirOf(dx, dy, f.dir);
     if (this.mode === "swipe") {
       // The next one can begin where this one ended.
-      if (dir !== f.dir) this.press(dir);
+      if (dir !== f.dir) this.press(dir, true);
       [f.x, f.y, f.dir] = [e.clientX, e.clientY, dir];
       return;
     }
     if (dir !== f.dir) {
-      this.press(dir);
+      this.press(dir, true);
       f.since = performance.now();
     }
     f.dir = dir;
@@ -216,7 +224,7 @@ export class Steer {
   private dirOf(dx: number, dy: number, was: Dir | null): Dir {
     const a = Math.atan2(dy * 1.24, dx);
     // Directions as they look on the screen: right is a little down, because the floor is turned.
-    const angle = (d: Dir): number => Math.atan2(WAYS[d]!.z, WAYS[d]!.x) + YAW * 0.8;
+    const angle = (d: Dir): number => Math.atan2(WAYS[d]!.z, WAYS[d]!.x) + this.yaw * 0.8;
     const off = (d: Dir): number => Math.abs(Math.atan2(Math.sin(a - angle(d)), Math.cos(a - angle(d))));
     let best: Dir = 0;
     for (const d of [1, 2, 3] as const) if (off(d) < off(best)) best = d;

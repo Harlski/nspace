@@ -23,6 +23,13 @@ Wallet players can be friends, see which friends are online, and meet in a party
 - **Going to the leader is free.** It does not use one of the daily visits of the Online menu. Going to a friend with **Go** does: it is the same `joinPlayer` as in the Online menu.
 - **All usual checks apply** to both: Mosquito Tag rounds, fights in the Wilds, closed rooms, and places you must reach yourself (maze, tutorial, Overspace, later Wilds zones).
 
+## Into a game with friends
+
+- A friend who is in a game of the [Experience Hall](experience-hall.md#the-lobby) has it below their name: "Playing Crossfire", or "Waiting for others in Crossfire". **Join** leads to them (`hall` message `to`).
+- **Play together** (behind ⋯) is there for a friend who is online and can be asked. Choose a game: this player is in it at once, and the friend gets a card with **Join**. Nobody is moved by it.
+- In a game, friends who are online stand in the list behind the count at the upper edge, also when they are somewhere else in Space.
+- Only what the friend allows is shown (`game` and `waits` in `friendsState`, from `gameOf` in `hall.ts`), as for the name of their room. `between(viewer, other)` in `friends.ts` is the one place that says whether somebody may be asked, only seen, or neither.
+
 ## Availability
 
 One setting per player, `open` by default. It also applies to the Online menu and to `joinPlayer`.
@@ -31,7 +38,7 @@ One setting per player, `open` by default. It also applies to the Online menu an
 |---------|--------------------|--------------------|-----------------------------|
 | `open` | everyone | everyone | yes |
 | `friends` | friends | friends, and their party | yes |
-| `busy` | everyone | nobody | no |
+| `busy` | everyone | nobody | no, also none to games |
 | `hidden` | nobody | nobody | no invites; requests still arrive |
 
 Players in the same room always see each other, and party members always see who of the party is online. A refused visit to a hidden player looks the same as to somebody who is offline. `hidden` covers the lists, not everything: the total number of online players still counts them, and a whisper still reaches them.

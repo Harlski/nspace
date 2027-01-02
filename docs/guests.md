@@ -1,6 +1,6 @@
 # Playing without an account
 
-Somebody who opens nimiq.space for the first time is one button away from playing. They get a picture and a name, press **Play**, and stand in the **Arcade**: a room with a banner for every game that is open. They walk up to one, or press it, and jump in. At the top of the Arcade is a gateway to the rest of Nimiq Space, and that takes an account.
+Somebody who opens nimiq.space for the first time is one button away from playing. They get a picture and a name, press **Play**, and are in a game: [the first games](#the-first-games) need no room, no banner and no title before them. Out of these they come into the **Arcade**: a room with a banner for every game that is open. They walk up to one, or press it, and jump in. At the top of the Arcade is a gateway to the rest of Nimiq Space, and that takes an account.
 
 The games they can play can also be played [in a post on X](games-in-posts.md), without even coming here, and so can [the Arcade itself](games-in-posts.md#nimiq-space-x-arcade): people in a post stand in the same room as people on the website.
 
@@ -16,6 +16,10 @@ Guests of a **Play Space** (`/join/…`) are something else and work as before. 
 | Room code | [`server/src/rooms.ts`](../server/src/rooms.ts) (search for `guests:`) |
 | What the browser knows about its guest | [`client/src/guest/session.ts`](../client/src/guest/session.ts), and [`bests.ts`](../client/src/guest/bests.ts) for their results |
 | The front page | [`client/src/guest/front.ts`](../client/src/guest/front.ts), with [`client/src/ui/front.css`](../client/src/ui/front.css), which the login has as well |
+| The first games | [`client/src/guest/firstGame.ts`](../client/src/guest/firstGame.ts), with [`bounceTable.ts`](../client/src/guest/bounceTable.ts) for Big Bounce, [`hallTable.ts`](../client/src/guest/hallTable.ts) for the games of the hall, and `firstGame.css` |
+| Their pictures on the front page, beside a game and after it | [`client/src/guest/gameTiles.ts`](../client/src/guest/gameTiles.ts), [`posters.ts`](../client/src/guest/posters.ts) |
+| Levels, presents and hats | [`levels.ts`](../client/src/guest/levels.ts), [`gifts.ts`](../client/src/guest/gifts.ts), [`found.ts`](../client/src/guest/found.ts), [`hats.ts`](../client/src/guest/hats.ts) in `client/src/guest/` |
+| Rusty, the robot | [`robot.ts`](../client/src/guest/robot.ts) on the cloth, [`slideRobot.ts`](../client/src/guest/slideRobot.ts) on the ice |
 | The gateway | [`client/src/guest/gateway.ts`](../client/src/guest/gateway.ts), and [`swirl.ts`](../client/src/guest/swirl.ts) for how it looks |
 | What is on the screen of a guest | [`client/src/guest/hud.ts`](../client/src/guest/hud.ts), `visitor.css` |
 | Signing in from the game | [`client/src/guest/signIn.ts`](../client/src/guest/signIn.ts), and [`stay.ts`](../client/src/guest/stay.ts), which keeps the room on the screen |
@@ -38,14 +42,48 @@ Turning it off ends the visits of guests, with a message on the front page. Play
 
 | Who comes | What they see |
 |-----------|---------------|
-| Somebody new | The Arcade behind a card: their picture and name, **Play**, what they agree to, and **I have an account** |
+| Somebody new | A game that already goes on behind a card, with their face in it: their picture and name, **Play**, what they agree to, and **I have an account**. Beside it are the other games as pictures |
 | A guest who has been here and agreed to the terms as they are now | The game, without a card |
 | Somebody with an account in this browser | The login, with **Play without an account** below it |
 | Nimiq Pay, `/join/…`, `?room=`, `?stream` | As before |
 
 The page waits 2.5 seconds at most for the answer whether guests can play. Without one it shows the login.
 
-**Nothing is recorded before Play.** Play is where they agree to the Terms and the Privacy Policy, so nobody is in the game, and nothing is written about them, before that. `/api/guest/start` refuses whoever has not agreed to the version that is live (`428`). The version is in their session, and with each of their visits in the event log (`session_start`, `terms`). When the documents change, guests see the card again.
+**Nothing is recorded before Play.** Play is where they agree to the Terms and the Privacy Policy, so nobody is in the game, and nothing is written about them, before that. The first games come before the server knows them at all: these run in the page alone, and `/api/guest/start` is only asked when they go on into the Arcade. `/api/guest/start` refuses whoever has not agreed to the version that is live (`428`). The version is in their session, and with each of their visits in the event log (`session_start`, `terms`). When the documents change, guests see the card again.
+
+## The first games
+
+Play leads into a game, and not into a room with games. The one that goes on behind the card is the one they are in after the press: it is the same jump, so nothing begins anew. A press on one of the pictures leads into that game instead.
+
+- **Which ones, and in which order,** the server says: `first` in the answer of `/api/guest/status?new=1`. Big Bounce is first, then Slide, Overboard, Crossfire, Skid, Paint Rush, The Vault, Blend In, Hidden Path and The Long Run (`FIRST_GAMES` in `rooms.ts`). Only those with a banner in the Arcade are in it, so a game comes and goes with its switch. When it is empty, or the first one cannot be shown, the Arcade is behind the card and Play leads there.
+- **They run in the page,** as [in a post](games-in-posts.md), with the same rules as everywhere. No connection is needed and nothing is sent. Their best results are kept like those of every guest.
+- **The Arcade gets ready below them,** so **More games** leads into it without a wait.
+- **On the front page** are the first eight besides the one behind the card, in two rows on a phone. Where there is no room for eight (a phone held sideways, a narrow window on a computer) it is six.
+- **Something else is always in sight:** five pictures beside the game in a wide window, and one in the corner of Big Bounce from the fourth level on, or after a fall from ten meters. After a run the next game is there, large and moving, with four more. What they have not seen yet comes first. What comes next is loaded while they play.
+- **The small pictures are posters** with themselves in the middle of them. They are drawn in the browser. A new game needs one in `posters.ts`, and its rules and its world in `GAMES` of [`post/games.ts`](../client/src/post/games.ts).
+- **The end of a run** is drawn in what the pictures below it leave free (`foot` in `worlds/world.ts`).
+- **No rules before the first run.** In games with a way to move that has to be told, one line says it until they move.
+
+A guest who comes back does not see them: they are in the Arcade at once. They are not there in a post on X either, nor for somebody who comes by a link into a game.
+
+### Big Bounce as the first game
+
+The cloth is the one from a post. What is added is only here, for whoever plays alone from the front page:
+
+- **Levels.** At the height of the next level hangs a row of balloons. Whoever gets that high bursts them. There are 19, from 5 to 150 meters (`LEVELS`). The bar beside their height shows how much of it the jump gets.
+- **Other places.** Every second level they come out of the balloons somewhere else ([`places.js`](../addons/big-bounce/frontend/places.js)). With others, everybody stays on the meadow.
+- **Presents.** One hangs in the sky every few jumps, always at a height that the next jump gets to, with a [hat](#hats) in it.
+- **Rusty,** a robot, jumps beside them. He stays near them, and when he is ahead he turns once too often and lands on his head. He jumps by the same rules, has the face of a robot, and is never counted as somebody who plays.
+
+### Slide as the first game
+
+It is a race against Rusty for 60 seconds, by the rules for two. He sees the whole room and still takes a wrong way now and then: more often when he is ahead, hardly when he is behind. Whoever does nothing at all loses, and he is easy enough for somebody who plays for the first time. The points of a race are others than those of a run alone, so they are not kept as a best result.
+
+Presents wait in the doors of the rooms 1, 3, 5, 7, 10, 13 and 17.
+
+### Hats
+
+There are twelve, and they come in one order. The last one they got is on their head at once, in every first game and on the posters. Only Big Bounce and Slide have presents. This browser keeps them (`nspace_guest_hats_v1`), and nobody else knows. They are in the first games only: in the Arcade, and for players with an account, there are no hats.
 
 ## Sessions
 

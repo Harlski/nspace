@@ -175,6 +175,10 @@ class Crossfire extends World {
     return inside(to.x, to.z, SIDE) ? to : null;
   }
 
+  protected waitsOn(): Tile[] {
+    return Array.from({ length: SIDE * SIDE }, (_, i) => ({ x: i % SIDE, z: Math.floor(i / SIDE) }));
+  }
+
   protected prepare(t: number): void {
     this.more(t);
     // Nobody may miss a line because nothing else has happened since they were last told.

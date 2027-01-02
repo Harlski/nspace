@@ -9,7 +9,7 @@ import type { GameOver, GameSetup, HallGame, HallView } from "./game.js";
 import type { Tile } from "./rooms.js";
 import { seeded, type Rng } from "./random.js";
 import { atPace, ruleOf, type RuleKey } from "./shared/rules.js";
-import { HOP_MS, LAG_MS, Track, WAYS, isDir, packHops, type Dir } from "./shared/hops.js";
+import { HOP_MS, LAG_MS, Track, WAYS, isDir, keyOf, packHops, type Dir } from "./shared/hops.js";
 
 export type Person = {
   readonly address: string;
@@ -31,7 +31,9 @@ export type Person = {
   left: boolean;
 };
 
-/** What a view of every such game has. `h`: hops of the last moments (`packHops`). */
+const person = (address: string, i: number, track: Track): Person => ({ address, i, track, landed: 1, heard: 0, points: 0, gained: 0, steps: 0, out: null, down: 0, left: false });
+
+/** What a view of every such game has. `h`: hops of the last moments (`packHops`). Before it begins also `waits`, the floor to walk on. */
 export type WorldLook = {
   /** Null before it starts. */
   t: number | null;
@@ -50,6 +52,8 @@ const HOPS_BACK_MS = 1200;
 const AHEAD_MS = 200;
 /** Nobody plays this long. It is the end for a run that has been left alone. */
 const LONGEST_MS = 20 * 60_000;
+/** While they wait on its floor, the clock of a game is so far from its beginning that nothing of it goes on. */
+const WAITS_MS = 1e8;
 
 export abstract class World implements HallGame {
   version = 1;
@@ -64,6 +68,8 @@ export abstract class World implements HallGame {
   private began: number | null = null;
   private news = false;
   private toldAt = 0;
+  /** Where people walk about while they wait for others (`waiting.ts`). Null in a game that is played. */
+  private waitFloor: Map<string, Tile> | null = null;
 
   constructor(protected readonly setup: GameSetup) {
     this.rng = seeded(setup.seed);
@@ -81,11 +87,7 @@ export abstract class World implements HallGame {
 
   /** Once the game knows its first floor. */
   protected enter(start: (i: number, of: number) => Tile): void {
-    this.setup.players.forEach((address, i) => {
-      this.people.set(address, {
-        address, i, track: new Track(start(i, this.setup.players.length)), landed: 1, heard: 0, points: 0, gained: 0, steps: 0, out: null, down: 0, left: false,
-      });
-    });
+    this.setup.players.forEach((address, i) => this.people.set(address, person(address, i, new Track(start(i, this.setup.players.length)))));
   }
 
   /* ---------------- what each game says ---------------- */
@@ -119,6 +121,50 @@ export abstract class World implements HallGame {
   protected hopMs(_p: Person): number {
     return HOP_MS;
   }
+  /** Tiles to walk about on before it begins. */
+  protected abstract waitsOn(): Tile[];
+  /** Where a hop leads while they wait. */
+  protected waitHop(_p: Person, from: Tile, dir: Dir): (Tile & { ms?: number }) | null {
+    const to = next(from, dir);
+    return this.waitFloor!.has(keyOf(to.x, to.z)) ? to : null;
+  }
+  /** The floor as it is then: nothing that would give something away, and nothing that can hurt. */
+  protected waitLook(): object {
+    return this.look(null, 0);
+  }
+
+  /* ---------------- before it begins ---------------- */
+
+  /** It is not played. People come and go, and walk about on its floor. */
+  waits(now: number): void {
+    this.waitFloor = new Map(this.waitsOn().map((t) => [keyOf(t.x, t.z), t]));
+    this.began = now + WAITS_MS;
+  }
+  /** Those who are there now. */
+  settle(who: readonly string[], now: number): void {
+    for (const a of [...this.people.keys()]) {
+      if (who.includes(a)) continue;
+      this.people.delete(a);
+      this.say();
+    }
+    for (const a of who) {
+      if (this.people.has(a)) continue;
+      const i = Array.from({ length: who.length + 1 }, (_, k) => k).find((k) => ![...this.people.values()].some((p) => p.i === k))!;
+      const p = person(a, i, new Track(this.freeTile(), Math.round(now - this.began!) - 1000));
+      // Nobody is down, also on a clock that has not begun.
+      p.down = -2 * WAITS_MS;
+      this.people.set(a, p);
+      this.say();
+    }
+  }
+  /** In the middle, and with room for what the ones next to it say. */
+  private freeTile(): Tile {
+    const tiles = [...this.waitFloor!.values()];
+    const mid = { x: tiles.reduce((n, t) => n + t.x, 0) / tiles.length, z: tiles.reduce((n, t) => n + t.z, 0) / tiles.length };
+    const taken = [...this.people.values()].map((p) => p.track.last);
+    const worth = (t: Tile): number => Math.min(3, ...taken.map((o) => Math.abs(o.x - t.x) + Math.abs(o.z - t.z))) * 100 - Math.hypot(t.x - mid.x, t.z - mid.z);
+    return tiles.reduce((a, b) => (worth(b) > worth(a) ? b : a));
+  }
 
   /* ---------------- from the hall ---------------- */
 
@@ -131,6 +177,11 @@ export abstract class World implements HallGame {
   tick(now: number): void {
     if (this.began === null || this.over) return;
     const t = now - this.began;
+    if (this.waitFloor) {
+      for (const p of this.people.values()) p.track.forget(t - 2 * HOPS_BACK_MS);
+      if (this.news && now - this.toldAt >= NEWS_MS) this.tell(now);
+      return;
+    }
     this.prepare(t);
     while (!this.over && this.judged + JUDGE_MS <= t - this.lag) {
       this.judged += JUDGE_MS;
@@ -160,18 +211,18 @@ export abstract class World implements HallGame {
     const t = now - this.began;
     const said = typeof msg.at === "number" && Number.isFinite(msg.at) ? Math.round(msg.at) : t;
     // Not before what has been decided, and not in the future.
-    const at = Math.max(this.judged + 1, Math.min(said, t));
+    const at = Math.max(this.waitFloor ? t - LAG_MS : this.judged + 1, Math.min(said, t));
     if (msg.a === "hop") {
       if (isDir(msg.d)) this.hop(p, msg.d, at, t);
-    } else this.does(p, msg, at);
+    } else if (!this.waitFloor) this.does(p, msg, at);
   }
 
   private hop(p: Person, dir: Dir, at: number, t: number): void {
     const from = p.track.last;
     const starts = Math.max(at, p.track.landsAt);
     if (starts > t + AHEAD_MS || starts < p.down) return;
-    const to = this.hopTo(p, from, dir, starts);
-    if (to) p.track.add(to, starts, to.ms ?? this.hopMs(p));
+    const to = this.waitFloor ? this.waitHop(p, from, dir) : this.hopTo(p, from, dir, starts);
+    if (to) p.track.add(to, starts, to.ms ?? (this.waitFloor ? HOP_MS : this.hopMs(p)));
   }
 
   walked(): void {}
@@ -201,14 +252,20 @@ export abstract class World implements HallGame {
     const base: WorldLook = {
       t,
       heard: (address && this.people.get(address)?.heard) || 0,
-      who: [...this.people.values()].flatMap((p) => (this.shows(p, address) ? [{ a: p.address, h: packHops(p.track, since), out: p.out, down: p.down }] : [])),
+      who: [...this.people.values()].flatMap((p) => (this.waitFloor || this.shows(p, address) ? [{ a: p.address, h: packHops(this.trackFor(p, address), since), out: p.out, down: p.down }] : [])),
     };
+    if (this.waitFloor) return { ...base, ...this.waitLook(), waits: [...this.waitFloor.values()].flatMap(({ x, z }) => [x, z]) } as unknown as HallView;
     return { ...base, ...this.look(address, t ?? 0), ...(this.over && !this.over.dropped ? { end: this.ending() } : {}) } as unknown as HallView;
   }
 
   /** Whether somebody (or a recording) is told where this player is. */
   protected shows(_p: Person, _to: string | null): boolean {
     return true;
+  }
+
+  /** Where somebody (or a recording) sees this player. */
+  protected trackFor(p: Person, _to: string | null): Track {
+    return p.track;
   }
 
   standing(): Array<{ address: string; out: boolean; points: number; gained: number }> {

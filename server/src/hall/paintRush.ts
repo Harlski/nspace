@@ -64,6 +64,11 @@ class PaintRush extends World {
     return at >= this.opens && inside(to.x, to.z, side) && ground[to.z * side + to.x] !== HOLE ? to : null;
   }
 
+  protected waitsOn(): Tile[] {
+    const { side } = this.floor;
+    return Array.from({ length: side * side }, (_, i) => ({ x: i % side, z: Math.floor(i / side) }));
+  }
+
   protected prepare(t: number): void {
     if (this.from !== null) return this.rain(t);
     if (!this.together && t < PATIENCE_MS && ![...this.people.values()].some((p) => p.track.hops.length > 1)) return;

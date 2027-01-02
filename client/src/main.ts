@@ -59,6 +59,7 @@ import {
   isFieldLikeRoomId as worldcupIsFieldLikeRoomId,
   isMatchPitchRoomId as worldcupIsMatchPitchRoomId,
 } from "./worldcup/config.js";
+import { frameOrigins } from "./communityGames/frame.js";
 import { mountCommunityGames } from "./communityGames/index.js";
 import { isGameWorldRoomId, isGamesMsg } from "./communityGames/types.js";
 import { MOSQUITO_TAG_ENABLED as MOSQUITO_TAG_ENABLED_CLIENT } from "./mosquitoTag/config.js";
@@ -1356,7 +1357,7 @@ export function startGame(
     needsRoom: (yes) => hud.makeRoomForGame(yes),
     expects: (id) => connected?.expects(id),
     landing: () => connected?.landing(),
-    frameOrigins: [new URL(import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com").origin, "https://challenges.cloudflare.com"],
+    frameOrigins: frameOrigins(),
     sound: {
       countdown: (ms) => sound.countdown("game", ms),
       countdownOff: () => sound.countdownOff("game"),
@@ -6649,7 +6650,7 @@ export function startGame(
     [game.getRoomId(), roomId].some((id) => worldcupIsMatchPitchRoomId(normalizeRoomId(id)));
 
   /** The whole window is covered while the room changes: into and out of the Overspace, or the world of a game. */
-  const windowCovered = (): boolean => wilds.veil.isUp() || communityGames.covers();
+  const windowCovered = (): boolean => wilds.veil.isUp() || communityGames.covers() || !!connected?.covers();
 
   /** How long the portal has to have been open before this room shows (0 without a portal). */
   const portalMinMsFor = (roomId: string): number =>
@@ -7450,6 +7451,7 @@ export function startGame(
           roomMinimap.show();
           wilds.onRoomShown();
           communityGames.roomShown(msg.roomId);
+          connected?.roomShown(msg.roomId);
         };
         // Grow the room in as the first load's cover fades, or straight over the old room.
         await hideLoadingOverlay({ onFadeStart: show, glideTo });

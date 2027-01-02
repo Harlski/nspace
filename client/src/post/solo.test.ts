@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HALL_POST_GAMES, postSeed, readDare } from "../../../server/src/hall/postLink.js";
+import { postSeed, readDare } from "../../../server/src/hall/postLink.js";
 import { GAMES } from "./games.js";
 import { Solo, newSeed } from "./solo.js";
 
@@ -14,7 +14,7 @@ function play(solo: Solo, from: number, ms = 400_000): number {
   return now;
 }
 
-describe.each(HALL_POST_GAMES)("%s in a post", (id) => {
+describe.each(Object.keys(GAMES) as Array<keyof typeof GAMES>)("%s in a page alone", (id) => {
   it("waits for the first press, however long that takes", async () => {
     const solo = new Solo(id, await GAMES[id].rules(), "me");
     solo.start(postSeed(id, "abcd"), 0, true);

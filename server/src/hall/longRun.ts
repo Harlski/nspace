@@ -238,6 +238,11 @@ class LongRun extends World {
     return leads((x, z) => this.tiles.get(keyOf(x, z)), from, WAYS[dir]!, at);
   }
 
+  /** The wide place that the road begins at. */
+  protected waitsOn(): Tile[] {
+    return this.all.filter((k) => k.o < 0).map(({ x, z }) => ({ x, z }));
+  }
+
   private first(): number {
     return Math.max(0, ...this.active().map((p) => this.tiles.get(keyOf(p.track.last.x, p.track.last.z))?.o ?? 0));
   }

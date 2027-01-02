@@ -23,7 +23,7 @@ let games = true;
 const app = express();
 app.use((req, _res, next) => (forgetGuestLogin(req), next()));
 app.use(express.json());
-registerGuestRoutes(app, { jwtSecret: SECRET, counts: () => ({ all: playing, fromIp: () => 0 }), hasGames: () => games });
+registerGuestRoutes(app, { jwtSecret: SECRET, counts: () => ({ all: playing, fromIp: () => 0 }), hasGames: () => games, firstGames: () => (games ? ["slide", "vault"] : []) });
 app.get("/api/login", (req, res) => void res.json({ login: req.headers.authorization ?? null }));
 const server = app.listen(0);
 const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

@@ -1,0 +1,66 @@
+{
+  "date": "2027-01-02",
+  "cards": [
+    {
+      "file": "overview.webp",
+      "title": "What's new in 0.19.0",
+      "line": ""
+    },
+    {
+      "file": "play-at-once.webp",
+      "title": "Play at once",
+      "line": "One press, and you are in a game"
+    },
+    {
+      "file": "levels.webp",
+      "title": "Levels in Big Bounce",
+      "line": "Burst the balloons, go somewhere new"
+    },
+    {
+      "file": "hats.webp",
+      "title": "Hats",
+      "line": "In presents, in the sky and on the ice"
+    },
+    {
+      "file": "rusty.webp",
+      "title": "Rusty",
+      "line": "A robot to race and to beat"
+    },
+    {
+      "file": "playing-together.webp",
+      "title": "Playing together",
+      "line": "See who is in a game, and invite them"
+    },
+    {
+      "file": "again.webp",
+      "title": "Again",
+      "line": "The next round begins by itself"
+    },
+    {
+      "file": "hidden-path-race.webp",
+      "title": "Hidden Path",
+      "line": "With others it is a race now"
+    },
+    {
+      "file": "three-lives.webp",
+      "title": "Color Call",
+      "line": "You fall, and you are back"
+    },
+    {
+      "file": "skid.webp",
+      "title": "Skid",
+      "line": "Opens as soon as it is switched on"
+    },
+    {
+      "file": "overboard.webp",
+      "title": "Overboard",
+      "line": "Opens as soon as it is switched on"
+    },
+    {
+      "file": "switches.webp",
+      "title": "Two new switches",
+      "line": "Skid and Overboard, in Settings",
+      "in": "patchnotes"
+    }
+  ]
+}

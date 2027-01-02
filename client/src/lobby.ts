@@ -16,6 +16,8 @@ import { reportMissingChunk, setRefreshPlace } from "./clientRefresh/index.js";
 import { rememberAccountName } from "./auth/accountNames.js";
 import { consumeGameReturnResume, markGameReturnResume } from "./game/gameReturnResume.js";
 import { CHAMBER_ROOM_ID } from "./game/roomLayouts.js";
+import type { FirstGameId } from "./guest/table.js";
+import type { mountFirstGame } from "./guest/firstGame.js";
 import { mountGuestFront } from "./guest/front.js";
 import { ARCADE_ROOM_ID, arcadeOpenTo, askGuestStatus, forgetGuest, GuestRefusedError, guestSessionRuns, isArcadeGuest, knowsTerms, savedGuest, startGuest, wantsGuest, type Guest } from "./guest/session.js";
 import { keepStartPlace, startPlace, type StartPlace } from "./startPlace.js";
@@ -84,6 +86,8 @@ let unmountMainMenu: (() => void) | null = null;
 let loginScene: LoginScene | null = null;
 /** Which one that is: the Hub behind the login card, the Arcade behind the one for guests. */
 let sceneRoom = CHAMBER_ROOM_ID;
+/** The first game of somebody new lies over it. */
+let sceneCovered = false;
 /** Counts what is asked for on the front page: a late answer does not replace a newer card. */
 let front = 0;
 
@@ -141,7 +145,7 @@ export async function openFront(notice?: string): Promise<void> {
       notice = e instanceof Error ? e.message : undefined;
     }
   }
-  openGuestFront(you, notice);
+  openGuestFront(you, notice, status.first);
 }
 
 /** In a post on X there is only the Arcade. An account, and everything else, is on the page itself. */
@@ -168,11 +172,12 @@ async function openPostFront(notice?: string): Promise<void> {
   openGuestFront(you, notice);
 }
 
-/** `you`: nobody while there is no place for them. */
-function openGuestFront(you: Guest | null, notice?: string): void {
+/** `you`: nobody while there is no place for them. `first`: the games that somebody new plays before they see the Arcade. */
+function openGuestFront(you: Guest | null, notice?: string, first?: string[]): void {
   const app = document.getElementById("app");
   if (!app) return;
   front++;
+  sceneCovered = false;
   unlockScreenOrientation();
   enableMobileBrowserPlayLayout();
   syncPayTouchDebug(lobbyTouchDebugHooks);
@@ -184,6 +189,14 @@ function openGuestFront(you: Guest | null, notice?: string): void {
     // Without a place: it may be different by now.
     onPlay: () => (you ? enterAsGuest(you) : openFront()),
     onSignIn: () => openMainMenu(),
+    // Whoever comes with a link wants to get to somebody, and whoever was here before knows the games.
+    ...(you && first && !notice && !inPost() && !gameLinkAsked() && !knowsTerms(you) && {
+      first: async (host: HTMLElement, free: Parameters<typeof mountFirstGame>[0]["free"]) => (await import("./guest/firstGame.js")).mountFirstGame({ host, ids: first as FirstGameId[], me: you.address, free }),
+      onFirst: (covers: boolean) => {
+        sceneCovered = covers;
+        if (loginScene) loginScene.covered = covers;
+      },
+    }),
   });
   setRefreshPlace("menu", { engaged: notice !== undefined });
   showRoomBehindCard(ARCADE_ROOM_ID);
@@ -285,7 +298,7 @@ export function openMainMenu(notice?: string): void {
   if (guestsCouldCome()) {
     void askGuestStatus().then((status) => {
       const you = savedGuest() ?? status.you;
-      if (mine === front && status.open && !status.full && you) offerGuest?.(() => openGuestFront(you));
+      if (mine === front && status.open && !status.full && you) offerGuest?.(() => openGuestFront(you, undefined, status.first));
     });
   }
   // Whoever was here before can begin in the Arcade. The Hub is on the screen until it is known that it is open.
@@ -311,6 +324,7 @@ function showRoomBehindCard(room: string): void {
     // The player may already be on the way in, or at the other card.
     if (!unmountMainMenu || sceneRoom !== room) return;
     loginScene ??= mountLoginScene(room);
+    loginScene.covered = sceneCovered;
     document.querySelector("#app .main-menu__scene-host")?.append(loginScene.el);
     document.querySelector("#app > .main-menu")?.classList.toggle("main-menu--scene", loginScene.shows(room));
   };

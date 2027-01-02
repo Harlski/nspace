@@ -126,6 +126,13 @@ class BlendIn extends World {
   protected shows(): boolean {
     return false;
   }
+  /** Before it begins everybody is there as themselves, and there is no crowd. */
+  protected waitsOn(): Tile[] {
+    return Array.from({ length: SQUARE * SQUARE }, (_, i) => ({ x: i % SQUARE, z: Math.floor(i / SQUARE) })).filter((t) => isFree(t.x, t.z));
+  }
+  protected waitLook(): object {
+    return { ...this.look(null, 0), crowd: [], unmasked: [] };
+  }
 
   /* ---------------- alone: the next square ---------------- */
 

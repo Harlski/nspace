@@ -99,14 +99,14 @@ test("the color is only told once the floor is hidden, and shown again before it
   assert.deepEqual(seen, ["look -1 colors 0", "move told plain 0", "show told colors 0", "drop told colors 1"]);
 });
 
-/** A room where people jump to where they want to be. */
-function play(players: string[], together: boolean, seed = "s") {
+/** A room where people jump to where they want to be. Whoever falls is out, unless they have more lives. */
+function play(players: string[], together: boolean, lives: 1 | 2 | 3 | 5 = 1, seed = "s") {
   const at = new Map<string, Tile>();
   const floor = new Map<string, number>();
   const { floor: laid } = colorCall.layout(true);
   for (const t of laid) if (!t.stand) floor.set(`${t.x},${t.z}`, t.rgb);
   const game = colorCall.create({
-    seed, together, players,
+    seed, together, players, rules: { lives },
     host: {
       paint: (tiles: readonly Paint[]) => {
         for (const t of tiles) {
@@ -217,7 +217,7 @@ test("nobody can walk while the floor falls, and a step in the last moment count
   assert.equal(p.game.holds("a"), false);
   p.stand("a", true);
   p.stand("b", true);
-  p.run(150);
+  p.run(200);
   assert.deepEqual([p.game.view("a", p.now()).step, p.game.holds("a")], ["show", true]);
   p.run(SHOW_MS);
   assert.equal(p.game.view("a", p.now()).step, "drop");
@@ -266,6 +266,65 @@ test("of those who fall together, the one with the most points is in front", () 
   assert.equal(p.game.view("a", p.now()).again, false);
   p.run(DROP_MS);
   assert.deepEqual(p.game.over!.results.map((r) => [r.address, r.place]), [["b", 1], ["a", 2], ["c", 3]]);
+});
+
+test("whoever falls loses a life and goes on, and is out without any", () => {
+  const p = play(["a", "b"], true, 3);
+  const lives = (): Record<string, number> => p.game.view("a", p.now()).lives!.left;
+  assert.deepEqual(p.game.view("a", p.now()).lives, { of: 3, left: { a: 3, b: 3 } });
+  p.stand("a", true);
+  p.stand("b", false);
+  p.until("drop");
+  assert.deepEqual(lives(), { a: 3, b: 2 }, "it is gone while they fall");
+  p.run(DROP_MS);
+  assert.deepEqual([lives(), p.game.standing().map((s) => s.out)], [{ a: 3, b: 2 }, [false, false]]);
+  const { x, z } = p.at.get("b")!;
+  assert.ok(Math.abs(x) <= HALF && Math.abs(z) <= HALF, "back on the floor");
+  p.run(BACK_MS);
+  // Both fall together, which costs both of them a life.
+  p.round({ a: false, b: false });
+  assert.deepEqual([lives(), p.game.view("a", p.now()).again], [{ a: 2, b: 1 }, false]);
+  p.round({ a: true, b: false });
+  assert.deepEqual(p.game.over!.results.map((r) => [r.address, r.place, r.steps, r.tile === null]), [["a", 1, 2, true], ["b", 2, 0, false]]);
+});
+
+test("everybody has three lives, also alone, and one when that is what they want", () => {
+  const p = play(["a"], false, 3);
+  p.round({ a: false });
+  p.round({ a: true });
+  p.round({ a: false });
+  assert.equal(p.game.over, null);
+  p.round({ a: false });
+  assert.deepEqual(p.game.over!.results.map((r) => [r.place, r.steps]), [[1, 1]]);
+  const usual = colorCall.create({ seed: "s", together: false, players: ["a"], host: { paint() {}, put() {}, tile: () => null, seat: (t) => t } });
+  assert.equal(usual.view("a", 0).lives!.of, 3);
+});
+
+test("when all who are left fall with their last life, nobody loses it", () => {
+  const p = play(["a", "b", "c"], true, 2);
+  p.round({ a: false, b: false, c: true });
+  // One of them has one more.
+  p.round({ a: false, b: false, c: false });
+  assert.deepEqual(p.game.over!.results.map((r) => [r.address, r.place]), [["c", 1], ["a", 2], ["b", 2]]);
+  const q = play(["a", "b"], true, 2);
+  q.round({ a: false, b: false });
+  q.round({ a: false, b: false });
+  assert.deepEqual([q.game.over, q.game.view("a", q.now()).lives!.left], [null, { a: 1, b: 1 }]);
+});
+
+test("a step that comes a third of a second after the clock has run out still counts", () => {
+  const p = play(["a", "b"], true);
+  p.until("move");
+  p.stand("b", false);
+  // Until nothing is left of it on screen.
+  while (p.game.view("a", p.now()).leftMs > 0) {
+    p.stand("a", false);
+    p.run(50);
+  }
+  p.run(GRACE_MS - 100);
+  p.stand("a", true);
+  p.until("drop");
+  assert.deepEqual(p.game.view("a", p.now()).fell, ["b"]);
 });
 
 test("a step from one tile that holds to another costs no points", () => {

@@ -30,6 +30,8 @@ export type LoginScene = {
   dispose: () => void;
   /** It has the frame of the game already, with the same bars beside it: nothing is continued over the window. */
   framed?: boolean;
+  /** Something lies over all of it. It stands still until that is gone. */
+  covered?: boolean;
   /** The player's face turns from the guest's to their own. */
   turn?: FaceTurn;
 };
@@ -80,6 +82,8 @@ const CARD_BESIDE = "(min-width: 900px), (max-height: 480px) and (min-width: 480
 const SLOW_FRAME_MS = 45;
 /** ...and after this many the Hub becomes a still picture: loading the game needs the machine more. */
 const SLOW_FRAMES = 6;
+/** Then the room is there as it will be seen. */
+const DRAWN = 90;
 
 export function mountLoginScene(room: string): LoginScene {
   const el = document.createElement("div");
@@ -94,6 +98,7 @@ export function mountLoginScene(room: string): LoginScene {
   let raf = 0;
   let disposed = false;
   let slowFrames = 0;
+  let drawn = 0;
   let still = false;
   let glide: { from: SceneView; to: () => SceneView | null; startMs: number; ms: number; done: () => void } | null = null;
 
@@ -150,6 +155,8 @@ export function mountLoginScene(room: string): LoginScene {
     raf = requestAnimationFrame((now) => {
       if (disposed || !game) return;
       const g = glide;
+      if (scene.covered && !g && drawn > DRAWN) return frame(now);
+      drawn++;
       if (!g) {
         slowFrames = now - last > SLOW_FRAME_MS ? slowFrames + 1 : Math.max(0, slowFrames - 1);
         if (slowFrames >= SLOW_FRAMES) {

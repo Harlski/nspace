@@ -105,6 +105,7 @@ import {
   applyPlayerBlocksSetting,
   getLandLateOrders,
   arcadeHasGames,
+  firstGuestGames,
   dayNightStateForRoom,
   gamesIn,
   guestCounts,
@@ -782,6 +783,7 @@ registerGuestRoutes(app, {
   jwtSecret,
   counts: guestCounts,
   hasGames: arcadeHasGames,
+  firstGames: () => [...(communityGameIsOn("big-bounce") ? ["big-bounce"] : []), ...firstGuestGames()],
 });
 
 /** How a game of the Experience Hall went, for whoever has the link to it, also without an account. */

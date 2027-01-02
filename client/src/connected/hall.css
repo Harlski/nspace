@@ -90,8 +90,8 @@ html.nspace-mobile-portrait button.cwx-demo { height: clamp(100px, calc(var(--gw
   --hud-below-top-wrap: env(safe-area-inset-top, 0px) !important;
   --hud-above-bottom-band: max(14px, env(safe-area-inset-bottom, 0px)) !important;
 }
-.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cwx-replay, .guest-signin, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls),
-.hud--game > :not(.cwx-alone, .cwx-over, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cwx-replay, .guest-signin, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls) *,
+.hud--game > :not(.cwx-alone, .cwx-over, .cwx-ask, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cwx-replay, .guest-signin, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls),
+.hud--game > :not(.cwx-alone, .cwx-over, .cwx-ask, .cwx-info, .cwx-lobby, .cwx-watch, .cwx-rain, .cwx-replay, .guest-signin, .cww, .game-world, .hud-disconnect-modal, .hud-bottom-left, .game-calls) *,
 .hud--game:not(.hud--lobby) > :is(.hud-bottom-left, .game-calls),
 .hud--game:not(.hud--lobby) > :is(.hud-bottom-left, .game-calls) * { visibility: hidden !important; pointer-events: none !important; }
 /* The connection is gone, and the page is trying to get it back. If that does not work, there is the window for it. */
@@ -145,8 +145,13 @@ html.nspace-mobile-landscape .cwx-alone .cwc-count-in { top: 20%; left: calc(50%
 @keyframes cwx-task { from { opacity: 0; transform: scale(.72); } }
 html.nspace-mobile-portrait .cwx-now { top: calc(env(safe-area-inset-top, 0px) + max(58px, 13vh)); }
 html.nspace-mobile-portrait .cwx-task { font-size: 30px; }
+/* Above it stands who is ahead. When there are more than three: the first two, oneself, and how many more. */
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-alone .cwm-people[data-more] {
+  li:nth-child(n + 3):not(.is-me) { display: none; }
+  &::after { content: "+" attr(data-more); align-self: center; padding: 0 4px; font-size: 13px; font-weight: 800; opacity: .85; }
+}
 /* Held sideways: at the left (`CARD_WIDTH`). */
-html.nspace-mobile-landscape .cwx-now { top: 50%; left: calc(env(safe-area-inset-left, 0px) + 16px); width: 168px; transform: translateY(-50%); }
+html.nspace-mobile-landscape .cwx-now { top: 57%; left: calc(env(safe-area-inset-left, 0px) + 16px); width: 168px; transform: translateY(-50%); }
 html.nspace-mobile-landscape .cwx-task { flex-direction: column; align-items: flex-start; gap: 8px; font-size: 24px; }
 @media (prefers-reduced-motion: reduce) {
   .cwx-task { animation: none; }
@@ -218,6 +223,10 @@ html.nspace-mobile-landscape .cwx-over .cww-climb { width: 188px; margin-left: 0
 .cwx-over__said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .cwx-over .cwx-live { width: fit-content; margin: 0 auto 8px; padding: 3px 12px; border-radius: 9px; background: rgba(28, 18, 62, .86); }
 .cwx-buttons { display: flex; justify-content: center; gap: 10px; }
+/* Somebody new has come for the next game. */
+.cwx-joined { display: flex; align-items: center; justify-content: center; gap: 8px; width: fit-content; margin: 0 auto 10px; padding: 4px 14px 4px 6px; border-radius: 999px; color: #fff; background: rgba(20, 14, 48, .86); font-size: 14px; font-weight: 700; animation: cwx-news .3s both; }
+.cwx-joined .cwx-face { width: 26px; height: 26px; }
+html.nspace-mobile-landscape .cwx-joined { margin: 0 0 6px; }
 .cwx-buttons .cw-btn { min-width: 84px; min-height: 42px; padding: 8px 18px; border-radius: 10px; font-size: 15px; font-weight: 700; }
 .cwx-buttons .cw-btn:not(.cw-btn--primary) { color: #fff; background: rgba(28, 18, 62, .86); }
 html.nspace-mobile-portrait .cwx-over .cwx-facts { font-size: 14px; }
@@ -272,10 +281,11 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  /* From the top on, so that nothing jumps when somebody begins to wait. */
+  justify-content: flex-start;
   gap: 14px;
   width: calc(var(--cwx-side) + env(safe-area-inset-left, 0px));
-  padding: calc(env(safe-area-inset-top, 0px) + 64px) 0 24px calc(env(safe-area-inset-left, 0px) + var(--pad));
+  padding: calc(env(safe-area-inset-top, 0px) + max(64px, 50vh - 300px)) 0 24px calc(env(safe-area-inset-left, 0px) + var(--pad));
   pointer-events: none;
 }
 .cwx-lobby__side > * { pointer-events: auto; }
@@ -291,7 +301,10 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
   pointer-events: none;
 }
 .cwx-lobby__name > span { display: inline-block; }
-.cwx-lobby.is-out .cwx-lobby__name { display: none; }
+.cwx-lobby.is-out :is(.cwx-lobby__name, .cwx-lobby__back), .cwx-lobby.is-out::before { display: none; }
+/* They are out: around the floor it stays as it was, and below it they can cheer. */
+.cwx-lobby.is-out .cwx-lobby__side { inset: auto auto calc(max(env(safe-area-inset-bottom, 0px), 12px) + 2px) 50%; gap: 6px; width: min(330px, calc(100% - 24px)); padding: 0; transform: translateX(-50%); }
+.cwx-lobby__out { margin: 0; font-size: 17px; font-weight: 800; line-height: 1.25; text-align: center; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
 .cwx-lobby__back {
   position: absolute;
   z-index: 2;
@@ -406,7 +419,7 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 :is(.cwx-lobby__says, .cwx-replay__says) { position: fixed; z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; width: max-content; max-width: min(440px, calc(100% - 32px)); margin: 0; padding: 12px 20px; border-radius: 16px; color: rgb(var(--ground)); background: var(--ink); font-size: 15px; font-weight: 700; line-height: 1.35; text-align: center; overflow-wrap: anywhere; transform: translateX(-50%); animation: cwx-in .2s both; }
 :is(.cwx-lobby__says, .cwx-replay__says)[hidden] { display: none; }
 /* How it goes, in the same place. */
-.cwx-page .cwx-demo { background: rgb(var(--ground)); }
+:is(.cwx-page, .cwx-sheet) .cwx-demo { background: rgb(var(--ground)); }
 .cwx-lobby.is-how .cwx-page { flex: 0 1 auto; overflow: hidden auto; padding-bottom: 12px; scrollbar-width: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }
 @media (min-height: 480px) and (max-height: 900px) {
   .cwx-lobby.is-how .cwx-lobby__name { --fits: calc((var(--cwx-side) - var(--pad)) / var(--all, 10) * 1.5); margin-bottom: 4px; font-size: min(48px, var(--fits)); white-space: nowrap; transform: none; }
@@ -417,16 +430,14 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 /* Who asks, who is in and what can be watched: in the colors of the game, as everything else on its title. */
 .cwx-lobby :is(.cwx-row, .cwx-in) { color: inherit; background: color-mix(in srgb, var(--ink) 11%, transparent); box-shadow: none; }
 .cwx-lobby .cwx-invite { background: color-mix(in srgb, var(--go) 26%, transparent); }
-.cwx-lobby :is(.cwx-row, .cwx-in) .cw-btn { border: 0; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--ink) 14%, transparent); font-weight: 900; }
-.cwx-lobby :is(.cwx-row, .cwx-in) .cw-btn--primary { color: var(--go-ink); background: var(--go); box-shadow: 0 3px 0 color-mix(in srgb, var(--go) 66%, #000); }
-.cwx-lobby :is(.cwx-row, .cwx-in) .cw-btn--primary:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 color-mix(in srgb, var(--go) 66%, #000); }
-.cwx-lobby :is(.cwx-row, .cwx-in) .cw-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.cwx-lobby .cwx-in__buttons .cw-btn { border: 0; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--ink) 14%, transparent); font-weight: 900; }
+.cwx-lobby .cwx-in__buttons .cw-btn--primary { color: var(--go-ink); background: var(--go); box-shadow: 0 3px 0 color-mix(in srgb, var(--go) 66%, #000); }
+.cwx-lobby .cwx-in__buttons .cw-btn--primary:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 color-mix(in srgb, var(--go) 66%, #000); }
+.cwx-lobby .cwx-in__buttons .cw-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .cwx-lobby :is(.cwx-live, .cwx-in__people .is-first, .cwx-in__guests span span) { color: inherit; }
 .cwx-lobby .cwx-in__people .is-first { font-weight: 900; }
 .cwx-lobby .cwx-in__people .is-free i { border-color: color-mix(in srgb, var(--ink) 50%, transparent); }
 .cwx-lobby .sound-modal__switch { accent-color: var(--go); }
-/* The results make room for them. */
-.cwx-lobby:not(.is-how) .cwx-lobby__list:not([hidden]) ~ .cwx-page { min-height: 72px; }
 
 /* The names. Each word is one, so it works in every language. */
 .cwx-lobby[data-game="color-call"] { --ground: 26, 24, 58; }
@@ -450,11 +461,17 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 .cwx-lobby[data-game="paint-rush"] .cwx-lobby__name { transform: rotate(-3deg); transform-origin: 0 100%; background: linear-gradient(#f76592, #f76592) 0 96% / 74% .16em no-repeat; }
 :is(.cwx-lobby, .cwx-replay, .cww)[data-game="blend-in"] { --ink: #232a44; --ground: 236, 212, 170; --go: #b8321c; --go-ink: #fff; --size: 80px; }
 .cwx-lobby[data-game="blend-in"] .cwx-lobby__name { font-weight: 600; letter-spacing: 0; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="skid"] { --ink: #f4f0ff; --name: #ffe39a; --ground: 44, 42, 104; --go: #ffcf4a; --go-ink: #2a2150; --size: 112px; }
+.cwx-lobby[data-game="skid"] .cwx-lobby__name { font-style: italic; letter-spacing: .03em; transform: skewX(-9deg); transform-origin: 0 100%; }
+:is(.cwx-lobby, .cwx-replay, .cww)[data-game="overboard"] { --ink: #113a57; --ground: 193, 228, 238; --go: #d6401f; --go-ink: #fff; --size: 72px; }
+/* Up to here it stands in the water. */
+.cwx-lobby[data-game="overboard"] .cwx-lobby__name { letter-spacing: -.03em; color: transparent; background: linear-gradient(#113a57 60%, #1f78c8 60%); -webkit-background-clip: text; background-clip: text; }
+.cwx-lobby.is-party[data-game="overboard"] .cwx-lobby__name { color: var(--ink); background: none; }
 
 /* A low window: the name makes room, so that nothing is cut off below. */
 @media (min-height: 480px) and (max-height: 700px) {
   html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby[data-game] { --size: 60px; }
-  html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby[data-game="slide"] { --size: 88px; }
+  html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby:is([data-game="slide"], [data-game="skid"]) { --size: 88px; }
   html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby[data-game="long-run"] { --size: 44px; }
   html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby__side { gap: 10px; padding-top: calc(env(safe-area-inset-top, 0px) + 54px); padding-bottom: 12px; }
 }
@@ -462,7 +479,7 @@ html.nspace-mobile-landscape .hud--lobby { --cwx-side: min(330px, 46vw); }
 /* Upright: the name above, everything else below, and the world in between. */
 html.nspace-mobile-portrait .cwx-lobby { --pad: 16px; --size: 58px; }
 html.nspace-mobile-portrait .hud--lobby { --cwx-side: 100vw; }
-html.nspace-mobile-portrait .cwx-lobby[data-game="slide"] { --size: 72px; }
+html.nspace-mobile-portrait .cwx-lobby:is([data-game="slide"], [data-game="skid"]) { --size: 72px; }
 html.nspace-mobile-portrait .cwx-lobby[data-game="crossfire"] { --size: 44px; }
 html.nspace-mobile-portrait .cwx-lobby::before { inset: 0; width: auto; background: linear-gradient(180deg, rgba(var(--ground), .8), rgba(var(--ground), .55) 15%, rgba(var(--ground), 0) 25%, rgba(var(--ground), 0) 40%, rgba(var(--ground), .84) 55%, rgba(var(--ground), .95) 72%); }
 html.nspace-mobile-portrait .cwx-lobby.is-how::before { background: rgba(var(--ground), .9); }
@@ -474,6 +491,8 @@ html.nspace-mobile-portrait .cwx-lobby.is-how .cwx-lobby__side { max-height: cal
 html.nspace-mobile-portrait .cwx-lobby.is-how .cwx-lobby__back span { display: none; }
 html.nspace-mobile-portrait .cwx-lobby.is-how .cwx-lobby__name { top: calc(env(safe-area-inset-top, 0px) + 12px); left: 52px; overflow: hidden; font-size: min(30px, calc((100vw - 70px) / var(--all, 10) * 1.5)); line-height: 44px; white-space: nowrap; transform: none; }
 html.nspace-mobile-portrait .cwx-lobby.is-how .cwx-lobby__name > span { display: inline-block; margin-left: 0 !important; }
+/* The button with who is here names the game as well, and needs the place. */
+html.nspace-mobile-portrait .cwx-lobby.is-how:has(.cwx-pill:not(.is-alone, [hidden])) .cwx-lobby__name { visibility: hidden; }
 html.nspace-mobile-portrait .cwx-page { min-height: 144px; }
 /* The floor of the room can reach up to here. */
 html.nspace-mobile-portrait .cwx-lobby:not(.is-world) .cwx-modes { background: color-mix(in srgb, var(--ink) 16%, rgb(var(--ground))); }
@@ -481,12 +500,6 @@ html.nspace-mobile-portrait .cwx-board > li { min-height: 30px; }
 html.nspace-mobile-portrait .cwx-page > .cwx-board > li:nth-child(n + 4):not(.is-me, .is-fact) { display: none; }
 html.nspace-mobile-portrait .cwx-page .cwx-info__picture button.cwx-demo { height: 22vh; }
 @media (max-height: 660px) and (orientation: portrait) {
-  /* A game that is about to begin needs all of it: the name in one line, and the results later. */
-  html.nspace-mobile-portrait .cwx-lobby.is-party:not(.is-how) .cwx-page { display: none; }
-  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__side { max-height: calc(100% - env(safe-area-inset-top, 0px) - 64px); }
-  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__back span { display: none; }
-  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__name { top: calc(env(safe-area-inset-top, 0px) + 12px); left: 52px; overflow: hidden; font-size: min(30px, calc((100vw - 70px) / var(--all, 10) * 1.5)); line-height: 44px; white-space: nowrap; transform: none; }
-  html.nspace-mobile-portrait .cwx-lobby.is-party .cwx-lobby__name > span { display: inline-block; margin-left: 0 !important; }
   html.nspace-mobile-portrait .cwx-lobby { --size: 42px; }
   html.nspace-mobile-portrait .cwx-lobby[data-game] { --size: 42px; }
   html.nspace-mobile-portrait .cwx-lobby[data-game="crossfire"] { --size: 34px; }
@@ -510,15 +523,19 @@ html.nspace-mobile-landscape .cwx-board > li { min-height: 28px; font-size: 14px
 html.nspace-mobile-landscape .cwx-page > .cwx-board > li:nth-child(n + 3):not(.is-me, .is-fact) { display: none; }
 html.nspace-mobile-landscape .cwx-lobby__foot { flex-wrap: nowrap; gap: 4px; margin-top: auto; }
 html.nspace-mobile-landscape .cwx-lobby.is-how .cwx-page { min-height: 0; }
-html.nspace-mobile-landscape .cwx-lobby.is-party:not(.is-how) .cwx-page { display: none; }
 html.nspace-mobile-landscape .cwx-lobby .cwx-page ol:not(.cwx-board) { gap: 6px; margin-top: 4px; }
 html.nspace-mobile-landscape .cwx-lobby .cwx-page ol:not(.cwx-board) > li { font-size: 14px; line-height: 1.3; }
 html.nspace-mobile-landscape .cwx-go { flex: 1 1 auto; min-height: 48px; border-radius: 14px; font-size: 19px; }
 html.nspace-mobile-landscape .cwx-howto { flex: none; min-height: 44px; margin: 0; padding: 0 10px; font-size: 14px; }
 html.nspace-mobile-landscape .cwx-page .cwx-info__picture { display: none; }
 
-/* People who invite, and games to watch. */
-.cwx-lobby__list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+/* People who invite, and games to watch. Whole rows of them: rather a few of the best are not on the board then. */
+.cwx-lobby__list { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 188px; overflow: hidden auto; scrollbar-width: none; }
+.cwx-lobby__list:not([hidden]) ~ .cwx-page { min-height: 0; }
+@media (max-height: 760px) {
+  .cwx-lobby__list { max-height: 124px; }
+  .cwx-lobby__list:not([hidden]) ~ .cwx-page > .cwx-board > li:nth-child(n + 4):not(.is-me, .is-fact) { display: none; }
+}
 .cwx-lobby__list[hidden] { display: none; }
 .cwx-row {
   display: flex;
@@ -543,7 +560,19 @@ html.nspace-mobile-landscape .cwx-page .cwx-info__picture { display: none; }
 /* Somebody asks. */
 .cwx-invite { box-shadow: inset 0 0 0 2px #ffd367; cursor: pointer; }
 .cwx-row > .cwx-faces { padding-left: 12px; }
-.cwx-row > .cw-btn { flex: none; min-height: 42px; padding: 8px 16px; border-radius: 10px; font-size: 15px; font-weight: 700; }
+/* Somebody asks just this player. */
+.cwx-lobby .cwx-invite.is-asked { box-shadow: inset 0 0 0 2px var(--go); animation: cwx-asked .5s cubic-bezier(.2, 1.6, .4, 1) both; }
+@keyframes cwx-asked { from { scale: .94; } }
+.cwx-row__no { display: grid; flex: none; place-items: center; width: 42px; height: 42px; margin-right: -8px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: none; cursor: pointer; touch-action: manipulation; }
+.cwx-row__no:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.cwx-row__no svg { width: 16px; height: 16px; }
+.cwx-row__end { display: flex; flex: none; align-items: center; }
+/* Join, Invite and Watch. */
+.cwx-do { flex: none; min-width: 72px; min-height: 42px; padding: 8px 16px; border: 0; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--ink) 15%, transparent); font: inherit; font-size: 15px; font-weight: 800; line-height: 1.1; cursor: pointer; touch-action: manipulation; }
+.cwx-do.is-main { color: var(--go-ink); background: var(--go); }
+.cwx-do:disabled { background: none; opacity: .7; cursor: default; }
+.cwx-do:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) { .cwx-do:hover:not(:disabled) { filter: brightness(1.08); } }
 /* Everybody who is in. */
 .cwx-in { display: grid; gap: 12px; padding: 14px; border-radius: 16px; color: #fff; background: rgba(12, 16, 36, .82); box-shadow: inset 0 0 0 2px #ffd367; }
 .cwx-in__people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin: 0; padding: 0; list-style: none; font-size: 14px; font-weight: 600; }
@@ -551,7 +580,11 @@ html.nspace-mobile-landscape .cwx-page .cwx-info__picture { display: none; }
 .cwx-in__people span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwx-in__people .is-first { color: #ffe08a; }
 .cwx-in__people .is-free i { width: 24px; height: 24px; border: 2px dashed rgba(148, 163, 214, .6); border-radius: 50%; }
-.cwx-in > .cwx-live { margin: 0; }
+.cwx-in__head { display: grid; gap: 1px; margin: 0; font-size: 13px; line-height: 1.3; }
+.cwx-in__head strong { font-size: 16px; }
+.cwx-go.cwx-in__start { min-height: 48px; border-radius: 14px; font-size: 18px; }
+.cwx-in__crown { flex: none; width: 20px; height: 20px; }
+.cwx-in__crown svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .cwx-in__guests { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-size: 13px; line-height: 1.25; cursor: pointer; }
 .cwx-in__guests > span { display: grid; gap: 1px; }
 .cwx-in__guests strong { font-size: 15px; }
@@ -563,9 +596,6 @@ html.nspace-mobile-landscape .cwx-page .cwx-info__picture { display: none; }
 .cwx-in__rules { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; font-size: 13px; font-weight: 700; }
 .cwx-in__rules > span { padding: 2px 10px; border-radius: 9px; overflow-wrap: anywhere; background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .cwx-in__rules > small { flex: 1 1 100%; font-size: 12px; font-weight: 500; line-height: 1.35; opacity: .85; }
-.cwx-in__buttons .cwc-icon { width: 18px; height: 18px; margin-right: 6px; vertical-align: -4px; }
-.cwx-lobby .cwx-in .cwx-in__sign { display: grid; gap: 1px; min-height: 48px; padding: 6px 10px; color: var(--ink); background: color-mix(in srgb, var(--go) 30%, transparent); font-size: 15px; }
-.cwx-in__sign > span { font-size: 12px; font-weight: 600; opacity: .85; }
 /* What whoever invites can change. */
 /* However much stands above it: what goes on is always there. */
 .cwx-lobby .cwx-in__last { position: sticky; z-index: 1; bottom: 0; margin: -6px -4px -4px; padding: 6px 4px 4px; background: linear-gradient(transparent, rgba(var(--ground), .92) 10px); }
@@ -580,11 +610,185 @@ label.cwx-rule > span > span { font-size: 12px; opacity: .8; }
 .cwx-rules__seed { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--ink) 13%, transparent); font: inherit; font-size: 16px; font-weight: 700; user-select: text; -webkit-user-select: text; }
 .cwx-rules__seed:focus-visible { outline: 3px solid var(--ink); }
 .cwx-rules__says { margin: 0; font-size: 12px; line-height: 1.4; opacity: .85; }
-.cwx-in__buttons .cw-btn:disabled { opacity: .5; }
 .cwx-in__buttons { display: flex; gap: 8px; }
 .cwx-in__buttons .cw-btn { flex: 1; min-height: 46px; padding: 8px; border-radius: 10px; font-size: 15px; font-weight: 700; }
 .cwx-in__buttons .cw-btn--primary { flex: 1.4; font-size: 18px; }
 
+
+/* --- Who is in this game (`hallPeople.ts`): a count at the upper edge, and the list that it opens ------ */
+.cwx-pill {
+  position: absolute;
+  z-index: 3;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: calc(100% - 76px);
+  padding: 4px 16px 4px 8px;
+  border: 0;
+  border-radius: 22px;
+  color: var(--ink);
+  background: rgba(var(--ground), .84);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 22%, transparent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.15;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.cwx-pill .cwx-face { width: 30px; height: 30px; }
+.cwx-pill .cwx-face + .cwx-face { margin-left: -13px; }
+.cwx-pill__says { display: flex; align-items: center; gap: 7px; text-align: left; }
+.cwx-pill .cwc-icon { width: 20px; height: 20px; }
+.cwx-pill.is-alone { padding-left: 14px; }
+.cwx-pill.is-alone > .cwx-faces { display: none; }
+.cwx-pill:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) { .cwx-pill:hover { background: color-mix(in srgb, var(--ink) 14%, rgb(var(--ground))); } }
+.cwx-sheet {
+  position: absolute;
+  z-index: 4;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  box-sizing: border-box;
+  width: min(380px, calc(100% - 28px));
+  max-height: calc(100% - 64px - 84px);
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgba(var(--ground), .97);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 20%, transparent), 0 18px 50px rgba(0, 0, 0, .35);
+  pointer-events: auto;
+  animation: cwx-sheet .2s cubic-bezier(.2, .9, .3, 1) both;
+}
+@keyframes cwx-sheet { from { opacity: 0; translate: 0 -10px; } }
+.cwx-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 4px 18px; }
+.cwx-sheet__head h3 { margin: 0; font-size: 18px; font-weight: 900; line-height: 1.2; }
+.cwx-sheet__x { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: none; cursor: pointer; touch-action: manipulation; }
+.cwx-sheet__x:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.cwx-sheet__x svg { width: 18px; height: 18px; }
+.cwx-sheet__body { display: grid; align-content: start; gap: 8px; padding: 2px 14px 14px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.cwx-sheet__body > h4 { margin: 8px 4px -2px; font-size: 13px; font-weight: 800; opacity: .8; }
+.cwx-sheet__none { margin: 4px; font-size: 14px; line-height: 1.4; opacity: .85; }
+.cwx-sheet__wide { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; margin-top: 2px; padding: 6px 14px; border: 0; border-radius: 14px; color: inherit; background: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent); font: inherit; font-size: 15px; text-align: left; cursor: pointer; touch-action: manipulation; }
+.cwx-sheet__wide > span { display: grid; gap: 1px; }
+.cwx-sheet__wide small { font-size: 12px; font-weight: 600; opacity: .85; }
+.cwx-sheet__wide .cwc-icon { flex: none; width: 20px; height: 20px; }
+.cwx-sheet__wide:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+@media (hover: hover) { .cwx-sheet__wide:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); } }
+.cwx-sheet .cwx-in__last { background: linear-gradient(transparent, rgb(var(--ground)) 10px); }
+/* Upright it comes up from below, where the thumb is. */
+html.nspace-mobile-portrait .cwx-sheet { top: auto; right: 0; bottom: 0; left: 0; width: auto; max-height: min(72%, 560px); padding-bottom: max(env(safe-area-inset-bottom, 0px), 4px); border-radius: 24px 24px 0 0; animation-name: cwx-sheet-up; }
+@keyframes cwx-sheet-up { from { opacity: 0; translate: 0 60px; } }
+/* Held sideways: all of the height at the right. */
+html.nspace-mobile-landscape .cwx-pill { top: calc(env(safe-area-inset-top, 0px) + 6px); right: calc(env(safe-area-inset-right, 0px) + 8px); min-height: 40px; font-size: 14px; }
+html.nspace-mobile-landscape .cwx-sheet { top: 0; right: 0; bottom: 0; width: calc(min(350px, 52vw) + env(safe-area-inset-right, 0px)); max-height: none; padding-right: env(safe-area-inset-right, 0px); border-radius: 20px 0 0 20px; animation-name: cwx-sheet-side; }
+@keyframes cwx-sheet-side { from { opacity: 0; translate: 40px 0; } }
+html.nspace-mobile-landscape .cwx-sheet__head { padding-block: 2px 0; }
+
+/* --- While they wait with others, the floor is theirs: only one bar at the lower edge -------------------- */
+.cwx-lobby.is-party::before { display: none; }
+.cwx-lobby.is-party .cwx-lobby__name { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); left: calc(env(safe-area-inset-left, 0px) + 134px); margin: 0; font-size: 26px; line-height: 44px; white-space: nowrap; transform: none; }
+.cwx-lobby.is-party .cwx-lobby__name > span { display: inline-block; margin-left: 0 !important; }
+.cwx-lobby.is-party .cwx-lobby__back { left: calc(env(safe-area-inset-left, 0px) + 12px); background: rgba(var(--ground), .84); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 22%, transparent); }
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby.is-party .cwx-lobby__name { display: none; }
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby.is-party .cwx-lobby__back { justify-content: center; width: 44px; padding: 0; }
+html:is(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-lobby.is-party .cwx-lobby__back span { display: none; }
+.cwx-dock {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) + 56px);
+  left: 50%;
+  display: grid;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(410px, calc(100% - 20px));
+  padding: 10px 12px 12px;
+  border-radius: 22px;
+  background: rgba(var(--ground), .9);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 20%, transparent);
+  pointer-events: auto;
+  transform: translateX(-50%);
+  animation: cwx-in .2s both;
+}
+.cwx-dock__says { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.cwx-dock__says .cwx-face { width: 32px; height: 32px; }
+.cwx-dock__says .cwx-face + .cwx-face { margin-left: -12px; }
+.cwx-dock__text { display: grid; min-width: 0; }
+.cwx-dock__says strong { font-weight: 900; }
+/* Who has just come or gone. */
+.cwx-dock__says .is-news { justify-self: start; margin: 0 -7px; padding: 0 7px; border-radius: 8px; background: color-mix(in srgb, var(--go) 30%, transparent); animation: cwx-news .3s both; }
+@keyframes cwx-news { from { opacity: 0; translate: 0 6px; } }
+.cwx-dock__rules { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: -2px 0 0; font-size: 13px; font-weight: 700; }
+.cwx-dock__rules > span { padding: 1px 9px; border-radius: 9px; overflow-wrap: anywhere; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.cwx-dock__row { display: flex; align-items: center; gap: 6px; }
+.cwx-dock .cwx-go { flex: 1 1 0; min-width: 0; min-height: 50px; padding: 6px 12px; border-radius: 15px; font-size: 18px; }
+.cwx-dock .cwx-go.is-quiet { color: inherit; background: color-mix(in srgb, var(--ink) 15%, transparent); box-shadow: none; }
+.cwx-dock__more { display: grid; flex: none; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: none; cursor: pointer; touch-action: manipulation; }
+.cwx-dock__more svg { width: 23px; height: 23px; }
+.cwx-dock__more b { font-size: 21px; font-weight: 900; line-height: 1; }
+.cwx-dock__more:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.cwx-dock :is(.cwx-dock__more, .cwx-go):focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+/* Somebody waits just like this player. */
+.cwx-dock__too { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 4px 6px 4px 12px; border-radius: 14px; background: color-mix(in srgb, var(--go) 26%, transparent); font-size: 15px; font-weight: 700; line-height: 1.2; }
+.cwx-dock__too > :nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cwx-dock .cwx-cheers { padding: 0; background: none; }
+.cwx-dock .cwx-cheer { height: 38px; font-size: 22px; }
+html.nspace-mobile-landscape .cwx-lobby.is-world .cwx-cheers { display: none; }
+/* Beside the chat, and not above it. */
+@media (min-width: 1250px) { html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-dock { bottom: 14px; } }
+@media (min-width: 800px) and (max-width: 1249px) { html:not(.nspace-mobile-portrait, .nspace-mobile-landscape) .cwx-dock { bottom: 14px; left: calc((100% - 410px) / 2); width: min(410px, calc(100% - 440px)); } }
+html.nspace-mobile-landscape .cwx-dock { bottom: max(env(safe-area-inset-bottom, 0px), 8px); left: calc(env(safe-area-inset-left, 0px) + 8px); gap: 4px; width: min(400px, 56%); padding: 6px 8px 8px; border-radius: 18px; transform: none; }
+html.nspace-mobile-landscape .cwx-dock__says { min-height: 34px; font-size: 13px; }
+html.nspace-mobile-landscape .cwx-dock__says .cwx-face { width: 28px; height: 28px; }
+html.nspace-mobile-landscape .cwx-dock .cwx-go { min-height: 44px; font-size: 16px; }
+html.nspace-mobile-landscape .cwx-dock__more { width: 44px; height: 44px; }
+.cwx-own-one { flex: 1 1 100%; }
+html.nspace-mobile-landscape .cwx-own-one { flex: none; }
+
+/* --- Somebody asks just this player (`hallAsk.ts`), on the title of a game and on its results ------------ */
+.cwx-ask {
+  --ink: #fff;
+  --go: #ffd367;
+  --go-ink: #2b1a5c;
+  position: absolute;
+  z-index: 39;
+  top: calc(env(safe-area-inset-top, 0px) + 66px);
+  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(380px, calc(100% - 24px));
+  min-height: 64px;
+  padding: 8px 6px 8px 12px;
+  border-radius: 20px;
+  color: #fff;
+  background: rgba(20, 22, 48, .96);
+  box-shadow: inset 0 0 0 2px var(--cwx-color, #fff), 0 10px 34px rgba(0, 0, 0, .4);
+  pointer-events: auto;
+  animation: cwx-ask .34s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.cwx-ask[hidden] { display: none; }
+@keyframes cwx-ask { from { opacity: 0; translate: 0 -18px; } }
+.cwx-ask > p { display: grid; flex: 1; gap: 1px; min-width: 0; margin: 0; font-size: 13px; line-height: 1.25; }
+.cwx-ask > p strong { font-size: 15px; overflow-wrap: anywhere; }
+.cwx-ask .cwx-face { width: 36px; height: 36px; }
+.cwx-ask__no { display: grid; flex: none; place-items: center; width: 40px; height: 44px; padding: 0; border: 0; border-radius: 22px; color: inherit; background: none; opacity: .75; cursor: pointer; touch-action: manipulation; }
+.cwx-ask__no:is(:hover, :focus-visible) { opacity: 1; background: rgba(255, 255, 255, .14); }
+.cwx-ask__no svg { width: 15px; height: 15px; }
+html.nspace-mobile-portrait .cwx-ask { top: calc(env(safe-area-inset-top, 0px) + 122px); right: 12px; }
+/* Between the picture of how it went and the buttons below it. */
+html.nspace-mobile-portrait .hud--game:not(.hud--lobby) > .cwx-ask { top: auto; bottom: calc(max(env(safe-area-inset-bottom, 0px), 22px) + 112px); }
+html.nspace-mobile-landscape .cwx-ask { top: calc(env(safe-area-inset-top, 0px) + 52px); right: calc(env(safe-area-inset-right, 0px) + 8px); width: min(340px, 50%); }
+
+/* --- Results with others: who wants to play again ------------------------------------------------------- */
+.cwx-buttons .cw-btn.is-waiting::before { content: ""; display: inline-block; width: .72em; height: .72em; margin-right: .5em; border: .16em solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -.08em; animation: cwx-lost 1.2s linear infinite; }
+.cwx-left { display: inline-block; min-width: 1.5em; margin-left: .5em; padding: 0 .3em; border-radius: 1em; background: rgba(20, 16, 50, .16); font-size: .9em; font-variant-numeric: tabular-nums; line-height: 1.5; }
 
 /* --- A game that is over, looked at again (`hallReplay.ts`) -------------------------------------------- */
 .cwx-replay {
@@ -686,10 +890,19 @@ html.nspace-mobile-landscape .cwx-replay__go { width: 42px; height: 42px; }
 /* --- Around the lobby: the chat of Space, and what a game says to those who watch ---------------------- */
 .hud--lobby > .hud-bottom-left { right: 12px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); left: auto; max-width: min(420px, calc(100% - var(--cwx-side) - 24px)); }
 .hud--lobby > .cwx-alone { left: var(--cwx-side); }
-.hud--lobby > .cwx-alone > .cww-exit { display: none; }
-.hud--lobby .cwx-task { font-size: 28px; }
+.hud--lobby:not(.hud--out) > .cwx-alone > .cww-exit { display: none; }
+/* Whoever waits walks about on all of the floor, and whoever is out sees all of it. */
+html .hud--lobby:is(.hud--party, .hud--out) { --cwx-side: 0px; }
+.hud--party .cwx-now { top: calc(env(safe-area-inset-top, 0px) + 62px); }
+/* Others play here, and that stands below the way back. Who is ahead of whom is not what this player is about now. */
+.hud--party > .cwx-alone > .cwm { top: calc(env(safe-area-inset-top, 0px) + 66px); }
+.hud--lobby:not(.hud--out) > .cwx-alone .cwm-people { display: none; }
+html.nspace-mobile-landscape .hud--party > .hud-bottom-left { max-width: min(330px, 40%); }
+.hud--lobby:not(.hud--out) .cwx-task { font-size: 28px; }
 /* The world of a game is not Space. Only who waits with others has something to say to them. */
 .hud--title:not(.hud--party) > .hud-bottom-left { display: none; }
+/* Beside the bar of those who wait, and under a list that lies over it. */
+.hud--party > .hud-bottom-left { z-index: 38; }
 /* On a phone what people say is over their heads, and there is no room to repeat it. */
 html.nspace-mobile-play-host .hud--lobby > .hud-bottom-left > :not(.chat-row),
 html.nspace-mobile-play-host .hud--lobby .chat-row__minimize { display: none; }
@@ -703,25 +916,28 @@ html.nspace-mobile-play-host .hud--lobby .chat-row__minimize { display: none; }
 .cwx-lobby.is-late .cwx-lobby__foot { animation-delay: .26s; }
 @keyframes cwx-in { from { opacity: 0; } }
 @keyframes cwx-side { from { opacity: 0; translate: -28px 0; } }
-html.nspace-mobile-portrait .hud--lobby .cwx-now { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+/* On the title there is no room to follow a game of others. */
+html.nspace-mobile-portrait .hud--lobby:not(.hud--party, .hud--out) > .cwx-alone { display: none; }
+html.nspace-mobile-portrait .hud--party .cwx-now { top: calc(env(safe-area-inset-top, 0px) + 112px); }
 html.nspace-mobile-portrait .hud--lobby > .cwx-alone { left: 0; }
-html.nspace-mobile-portrait .hud--lobby .cwx-task { font-size: 24px; }
-html.nspace-mobile-portrait .hud--lobby .cwx-swatch { width: 44px; height: 44px; }
+html.nspace-mobile-portrait .hud--party .cwx-task { font-size: 24px; }
+html.nspace-mobile-portrait .hud--party .cwx-swatch { width: 44px; height: 44px; }
 html.nspace-mobile-portrait .hud--lobby > .hud-bottom-left { right: 10px; left: 10px; width: auto; max-width: none; }
 /* Room for the chat below everything else. */
-html.nspace-mobile-portrait .hud--party .cwx-lobby__side,
 html.nspace-mobile-portrait .hud--lobby:not(.hud--title, .hud--visitor) .cwx-lobby__side { padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) + 54px); }
-html.nspace-mobile-landscape .hud--lobby .cwx-now { top: 10px; left: 50%; width: max-content; transform: translateX(-50%); }
-html.nspace-mobile-landscape .hud--lobby .cwx-task { flex-direction: row; align-items: center; min-height: 40px; font-size: 22px; }
-html.nspace-mobile-landscape .hud--lobby .cwx-swatch { width: 40px; height: 40px; }
-html.nspace-mobile-portrait .cwx-in { gap: 10px; padding: 12px; }
-html.nspace-mobile-landscape .cwx-in { gap: 8px; padding: 10px; }
-html.nspace-mobile-landscape .cwx-in__people { gap: 5px 8px; font-size: 13px; }
-html.nspace-mobile-landscape .cwx-in__people .cwx-face { width: 22px; height: 22px; }
+html.nspace-mobile-portrait .hud--lobby.hud--out .cwx-lobby.is-out .cwx-lobby__side { bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) + 56px); max-height: none; padding: 0; }
+html.nspace-mobile-landscape .hud--lobby:not(.hud--out) .cwx-now { top: 10px; left: 50%; width: max-content; transform: translateX(-50%); }
+html.nspace-mobile-landscape .hud--lobby:not(.hud--out) .cwx-task { flex-direction: row; align-items: center; min-height: 40px; font-size: 22px; }
+html.nspace-mobile-landscape .hud--lobby:not(.hud--out) .cwx-swatch { width: 40px; height: 40px; }
+/* Beside the way back. */
+html.nspace-mobile-landscape .hud--party > .cwx-alone > .cwm { top: calc(env(safe-area-inset-top, 0px) + 9px); left: calc(env(safe-area-inset-left, 0px) + 62px); }
+html.nspace-mobile-landscape .cwx-lobby.is-out .cwx-lobby__side { bottom: calc(max(env(safe-area-inset-bottom, 0px), 6px)); left: calc(env(safe-area-inset-left, 0px) + 10px); transform: none; }
+html.nspace-mobile-landscape .hud--out > .hud-bottom-left { max-width: min(330px, 40%); }
+html.nspace-mobile-landscape .cwx-lobby__out { font-size: 14px; text-align: left; }
 html.nspace-mobile-landscape .cwx-in__buttons .cw-btn { min-height: 40px; }
 html.nspace-mobile-landscape .cwx-cheer { height: 36px; font-size: 21px; }
 @media (prefers-reduced-motion: reduce) {
-  .cwx-lobby, .cwx-lobby.is-late, .cwx-lobby.is-late *, .cwx-cheer.is-sent { animation: none !important; }
+  .cwx-lobby, .cwx-lobby.is-late, .cwx-lobby.is-late *, .cwx-cheer.is-sent, .cwx-sheet, .cwx-dock, .cwx-dock .is-news, .cwx-ask, .cwx-joined, .cwx-invite.is-asked, .cw-btn.is-waiting::before { animation: none !important; }
   .cwx-go, .cwx-mode { transition: none; }
   .cwx-rain > span { animation: cwx-in .3s; }
 }
@@ -736,9 +952,9 @@ html.nspace-mobile-landscape .cwx-cheer { height: 36px; font-size: 21px; }
 .cwx-info__x svg { width: 18px; height: 18px; }
 .cwx-info__picture button.cwx-demo { height: clamp(110px, 26vh, 210px); }
 .cwx-info .cwx-info__how { display: contents; }
-:is(.cwx-info, .cwx-page) ol:not(.cwx-board) { display: grid; gap: 9px; margin: 14px 0 0; padding: 0; list-style: none; counter-reset: line; }
-:is(.cwx-info, .cwx-page) ol:not(.cwx-board) > li { position: relative; padding-left: 36px; font-size: 16px; line-height: 1.4; counter-increment: line; }
-:is(.cwx-info, .cwx-page) ol:not(.cwx-board) > li::before { content: counter(line); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; color: #14203a; background: #ffd978; font-size: 14px; font-weight: 800; line-height: 24px; text-align: center; }
+:is(.cwx-info, .cwx-page, .cwx-sheet__body) ol:not(.cwx-board, .cwx-in__people) { display: grid; gap: 9px; margin: 14px 0 0; padding: 0; list-style: none; counter-reset: line; }
+:is(.cwx-info, .cwx-page, .cwx-sheet__body) ol:not(.cwx-board, .cwx-in__people) > li { position: relative; padding-left: 36px; font-size: 16px; line-height: 1.4; counter-increment: line; }
+:is(.cwx-info, .cwx-page, .cwx-sheet__body) ol:not(.cwx-board, .cwx-in__people) > li::before { content: counter(line); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; color: #14203a; background: #ffd978; font-size: 14px; font-weight: 800; line-height: 24px; text-align: center; }
 .cwx-info__signs { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: -7px; }
 .cwx-info__signs svg { width: 31px; height: 26px; }
 .cwx-info__keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 14px 0 0; font-size: 15px; opacity: .85; }

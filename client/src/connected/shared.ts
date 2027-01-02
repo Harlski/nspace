@@ -32,6 +32,8 @@ export interface WorldHost {
   friendsOpen?(): boolean;
   /** Missing while homes are closed. */
   readonly visitHome?: ((address: string) => void) | undefined;
+  /** Games of the Experience Hall that this player can play. */
+  games?(): readonly HallGameId[];
   /** To the experiences that players build. Missing while those are closed. */
   readonly playerMade?: (() => void) | undefined;
   /** They play without an account, and this asks them to sign in. Missing for everybody else. */
@@ -65,6 +67,9 @@ export interface WorldController {
   frame?(now: number): void;
   /** Something covers all of the room, and for a while: it does not have to be drawn. */
   hidesRoom?(): boolean;
+  /** Something covers it that goes away by itself once the next room is whole (`roomShown`). */
+  covers?(): boolean;
+  roomShown?(roomId: string): void;
   /** They are in the middle of a game. */
   playing?(): boolean;
   /** Cards over the heads of players, and what was pressed on one of them. */

@@ -12,7 +12,7 @@ export const hallEvent = (game: HallGameId, feat: HallFeat): HallAchievementEven
 
 /** Points for `good` and `great`. The first comes after an evening or two, the second takes somebody who is really good at it. */
 export const HALL_SCORES: Record<HallGameId, readonly [good: number, great: number]> = {
-  "color-call": [1000, 2500],
+  "color-call": [1500, 3000],
   crossfire: [1000, 3500],
   "long-run": [150, 400],
   vault: [200, 450],
@@ -20,6 +20,8 @@ export const HALL_SCORES: Record<HallGameId, readonly [good: number, great: numb
   "hidden-path": [250, 800],
   "paint-rush": [400, 1500],
   "blend-in": [700, 2000],
+  skid: [1500, 4000],
+  overboard: [500, 1000],
 };
 
 /** Points of a run alone, or of the day. Slide counts rooms in its Daily Challenge, and no points. */
@@ -82,6 +84,8 @@ const TITLES: ReadonlyArray<readonly [HallGameId, string, number, readonly [stri
   ["hidden-path", "Hidden Path", 5, ["Good Memory", "Knows the Way", "Five on the Water", "Sure Foot"]],
   ["paint-rush", "Paint Rush", 6, ["Fresh Coat", "Masterpiece", "Paint Party", "The Last Corner"]],
   ["blend-in", "Blend In", 8, ["Sharp Eye", "Nothing Gets Past You", "Quite a Crowd", "Hidden in Plain Sight"]],
+  ["skid", "Skid", 8, ["Starstruck", "The Shortest Way", "No Room to Skid", "By One Star"]],
+  ["overboard", "Overboard", 8, ["Dry Feet", "King of the Beach", "All Hands on Deck", "The Last Plank"]],
 ];
 const FEATS = ["good", "great", "full", "close"] as const;
 const WORTH: Record<HallFeat, number> = { good: 10, great: 35, full: 15, close: 40 };

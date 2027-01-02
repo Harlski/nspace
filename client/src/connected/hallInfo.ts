@@ -6,7 +6,6 @@ import { t } from "@nspace/i18n";
 import { CLOSE_ICON, layerOpened } from "../ui/window.js";
 import { button, el } from "./coursesDom.js";
 import { GAMES } from "./hallGames.js";
-import { countsRooms } from "./hallWorth.js";
 import type { HallGameId, HallMode } from "./hallTypes.js";
 
 const LINES = [1, 2, 3] as const;
@@ -41,7 +40,7 @@ export function howTo(id: HallGameId, mode: HallMode, picture: HTMLElement | fal
   return el("div", "cwx-info__how",
     picture && el("div", "cwx-info__picture", picture),
     el("ol", "", ...LINES.map((n) => {
-      const line = el("li", "", t(`hall.how.${countsRooms(id, mode) && n === 3 ? `${id}.daily` : own}.${n}`));
+      const line = el("li", "", t(`hall.how.${info.day && mode === "daily" && n === 3 ? `${id}.daily` : own}.${n}`));
       const signs = SIGNS[id]?.[n];
       if (signs) line.append(Object.assign(el("span", "cwx-info__signs"), { innerHTML: signs }));
       return line;

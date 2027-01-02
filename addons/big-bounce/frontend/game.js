@@ -4,11 +4,14 @@
  * else is shown a quarter of a second late: by then it is known what they did.
  */
 import { calm, space, stage, touch } from "/addons/sdk/1/space.js";
+import { Balloons } from "./balloons.js";
 import { chooser } from "./choose.js";
+import { Gifts } from "./gifts.js";
+import { Places } from "./places.js";
 import { B, lean, noise, pull, swellAt } from "./rules.js";
 import { sound } from "./sound.js";
 import { countText, slowOf, spunAt, WAYS } from "./ways.js";
-import { Bits, camera, clamp, Cloth, colorOf, counter, ease, figure, gauge, hint, light, mix, replayed, sky, visitor, words } from "./world.js";
+import { Bits, camera, clamp, Cloth, colorOf, counter, dizzy, ease, figure, gauge, hint, light, mix, replayed, sky, swears, visitor, words } from "./world.js";
 
 const LATE_MS = 250;
 /** Out of the sky and onto the cloth, the first time. */
@@ -16,9 +19,16 @@ const FALL_MS = 620;
 const FALL_FROM = 13;
 /** Twelve times in one jump, each with its end. The server takes no more. */
 const MOST_HOLDS = 24;
+/** How they lie after a landing that went wrong: on their head, not quite straight. */
+const ON_HEAD = 172;
+/** How far over the cloth the middle of somebody is who stands on it, in their own size. */
+const STANDS = 1.45;
 const canvas = document.getElementById("sky");
 const cloth = new Cloth(48);
 const bits = new Bits();
+const balloons = new Balloons();
+const places = new Places();
+const gifts = new Gifts();
 const cam = camera();
 
 let world = null;
@@ -266,6 +276,7 @@ function comeDown() {
   });
   const from = me.v;
   const points = way.points(from);
+  balloons.stands(x);
   me.run = Math.max(me.run, points);
   const crash = done.how === "crash";
   if (crash && way.endless && me.run > 60) ended = { t: 0, spun: me.spun + done.turns, points: me.run, best: me.run >= me.best };
@@ -342,7 +353,7 @@ function fly(dt, seconds) {
   }
   if (ms < 0) {
     me.y = 0;
-    me.angle = me.fallen ? mix(me.angle, me.angle > 180 || me.angle < 0 ? -84 : 84, ease(18, dt)) : me.from * clamp(1 + ms / B.contactMs, 0, 1);
+    me.angle = me.fallen ? mix(me.angle, me.angle > 180 || me.angle < 0 ? -ON_HEAD : ON_HEAD, ease(18, dt)) : me.from * clamp(1 + ms / B.contactMs, 0, 1);
     if (input.hold && me.held.length === 0) me.queued = true;
     if (me.fallen && ms > -160) me.angle *= 0.6;
     return;
@@ -364,6 +375,10 @@ function fly(dt, seconds) {
   tell(false);
   const under = me.y;
   me.y = way.heightAt(me.v, ms);
+  if (balloons.hit(under, me.y, me.x)) {
+    sound.thud(0.34, 330);
+    sound.rush(0.16, 0.16, 900, 3800);
+  }
   const before = me.angle;
   me.angle = way.angleAt(me.v, me.from, me.held, ms);
   me.blur = clamp(((me.angle - before) / Math.max(dt, 0.001)) * 0.016, 0, 60);
@@ -449,7 +464,7 @@ function follow(p, dt) {
   }
   if (ms >= air || ms < 0) {
     p.y = p.whirl = 0;
-    p.angle = p.fallen ? 84 : mix(p.angle % 360 > 180 ? (p.angle % 360) - 360 : p.angle % 360, 0, ease(12, dt));
+    p.angle = p.fallen ? ON_HEAD : mix(p.angle % 360 > 180 ? (p.angle % 360) - 360 : p.angle % 360, 0, ease(12, dt));
     return;
   }
   p.fallen = false;
@@ -515,7 +530,7 @@ function freeSpot(slot) {
 
 // ---- one picture ---------------------------------------------------------------------------------
 
-const figureSize = () => clamp(cam.k * 0.62, way.endless ? 25 : 19, 44);
+const figureSize = () => clamp(cam.k * 0.8, way.endless ? 27 : 23, 60);
 
 function look(view, dt) {
   const { width: W, height: H } = view;
@@ -528,12 +543,12 @@ function look(view, dt) {
   const rises = flies && clock() - me.at < way.airMs(me.v) / 2;
   const rest = upright ? 10 : 6.6;
   // Going up they see where they are going, coming down the cloth comes to meet them.
-  const all = Math.max(rest, (rises ? Math.max(me.y, top * 0.94) : me.y * 1.02) * 1.03 + 1.5);
+  const all = Math.max(rest, balloons.room(top), (rises ? Math.max(me.y, top * 0.94) : me.y * 1.02) * 1.03 + 1.5);
   // Without an end the cloth cannot stay in view, or nobody would see themselves any more.
   const want = way.endless ? Math.min(all, upright ? 30 : 21) : all;
   cam.view = mix(cam.view, want, ease(want > cam.view ? 3 : calm ? 1.6 : me.slow > 0.1 ? 9 : 2.4, dt));
   // Room for them and their number at the very top.
-  cam.k = (floor - view.top - 74) / cam.view;
+  cam.k = (floor - view.top - 96) / cam.view;
   const was = cam.ground;
   cam.ground = floor + (way.endless ? Math.max(0, me.y - cam.view * 0.5) * cam.k : 0);
   cam.fast = cam.ground - was;
@@ -544,12 +559,27 @@ function look(view, dt) {
   cam.left = cam.x - (view.left + view.right) / 2 / cam.k;
 }
 
+/** What you have on your head, and since when. */
+function hatOf() {
+  const id = space.state?.players.find((p) => p.ref === space.me)?.hat;
+  const picture = space.faces.get(id);
+  if (!picture) return {};
+  if (me.hat !== id) Object.assign(me, { hat: id, hatAt: performance.now() });
+  const k = calm ? 1 : clamp((performance.now() - me.hatAt) / 420, 0, 1);
+  return { hat: picture, hatSize: k + 0.9 * Math.sin(k * Math.PI) * (1 - k * 0.4) };
+}
 const faceOf = (ref) => space.faces.get(space.state?.players.find((p) => p.ref === ref)?.face);
 
 /** Best of everybody, as faces at the height they reached. The next one that you can beat has a name. */
 function marks(g, view, seconds) {
   const s = space.state;
-  const list = s.marks.filter((m) => m.ref !== space.me).sort((a, b) => a.points - b.points);
+  balloons.take(s.marks, way.height);
+  balloons.draw(g, cam, view, seconds, calm, bits);
+  const R = figureSize();
+  gifts.take(s.marks, way.height, me.x);
+  gifts.draw(g, cam, view, seconds, calm, R, [cam.X(me.x), cam.Y(me.y) - R * 2.4], bits);
+  if (balloons.goal) return;
+  const list = s.marks.filter((m) => m.ref !== space.me && !m.gift).sort((a, b) => a.points - b.points);
   const next = list.find((m) => m.points > me.best);
   const right = view.right - 8;
   let last = Infinity;
@@ -574,7 +604,7 @@ function marks(g, view, seconds) {
     const r = first ? 15 : 10;
     g.globalAlpha = first ? 1 : 0.6;
     if (first) line(m.points, "rgba(255,255,255,.55)", [3, 9], right - 34);
-    figure(g, space.faces.get(m.id), m.points, right - r, y, r, first ? Math.sin(seconds * 2) * 6 : 0, { tuck: 1 });
+    figure(g, space.faces.get(m.id), m.points, right - r, y, r, first ? Math.sin(seconds * 2) * 6 : 0, { tuck: 1, bare: true });
     if (first) words(g, `${m.ever ? "★ " : ""}${m.name}  ${way.text(m.points)}`, right - 38, y - 12, 13, { align: "right" });
     else if (m.ever) words(g, "★", right - 26, y, 13, { color: "#ffd75e" });
     g.globalAlpha = 1;
@@ -588,7 +618,14 @@ function marks(g, view, seconds) {
 function person(g, p, picture, key, base, r, o = {}) {
   const x = cam.X(p.x);
   const sinks = p.y > 0 ? 0 : cloth.at(p.x, clock(), performance.now()) * cam.tall;
-  const y = base - p.y * cam.k - r * 0.92 - sinks + (p.fallen ? r * 0.35 : 0);
+  const y = base - p.y * cam.k - r * (p.fallen ? 0.72 : STANDS) - sinks;
+  // How fast they go up or down is what their arms and legs show.
+  const body = o.of ?? p;
+  const t = performance.now();
+  const gone = clamp((t - (body.seen ?? t)) / 1000, 0.004, 0.1);
+  body.rise = mix(body.rise ?? 0, p.y > 0 ? clamp((p.y - (body.was ?? p.y)) / gone / 7, -1, 1) : 0, ease(9, gone));
+  body.was = p.y;
+  body.seen = t;
   if (base < cam.height + 60) {
     g.fillStyle = `rgba(20,14,40,${o.mine ? 0.42 : 0.22})`;
     g.beginPath();
@@ -597,7 +634,8 @@ function person(g, p, picture, key, base, r, o = {}) {
   }
   const q = calm ? 0 : (p.squash ?? 0);
   const speed = calm || p.tuck > 0.5 ? 0 : clamp(p.y / 60, 0, 0.12);
-  figure(g, picture, key, x, y, r, p.angle, { tuck: p.tuck, sx: 1 + q * 0.26 - speed, sy: 1 - q * 0.3 + speed, blur: calm ? 0 : p.blur, spun: p.whirl, still: calm, ...o });
+  figure(g, picture, key, x, y, r, p.angle, { tuck: p.tuck, sx: 1 + q * 0.26 - speed, sy: 1 - q * 0.3 + speed, blur: calm ? 0 : p.blur, spun: p.whirl, still: calm, rise: body.rise, kick: p.fallen ? 1 : 0, ...o });
+  if (p.fallen && !o.ghost) dizzy(g, x, y - r * 1.05, r, calm ? 0 : t / 1000);
   return [x, y];
 }
 
@@ -624,10 +662,12 @@ stage(canvas, (g, view) => {
   if (!space.replay) me.squash = Math.max(0, me.squash - dt * 5.5);
   me.tuck = mix(me.tuck ?? 0, me.held.length % 2 && me.y > 0 ? 1 : 0, ease(26, dt));
   const speed = me.rests || me.y === 0 ? 0 : way.endless ? clamp(Math.abs(cam.fast) * 3, 0, 60) * (1 - me.slow) : Math.abs(me.v - (pull(me.v) * (now - me.at)) / 1000);
+  const R = figureSize();
   // Silence at the top, the wind on the way down.
   sound.wind(clamp((speed - 7) / 70, 0, 0.17), 260 + speed * 24);
 
-  sky(g, cam, now, calm, way.endless, cam.fast);
+  if (!way.endless) places.go(balloons.goal?.level, cam.X(me.x), cam.Y(me.y) - R, calm);
+  places.draw(g, cam, (place) => sky(g, cam, now, calm, place, way.endless, cam.fast));
   visitor(g, cam, now);
   streaks(g, view);
   marks(g, view, seconds);
@@ -635,10 +675,9 @@ stage(canvas, (g, view) => {
     const [x, y] = [cam.X(l.x), cam.Y(l.y)];
     if (l.shown > 0 && !taken.has(l.id) && x > -30 && x < view.width + 30 && y > -30) light(g, x, y + Math.sin(seconds * 1.4 + l.x) * 3, clamp(cam.k * 0.26, 6, 13) * (0.85 + Math.min(l.worth, 4) * 0.2), l.worth, l.shown, seconds);
   }
-  cloth.draw(g, cam, now);
+  places.draw(g, cam, (place) => cloth.draw(g, cam, now, place));
   shade(g, view);
 
-  const R = figureSize();
   const live = [...others.values()];
   for (const p of live) follow(p, dt);
   const ghosts = earlier.slice(0, Math.max(0, 4 - live.length)).flatMap((r) => {
@@ -646,7 +685,7 @@ stage(canvas, (g, view) => {
     return p ? [{ r, p }] : [];
   });
   for (const { r, p } of ghosts) {
-    const [x, y] = person(g, p, space.faces.get(r.id), r.points, cam.row(3), R * 0.72, { ghost: true });
+    const [x, y] = person(g, p, space.faces.get(r.id), r.points, cam.row(3), R * 0.72, { ghost: true, of: r });
     if (cam.k > 13 || p.y === 0) replayed(g, r.name, x, y - R * 0.72 - 10);
   }
   live.sort((a, b) => b.row - a.row);
@@ -662,16 +701,17 @@ stage(canvas, (g, view) => {
     // Far below: nobody has to look for them there.
     if (way.endless && cam.Y(p.y) - 2 * r > view.height) continue;
     if (over) {
-      figure(g, faceOf(p.ref), Number(p.ref.slice(1)), clamp(x, view.left + 16, view.right - 16), view.top + 16, 12, p.angle, { tuck: 1, spun: p.whirl });
+      figure(g, faceOf(p.ref), Number(p.ref.slice(1)), clamp(x, view.left + 16, view.right - 16), view.top + 16, 12, p.angle, { tuck: 1, bare: true, spun: p.whirl });
     } else if (x < view.left - r || x > view.right + r) {
       // Out of view at the side: still there, at their height.
       const left = x < cam.width / 2;
       const y = clamp(cam.Y(p.y) - 14, view.top + 16, cam.ground);
-      figure(g, faceOf(p.ref), Number(p.ref.slice(1)), left ? view.left + 14 : view.right - 14, y, 12, p.angle, { tuck: 1 });
+      figure(g, faceOf(p.ref), Number(p.ref.slice(1)), left ? view.left + 14 : view.right - 14, y, 12, p.angle, { tuck: 1, bare: true });
       words(g, left ? "‹" : "›", left ? view.left + 32 : view.right - 32, y - 1, 16);
     } else {
       const [px, py] = person(g, p, faceOf(p.ref), Number(p.ref.slice(1)), cam.row(p.row), r);
-      if (who && (few || Math.abs(p.x - me.x) < 6)) words(g, who.name, px, py - r - 11, 12, { weight: 600 });
+      if (p.fallen) swears(g, px + r * 0.5, py - r * 2.5, clamp(r * 0.42, 11, 17));
+      else if (who && (few || Math.abs(p.x - me.x) < 6)) words(g, who.name, px, py - r - 11, 12, { weight: 600 });
     }
     g.globalAlpha = 1;
   }
@@ -696,11 +736,11 @@ function drawMe(g, view, dt, seconds, R) {
         g.globalAlpha = (i / 30) * (0.12 + glow * 0.45);
         g.fillStyle = color;
         g.beginPath();
-        g.arc(cam.X(tx), foot - ty * cam.k - R * 0.9, R * (0.25 + 0.6 * (i / 30)), 0, 7);
+        g.arc(cam.X(tx), foot - ty * cam.k - R * STANDS, R * (0.25 + 0.6 * (i / 30)), 0, 7);
         g.fill();
       });
   }
-  const cy = foot - me.y * cam.k - R * 0.92;
+  const cy = foot - me.y * cam.k - R * STANDS;
   if (me.glow > 0) {
     const r = R * (1.5 + glow * 0.9 + 0.08 * Math.sin(seconds * 5) + clamp(0.5 - (seconds - (me.shine ?? -9)), 0, 0.5));
     const halo = g.createRadialGradient(x, cy, R * 0.6, x, cy, r);
@@ -713,8 +753,9 @@ function drawMe(g, view, dt, seconds, R) {
   g.globalAlpha = 1;
   const slow = slowOf(way, me.v);
   if (slow) gauge(g, x, cy, R * 1.75, me.angle, slow.limit, me.slow * (me.y > 0 ? 1 : 0), seconds);
-  person(g, me, faceOf(space.me), 1, foot, R, { mine: true, rim: "#fff" });
-  if (me.y > 5 && me.slow < 0.3) words(g, way.now(me.y), x, Math.max(view.top + 16, cy - R - 18), way.endless ? 21 : clamp(17 + me.y / 8, 17, 30), { color: me.passed ? "#ffd75e" : "#fff" });
+  person(g, me, faceOf(space.me), 1, foot, R, { mine: true, rim: "#fff", ...hatOf() });
+  const over = Math.max(view.top + 16, cy - R * (me.hat ? 1.9 : 1) - 18);
+  if (me.y > 5 && me.slow < 0.3 && !balloons.covers(cam, x, over)) words(g, way.now(me.y), x, over, way.endless ? 21 : clamp(17 + me.y / 8, 17, 30), { color: me.passed ? "#ffd75e" : "#fff" });
 }
 
 /** How many turns, where they landed. */

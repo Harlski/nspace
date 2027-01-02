@@ -4,9 +4,9 @@
  * the page that X reads from it, and the page that is played in the post reads the same. Nobody checks the points:
  * such a run counts for nothing, and a link can only say a number.
  */
-import type { HallGameId } from "./catalog.js";
+import type { HallGameId, HallWorldId } from "./catalog.js";
 
-/** Those of the hall with a world of their own. Color Call is played on the floor of a room, which is not there in a post. */
+/** Those of the hall with a world of their own. Color Call is played on the floor of a room, which is not there in a post. Skid and Overboard have no picture for one yet. */
 export const HALL_POST_GAMES = ["slide", "hidden-path", "crossfire", "long-run", "vault", "paint-rush", "blend-in"] as const satisfies readonly HallGameId[];
 export type HallPostGameId = (typeof HALL_POST_GAMES)[number];
 /** With Big Bounce, a game of `addons/`. Its points are tenths of a meter. */
@@ -49,4 +49,4 @@ export function readPlayer(search: string): { game: PostGameId; dare: Dare | nul
   return null;
 }
 /** Never the seed of a Daily Challenge (`hall.ts`), so nobody can practise that one here. */
-export const postSeed = (game: PostGameId, seed: string): string => `post:${game}:${seed}`;
+export const postSeed = (game: HallWorldId | "big-bounce", seed: string): string => `post:${game}:${seed}`;

@@ -19,6 +19,8 @@ const ALL: readonly BannerGame[] = [
   { id: "hall:hidden-path", icon: "🏮", banner, sheet: pictureOf("hidden-path") },
   { id: "hall:paint-rush", icon: "🖌️", banner, sheet: pictureOf("paint-rush") },
   { id: "hall:blend-in", icon: "🎩", banner, sheet: pictureOf("blend-in") },
+  { id: "hall:skid", icon: "⭐", banner, sheet: pictureOf("skid") },
+  { id: "hall:overboard", icon: "🌊", banner, sheet: pictureOf("overboard") },
 ];
 
 export const isHallBanner = (id: string): boolean => id.startsWith("hall:");

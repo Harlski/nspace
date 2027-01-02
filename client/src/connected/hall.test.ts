@@ -37,7 +37,7 @@ const run = (more: Partial<HallRun> = {}, view: Partial<HallRun["view"]> = {}): 
 /** The floor of a lobby while nobody plays on it. */
 const bare = (more: Partial<HallRun> = {}): HallRun => run({ id: 0, phase: "choose", players: [], watching: true, ...more }, { cells: cells() });
 const invite = (...players: string[]): HallInvite => ({ id: 5, players: players.map((a) => ({ address: a, name: a.toLowerCase() })), joined: players.includes("ADA"), mine: players[0] === "ADA" });
-const lobby = (more: Partial<HallLobby> = {}): { kind: "lobby"; lobby: HallLobby } => ({ kind: "lobby", lobby: { game: "color-call", min: 2, max: 8, invites: [], runs: [], ...more } });
+const lobby = (more: Partial<HallLobby> = {}): { kind: "lobby"; lobby: HallLobby } => ({ kind: "lobby", lobby: { game: "color-call", min: 2, max: 8, here: 1, people: [], invites: [], runs: [], ...more } });
 const results = { dropped: false, record: false, trail: [], standing: null };
 
 const row = (address: string, more: Partial<HallResultRow> = {}): HallResultRow => ({ address, name: address, place: 1, points: 0, left: false, me: address === "ADA", steps: 0, tile: null, ...more });
@@ -125,7 +125,7 @@ describe("what both sides have to agree on", () => {
       ...notes.map((n) => `hall.note.${n}`),
       ...HALL_MODES.flatMap((m) => [`hall.mode.${m}`, `hall.board.${m}`]),
       ...HALL_GAMES.flatMap((g) => [`hall.game.${g.id}`, `hall.about.${g.id}`, ...[1, 2, 3].flatMap((n) => [`hall.how.${g.id}.${n}`, ...(GAMES[g.id].info.together ? [`hall.how.${g.id}.together.${n}`] : [])])]),
-      ...["walk", "push", "point"].flatMap((k) => [`hall.how.${k}.keys`, `hall.how.${k}.touch`]),
+      ...["walk", "run", "push", "point"].flatMap((k) => [`hall.how.${k}.keys`, `hall.how.${k}.touch`]),
       ...COLORS.map((_, i) => `hall.cc.color.${i}`),
       ...["call", "memory", "cracks"].map((k) => `hall.cc.next.${k}`),
       ...["wait", "look", "safe"].map((k) => `hall.cc.cracks.${k}`),
@@ -156,7 +156,7 @@ describe("choosing a game", () => {
   });
 
   it("starts alone, the challenge of the day, or goes to the others", () => {
-    const { ui, games, press, sent, has } = setup();
+    const { ui, get, goTo, games, press, sent, has } = setup();
     ui.open();
     games();
     press("game-color-call");
@@ -174,6 +174,12 @@ describe("choosing a game", () => {
     press("play");
     expect(sent.filter((m) => m["op"] === "play").at(-1)).toMatchObject({ mode: "together" });
     expect(has("play"), "the window made room").toBe(false);
+    // Nobody waits there: the next thing is to ask somebody.
+    goTo("xp-1");
+    get(lobby({ invites: [invite("ADA")] }));
+    get({ kind: "run", run: bare() });
+    ui.frame(0);
+    expect(has("close-people")).toBe(true);
   });
 
   it("says how a game goes when they ask, and never by itself", () => {
@@ -395,6 +401,7 @@ describe("the lobby", () => {
     const order = [...document.querySelectorAll(".cwx-invite, .cwx-lobby__guests")].map((e) => (e.matches("h3") ? "guests" : e.textContent!.includes("cy") ? "cy" : "bob"));
     expect(order).toEqual(["cy", "guests", "bob"]);
     get(lobby({ guests: true, invites: [invite("ADA")] }));
+    press("find");
     const box = document.querySelector<HTMLInputElement>(".cwx-in__guests input")!;
     expect(box.checked, "nobody has said yes yet").toBe(false);
     box.click();
@@ -412,8 +419,7 @@ describe("the lobby", () => {
     for (const id of [5, 6]) {
       // Also in the next one, where the same buttons stand.
       get(lobby({ invites: [{ ...invite("ADA", "BOB"), id, code }] }));
-      press("rules");
-      expect(has("start"), "one thing at a time").toBe(false);
+      press("settings");
       press("pace-60");
       expect(sent.at(-1)).toMatchObject({ op: "rules", rules: { pace: 60 } });
       const seed = document.querySelector<HTMLInputElement>(".cwx-rules__seed")!;
@@ -422,16 +428,19 @@ describe("the lobby", () => {
       expect(seed.value).toBe("Friday night");
       press("rules-done");
       expect(sent.at(-1)).toMatchObject({ op: "rules", rules: { pace: 60, seed: "Friday night" } });
-      expect(has("start")).toBe(true);
+      expect([has("start"), has("rules-done")]).toEqual([true, false]);
       get(lobby({ invites: [{ ...invite("ADA", "BOB"), id, code, rules: { pace: 60, seed: "Friday night" } }] }));
+      press("people");
       expect(text(".cwx-in__rules > span")).toBe("hall.rule.pace ×0.6|hall.rule.seed Friday night");
-      press("rules");
+      press("close-people");
+      press("settings");
       press("usual");
       expect(sent.at(-1)).toEqual({ type: "hall", op: "rules", rules: {} });
       press("rules-done");
       get(lobby());
     }
     get(lobby({ invites: [{ ...invite("ADA", "BOB"), code }] }));
+    press("people");
     press("share");
     expect(writeText).toHaveBeenCalledWith(`${location.origin}/?join=${code}`);
     const before = sent.length;
@@ -444,7 +453,7 @@ describe("the lobby", () => {
     expect(sent.at(-1)).toMatchObject({ op: "remove", address: "BOB" });
     // Bob sees what it is, and can change none of it.
     get(lobby({ invites: [{ ...invite("BOB", "ADA"), code, rules: { pace: 60 } }] }));
-    expect([text(".cwx-in__rules > span"), has("rules"), has("share"), has("out-BOB")]).toEqual(["hall.rule.pace ×0.6", false, true, false]);
+    expect([text(".cwx-in__rules > span"), has("settings"), has("share"), has("out-BOB")]).toEqual(["hall.rule.pace ×0.6", false, true, false]);
   });
 
   it("goes back through the days that are over, and shows how it went", () => {
@@ -480,10 +489,10 @@ describe("the lobby", () => {
     get(lobby({ game: "hidden-path", invites: [invite("BOB", "ADA")] }));
     get({ kind: "run", run: null });
     expect([document.querySelector(".cwx-lobby.is-how"), text(".cwx-info:not([hidden]) li")]).toEqual([null, ""]);
-    press("how");
-    expect(text(".cwx-lobby.is-how .cwx-page li").split("|")).toEqual([1, 2, 3].map((n) => `hall.how.hidden-path.together.${n}`));
+    press("how-it-goes");
+    expect(text(".cwx-sheet li").split("|")).toEqual([1, 2, 3].map((n) => `hall.how.hidden-path.together.${n}`));
     get({ kind: "run", run: run({ phase: "ready" }) });
-    expect(document.querySelector(".cwx-lobby:not([hidden]) .cwx-page li")).toBeNull();
+    expect(text(".cwx-sheet li")).toBe("");
   });
 
   it("shows an invite over the head of whoever raised it, and who is in", () => {
@@ -492,25 +501,177 @@ describe("the lobby", () => {
     expect(ui.calls()).toEqual([expect.objectContaining({ kind: "hall", address: "BOB", isSelf: false, joined: false, party: ["BOB", "CY"], x: 100, hall: expect.objectContaining({ id: 5, ready: true, full: false }) })]);
     ui.called("join", 5);
     expect(sent.at(-1)).toMatchObject({ op: "join", id: 5 });
-    const join = document.querySelector('.cwx-invite [data-id="join"]');
+    const join = document.querySelector(".cwx-lobby__list .cwx-invite");
     get(lobby({ invites: [invite("BOB", "CY", "DI")] }));
-    expect(document.querySelector('.cwx-invite [data-id="join"]'), "a press on it does not get lost").toBe(join);
+    expect(document.querySelector(".cwx-lobby__list .cwx-invite"), "a press on it does not get lost").toBe(join);
 
-    get(lobby({ invites: [invite("BOB", "ADA")] }));
-    expect([text(".cwx-in__people li"), has("start"), has("way-alone")]).toEqual(["bob|ada", false, false]);
-    expect(text(".cwx-in .cwx-live")).toContain('hall.invite.owner {"name":"bob"}');
-    press("quit");
-    expect(sent.at(-1)).toMatchObject({ op: "quit" });
+    get(lobby({ here: 2, invites: [invite("BOB", "ADA")] }));
+    expect([text(".cwx-dock__says"), has("start"), has("way-alone")]).toEqual(['hall.here.mine: hall.invite.count {"n":2,"max":8}hall.invite.owner {"name":"bob"}', false, false]);
+    press("people");
+    expect(text(".cwx-in__people li")).toBe("bob|ada");
+    press("leave");
+    expect(sent.at(-1), "one step back is the title that they came from").toMatchObject({ op: "quit" });
 
     // Bob has gone: now it is theirs, and it takes one more.
     get(lobby({ invites: [invite("ADA")] }));
-    const start = document.querySelector<HTMLButtonElement>('[data-id="start"]')!;
-    expect([start.disabled, text(".cwx-in .cwx-live"), document.querySelectorAll(".cwx-in .is-free").length]).toEqual([true, expect.stringContaining('hall.invite.more {"n":1}'), 1]);
-    get(lobby({ invites: [invite("ADA", "CY")] }));
-    expect([document.querySelector('[data-id="start"]'), start.disabled]).toEqual([start, false]);
-    expect(text(".cwx-in .cwx-live")).toContain("hall.invite.you");
+    expect([has("start"), has("find"), text(".cwx-dock__says"), document.querySelectorAll(".cwx-in .is-free").length]).toEqual([false, true, expect.stringContaining('hall.here.left {"name":"bob"}'), 1]);
+    get(lobby({ here: 2, invites: [invite("ADA", "CY")] }));
+    const start = document.querySelector('[data-id="start"]');
+    get(lobby({ here: 3, invites: [invite("ADA", "CY", "DI")] }));
+    expect([document.querySelector('[data-id="start"]') === start, text(".cwx-dock__says")]).toEqual([true, expect.stringContaining('hall.here.came {"name":"di"}')]);
+    // The list lies over the bar on a phone, so it can be started there as well.
+    press("start-here");
     press("start");
-    expect(sent.at(-1)).toMatchObject({ op: "start" });
+    expect(sent.slice(-2).map((m) => m["op"])).toEqual(["start", "start"]);
+  });
+
+  it("says who comes and goes, who is asked and who cannot come, and what is not as usual", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { get, text } = inside();
+    const says = (): string => text(".cwx-dock__text > span");
+    const eve = { address: "EVE", name: "eve", does: "away" as const, friend: true as const };
+    get(lobby({ invites: [invite("ADA")], people: [{ ...eve, ask: "can" }] }));
+    expect(says()).toBe('hall.invite.more {"n":1}');
+    get(lobby({ invites: [invite("ADA")], people: [{ ...eve, ask: "asked" }] }));
+    expect(says()).toBe('hall.here.sent {"name":"eve"}');
+    vi.advanceTimersByTime(6_000);
+    expect(says(), "it is still to be answered").toBe('hall.here.sent {"name":"eve"}');
+    get(lobby({ invites: [invite("ADA")], people: [{ ...eve, ask: "asked", busy: true }] }));
+    expect(says()).toBe("eve: hall.here.later");
+    get(lobby({ invites: [invite("ADA")], people: [{ ...eve, ask: "can" }] }));
+    expect(says(), "and then again what they wait for").toBe('hall.invite.more {"n":1}');
+    get(lobby({ invites: [invite("ADA")], people: [{ ...eve, ask: "no" }] }));
+    expect(says()).toBe('hall.here.cannot {"name":"eve"}');
+    get(lobby({ here: 2, invites: [invite("ADA", "CY")] }));
+    expect(says()).toBe('hall.here.came {"name":"cy"}');
+    get(lobby({ here: 2, invites: [{ ...invite("ADA", "CY"), rules: { lives: 1 } }] }));
+    expect(text(".cwx-dock__rules")).toBe("hall.rule.lives 1hall.rules.noWins");
+    expect(says(), "they have changed it themselves").toBe('hall.here.came {"name":"cy"}');
+    const theirs = { ...invite("CY", "ADA"), id: 6 };
+    get(lobby({ here: 2, invites: [theirs] }));
+    get(lobby({ here: 2, invites: [{ ...theirs, rules: { lives: 5 } }] }));
+    expect(says(), "whoever did not change it hears of it").toBe('hall.here.ruled {"name":"cy"}');
+    vi.useRealTimers();
+  });
+
+  it("leads whoever came right into a game from their room back to it, and not to a title they have never seen", () => {
+    const { ui, get, goTo, press, sent, text } = setup();
+    goTo("xp-1");
+    get(lobby({ here: 2, invites: [invite("BOB", "ADA")] }));
+    get({ kind: "run", run: bare() });
+    ui.frame(0);
+    expect(text(".cwx-dock__says")).toContain("hall.here.mine");
+    press("leave");
+    expect(sent.at(-1)).toMatchObject({ op: "leave" });
+  });
+
+  it("says whom the large button leads to, and lets them have a game of their own instead", () => {
+    const { get, text, press, sent, has } = inside();
+    get(lobby({ here: 1 }));
+    press("way-together");
+    expect([text(".cwx-go"), has("own")]).toEqual(["hall.invite.ask", false]);
+    get(lobby({ here: 2, invites: [invite("BOB")] }));
+    expect(text(".cwx-go")).toBe('hall.invite.to {"name":"bob"}');
+    press("go");
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 5 });
+    press("own");
+    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "together", own: true });
+    // Both have one: the other one is a press away.
+    get(lobby({ here: 2, invites: [invite("ADA"), { ...invite("BOB"), id: 6 }] }));
+    expect(text(".cwx-dock__too")).toContain('hall.invite.too {"name":"bob"}');
+    press("too");
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 6 });
+  });
+
+  it("says who still looks at the results, and when it goes on by itself", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { ui, get, text } = inside();
+    const says = (): string => text(".cwx-dock__text > span");
+    const mine = invite("ADA");
+    get(lobby({ here: 2, invites: [{ ...mine, looks: [{ address: "BOB", name: "bob" }] }] }));
+    expect(says()).toBe('hall.here.still {"n":1,"name":"bob"}');
+    get(lobby({ here: 2, invites: [{ ...mine, startsInMs: 2900 }] }));
+    expect(says()).toBe('hall.over.starts {"n":3}');
+    vi.advanceTimersByTime(1000);
+    ui.frame(0);
+    expect(says(), "it is counted down here").toBe('hall.over.starts {"n":2}');
+    get(lobby({ here: 2, invites: [mine] }));
+    expect(says()).toBe('hall.invite.more {"n":1}');
+    vi.useRealTimers();
+  });
+
+  it("goes to whom the button named, also when they have begun just before it was pressed", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { get, press, sent } = inside();
+    get(lobby({ here: 2, invites: [invite("BOB")] }));
+    get(lobby({ here: 2 }));
+    press("go");
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 5 });
+    vi.advanceTimersByTime(2000);
+    press("go");
+    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "together" });
+    vi.useRealTimers();
+  });
+
+  it("says on the title who asks, in the row of their game, and lets them say no", () => {
+    const { get, text, press, sent, has } = inside();
+    const by = { address: "BOB", name: "bob" };
+    get(lobby({ here: 2, invites: [invite("BOB")] }));
+    get({ kind: "invite", invite: { ...invite("BOB"), game: "color-call", max: 8, by } });
+    expect([text(".cwx-invite.is-asked .cwx-row__text span"), document.querySelector<HTMLElement>(".cwx-ask")!.hidden]).toEqual(['hall.ask {"name":"bob"}', true]);
+    press("no");
+    expect(sent.at(-1)).toMatchObject({ op: "decline", id: 5 });
+    expect([has("no"), document.querySelector(".is-asked")]).toEqual([false, null]);
+  });
+
+  it("counts who is in the game, and opens a list of whom they can join or invite", () => {
+    const { get, text, press, sent, has } = inside();
+    get(lobby());
+    expect(text(".cwx-pill")).toBe("hall.here.invite");
+    const people = [
+      { address: "CY", name: "cy", does: "looks" as const, ask: "can" as const },
+      { address: "DI", name: "di", does: "plays" as const },
+      { address: "EVE", name: "eve", does: "away" as const, friend: true as const, ask: "can" as const },
+      { address: "FAY", name: "fay", does: "away" as const, friend: true as const, ask: "asked" as const, busy: true as const },
+      { address: "GUS", name: "gus", does: "near" as const, ask: "no" as const },
+    ];
+    get(lobby({ here: 4, people, invites: [invite("BOB")] }));
+    expect(text(".cwx-pill")).toBe('hall.here {"n":4,"game":"hall.game.color-call"}');
+    press("people");
+    expect([...document.querySelectorAll(".cwx-sheet .cwx-row")].map((r) => r.textContent)).toEqual([
+      'bobhall.here.open {"n":1,"max":8}hall.invite.join', "cyhall.here.lookshall.here.ask", "dihall.here.plays", "evehall.here.awayhall.here.ask",
+      "fayhall.here.laterhall.here.asked", "gushall.here.soonhall.ask.no",
+    ]);
+    expect(text(".cwx-sheet h4")).toBe("hall.here.friends|hall.here.near");
+    const ask = [...document.querySelectorAll<HTMLButtonElement>('.cwx-sheet [data-id="ask"]')];
+    ask[0]!.click();
+    expect(sent.at(-1)).toMatchObject({ op: "ask", address: "CY" });
+    get(lobby({ here: 4, people: people.map((p) => (p.address === "CY" ? { ...p, ask: "asked" as const } : p)), invites: [invite("ADA"), { ...invite("BOB"), id: 6 }] }));
+    expect(text('.cwx-sheet [data-id="ask"]:disabled')).toBe("hall.here.asked|hall.here.asked|hall.ask.no");
+    press("join");
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 6 });
+    // Whoever goes on beside it is done with it.
+    window.dispatchEvent(new Event("pointerdown"));
+    expect(has("close-people")).toBe(false);
+    // Nobody else anywhere: there is still the link.
+    get(lobby());
+    press("people");
+    expect([text(".cwx-sheet__none"), has("share")]).toEqual(["hall.here.nobody", true]);
+  });
+
+  it("asks on the title and on the results when somebody wants just them", () => {
+    const { get, text, press, sent } = inside();
+    get(lobby());
+    const asks = { ...invite("BOB"), id: 9, game: "vault" as const, max: 4, by: { address: "BOB", name: "bob" } };
+    get({ kind: "invite", invite: { ...asks, by: undefined } });
+    expect(text(".cwx-ask"), "an invite for everybody is on the title anyway").toBe("");
+    get({ kind: "invite", invite: asks });
+    expect(text(".cwx-ask p")).toBe('hall.ask {"name":"bob"}hall.game.vault · hall.invite.count {"n":1,"max":4}');
+    press("yes");
+    expect(sent.at(-1)).toMatchObject({ op: "join", id: 9 });
+    press("no");
+    expect(sent.at(-1)).toMatchObject({ op: "decline", id: 9 });
+    expect(text(".cwx-ask")).toBe("");
   });
 
   it("is where a game of others is watched and cheered for, and says who won", () => {
@@ -524,7 +685,7 @@ describe("the lobby", () => {
     press("cheer-1");
     press("cheer-1");
     expect(sent.filter((m) => m["op"] === "cheer")).toEqual([{ type: "hall", op: "cheer", cheer: 1 }]);
-    get({ kind: "run", run: run({ watching: true, phase: "over", players: others, results: { ...results, rows: [row("BOB"), row("CY", { place: 2 })] } }) });
+    get({ kind: "run", run: run({ watching: true, phase: "over", players: others, results: { ...results, rows: [row("BOB", { points: 9 }), row("CY", { place: 2 })] } }) });
     expect([text(".cwx-task"), document.querySelector<HTMLElement>(".cwx-over")!.hidden]).toEqual(['hall.won {"name":"BOB"}', true]);
     get({ kind: "run", run: bare() });
     expect(text(".cwx-alone:not([hidden])")).toBe("");
@@ -539,7 +700,8 @@ describe("the lobby", () => {
     const cy = { ...bob!, address: "CY" };
     get({ kind: "run", run: run({ players: [{ ...ada!, out: true }, bob!, cy] }) });
     ui.frame(0);
-    expect([document.body.className, has("cheer-0"), has("way-alone")], "there is nothing to choose until it is over").toEqual(["hud--game hud--lobby", true, false]);
+    expect([document.body.className, has("cheer-0"), has("way-alone")], "there is nothing to choose until it is over").toEqual(["hud--game hud--lobby hud--out", true, false]);
+    expect(text(".cwx-lobby__out")).toBe("hall.out.cheer");
     expect(text(".cwx-task")).toContain("hall.cc.color.1");
     expect(game.setStageView).toHaveBeenLastCalledWith(expect.objectContaining({ area: expect.objectContaining({ minX: -STAND }) }));
   });
@@ -684,13 +846,25 @@ describe("a run", () => {
     expect([text(".cwx-over__head strong"), text(".cwx-over .cwx-facts")]).toEqual(["hall.over.none", 'hall.round {"n":1}']);
   });
 
+  it("says that several share the first place, and why a game does not count", () => {
+    const of = (more: Partial<HallRun>, rows: HallResultRow[], dropped = false) => endingOf(run({ phase: "over", results: { dropped, record: false, trail: [], standing: null, rows }, ...more }));
+    const ada = row("ADA", { points: 5 });
+    expect(of({}, [ada, row("BOB", { points: 5 })]).title).toBe("hall.over.tie");
+    expect(of({}, [ada, row("BOB", { place: 2 })]).title).toBe("hall.over.won");
+    expect(of({}, [row("ADA"), row("BOB")]).title, "nobody wins by doing nothing").toBe("hall.over.none");
+    const left = (...them: string[]) => endingOf(run({ phase: "over", results: { dropped: true, record: false, trail: [], standing: null, rows: [], with: them.map((a) => ({ address: a, name: a })) } })).title;
+    expect([left("BOB"), left("BOB", "CY")]).toEqual(['hall.here.left {"name":"BOB"}', "hall.over.dropped"]);
+    expect(of({ rules: { lives: 1 } }, [row("ADA"), row("BOB", { place: 2 })]).facts).toEqual(["hall.rules.forFun"]);
+    expect(of({}, [row("ADA"), row("BOB", { place: 2, left: true })], true).facts).toEqual(["hall.over.droppedAbout"]);
+  });
+
   it("says how many islands are behind them, once there is one", () => {
     const facts = (steps: number): readonly string[] => endingOf(run({ game: "long-run", mode: "alone", phase: "over", results: { dropped: false, record: false, trail: [], standing: null, rows: [row("ADA", { points: 60, steps })] } })).facts;
     expect([facts(0), facts(22)]).toEqual([[], ['hall.over.islands {"n":22}']]);
   });
 
   it("shows the results, and goes again or back", async () => {
-    const { ui, get, goTo, press, sent, text, game } = setup();
+    const { ui, get, goTo, press, sent, text, game, host } = setup();
     goTo("xp-1");
     get({ kind: "run", run: run() });
     ui.frame(0);
@@ -699,8 +873,27 @@ describe("a run", () => {
     expect([text(".cwx-alone:not([hidden])"), text(".cwx-over__head strong")]).toEqual(["", "hall.over.won"]);
     // The picture has the names and the points. In words they are there as well.
     for (const part of ["hall.over.won. ", "1. ADA", "2. BOB", '"points":900']) expect(text(".cwx-over__said")).toContain(part);
+    const after = (more: object): void => get({ kind: "run", run: run({ phase: "over", results, after: { again: [], gone: [], more: [], startsInMs: null, ...more } }) });
+    after({});
     press("again");
-    expect(sent.at(-1)).toMatchObject({ op: "play", mode: "together" });
+    expect(sent.at(-1)).toMatchObject({ op: "again", on: true });
+    after({ again: ["ADA"] });
+    expect([text('[data-id="again"]'), text(".cwx-over__head strong")], "and nothing else changes").toEqual(["hall.gather", "hall.over.won"]);
+    press("again");
+    expect(sent.at(-1)).toMatchObject({ op: "again", on: false });
+    host.cue.mockClear();
+    after({ again: ["BOB"] });
+    expect([text('[data-id="again"]'), host.cue.mock.calls]).toEqual(['hall.over.againWith {"n":1}', [["step"]]]);
+    after({ again: ["ADA", "BOB"], startsInMs: 1900 });
+    expect(text('[data-id="again"]')).toBe('hall.over.starts {"n":2}');
+    after({ again: ["ADA"], waitsMs: 14_100 });
+    expect(text('[data-id="again"]'), "nobody has answered yet, and it is seen that this has an end").toBe("hall.gather15");
+    after({ again: ["ADA"], gone: ["BOB"] });
+    expect(text('[data-id="again"]')).toBe("hall.over.looks");
+    after({ gone: ["BOB"] });
+    expect(text('[data-id="again"]'), "nobody is there any more to go again with").toBe('hall.over.ask {"name":"BOB"}');
+    after({ more: [{ address: "DI", name: "Di" }], again: ["ADA"], startsInMs: 5000 });
+    expect(text(".cwx-joined"), "somebody new has come for the next one").toBe('hall.here.came {"name":"Di"}');
     press("choose");
     expect(sent.at(-1)).toMatchObject({ op: "choose" });
     get({ kind: "run", run: null });
@@ -785,6 +978,7 @@ describe("a run", () => {
     expect([of({}, "alone").unit, of({}, "alone").facts]).toEqual([undefined, ["hall.over.first", 'hall.stage.room {"n":8}']]);
     expect([worthText({ points: 1310 }), worthText({ points: 7, moves: 41 })]).toEqual([(1310).toLocaleString(), 'hall.rooms {"n":7} · hall.moves {"n":41}']);
     expect(howTo("slide", "daily", false).textContent).toContain("hall.how.slide.daily.3");
+    expect(howTo("skid", "daily", false).textContent).toContain("hall.how.skid.daily.3");
     expect(howTo("slide", "alone", false).textContent).toContain("hall.how.slide.3");
   });
 

@@ -4,11 +4,12 @@
  */
 import { keyOf } from "../replay/people.js";
 import { identiconDataUrl } from "../game/identiconDataUrl.js";
-import { FADE_MS, GONE_MS, HALF, LETS_GO_MS, SIDE, STAND, callClock, callSounds, callTask, safeOn } from "./hallColorCall.js";
+import { FADE_MS, GONE_MS, HALF, LETS_GO_MS, SIDE, STAND, callClock, callMeters, callSounds, callTask, safeOn } from "./hallColorCall.js";
 import { CELL_PX, colorOf, css, drawCell } from "./hallColorCallDraw.js";
 import { DemoPen, FLAT, part } from "./hallDemo.js";
 import { el } from "./coursesDom.js";
 import { t as say } from "@nspace/i18n";
+import type { Meters } from "./hallMeter.js";
 import type { Ear } from "./worlds/ear.js";
 import type { HallArea, HallGameUi, HallRun, HallTask } from "./hallTypes.js";
 
@@ -169,8 +170,8 @@ export class ReplayFloor implements HallGameUi {
   progress(run: HallRun): string {
     return say("hall.round", { n: run.view.round });
   }
-  meters(run: HallRun): { stage?: string } {
-    return run.phase === "go" ? { stage: this.progress(run) } : {};
+  meters(run: HallRun): Meters {
+    return run.phase === "go" || run.phase === "ready" ? callMeters(run) : {};
   }
   clock(run: HallRun): { leftMs: number; totalMs: number } | null {
     return callClock(run);

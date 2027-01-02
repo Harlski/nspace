@@ -10,29 +10,34 @@ import { keepGoing } from "../connected/database.js";
 import { hallEvent, partyFeats, scoreFeats, type HallAchievementEvent } from "./achievements.js";
 import { ARCADE_ROOM_IDS } from "../guests/arcadeRoom.js";
 import { isGuest } from "../guests/ids.js";
+import { Asks } from "./asks.js";
 import { HALL_GAMES, hallGame, type HallGameId, type HallGameInfo } from "./catalog.js";
 import { blendIn } from "./blendIn.js";
 import { colorCall } from "./colorCall.js";
+import { Company, type Between, type Does } from "./company.js";
 import { crossfire } from "./crossfire.js";
 import type { GameMaker, HallGame, Paint } from "./game.js";
 import { hiddenPath } from "./hiddenPath.js";
 import { Invites, type Invite as InviteTo, type Party } from "./invites.js";
 import { KeptRuns, type KeptLine } from "./kept.js";
 import { longRun } from "./longRun.js";
+import { overboard } from "./overboard.js";
 import { paintRush } from "./paintRush.js";
 import { EXPERIENCE_HALL_ROOM_ID, HALL_DOORWAYS, hallRunRoomId, hallWith, isHallRunRoomId, lobbyFloor, standOf, type HallLayout, type Tile } from "./rooms.js";
 import { LEFT, SKIP, type Act, type Own, type State } from "./shared/news.js";
 import { isCustom, readRules } from "./shared/rules.js";
+import { skid } from "./skid.js";
 import { slideGame } from "./slide.js";
 import { HallStore, NAMED_PLACES, type Around, type BoardRow, type ReplayOf, type ReplayRow, type Standing } from "./store.js";
 import { Tape, type TapeLine } from "./tape.js";
 import { vault } from "./vault.js";
-import { HALL_CHEERS, type HallBeat, type HallCard, type HallDay, type HallFace, type HallInvite, type HallLive, type HallLobby, type HallMessage, type HallMode, type HallNote, type HallReplay, type HallRow, type HallRun } from "./wire.js";
+import { WaitingPlace } from "./waiting.js";
+import { HALL_CHEERS, type HallBeat, type HallAfter, type HallCard, type HallDay, type HallFace, type HallInvite, type HallInviteAway, type HallLive, type HallLobby, type HallMessage, type HallMode, type HallNote, type HallReplay, type HallRow, type HallRun } from "./wire.js";
 
 export type { HallMessage } from "./wire.js";
 
 const MAKERS: Record<HallGameId, GameMaker> = {
-  "color-call": colorCall, crossfire, "long-run": longRun, vault, slide: slideGame, "hidden-path": hiddenPath, "paint-rush": paintRush, "blend-in": blendIn,
+  "color-call": colorCall, crossfire, "long-run": longRun, vault, slide: slideGame, "hidden-path": hiddenPath, "paint-rush": paintRush, "blend-in": blendIn, skid, overboard,
 };
 
 /** `y`: how high they stood, for whoever is on top of a block. */
@@ -60,6 +65,10 @@ export type HallHost = {
   busy(address: string): boolean;
   /** One of them has blocked the other. */
   apart(a: string, b: string): boolean;
+  /** What somebody may know of another player, and whether they may ask them. */
+  between(viewer: string, other: string): Between;
+  /** Friends who are online, and whoever is in their party. */
+  friends(address: string): readonly string[];
   /** Everybody in a room who gets messages. */
   people(roomId: string): Iterable<string>;
   lay(roomId: string, layout: HallLayout): void;
@@ -105,6 +114,13 @@ const ALONE_AGAIN_MS = 700;
 /** What somebody does in a world comes much more often than anything else, and has a budget of its own. */
 const ACTS = { most: 40, perSecond: 18 } as const;
 const OVER_MS = 60_000;
+/** On the results: two or more want to play again, and wait so long for the others. When all of them do, it begins at once. */
+const AGAIN_MS = 12_000;
+const AGAIN_ALL_MS = 1_200;
+/** Everybody else has gone: so long they see that, and then wait where people come to. */
+const LEFT_ALONE_MS = 2_500;
+/** Too few of them want to: so long somebody waits for the others on the results, and then where people come to. */
+const AGAIN_WAIT_MS = 20_000;
 /** Emojis have a budget of their own. */
 const CHEERS = { most: 6, perSecond: 1.5 } as const;
 /** A replay is much to send. */
@@ -146,6 +162,8 @@ type Run = {
   guests: boolean;
   /** With others: who they are, and what they play by. */
   party: Party | null;
+  /** The invite it began with. */
+  invite: number | null;
   day: string;
   roomId: string;
   /** It is played on the floor of this lobby, in front of everybody there. */
@@ -164,8 +182,16 @@ type Run = {
   beat: HallBeat | null;
   /** Points that the banners know of. */
   points: Map<string, number>;
-  /** Whoever wants to go again first invites the others. */
+  /** It is over, and they want to play again. They are in one invite, and stay on the results until it begins. */
+  wants: Set<string>;
   next: Invite | null;
+  /** Somebody of them went away and made the next game themselves: whoever wants to goes there, and they start it. */
+  byHand: boolean;
+  startsAt: number | null;
+  /** Until those who want to go on to wait somewhere else. Null while there are enough of them, or none. */
+  waitsAt: number | null;
+  /** Since when only one of them still looks at the results. */
+  aloneAt: number | null;
   told: number;
   sentAt: number;
 };
@@ -195,6 +221,10 @@ export class ExperienceHall {
   private readonly lobbies = new Set<Lobby>();
   private readonly lobbyOf = new Map<string, Lobby>();
   private readonly invites = new Invites<Lobby>();
+  private readonly asks = new Asks();
+  private readonly company: Company;
+  /** Where people of an invite walk about, by its number. */
+  private readonly places = new Map<number, WaitingPlace>();
   private readonly watching = new Map<string, Run>();
   /** When somebody in a lobby last did something. */
   private readonly stirredAt = new Map<string, number>();
@@ -227,7 +257,9 @@ export class ExperienceHall {
   /** Games with a doorway, as the hall is laid now. */
   private doorways: string | null = null;
 
-  constructor(private readonly host: HallHost, private readonly store = new HallStore()) {}
+  constructor(private readonly host: HallHost, private readonly store = new HallStore()) {
+    this.company = new Company(host);
+  }
 
   /* ---------------- from the room ---------------- */
 
@@ -272,6 +304,7 @@ export class ExperienceHall {
     if (ours && ours !== roomId) this.depart(address);
     if (this.leaping.get(address)?.from !== roomId) this.leaping.delete(address);
     // A client that arrives somewhere has forgotten what it was told.
+    for (const place of this.places.values()) place.forget(address);
     this.lobbySaid.delete(address);
     this.inviteSaid.delete(address);
     if (!this.host.open(address)) return;
@@ -376,6 +409,12 @@ export class ExperienceHall {
 
   private act(address: string, msg: Record<string, unknown>): void {
     const run = this.runOf.get(address);
+    const waits = run ? undefined : this.invites.with(address);
+    if (waits) {
+      this.stirred(address);
+      if (take(this.acts, address, this.host.now(), ACTS.most, ACTS.perSecond)) this.places.get(waits.id)?.act(address, msg, this.host.now());
+      return;
+    }
     const skips = run?.phase === "over" && msg.a === SKIP;
     if (!run || (run.phase !== "go" && !skips) || !take(this.acts, address, this.host.now(), ACTS.most, ACTS.perSecond)) return;
     // Hops are in the state of the run. Of anything else that would only show what came of it.
@@ -401,12 +440,16 @@ export class ExperienceHall {
         return;
       case "play":
         if (info && isGuest(address) && typeof msg.best === "number" && msg.best > 0 && Number.isSafeInteger(msg.best)) this.guestBests.set(`${info.id}:${address}`, msg.best);
-        if (info && isMode(msg.mode)) this.play(address, info, msg.mode);
+        if (info && isMode(msg.mode)) this.play(address, info, msg.mode, msg.own === true);
         else if (known) this.note(address, "gameClosed");
         return;
       case "choose": return this.chooseAgain(address);
-      case "join": return this.join(address, this.invites.byId(msg.id));
+      case "join": return this.join(address, this.invites.byId(msg.id), msg.id);
       case "quit": return this.quit(address);
+      case "ask": return this.ask(address, msg.address);
+      case "decline": return this.decline(address, msg.id);
+      case "to": return this.goTo(address, msg.address, msg.game);
+      case "again": return this.wantAgain(address, msg.on === true);
       case "guests": return this.letGuestsIn(address, msg.on === true);
       case "start": return this.startInvite(address);
       case "remove": return this.remove(address, msg.address);
@@ -430,6 +473,7 @@ export class ExperienceHall {
     for (const invite of [...this.invites.open()]) this.safely("an invite", undefined, undefined, () => this.tickInvite(invite, now));
     for (const [address, l] of [...this.leaping]) if (now >= l.at) this.safely("through a banner", undefined, undefined, () => this.landIn(address, l));
     for (const run of [...this.runs]) this.safely("the run", run, undefined, () => this.tickRun(run, now));
+    this.safely("the floors people wait on", undefined, undefined, () => this.tickPlaces(now));
     if (now - this.liveAt < LIVE_EVERY_MS) return;
     this.liveAt = now;
     this.safely("telling who plays", undefined, undefined, () => {
@@ -572,7 +616,7 @@ export class ExperienceHall {
   }
 
   /** Into the lobby of a game, from anywhere. False when there is no room for it. */
-  private toLobby(address: string, info: HallGameInfo, { door, into }: { door?: string; into?: Lobby } = {}, known = this.inRun(address)): boolean {
+  private toLobby(address: string, info: HallGameInfo, { door, into, keeps }: { door?: string; into?: Lobby; keeps?: Invite } = {}, known = this.inRun(address)): boolean {
     const now = this.host.now();
     const was = this.lobbyOf.get(address);
     // Back from a run, they are where they were before if they can.
@@ -582,7 +626,7 @@ export class ExperienceHall {
       return false;
     }
     const from = this.host.where(address);
-    this.takeOut(address, lobby);
+    this.takeOut(address, lobby, keeps);
     // From a run or another lobby, they still go back to where they first came from.
     if (!known && from) this.origins.set(address, { spot: outOfDoorway(from), at: now, ...(door ? { door } : {}) });
     this.looking.delete(address);
@@ -601,12 +645,12 @@ export class ExperienceHall {
     return true;
   }
 
-  /** Out of the run, the invite and the lobby they are in, except for the one they are to be in. */
-  private takeOut(address: string, stays?: Lobby): void {
+  /** Out of the run, the invite and the lobby they are in, except for those they are to be in. */
+  private takeOut(address: string, stays?: Lobby, keeps?: Invite): void {
     const run = this.runOf.get(address);
     if (run) this.drop(run, address);
     this.unlook(address);
-    this.leaveInvite(address);
+    if (!keeps || this.invites.with(address) !== keeps) this.leaveInvite(address);
     const lobby = this.lobbyOf.get(address);
     if (!lobby || lobby === stays) return;
     lobby.people.delete(address);
@@ -635,7 +679,8 @@ export class ExperienceHall {
     for (const [address, p] of [...lobby.people]) if (p.away !== null && now - p.away >= AWAY_MS) this.takeOut(address);
     const { floor } = lobby;
     if (floor?.phase === "over" && now >= floor.phaseEndsAt - OVER_MS + AFTER_MS) this.freeFloor(lobby);
-    if (lobby.people.size) return;
+    // People who still look at the results of a game may be about to play the next one here.
+    if (lobby.people.size || [...this.invites.open()].some((i) => i.at === lobby)) return;
     if (floor) this.runs.delete(floor);
     this.lobbies.delete(lobby);
     this.kept.forget(lobby.roomId);
@@ -665,42 +710,63 @@ export class ExperienceHall {
     return (guests || !isGuest(address) || party.linked.has(address)) && !party.removed.has(address) && !this.host.apart(members[0]!, address);
   }
 
-  /** With others: they come to whoever has invited already, or into the lobby of the game with an invite of their own. */
-  private together(address: string, info: HallGameInfo): void {
+  /**
+   * With others: they come to whoever waits already, also when they are in the same lobby, so that nobody waits for
+   * somebody who waits for them. Otherwise they are the first one, and others come to them. `own`: they want that.
+   */
+  private together(address: string, info: HallGameInfo, own: boolean): void {
     const run = this.runOf.get(address);
-    const again = run?.phase === "over" && run.mode === "together" ? run : null;
-    const inside = !again && this.lobbyOf.get(address)?.info === info;
-    if (!inside) {
-      const open = this.invitesFor(address, info.id).filter((i) => i.members.length < info.max);
-      // Those who played together find each other again. Into a game with guests somebody else goes only when they choose it.
-      const invite = open.find((i) => i === again?.next) ?? open.find((i) => isGuest(address) || !i.guests);
-      if (invite) return this.join(address, invite);
-      if (!this.toLobby(address, info)) return;
-    }
+    if (run?.info === info && idle(run) && run.mode === "together") return this.wantAgain(address, true);
+    if (this.invites.with(address)?.at.info === info) return;
+    const open = own ? [] : this.invitesFor(address, info.id).filter((i) => i.members.length < info.max);
+    // Into a game with guests somebody else goes only when they choose it.
+    const invite = open.find((i) => isGuest(address) || !i.guests);
+    if (invite) return this.join(address, invite);
+    if ((run || this.lobbyOf.get(address)?.info !== info) && !this.toLobby(address, info)) return;
     // Only somebody with an account can invite.
-    if (isGuest(address)) return this.note(address, again ? "waitForHost" : "signIn");
-    const mine = this.raise(address, again);
-    if (again) again.next = mine;
+    if (isGuest(address)) return this.note(address, "signIn");
+    this.raise(address);
   }
 
-  /** `again`: they were in this game together, and it goes on as they had it. */
-  private raise(address: string, again: Run | null = null): Invite {
+  private raise(address: string): Invite {
     const at = this.lobbyOf.get(address)!;
     const mine = this.invites.with(address);
     if (mine?.members[0] === address) return mine;
-    const invite = this.invites.raise(at, [address], again?.party ?? { code: `${at.info.id}-${this.host.key().slice(0, 12)}`, rules: {}, removed: new Set(), linked: new Set() }, again?.guests);
+    const invite = this.invites.raise(at, [address], { code: `${at.info.id}-${this.host.key().slice(0, 12)}`, rules: {}, removed: new Set(), linked: new Set() });
     this.host.log(address, "invite", { game: at.info.id });
+    for (const run of this.runs) if (run.info === at.info && idle(run)) this.goesOnIn(run, invite);
     this.tellAll();
     return invite;
   }
 
-  private join(address: string, invite: Invite | null): void {
+  /**
+   * Somebody who played with others has made a game themselves, while those still look at how it ended: that is the next
+   * one for all of them, and nobody begins another one without them.
+   */
+  private goesOnIn(run: Run, invite: Invite): void {
+    const [host] = invite.members;
+    if (run.mode !== "together" || run.next || !run.names.has(host!) || run.members.has(host!) || !run.members.size) return;
+    if ([...run.members.keys()].some((a) => !isGuest(a) && !this.mayCome(invite, a))) return;
+    for (const a of run.names.keys()) if (isGuest(a) && !run.party!.removed.has(a)) invite.party.linked.add(a);
+    run.next = invite;
+    run.byHand = true;
+    run.told = -1;
+    for (const a of [...run.wants]) this.join(a, invite);
+  }
+
+  /** `id`: what they have pressed. It may have begun a moment before that. */
+  private join(address: string, invite: Invite | null, id?: unknown): void {
+    if (!invite) {
+      const run = [...this.runs].find((r) => r.invite === id && !idle(r));
+      if (run && !run.members.has(address) && !this.isPlaying(address) && !this.host.busy(address) && this.maySee(run, address)) return this.beside(run, address);
+    }
     if (!invite || !this.host.open(address, invite.at.info.id)) return this.note(address, "gone");
     if (invite.members.includes(address)) return;
     if (!this.mayCome(invite, address)) return this.note(address, invite.party.removed.has(address) ? "removed" : "gone");
     if (invite.members.length >= invite.at.info.max) return this.note(address, "full");
     if (this.isPlaying(address) || this.host.busy(address)) return this.note(address, "busy");
     if (!this.toLobby(address, invite.at.info, { into: invite.at })) return;
+    for (const a of invite.members) this.asks.met(a, address);
     this.invites.join(invite, address);
     this.host.log(address, "join", { game: invite.at.info.id, waiting: invite.members.length });
     this.tickInvite(invite, this.host.now());
@@ -709,6 +775,70 @@ export class ExperienceHall {
 
   private quit(address: string): void {
     if (this.leaveInvite(address)) this.tellAll();
+  }
+
+  /* ---------------- asking somebody ---------------- */
+
+  /** Whoever asks and is not in a game with others yet has one from now on: that is where they come to. */
+  private ask(address: string, who: unknown): void {
+    if (isGuest(address)) return this.note(address, "signIn");
+    const lobby = this.lobbyOf.get(address);
+    if (!lobby || this.runOf.has(address) || typeof who !== "string" || who === address) return;
+    const mine = this.invites.with(address);
+    if (mine?.members.includes(who)) return;
+    if (mine && mine.members.length >= lobby.info.max) return this.note(address, "full");
+    const guest = isGuest(who);
+    if (!this.host.where(who) || !this.host.open(who, lobby.info.id) || this.host.between(address, who) !== "ask" || (guest && !this.host.letsGuests(address)) || (mine && this.host.apart(mine.members[0]!, who))) return this.note(address, "cannotAsk");
+    // Whoever was taken out is asked again only by the one who did that.
+    if (mine?.party.removed.has(who) && mine.members[0] !== address) return this.note(address, "cannotAsk");
+    const invite = mine ?? this.raise(address);
+    if (!this.asks.ask(address, who, invite.id, this.host.now())) return this.note(address, "slowDown");
+    invite.party.removed.delete(who);
+    if (guest) invite.party.linked.add(who);
+    this.host.log(address, "ask", { game: lobby.info.id });
+    this.tellAll();
+  }
+
+  /** Not now. Whoever asked sees it in their list. */
+  private decline(address: string, id: unknown): void {
+    if (typeof id !== "number") return;
+    this.asks.decline(address, id, this.host.now());
+    this.tellAll();
+  }
+
+  /**
+   * Into the game that a friend is in: to play with them, or to watch until the next one begins. When they are in no game
+   * with others, this player makes one and asks them, so that they hear of it. `wish`: what to play when they are in no
+   * game at all.
+   */
+  private goTo(address: string, who: unknown, wish?: unknown): void {
+    const game = typeof who === "string" ? (this.gameOf(address, who) ?? this.wished(address, who, wish)) : null;
+    if (!game) return this.note(address, wish === undefined ? "gone" : "cannotAsk");
+    const info = hallGame(game.id)!;
+    if (this.isPlaying(address) || this.host.busy(address)) return this.note(address, "busy");
+    const [invite, run] = [this.invites.with(who as string), this.runOf.get(who as string)];
+    if (invite && invite.members.length < info.max && this.mayCome(invite, address)) return this.join(address, invite);
+    const asks = !invite && (!run || idle(run) || run.mode !== "together");
+    // They would wait for somebody who does not hear of it.
+    if (asks && this.asks.state(address, who as string, this.host.now()) === "no") return this.note(address, "notNow");
+    // Where they are, or where they come back to.
+    const lobby = run?.lobby ?? (run ? null : this.lobbyOf.get(who as string));
+    if (!this.toLobby(address, info, lobby && lobby.people.size < LOBBY_MAX ? { into: lobby } : {})) return;
+    if (invite) return this.note(address, "full");
+    if (asks) return this.ask(address, who);
+    if (!run!.lobby) this.watch(address, run!.id);
+  }
+  private wished(address: string, who: string, id: unknown): { id: HallGameId } | null {
+    const info = hallGame(id);
+    const can = info && !isGuest(address) && !isGuest(who) && this.host.where(who) && this.host.open(address, info.id) && this.host.open(who, info.id) && this.host.between(address, who) === "ask";
+    return can ? { id: info.id } : null;
+  }
+  /** The game that somebody is in, for a friend who may come to them. `waits`: for others. Guests and everybody else have their own. */
+  gameOf(viewer: string, who: string): { id: HallGameId; waits: boolean } | null {
+    const info = (this.runOf.get(who) ?? this.lobbyOf.get(who))?.info;
+    if (!info || isGuest(who) !== isGuest(viewer) || this.host.between(viewer, who) !== "ask") return null;
+    const invite = this.invites.with(who);
+    return this.host.open(viewer, info.id) ? { id: info.id, waits: !!invite && invite.members.length < info.max && this.mayCome(invite, viewer) } : null;
   }
 
   /** The next one has it then, but never a guest: without anybody else in it, it is over. */
@@ -783,11 +913,15 @@ export class ExperienceHall {
       if (this.toLobby(address, info, { into: invite.at })) this.note(address, "full");
       return;
     }
-    if (!this.toLobby(address, info, run?.lobby ? { into: run.lobby } : {})) return;
-    if (run && !idle(run)) {
-      if (!run.lobby) this.watch(address, run.id);
-      this.note(address, "begun");
-    } else this.note(address, "linkGone");
+    if (run && !idle(run)) return this.beside(run, address);
+    if (this.toLobby(address, info, run?.lobby ? { into: run.lobby } : {})) this.note(address, "linkGone");
+  }
+
+  /** They have come too late: they see how it goes, and are there for the next one. */
+  private beside(run: Run, address: string): void {
+    if (!this.toLobby(address, run.info, run.lobby ? { into: run.lobby } : {})) return;
+    if (!run.lobby) this.watch(address, run.id);
+    this.note(address, "begun");
   }
 
   /**
@@ -827,8 +961,12 @@ export class ExperienceHall {
     return this.lobbyOf.get(address)?.roomId ?? null;
   }
 
+  /** Those who are there: in the lobby, or still on the results of the last game. */
   private present(invite: Invite): string[] {
-    return invite.members.filter((a) => invite.at.people.get(a)?.away === null);
+    return invite.members.filter((a) => {
+      const run = this.runOf.get(a);
+      return run ? run.next === invite && run.members.get(a)?.away === null : invite.at.people.get(a)?.away === null;
+    });
   }
 
   /** Nobody can keep the others waiting: it goes to somebody who is there. */
@@ -849,8 +987,11 @@ export class ExperienceHall {
   /** Whoever invited says when it begins. */
   private startInvite(address: string): void {
     const invite = this.invites.with(address);
-    if (!invite || invite.members[0] !== address) return;
+    if (invite && invite.members[0] === address) this.startGame(invite);
+  }
+  private startGame(invite: Invite): void {
     const { info } = invite.at;
+    const [address] = invite.members as [string];
     const going = this.present(invite).slice(0, info.max);
     if (going.length < info.min) return;
     if (this.crowded(false)) return this.note(address, "busy");
@@ -865,6 +1006,103 @@ export class ExperienceHall {
     this.invites.close(invite);
     this.start(info, "together", going, lobby, invite);
     this.tellAll();
+  }
+
+  /* ---------------- again, with the same people ---------------- */
+
+  /** On the results: they want to play again, or do not want to any more. The others see that, and nobody has to leave the picture. */
+  private wantAgain(address: string, on: boolean): void {
+    const run = this.runOf.get(address);
+    if (!run || !idle(run) || run.mode !== "together" || run.wants.has(address) === on) return;
+    if (on && run.byHand && run.next && this.invites.byId(run.next.id) === run.next) return this.join(address, run.next);
+    if (on) run.wants.add(address);
+    else {
+      run.wants.delete(address);
+      if (this.invites.with(address) === run.next) this.leaveInvite(address);
+    }
+    if (!this.gatherAgain(run) && on && isGuest(address)) this.note(address, "waitForHost");
+    run.told = -1;
+    this.tellAll();
+  }
+  /** Whoever wants to is in one invite, so others can come to it as well. False as long as nobody can own it. */
+  private gatherAgain(run: Run): boolean {
+    this.stillNext(run);
+    const host = [...run.wants].find((a) => !isGuest(a));
+    if (!run.next && host) {
+      const at = run.lobby && this.lobbies.has(run.lobby) ? run.lobby : this.lobbyFor(run.info, host);
+      if (!at) return false;
+      run.next = this.invites.raise(at, [host], run.party!, run.guests);
+      this.host.log(host, "invite", { game: run.info.id });
+    }
+    const { next } = run;
+    if (next) for (const a of run.wants) if (!next.members.includes(a) && next.members.length < run.info.max) this.invites.join(next, a);
+    return !!next;
+  }
+
+  /** The next one may have begun without them, or is not there any more. */
+  private stillNext(run: Run): void {
+    if (!run.next || this.invites.byId(run.next.id) === run.next) return;
+    run.next = null;
+    run.byHand = false;
+    run.told = -1;
+  }
+
+  private tickAgain(run: Run, now: number): void {
+    this.stillNext(run);
+    const there = [...run.members.values()].flatMap((m) => (m.away === null ? [m.address] : []));
+    run.aloneAt = there.length > 1 ? null : (run.aloneAt ?? now);
+    if (!run.wants.size) {
+      if (run.startsAt !== null || run.waitsAt !== null) run.told = -1;
+      run.startsAt = run.waitsAt = null;
+      return;
+    }
+    this.gatherAgain(run);
+    const { next } = run;
+    const going = next ? this.present(next) : [];
+    const waits = !!next && going.length < run.info.min;
+    if (waits !== (run.waitsAt !== null)) {
+      run.waitsAt = waits ? now + AGAIN_WAIT_MS : null;
+      run.told = -1;
+    }
+    // Nobody is left to wait for here, or nobody answers. In the lobby others find them, and these ones as well.
+    if (waits && (now >= run.waitsAt! || (run.aloneAt !== null && now - run.aloneAt >= LEFT_ALONE_MS))) {
+      for (const a of there) if (run.wants.has(a)) this.toLobby(a, run.info, { into: next.at, keeps: next });
+      return;
+    }
+    const startsAt = going.length < run.info.min ? null : Math.min(run.startsAt ?? Infinity, now + (there.every((a) => run.wants.has(a)) ? AGAIN_ALL_MS : AGAIN_MS));
+    if (startsAt !== run.startsAt) run.told = -1;
+    run.startsAt = startsAt;
+    if (startsAt !== null && now >= startsAt) {
+      this.startGame(next!);
+      this.tellAll();
+    }
+  }
+  private afterOf(run: Run, now: number): HallAfter {
+    const others = run.next ? this.present(run.next).filter((a) => !run.wants.has(a)) : [];
+    const waits = others.filter((a) => run.names.has(a));
+    const gone = [...run.names.keys()].filter((a) => run.members.get(a)?.away !== null && !waits.includes(a));
+    return { again: [...run.wants, ...waits], gone, more: others.flatMap((a) => (run.names.has(a) ? [] : [this.face(a)])), startsInMs: run.startsAt === null ? null : Math.max(0, run.startsAt - now), ...(run.waitsAt === null ? {} : { waitsMs: Math.max(0, run.waitsAt - now) }) };
+  }
+
+  /* ---------------- waiting on the floor of the game ---------------- */
+
+  /** In a game with a world of its own. In all others they stand beside its floor already. */
+  private tickPlaces(now: number): void {
+    const open = new Map([...this.invites.open()].filter((i) => i.at.info.world).map((i) => [i.id, i]));
+    const had = new Set([...this.places.values()].flatMap((p) => [...p.people]));
+    for (const id of [...this.places.keys()]) if (!open.has(id)) this.places.delete(id);
+    for (const [id, invite] of open) {
+      const { info, people } = invite.at;
+      const who = invite.members.filter((a) => !this.runOf.has(a) && people.get(a)?.away === null);
+      const place = this.places.get(id) ?? (who.length ? WaitingPlace.of(this.nextId++, info, MAKERS[info.id], this.host.key(), now) : null);
+      if (!place) continue;
+      this.places.set(id, place);
+      place.tick(who, now, (a) => this.host.name(a), (a, run) => {
+        this.host.send(a, { type: "hall", kind: "wait", run });
+      });
+      for (const a of who) had.delete(a);
+    }
+    for (const a of had) this.host.send(a, { type: "hall", kind: "wait", run: null });
   }
 
   /** Too few are left before it has begun: those who are there wait for more. */
@@ -898,6 +1136,12 @@ export class ExperienceHall {
     this.sendRun(run, address);
   }
 
+  /** It is not kept from them that this game goes on. */
+  private maySee(run: Run, address: string): boolean {
+    const { party, info, guests } = run;
+    return !!party && this.host.open(address, info.id) && (!isGuest(address) || guests || party.linked.has(address)) && !party.removed.has(address) && ![...run.members.keys()].some((a) => this.host.apart(a, address));
+  }
+
   private unlook(address: string): Run | undefined {
     const run = this.watching.get(address);
     run?.watchers.delete(address);
@@ -929,9 +1173,9 @@ export class ExperienceHall {
 
   /* ---------------- choosing ---------------- */
 
-  private play(address: string, info: HallGameInfo, mode: HallMode): void {
+  private play(address: string, info: HallGameInfo, mode: HallMode, own = false): void {
     if (this.isPlaying(address) || this.host.busy(address)) return this.note(address, "busy");
-    if (mode === "together") return this.together(address, info);
+    if (mode === "together") return this.together(address, info, own);
     // The one layout of the day is a contest, and nobody can take part under a new name every time.
     if (mode === "daily" && isGuest(address)) return this.note(address, "signIn");
     const day = utcDay(this.host.now());
@@ -957,28 +1201,59 @@ export class ExperienceHall {
     return {
       id: invite.id, players: invite.members.map((a) => this.face(a)), joined: invite.members.includes(address), mine: invite.members[0] === address, ...(invite.guests ? { guests: true as const } : {}),
       ...(invite.members.includes(address) ? { code: invite.party.code } : {}), ...(isCustom(invite.party.rules) ? { rules: invite.party.rules } : {}),
+      ...(invite.members.includes(address) ? this.fromResults(invite) : {}),
     };
+  }
+  /** Some of those they have played with may still look at how that ended: who, and when it goes on with the others. */
+  private fromResults(invite: Invite): Pick<HallInvite, "looks" | "startsInMs"> {
+    const run = [...this.runs].find((r) => r.next === invite && idle(r));
+    if (!run) return {};
+    const looks = [...run.members.values()].flatMap((m) => (m.away === null && !run.wants.has(m.address) ? [this.face(m.address)] : []));
+    return { ...(looks.length ? { looks } : {}), ...(run.startsAt === null ? {} : { startsInMs: Math.max(0, run.startsAt - this.host.now()) }) };
+  }
+
+  /** Everybody in a game, and what they do there. Whoever has lost the connection is not in it. */
+  private whoIsIn(info: HallGameInfo): Map<string, Does> {
+    const all = new Map<string, Does>();
+    const rests = (a: string): Does => (this.invites.with(a) ? "waits" : "looks");
+    for (const l of this.lobbies) if (l.info === info) for (const [a, p] of l.people) if (p.away === null) all.set(a, rests(a));
+    for (const r of this.runs) if (r.info === info) for (const m of r.members.values()) if (m.away === null) all.set(m.address, idle(r) ? rests(m.address) : "plays");
+    return all;
   }
 
   private tellLobbies(): void {
+    const now = this.host.now();
+    const all = new Map<HallGameInfo, Map<string, Does>>();
+    const rooms = new Map<string, readonly string[]>();
+    const peopleOf = (roomId: string): readonly string[] => rooms.get(roomId) ?? rooms.set(roomId, [...this.host.people(roomId)]).get(roomId)!;
     for (const [address, { info, people }] of this.lobbyOf) {
       if (people.get(address)?.away !== null) continue;
-      const door = this.origins.get(address)?.door;
+      const { door, spot } = this.origins.get(address) ?? {};
+      const letsGuests = this.host.letsGuests(address);
+      const who = all.get(info) ?? all.set(info, this.whoIsIn(info)).get(info)!;
+      const invites = this.invitesFor(address, info.id);
       const lobby: HallLobby = {
-        game: info.id, min: info.min, max: info.max, ...(door ? { door } : {}), ...(this.host.letsGuests(address) ? { guests: true as const } : {}),
-        invites: this.invitesFor(address, info.id).map((i) => this.inviteFor(i, address)),
+        game: info.id, min: info.min, max: info.max, ...(door ? { door } : {}), ...(letsGuests ? { guests: true as const } : {}),
+        invites: invites.map((i) => this.inviteFor(i, address)),
+        ...this.company.of({
+          viewer: address, who, letsGuests, shown: new Set(invites.flatMap((i) => i.members)), mine: new Set(this.invites.with(address)?.members ?? []),
+          near: new Set([EXPERIENCE_HALL_ROOM_ID, ...(spot ? [spot.roomId] : [])].flatMap(peopleOf)),
+          open: (a) => this.host.open(a, info.id), ask: (a) => this.asks.state(address, a, now), busy: (a) => this.isPlaying(a) || this.host.busy(a),
+        }),
         runs: [...this.runs].flatMap((r) => (r.info === info && r.mode === "together" && (r.guests || !isGuest(address) || r.party!.linked.has(address)) && !r.lobby && !idle(r) ? [{ id: r.id, ...(r.guests ? { guests: true as const } : {}), players: [...r.members.keys()].map((a) => this.face(a)) }] : [])),
       };
-      const said = JSON.stringify(lobby);
+      // Their own clock goes on by itself.
+      const said = JSON.stringify(lobby, (key, is: unknown) => (key === "startsInMs" ? Math.round((now + (is as number)) / 500) : is));
       if (this.lobbySaid.get(address) === said) continue;
       this.lobbySaid.set(address, said);
       this.host.send(address, { type: "hall", kind: "lobby", lobby });
     }
   }
 
-  /** Where somebody was before they invited, and in the hall, everybody sees it and can come. */
+  /** Where somebody was before they invited, and in the hall, everybody sees it and can come. Whoever was asked sees it wherever they are. */
   private tellInvites(): void {
-    const news = new Map<string, Invite>();
+    const now = this.host.now();
+    const news = new Map<string, { invite: Invite; by?: string }>();
     // What is open to guests as well is only told while there is nothing else.
     for (const invite of [...this.invites.open()].sort((a, b) => Number(b.guests) - Number(a.guests))) {
       if (invite.members.length >= invite.at.info.max) continue;
@@ -986,17 +1261,25 @@ export class ExperienceHall {
       for (const roomId of rooms) {
         for (const a of this.host.people(roomId)) {
           // The newest one is the one that is told.
-          if (!this.inRun(a) && this.host.open(a, invite.at.info.id) && this.mayCome(invite, a)) news.set(a, invite);
+          if (!this.inRun(a) && this.host.open(a, invite.at.info.id) && this.mayCome(invite, a)) news.set(a, { invite });
         }
       }
+    }
+    for (const ask of this.asks.all(now)) {
+      const invite = this.invites.byId(ask.invite);
+      // Not in the middle of something: they are told right after it.
+      if (!invite || !invite.members.includes(ask.by) || invite.members.includes(ask.to) || invite.members.length >= invite.at.info.max) continue;
+      if (!this.host.where(ask.to) || this.isPlaying(ask.to) || this.host.busy(ask.to) || !this.host.open(ask.to, invite.at.info.id) || !this.mayCome(invite, ask.to)) continue;
+      ask.toldAt ??= now;
+      news.set(ask.to, { invite, by: ask.by });
     }
     for (const a of [...this.inviteSaid.keys()]) {
       if (news.has(a)) continue;
       this.inviteSaid.delete(a);
       this.host.send(a, { type: "hall", kind: "invite", invite: null });
     }
-    for (const [a, i] of news) {
-      const invite = { ...this.inviteFor(i, a), game: i.at.info.id, max: i.at.info.max };
+    for (const [a, { invite: i, by }] of news) {
+      const invite: HallInviteAway = { ...this.inviteFor(i, a), game: i.at.info.id, max: i.at.info.max, ...(by ? { by: this.face(by) } : {}) };
       const said = JSON.stringify(invite);
       if (this.inviteSaid.get(a) === said) continue;
       this.inviteSaid.set(a, said);
@@ -1017,7 +1300,7 @@ export class ExperienceHall {
   /* ---------------- runs ---------------- */
 
   /** `lobby`: on its floor. Without one it gets a room of its own. */
-  private start(info: HallGameInfo, mode: HallMode, players: readonly string[], lobby: Lobby | null = null, invite: Pick<Invite, "guests" | "party"> | null = null): Run | null {
+  private start(info: HallGameInfo, mode: HallMode, players: readonly string[], lobby: Lobby | null = null, invite: Pick<Invite, "id" | "guests" | "party"> | null = null): Run | null {
     if (this.crowded(mode !== "together" && players.some(isGuest))) {
       for (const a of players) this.note(a, "busy");
       return null;
@@ -1033,10 +1316,10 @@ export class ExperienceHall {
     // Whoever is in the lobby already sees the floor.
     const seen = (a: string): boolean => !!lobby && this.lobbyOf.get(a) === lobby;
     const run: Run = {
-      id: this.nextId++, info, mode, guests: invite?.guests ?? false, party: invite?.party ?? null, day, roomId, lobby, phase: "gather", phaseEndsAt: now + GATHER_MS, game,
+      id: this.nextId++, info, mode, guests: invite?.guests ?? false, party: invite?.party ?? null, invite: invite?.id ?? null, day, roomId, lobby, phase: "gather", phaseEndsAt: now + GATHER_MS, game,
       members: new Map(players.map((address) => [address, { address, ready: seen(address), away: null }])), watchers: new Set(),
       names: new Map(players.map((address) => [address, this.host.name(address)])),
-      ends: new Map(), beat: this.toBeat(info, mode, day, players[0]!), points: new Map(), next: null, told: 0, sentAt: now,
+      ends: new Map(), beat: this.toBeat(info, mode, day, players[0]!), points: new Map(), wants: new Set(), next: null, byHand: false, startsAt: null, waitsAt: null, aloneAt: null, told: 0, sentAt: now,
     };
     this.runs.add(run);
     if (lobby) lobby.floor = run;
@@ -1139,7 +1422,9 @@ export class ExperienceHall {
 
   private tickRun(run: Run, now: number): void {
     for (const m of [...run.members.values()]) {
-      if (m.away !== null && now - m.away >= AWAY_MS) this.drop(run, m.address);
+      if (m.away === null || now - m.away < AWAY_MS) continue;
+      this.drop(run, m.address);
+      if (idle(run)) this.leaveInvite(m.address);
     }
     if (!run.members.size) return this.close(run);
     // Too few came, or somebody left again before it began.
@@ -1160,6 +1445,7 @@ export class ExperienceHall {
         break;
       case "over":
         if (now >= run.phaseEndsAt) for (const address of [...run.members.keys()]) this.timeUp(run, address);
+        else if (run.mode === "together") this.tickAgain(run, now);
         break;
     }
     if (run.phase === "go" && run.game.over) this.finish(run, now);
@@ -1168,6 +1454,8 @@ export class ExperienceHall {
 
   /** They have looked at the results long enough: back to the others, or home. */
   private timeUp(run: Run, address: string): void {
+    const next = run.wants.has(address) && run.next && this.invites.with(address) === run.next ? run.next : null;
+    if (next && run.members.get(address)?.away === null && this.toLobby(address, run.info, { into: next.at, keeps: next })) return;
     if (run.mode !== "together" || run.members.get(address)?.away !== null || !this.toLobby(address, run.info)) this.sendHome(address);
   }
 
@@ -1210,7 +1498,7 @@ export class ExperienceHall {
       if (!counts) continue;
       keepGoing("result of the Experience Hall", () => {
         if (run.mode === "together") {
-          this.store.addGame(info.id, wallet, r.place === 1, now);
+          this.store.addGame(info.id, wallet, won(r), now);
           end.standing = this.store.winsOf(info.id, wallet);
         } else if (run.mode === "daily") {
           this.store.addDaily(info.id, run.day, wallet, r.points, now, r.moves);
@@ -1228,6 +1516,8 @@ export class ExperienceHall {
     }
     if (counts) this.safely("achievements", undefined, undefined, () => this.reward(run));
     this.safely("the replay", undefined, undefined, () => this.keepTape(run, counts, now));
+    // Whoever left early may wait beside it for the next one already.
+    for (const invite of [...this.invites.open()]) if (invite.at.info === info) this.goesOnIn(run, invite);
     this.tellLive();
   }
 
@@ -1288,7 +1578,7 @@ export class ExperienceHall {
     const tape = this.tapes.get(roomId);
     if (!tape) return;
     const { results } = run.game.over!;
-    const first = results.find((r) => r.place === 1);
+    const first = results.find(run.mode === "together" ? won : (r) => r.place === 1);
     if (counts && first && !isGuest(first.address)) {
       const it: ReplayOf = {
         game: info.id, kind: mode, day: mode === "daily" ? run.day : "", wallet: compact(first.address), points: first.points,
@@ -1369,6 +1659,7 @@ export class ExperienceHall {
   private drop(run: Run, address: string): void {
     if (!run.members.delete(address)) return;
     if (this.runOf.get(address) === run) this.runOf.delete(address);
+    run.wants.delete(address);
     // When the game breaks here, whoever leaves still gets back.
     if (run.phase !== "over") this.safely("leaving", run, undefined, () => run.game.leave(address));
     if (run.phase === "go" && run.game.over) this.finish(run, this.host.now());
@@ -1441,7 +1732,7 @@ export class ExperienceHall {
 
   private sendRun(run: Run, address: string): HallRun {
     const state = this.stateOf(run, address);
-    this.host.send(address, { type: "hall", kind: "run", run: state });
+    this.host.send(address, { type: "hall", kind: "run", run: state, at: this.host.now() });
     return state;
   }
 
@@ -1468,11 +1759,14 @@ export class ExperienceHall {
             results: {
               dropped: over.dropped, trail: over.trail, record: end?.record ?? false, standing: end?.standing ?? null,
               rows: over.results.map((r) => ({ ...r, ...who(r.address) })),
+              // Nobody has a place then. Whoever is left sees who has gone.
+              ...(over.dropped && address !== null && !watching ? { with: [...run.names].flatMap(([a, name]) => (a === address ? [] : [{ address: a, name }])) } : {}),
               // The others on the board did not play here: a recording does not say who they are.
               ...(end?.climb ? { climb: { from: end.climb.from, rows: end.climb.rows.map(({ wallet, ...row }) => ({ ...row, name: address === null ? "" : this.host.name(wallet), me: wallet === end.climb!.of })) } } : {}),
             },
           }
         : {}),
+      ...(address !== null && !watching && run.phase === "over" && run.mode === "together" ? { after: this.afterOf(run, now) } : {}),
     };
   }
 
@@ -1545,6 +1839,8 @@ export class ExperienceHall {
 
 /** Nothing goes on in it any more: they look at the results. */
 const idle = (run: Run): boolean => run.phase === "over";
+/** Nobody wins by doing nothing, also when nobody else has done anything. */
+const won = (r: { place: number; points: number }): boolean => r.place === 1 && r.points > 0;
 /** What a view for one player has that the one for everybody does not. How far the game has heard of them is for their screen only. */
 function onlyTheirs(all: object, theirs: object): object | null {
   const known = new Map(Object.entries(all));

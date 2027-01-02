@@ -9,18 +9,21 @@ export type HallRules = Partial<Record<RuleKey, number>> & { seed?: string };
 
 type Choice = { of: readonly number[]; usual: number };
 const PACE: Choice = { of: [60, 80, 100, 125, 150], usual: 100 };
+const LIVES: Choice = { of: [1, 2, 3, 5], usual: 3 };
 const TIME: Choice = { of: [60, 90, 120, 180], usual: 90 };
 
 /** In the order they stand in. */
 export const RULES: Readonly<Record<string, Partial<Record<RuleKey, Choice>>>> = {
-  "color-call": { pace: PACE },
-  crossfire: { pace: PACE, lives: { of: [1, 2, 3, 5], usual: 3 }, waves: { of: [3, 5, 8], usual: 5 } },
+  "color-call": { pace: PACE, lives: LIVES },
+  crossfire: { pace: PACE, lives: LIVES, waves: { of: [3, 5, 8], usual: 5 } },
   "long-run": { pace: PACE, time: TIME },
   vault: { pace: PACE, time: TIME },
   slide: { time: TIME },
   "hidden-path": { pace: PACE, crossings: { of: [2, 3, 4, 5], usual: 3 } },
   "paint-rush": { time: { of: [45, 75, 120, 180], usual: 75 } },
   "blend-in": { time: TIME, crowd: { of: [8, 14, 20], usual: 14 } },
+  skid: { time: TIME },
+  overboard: { pace: PACE, lives: LIVES },
 };
 
 export const SEED_MAX = 24;

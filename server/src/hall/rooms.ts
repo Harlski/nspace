@@ -39,8 +39,8 @@ export function keepHallLayout(roomId: string, layout: HallLayout | null): void 
 /** Doorways stand this far apart, and the first ones this far from the corner. */
 const APART = 3;
 const FROM_CORNER = 4;
-/** The hall is square, with (0, 0) in the middle: from there no doorway is far. */
-const HALF = 7;
+/** The hall is square, with (0, 0) in the middle: from there no doorway is far. There is room for six in each wall. */
+const HALF = 10;
 /** So many tiles in front of a doorway have its color. */
 const PATH = 3;
 const FLOOR = [0x7d60ea, 0x8d70f6] as const;

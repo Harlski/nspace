@@ -4,7 +4,11 @@
  */
 import { calm, space, touch } from "/addons/sdk/1/space.js";
 import { countText, WAYS } from "./ways.js";
+import { PLACES } from "./places.js";
 import { Bits, camera, clamp, Cloth, counter, figure, gauge, mix, sky, words } from "./world.js";
+
+/** In a picture this small nothing stands on the horizon. */
+const MEADOW = { ...PLACES[0], far() {} };
 
 const GOLD = "#ffd75e";
 const DARK = "8,10,24";
@@ -71,8 +75,8 @@ const standard = {
     cam.x = SPOT + w.air.x * 0.5;
     cam.left = cam.x - w.W / 2 / cam.k;
     // More blue above than this little height has.
-    sky(g, w.air, w.now, calm);
-    cloth.draw(g, cam, w.now);
+    sky(g, w.air, w.now, calm, MEADOW);
+    cloth.draw(g, cam, w.now, MEADOW);
     // Others play it too.
     for (const [i, side, row, beat, high] of [[0, -0.33, 3, 1.31, 0.42], [1, 0.34, 2, 1.62, 0.56]]) {
       const x = SPOT + (side * w.W) / cam.k;
@@ -123,7 +127,7 @@ const infinite = {
     const level = levelAt(t);
     const speed = (level - levelAt(t - 1 / 60)) * far.k * 0.55;
     far.ground = H / 2 + level * far.k;
-    sky(g, far, w.now, calm, true, speed * 1.6);
+    sky(g, far, w.now, calm, MEADOW, true, speed * 1.6);
 
     // The cloth falls away below them, and is there again when time slows down.
     const gone = t < 2.4 ? Math.max(0, t - FLY.throws) : Math.max(0, FLY.slow + 0.1 - t);
@@ -133,7 +137,7 @@ const infinite = {
     cloth.push = 1.5 * smooth(part(t, 0.16, FLY.throws - 0.06)) * (t < FLY.throws ? 1 : 0);
     if (drop < H) {
       horizon(g, w, drop);
-      cloth.draw(g, cam, 8000);
+      cloth.draw(g, cam, 8000, MEADOW);
       const edge = w.foot + drop + cam.gap * 1.5;
       const night = g.createLinearGradient(0, edge, 0, edge + cam.gap * 2);
       night.addColorStop(0, "rgba(12,8,52,0)");
@@ -199,7 +203,7 @@ function person(g, w, picture, key, x, base, up, r, angle, o, clothX, drop = 0) 
     g.ellipse(x, base + drop - sinks, r * clamp(1.1 - up / w.H, 0.4, 1.1), clamp(r * 0.16, 2, 7), 0, 0, 7);
     g.fill();
   }
-  figure(g, picture, key, x, base - up - r * 0.92 - sinks, r, angle, o);
+  figure(g, picture, key, x, base - up - r * 1.45 - sinks, r, angle, o);
 }
 
 function trail(g, r, at, k) {
@@ -300,7 +304,7 @@ function labels(g, w) {
   words(g, w.name, pad, y, S * Math.min(1, room / long), { align: "left", weight: 800, dark: 0.55 });
   w.people.slice(0, many).forEach((p, i) => {
     const hop = calm ? 0 : Math.max(0, Math.sin(w.now / 260 - i * 0.7)) ** 2 * r * 0.34;
-    figure(g, p.picture, p.key, right - r - (many - 1 - i) * step, y - hop, r, 0, { rim: p.mine ? GOLD : "#fff", tuck: 1 });
+    figure(g, p.picture, p.key, right - r - (many - 1 - i) * step, y - hop, r, 0, { rim: p.mine ? GOLD : "#fff", tuck: 1, bare: true });
   });
   if (w.count > many) words(g, `+${w.count - many}`, W - pad, y, r * 1.05, { align: "right", weight: 800 });
 
@@ -317,7 +321,7 @@ function labels(g, w) {
   g.strokeStyle = "rgba(255,255,255,.2)";
   g.stroke();
   star(g, left + high * 0.52, top + high / 2, high * 0.27);
-  figure(g, w.best.picture, w.best.key, left + high * 1.3, top + high / 2, high * 0.38, 0, { tuck: 1 });
+  figure(g, w.best.picture, w.best.key, left + high * 1.3, top + high / 2, high * 0.38, 0, { tuck: 1, bare: true });
   g.fillStyle = "#ffe19a";
   g.textAlign = "left";
   g.textBaseline = "middle";

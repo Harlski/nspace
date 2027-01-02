@@ -9,7 +9,7 @@ import test from "node:test";
 import type { WebSocket } from "ws";
 import { patchAdminRuntimeSettings } from "../src/adminRuntimeSettingsStore.js";
 import { ADMIN_ADDRESSES } from "../src/config.js";
-import { SIDE, colorCall } from "../src/hall/colorCall.js";
+import { SIDE, colorCall, type ColorCallView } from "../src/hall/colorCall.js";
 import { HALL_GAMES, hallGameSwitch } from "../src/hall/catalog.js";
 import { EXPERIENCE_HALL_ROOM_ID, HALL_DOORWAYS, HALL_EXIT, hallWith } from "../src/hall/rooms.js";
 import type { HallMessage, HallRun } from "../src/hall/wire.js";
@@ -108,32 +108,31 @@ test("alone: into a room of its own, off the floor, and back to the same tile", 
   assert.equal(eve.room, CHAMBER_ROOM_ID);
   eve.close();
 
-  // Stay where it does not hold, until the floor is gone.
-  await ada.until(() => ada.hall("run")!.run!.phase === "go");
-  for (let i = 0; i < 12 && ada.hall("run")!.run!.phase !== "over"; i++) {
-    // The colors are only there at first.
-    await ada.until(() => /look|move/.test(ada.hall("run")!.run!.view.step) || ada.hall("run")!.run!.phase === "over");
-    const { cells } = ada.hall("run")!.run!.view;
-    await ada.until(() => ada.hall("run")!.run!.view.step === "move" || ada.hall("run")!.run!.phase === "over");
-    const { call } = ada.hall("run")!.run!.view;
-    const here = ada.at();
-    const holds = (at: number): boolean => cells[at] === String(call);
-    // One that does not hold, right next to one that does.
-    const wrong = [...cells].map((_, at) => at).filter((at) => !holds(at) && ((at % SIDE < SIDE - 1 && holds(at + 1)) || holds(at + SIDE)))
-      .map((at) => ({ x: (at % SIDE) - 4, z: Math.floor(at / SIDE) - 4 }))
-      .sort((a, b) => Math.abs(a.x - here.x) + Math.abs(a.z - here.z) - Math.abs(b.x - here.x) - Math.abs(b.z - here.z))[0]!;
-    await ada.walk(wrong);
-    await ada.until(() => ada.hall("run")!.run!.view.step === "drop");
-    assert.ok(ada.floor().size < SIDE * SIDE);
-    // Stuck to the tile while it falls, and not moved to the one that holds.
-    await wait(200);
-    assert.deepEqual(ada.at(), wrong);
-    await ada.say({ type: "moveTo", x: 0, z: 0, layer: 0 }, 300);
-    assert.deepEqual(ada.at(), wrong);
-    await ada.until(() => ada.hall("run")!.run!.view.step !== "drop" || ada.hall("run")!.run!.phase === "over");
-  }
-  assert.equal(ada.hall("run")!.run!.phase, "over");
-  assert.ok(ada.at().z < -4);
+  // Stand where it does not hold, until the floor is gone. The colors are only there at first.
+  const view = () => ada.hall("run")!.run!.view as unknown as ColorCallView;
+  await ada.until(() => ada.hall("run")!.run!.phase === "go" && view().step === "look");
+  const { cells } = view();
+  await ada.until(() => view().step === "move");
+  const { call } = view();
+  const here = ada.at();
+  const holds = (at: number): boolean => cells[at] === String(call);
+  // One that does not hold, right next to one that does.
+  const wrong = [...cells].map((_, at) => at).filter((at) => !holds(at) && ((at % SIDE < SIDE - 1 && holds(at + 1)) || holds(at + SIDE)))
+    .map((at) => ({ x: (at % SIDE) - 4, z: Math.floor(at / SIDE) - 4 }))
+    .sort((a, b) => Math.abs(a.x - here.x) + Math.abs(a.z - here.z) - Math.abs(b.x - here.x) - Math.abs(b.z - here.z))[0]!;
+  await ada.walk(wrong);
+  await ada.until(() => view().step === "drop");
+  assert.ok(ada.floor().size < SIDE * SIDE);
+  // Stuck to the tile while it falls, and not moved to the one that holds.
+  await wait(200);
+  assert.deepEqual(ada.at(), wrong);
+  await ada.say({ type: "moveTo", x: 0, z: 0, layer: 0 }, 300);
+  assert.deepEqual(ada.at(), wrong);
+  // It cost them a life, and they are on a floor that is whole again.
+  await ada.until(() => view().step === "look");
+  assert.deepEqual([view().lives!.left[ada.address], ada.floor().size], [2, SIDE * SIDE]);
+  const { x, z } = ada.at();
+  assert.ok(ada.floor().has(`${x},${z}`));
   await ada.say({ type: "hall", op: "leave" }, 120);
   assert.deepEqual([ada.room, ada.at(), ada.hall("run")!.run], [CHAMBER_ROOM_ID, before, null]);
   assert.ok(!liveRoomIds().includes(room));
@@ -257,6 +256,12 @@ test("nothing in the hall stands in the way, and only a doorway that is open has
   const taken = new Set(open.blocks.map((b) => `${b.x},${b.z}`));
   for (const t of [open.spawn, HALL_EXIT, ...HALL_DOORWAYS.flatMap((d) => [d.at, d.front, ...[2, 3].map((k) => ({ x: d.at.x + k * (d.front.x - d.at.x), z: d.at.z + k * (d.front.z - d.at.z) }))])]) {
     assert.ok(!taken.has(`${t.x},${t.z}`), `${t.x},${t.z}`);
+  }
+  const { minX, minZ, maxX, maxZ } = open.bounds;
+  for (const { game, at, front } of HALL_DOORWAYS) {
+    // In a wall, with a lamp on both sides of it.
+    const along = front.x === at.x ? [at.x, minX, maxX] : [at.z, minZ, maxZ];
+    assert.ok((at.x === minX || at.z === minZ) && along[0]! > along[1]! && along[0]! < along[2]!, `the hall has to be larger for ${game}`);
   }
   const lamps = (l: typeof open): number => l.blocks.filter((b) => b.y === 2).length;
   assert.deepEqual([lamps(open), lamps(hallWith(new Set()))], [2 * HALL_DOORWAYS.length, 0]);

@@ -131,6 +131,15 @@ class Vault extends World {
     return this.open(to.x, to.z) || (to.z === vaultFront(this.rooms.length) && this.rooms.length === this.of) ? to : null;
   }
 
+  /** The first room, by day: nothing to fetch, and nobody who looks. */
+  protected waitsOn(): Tile[] {
+    return Array.from({ length: VAULT_WIDE * VAULT_DEEP }, (_, i) => i).filter((i) => !this.rooms[0]!.cases.includes(i)).map((i) => tileIn(0, i));
+  }
+  protected waitLook(): object {
+    const thieves = [...this.people.keys()].map((a) => ({ a, room: 0, bag: [], safe: 0, looks: 0, pose: null }));
+    return { ...this.look(), rooms: this.rooms.slice(0, 2).map((r) => ({ ...r, gems: [], lamps: [] })), thieves };
+  }
+
   protected landed(p: Person, on: Tile, at: number): void {
     const thief = this.thieves.get(p.address)!;
     const n = vaultAt(on.z);

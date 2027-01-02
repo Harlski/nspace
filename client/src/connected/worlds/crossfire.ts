@@ -122,14 +122,15 @@ class Crossfire extends WorldGame<View> {
     const knot = waves.some((to, i) => i % 3 === 2 && waves[i - 2]! < 2 && t < to && unpackBeams(v.beams).some((b) => b.at === to && b.from + 200 < t));
     const bad = t >= hit && t < hit + HIT_SAID_MS;
     return {
-      lives: { left, of: this.full },
+      // With one life there is nothing to count: whoever is out is seen to be.
+      lives: this.full > 1 ? { left, of: this.full } : undefined,
       stage: v.of ? say("hall.stage.waveOf", { n, of: v.of }) : say("hall.stage.wave", { n }),
       // How much of the wave is over. A phone has no room for it.
       ...(this.stage.tall || this.stage.h < 480 ? {} : { goal: { done: this.throughWave(t), of: 100 } }),
       hint: bad && left ? say("hall.lives", { n: left }) : !left ? say(v.of ? "hall.out" : "hall.hint.crossfire.out") : knot ? say("hall.hint.crossfire.knot") : null,
       ...(bad ? { tone: "bad" as const } : {}),
       // Who is still in it, and what decides if several are left.
-      ...(v.of ? { people: this.ahead().map(({ a, left: n, points }) => ({ a, text: `${"♥".repeat(n)} ${points.toLocaleString()}`.trim() })) } : {}),
+      ...(v.of ? { people: this.ahead().map(({ a, left: n, points }) => ({ a, text: `${this.full > 1 ? "♥".repeat(n) : ""} ${points.toLocaleString()}`.trim() })) } : {}),
     };
   }
   /** From 0 to 100. */
@@ -367,7 +368,7 @@ class Crossfire extends WorldGame<View> {
       f.look.white.value = Math.max(f.look.white.value, part(gone, 0, 0.4));
       shown = 1 - gone;
       // Safe: nothing hits them while they blink.
-      if (left && t < safe) shown = this.stage.still ? 0.5 : 0.3 + 0.7 * part(Math.cos(((safe - t) / 1000) * 8 * Math.PI), -0.2, 0.2);
+      if (left && t < safe && !this.waiting) shown = this.stage.still ? 0.5 : 0.3 + 0.7 * part(Math.cos(((safe - t) / 1000) * 8 * Math.PI), -0.2, 0.2);
       if (gone >= 1) f.show(false);
     }
     f.fade(shown);
@@ -376,7 +377,7 @@ class Crossfire extends WorldGame<View> {
     if (!hearts) this.hearts.set(a, (hearts = new Hearts(this.stage.scene, this.full)));
     // Over the head when one is lost, and in the beginning, so that everybody knows whose they are.
     const from = part(this.now - this.beganAt, 700, 950) * (1 - part(this.t, 2600, 2900));
-    hearts.show(left, f.at.x, f.at.z, f.me ? 1.02 : 1.32, this.endedAt !== null || (w && w.out !== null && !shown) ? 0 : f.me ? from : 0, this.now);
+    hearts.show(left, f.at.x, f.at.z, f.me ? 1.02 : 1.32, this.waiting || this.endedAt !== null || (w && w.out !== null && !shown) ? 0 : f.me ? from : 0, this.now);
   }
 
   protected endMs(): number {

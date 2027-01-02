@@ -5,17 +5,33 @@ import type { Meters } from "../hallMeter.js";
 import { A5, D6, E6, rung } from "./ear.js";
 import { Floats } from "./floats.js";
 import { Figure, Many, chance, clamp, easeBoth, easeOut, flatPlane, light, mix, part, pop, slab, softTexture, swing } from "./things.js";
+import { dropPresent, present } from "./present.js";
 import { WorldGame, type Told, type WorldMaker } from "./world.js";
 import { WAYS, type Dir, type Hop, type Tile, type Track } from "./shared/hops.js";
 import { DEEP, WIDE, frontOf, gateOf, iceMap, roomAt, slide, slideMs, spareIn, type IceRoom } from "./shared/ice.js";
 
 type Slider = { a: string; room: number; pushes: number; ice: number; /** The rooms count, and all pushes so far decide between two who got equally far. */ moves?: number };
-type View = Told & { rooms: IceRoom[]; sliders: Slider[]; /** Only in recordings from when there were so many rooms for a day. */ of?: number; ends: number; end?: End };
+type View = Told & { rooms: IceRoom[]; sliders: Slider[]; /** Only in recordings from when there were so many rooms for a day. */ of?: number; ends: number; end?: End; /** In the door of this room is a present for this player (`guest/hallTable.ts`). */ gift?: number };
 type End = { rooms: IceRoom[]; ways: Array<{ a: string; rooms: number[] }> };
 /** Where somebody has slid: the line grows behind them. */
 type Scratch = { x: number; z: number; long: number; dir: Dir; at: number; ms: number };
 
-const ICE = [0xd9f1fb, 0xc9e8f7] as const;
+/** Every room has ice of another color, and the land around it and the light go with it. After the last one it begins again. */
+type Look = { ice: readonly [number, number]; rock: readonly [number, number]; land: number; fir: number; top: number; mid: number };
+const LOOKS: readonly Look[] = [
+  { ice: [0x8fe0f2, 0x6fd0ea], rock: [0x6f93bd, 0x5f83b0], land: 0xd6ebf4, fir: 0x2f9a78, top: 0x8cc8ec, mid: 0xeaf5fa },
+  { ice: [0xcdb8fa, 0xb9a0f4], rock: [0x8577bd, 0x7668b0], land: 0xe4dcf7, fir: 0x4f7fb8, top: 0xa694e6, mid: 0xf3ecfd },
+  { ice: [0x9fecc4, 0x80e0ae], rock: [0x6aa09a, 0x5a908c], land: 0xd9f2e4, fir: 0x2c8a5e, top: 0x8cdcc0, mid: 0xeefaf2 },
+  { ice: [0xffbdd2, 0xffa3c1], rock: [0xa9789f, 0x9a6991], land: 0xfbe2ea, fir: 0x3f9482, top: 0xf0a2c0, mid: 0xfff0f3 },
+  { ice: [0xffdc94, 0xffcc70], rock: [0xa88a78, 0x987a69], land: 0xfcecd2, fir: 0x5c9a58, top: 0xf7bd7c, mid: 0xfff6e6 },
+  { ice: [0x9dbcff, 0x7fa6fb], rock: [0x6a7cb8, 0x5b6dab], land: 0xdae4fb, fir: 0x2f86a0, top: 0x7f9cec, mid: 0xecf1ff },
+];
+const lookOf = (room: number): Look => LOOKS[((room % LOOKS.length) + LOOKS.length) % LOOKS.length]!;
+/** What flies when they get through a gate. */
+const CONFETTI = [0xffd75e, 0xff6f91, 0x58bdf7, 0x7ee0a8, 0xb9a0f4, 0xffffff] as const;
+/** So far to the sides stands something. Nobody sees further. */
+const WOODS = 13;
+const WALLS = [0xd9674f, 0xe9a13b, 0x7a63c9, 0x2f9aa8] as const;
 const SNOW = 0xffffff;
 /** Crystals around the feet: pushes that are left. More of them are not counted by anybody. */
 const CRYSTALS = 12;
@@ -44,6 +60,17 @@ class Slide extends WorldGame<View> {
   private readonly palace: Many;
   private readonly roofs: Many;
   private readonly windows: Many;
+  /** What stands around the rooms: firs, houses with light in their windows, and a snowman now and then. */
+  private readonly firs: Many;
+  private readonly caps: Many;
+  private readonly boxes: Many;
+  private readonly balls: Many;
+  private readonly panes: Many;
+  private readonly tops: Many;
+  private readonly shades: Many;
+  private readonly land: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>;
+  /** The room for which it was built. */
+  private around = Number.NaN;
   /** The rooms. At the end they go small into the globe. */
   private readonly place = new THREE.Group();
   private readonly globe: THREE.Group;
@@ -74,6 +101,8 @@ class Slide extends WorldGame<View> {
   private fresh = true;
   private shaken = 0;
   private done = new Set<string>();
+  /** The present in a door, and when they got it. */
+  private box: { room: number; box: THREE.Group; at: number | null } | null = null;
 
   constructor(...args: ConstructorParameters<typeof WorldGame>) {
     super(...args);
@@ -82,7 +111,19 @@ class Slide extends WorldGame<View> {
     const sun = new THREE.DirectionalLight(0xfff0dc, 1.7);
     sun.position.set(-6, 8, 3);
     scene.add(new THREE.HemisphereLight(0xf4fbff, 0x9fb6d6, 2), sun);
-    sky.turn({ top: 0x9fc6e8, mid: 0xf5ede6, low: 0xdfeaf4 }, true);
+    this.land = new THREE.Mesh(new THREE.PlaneGeometry(160, 160).rotateX(-Math.PI / 2) as THREE.PlaneGeometry, new THREE.MeshLambertMaterial({ color: lookOf(0).land }));
+    this.land.position.y = -0.18;
+    this.place.add(this.land);
+    sky.turn({ top: lookOf(0).top, mid: lookOf(0).mid, low: lookOf(0).land }, true);
+    const cone = new THREE.ConeGeometry(0.5, 1, 8).translate(0, 0.5, 0);
+    this.shades = new Many(this.place, flatPlane(), new THREE.MeshBasicMaterial({ map: softTexture(), color: 0x24345e, transparent: true, opacity: 0.3, depthWrite: false }), 260, { order: 1 });
+    this.firs = new Many(this.place, cone, new THREE.MeshLambertMaterial({ flatShading: true }), 700);
+    this.caps = new Many(this.place, cone, new THREE.MeshLambertMaterial({ flatShading: true }), 700);
+    this.boxes = new Many(this.place, new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), new THREE.MeshLambertMaterial(), 120);
+    this.balls = new Many(this.place, new THREE.IcosahedronGeometry(0.5, 2), new THREE.MeshLambertMaterial(), 120);
+    // Four sides, and the sides along the walls.
+    this.tops = new Many(this.place, new THREE.ConeGeometry(0.7071, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ flatShading: true }), 30);
+    this.panes = new Many(this.place, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), 80);
     this.tiles = new Many(this.place, slab(0.985, 0.3, 0.03), new THREE.MeshLambertMaterial(), 420);
     this.rocks = new Many(this.place, new THREE.DodecahedronGeometry(0.5, 0), new THREE.MeshLambertMaterial({ flatShading: true }), 260);
     this.snow = new Many(this.place, new THREE.IcosahedronGeometry(0.5, 2), new THREE.MeshLambertMaterial(), 520);
@@ -128,7 +169,10 @@ class Slide extends WorldGame<View> {
     this.ice = this.slider()?.ice ?? -1;
     this.used = this.slider()?.pushes ?? 0;
     this.solved = null;
+    if (this.box) dropPresent(this.box.box);
+    this.box = null;
     this.fresh = true;
+    this.around = Number.NaN;
   }
   private slider(): Slider | undefined {
     return this.v.sliders.find((s) => s.a === this.me);
@@ -219,7 +263,18 @@ class Slide extends WorldGame<View> {
   }
   protected leads(from: Tile, dir: Dir): (Tile & { ms: number }) | null {
     const to = slide(this.open, from, dir);
+    // Nobody leaves before it begins.
+    if (this.waiting && to.z <= -DEEP) return null;
     return to.tiles ? { x: to.x, z: to.z, ms: slideMs(to.tiles) } : null;
+  }
+  protected waitLeads(from: Tile, dir: Dir): (Tile & { ms: number }) | null {
+    return this.leads(from, dir);
+  }
+  protected waitTapped(on: Tile): void {
+    this.tapped(on);
+  }
+  protected waitHopped(hop: Hop, dir: Dir): void {
+    this.slides(hop, dir);
   }
   /** Which way a push goes that means this place. */
   private towardsIt(on: Tile): Dir | null {
@@ -244,7 +299,6 @@ class Slide extends WorldGame<View> {
   protected hopped(hop: Hop, dir: Dir): void {
     this.knocks = null;
     const from = this.track.hops.at(-2)!;
-    const tiles = Math.abs(hop.x - from.x) + Math.abs(hop.z - from.z);
     const gate = gateOf(from, hop);
     this.used++;
     if (gate) {
@@ -252,6 +306,12 @@ class Slide extends WorldGame<View> {
       this.used = 0;
     }
     if (this.ice > 0) this.ice += (gate ? this.gift(gate.room + 1) : 0) - 1;
+    this.slides(hop, dir);
+  }
+  /** What a push leaves on the ice, and what it sounds like. */
+  private slides(hop: Hop, dir: Dir): void {
+    const from = this.track.hops.at(-2)!;
+    const tiles = Math.abs(hop.x - from.x) + Math.abs(hop.z - from.z);
     this.aimed = { x: from.x, z: from.z, dir, at: this.now, can: true };
     this.scratches.push({ x: from.x, z: from.z, long: tiles, dir, at: hop.at, ms: hop.ms });
     if (this.scratches.length > 120) this.scratches.shift();
@@ -321,7 +381,7 @@ class Slide extends WorldGame<View> {
       const r = this.rooms.get(gate.room);
       if (!r) continue;
       const z = frontOf(r.n) - DEEP;
-      for (const side of [-0.62, 0.62]) this.bits.burst({ x: r.out + side, y: 1.2, z, n: 12, color: [0xffd9a0, 0xffffff], speed: 1.5, up: 2.2, ms: 700, size: 0.09 }, this.now);
+      for (const side of [-0.62, 0.62]) this.bits.burst({ x: r.out + side, y: 1.2, z, n: a === this.me ? 30 : 12, color: CONFETTI, speed: 2.3, up: 3.4, ms: 1100, size: 0.13 }, this.now);
       if (a !== this.me) continue;
       this.slid = 0;
       for (const [i, hz] of [A5, D6, E6, A5 * 2].entries()) this.ear.glass(hz, { g: 0.11, in: i * 75, d: 900 });
@@ -355,9 +415,35 @@ class Slide extends WorldGame<View> {
     this.lit += (here - this.lit) * (this.fresh || Math.abs(here - this.lit) > 1.5 ? 1 : 1 - 0.5 ** (this.dt / 140));
     this.ground();
     this.walkAll();
+    this.presents(here);
     for (const [a, f] of this.figures) this.carried(a, f);
     this.falls();
     this.floats.frame(this.now, this.stage.still);
+  }
+
+  /** It waits in the door, and whoever gets through has it. */
+  private presents(here: number): void {
+    const room = this.v.gift;
+    if (room !== undefined && this.box?.room !== room && (!this.box || this.now > (this.box.at ?? Infinity) + COMES_MS)) {
+      if (this.box) dropPresent(this.box.box);
+      this.box = { room, box: present(), at: null };
+      this.place.add(this.box.box);
+    }
+    const gift = this.box;
+    if (!gift) return;
+    const r = this.rooms.get(gift.room);
+    if (here > gift.room && gift.at === null) {
+      gift.at = this.now;
+      const { x, z } = this.figures.get(this.me)?.at ?? { x: 0, z: 0 };
+      this.bits.burst({ x, y: 0.9, z, n: 34, color: CONFETTI, speed: 2.6, up: 3.8, ms: 1000, size: 0.14 }, this.now);
+    }
+    const q = gift.at === null ? 0 : part(this.now, gift.at, gift.at + 240);
+    gift.box.visible = !!r && q < 1 && Math.abs(gift.room - here) <= 1;
+    if (!r || !gift.box.visible) return;
+    const t = this.stage.still ? 0 : this.now / 1000;
+    gift.box.position.set(r.out, 0.95 + Math.sin(t * 2.4) * 0.08, frontOf(r.n) - DEEP);
+    gift.box.rotation.set(0, Math.sin(t * 1.3) * 0.5 + 0.5, Math.sin(t * 1.9) * 0.07);
+    gift.box.scale.setScalar(1.15 * (1 - q * q));
   }
 
   /** The room this player is in, as it is seen: the next one from its gate on, and not from the push that leads there. */
@@ -374,16 +460,19 @@ class Slide extends WorldGame<View> {
 
   private ground(): void {
     const here = this.here();
+    this.turn(here);
     for (const r of this.rooms.values()) {
       if (Math.abs(r.n - here) > 2) continue;
       const near = this.nearness(r.n);
+      const look = lookOf(r.n);
       const front = frontOf(r.n);
       const rocks = new Set(r.rocks);
       for (let i = 0; i < WIDE * DEEP; i++) {
         const [x, z] = [i % WIDE, front - (DEEP - 1) + Math.floor(i / WIDE)];
-        this.color.setHex(ICE[(x + z) & 1]!).lerp(this.mixed.setHex(0xeef5fa), 0.6 * (1 - near));
+        // What is behind them keeps its color. What is ahead has a little of it.
+        this.color.setHex(look.ice[(x + z) & 1]!).lerp(this.mixed.setHex(0xf4f8fc), (r.n < here ? 0.25 : 0.55) * (1 - near));
         this.tiles.put({ x, y: 0, z, sx: 1, color: this.color });
-        if (rocks.has(i)) this.rock(x, z, mix(0.85, 1, near));
+        if (rocks.has(i)) this.rock(x, z, mix(0.85, 1, near), look);
       }
       this.wall(r, near);
       // The way out glows a little.
@@ -397,6 +486,66 @@ class Slide extends WorldGame<View> {
       const mid = (long - 0.3) / 2;
       this.lines.put({ x: s.x + w.x * mid, y: 0.006, z: s.z + w.z * mid, sx: w.x ? long : 0.05, sz: w.x ? 0.05 : long, color: 0xffffff });
     }
+  }
+
+  /** The land and the light of the room they are in. What stands there is only built when they get to another one. */
+  private turn(here: number): void {
+    const k = this.fresh ? 1 : 1 - 0.5 ** (this.dt / 240);
+    this.land.material.color.lerp(this.mixed.setHex(lookOf(here).land), k);
+    if (this.around === here) return;
+    this.around = here;
+    this.land.position.set((WIDE - 1) / 2, -0.18, frontOf(here));
+    const { top, mid, land } = lookOf(here);
+    this.stage.sky.turn({ top, mid, low: land }, this.fresh);
+    const all = [this.firs, this.caps, this.boxes, this.balls, this.panes, this.tops, this.shades];
+    for (const m of all) m.clear();
+    // One in front of the first room, too.
+    for (let n = Math.max(-1, here - 2); n <= here + 2; n++) this.woods(n);
+    for (const m of all) m.done();
+  }
+  private woods(n: number): void {
+    const front = frontOf(n);
+    const look = lookOf(n);
+    for (let k = 0; k <= DEEP; k++)
+      for (let i = -WOODS; i < WIDE + WOODS; i++) {
+        // Around the rooms, and before the first one all over, but not right in front of somebody.
+        if (n < 0 ? k > DEEP - 3 : i > -3 && i < WIDE + 1) continue;
+        const c = chance(n * 977 + k * 131 + i * 17 + 5);
+        const far = i < 0 ? -i : i - WIDE + 1;
+        const [x, z] = [i + chance(c * 991) * 0.7 - 0.35, front - k + chance(c * 773) * 0.7 - 0.35];
+        // One house on each side of a room, and between them the firs leave it some space.
+        const home = (k === 2 || k === 3) && far >= 3 && far <= 5;
+        if (home && n >= 0) {
+          if (k === 2 && far === 4) this.house(i, front - k - 0.5, chance(n * 53 + i), i < 0 ? 1 : -1);
+        } else if (n >= 0 && k === 6 && far === 2 && chance(n * 71 + (i < 0 ? 1 : 2)) > 0.5) this.snowman(x, z);
+        else if (c > (far <= 2 ? 0.8 : 0.6)) this.fir(x, z, 0.75 + chance(c * 551) * 0.75, look.fir);
+      }
+  }
+  private fir(x: number, z: number, size: number, color: number): void {
+    const y = -0.18;
+    this.shades.put({ x: x + 0.12 * size, y: y + 0.01, z, sx: 1.7 * size });
+    for (const [up, wide, high] of [[0.1, 1, 0.75], [0.52, 0.76, 0.68], [0.92, 0.5, 0.62]] as const) {
+      this.firs.put({ x, y: y + up * size, z, sx: wide * size, sy: high * size, sz: wide * size, ry: x * 3, color });
+      this.caps.put({ x, y: y + (up + high * 0.5) * size, z, sx: wide * 0.56 * size, sy: high * 0.54 * size, sz: wide * 0.56 * size, ry: x * 3, color: SNOW });
+    }
+  }
+  private house(x: number, z: number, c: number, faces: 1 | -1): void {
+    const y = -0.18;
+    this.shades.put({ x, y: y + 0.01, z, sx: 3.4 });
+    this.boxes.put({ x, y, z, sx: 1.5, sy: 0.95, sz: 1.3, color: WALLS[Math.floor(c * WALLS.length)]! });
+    this.boxes.put({ x: x + 0.4 * faces, y: y + 1.1, z: z - 0.25, sx: 0.24, sy: 0.75, sz: 0.24, color: 0x8b5a4a });
+    this.tops.put({ x, y: y + 0.9, z, sx: 1.9, sy: 0.95, sz: 1.7, color: SNOW });
+    for (const dx of [-0.38, 0.38]) this.panes.put({ x: x + dx, y: y + 0.5, z: z + 0.66, sx: 0.32, sy: 0.36, sz: 0.04, color: 0xffd36b });
+    this.panes.put({ x: x + 0.76 * faces, y: y + 0.5, z, sx: 0.04, sy: 0.36, sz: 0.34, color: 0xffd36b });
+  }
+  private snowman(x: number, z: number): void {
+    const y = -0.18;
+    this.shades.put({ x, y: y + 0.01, z, sx: 1.5 });
+    for (const [up, r] of [[0.3, 0.84], [0.85, 0.6], [1.26, 0.42]] as const) this.balls.put({ x, y: y + up, z, sx: r, color: SNOW });
+    for (const dx of [-0.08, 0.08]) this.balls.put({ x: x + dx, y: y + 1.33, z: z + 0.19, sx: 0.06, color: 0x1f2348 });
+    this.balls.put({ x, y: y + 1.24, z: z + 0.26, sx: 0.08, sy: 0.08, sz: 0.3, color: 0xff8a3c });
+    this.boxes.put({ x, y: y + 1.42, z, sx: 0.46, sy: 0.05, sz: 0.46, color: 0x2a2f55 });
+    this.boxes.put({ x, y: y + 1.44, z, sx: 0.28, sy: 0.28, sz: 0.28, color: 0x2a2f55 });
   }
 
   /** Which way a push would go, or has just gone. Not where it ends: that is the riddle. */
@@ -436,10 +585,10 @@ class Slide extends WorldGame<View> {
     return [w.x * far, w.z * far];
   }
 
-  private rock(x: number, z: number, size: number): void {
+  private rock(x: number, z: number, size: number, look: Look): void {
     const [dx, dz] = this.shakes(x, z);
     const c = chance(x * 13 + z * 7);
-    this.rocks.put({ x: x + dx, y: 0.26, z: z + dz, sx: 0.94 * size, sy: 0.86, sz: 0.94 * size, ry: c * 6, rx: c, color: c > 0.5 ? 0x8fa9c4 : 0x7f9ab8 });
+    this.rocks.put({ x: x + dx, y: 0.26, z: z + dz, sx: 0.94 * size, sy: 0.86, sz: 0.94 * size, ry: c * 6, rx: c, color: look.rock[c > 0.5 ? 0 : 1] });
     this.snow.put({ x: x + dx, y: 0.56, z: z + dz, sx: 0.74 * size, sy: 0.3, sz: 0.7 * size, color: SNOW });
   }
 

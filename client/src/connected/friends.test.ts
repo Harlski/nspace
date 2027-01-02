@@ -93,6 +93,35 @@ it("goes to a friend, and asks before removing one", () => {
   expect(host.closed).toHaveBeenCalledTimes(1);
 });
 
+it("leads into the game of a friend, and says whether they wait for others there", () => {
+  friends.open();
+  friends.receive({ ...empty, friends: [{ ...friend, game: "crossfire", waits: true }] });
+  const row = (): string => document.querySelector(".cwf__row")!.textContent!;
+  expect([row().includes('friends.waiting'), $(`play:${ANNA.address}`)!.textContent, $(`go:${ANNA.address}`)]).toEqual([true, "friends.joinGame", null]);
+  friends.receive({ ...empty, friends: [{ ...friend, game: "crossfire" }] });
+  expect([row().includes('friends.playing'), $(`play:${ANNA.address}`)!.textContent], "they are asked then").toEqual([true, "friends.playWith"]);
+  $(`play:${ANNA.address}`)!.click();
+  expect(host.send).toHaveBeenLastCalledWith({ type: "hall", op: "to", address: ANNA.address });
+  expect(host.closed).toHaveBeenCalledTimes(1);
+});
+
+it("makes a game with a friend who is somewhere else, in two presses", () => {
+  host.games = () => ["crossfire", "vault"];
+  friends.open();
+  friends.receive({ ...empty, friends: [friend] });
+  $(`more:${ANNA.address}`)!.click();
+  $(`games:${ANNA.address}`)!.click();
+  expect([...document.querySelectorAll(".cwf__games button")].map((b) => b.textContent)).toEqual(["hall.game.crossfire", "hall.game.vault"]);
+  $("game:vault")!.click();
+  expect(host.send).toHaveBeenLastCalledWith({ type: "hall", op: "to", address: ANNA.address, game: "vault" });
+  expect(host.closed).toHaveBeenCalledTimes(1);
+  // Nothing to choose from, or somebody who is not there.
+  host.games = () => [];
+  friends.open();
+  $(`more:${ANNA.address}`)!.click();
+  expect($(`games:${ANNA.address}`)).toBeNull();
+});
+
 it("keeps the focus and the typed address when news arrives", () => {
   friends.open();
   friends.receive({ ...empty, friends: [friend] });

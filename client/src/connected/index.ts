@@ -21,11 +21,13 @@ export function mountConnectedWorld(
   notices.className = "cw-notices";
   noteColumn(host.parent).append(notices);
   let active: WorldPanel | null = null;
+  let games: readonly HallGameId[] = [];
   let features: WorldFeatures = { friends: false, homes: false, atlas: false, courses: false, hall: false };
   const forWindow = (id: WorldPanel): WorldHost => ({
     ...host,
     notices,
     friendsOpen: () => features.friends,
+    games: () => (features.hall ? games : []),
     get visitHome() {
       return features.homes ? (address: string) => panels.homes.openPlayer?.(address) : undefined;
     },
@@ -53,6 +55,7 @@ export function mountConnectedWorld(
   function setFeatures(next: WorldFeatures, hallGames: readonly HallGameId[] = []): void {
     const lost = (Object.keys(panels) as WorldPanel[]).filter((id) => features[id] && !next[id]);
     features = next;
+    games = hallGames;
     for (const id of lost) panels[id].reset();
     featuresChanged(next, hallGames);
   }
@@ -92,7 +95,7 @@ export function mountConnectedWorld(
         panels.friends.receive(msg);
       } else if (msg.type.startsWith("atlas")) {
         panels.atlas.receive(msg);
-      }
+      } else if (msg.type === "chat") hall.receive(msg);
     },
     frame(now: number) {
       panels.courses.frame?.(now);
@@ -100,6 +103,8 @@ export function mountConnectedWorld(
       followLink();
     },
     hidesRoom: (): boolean => panels.hall.hidesRoom?.() ?? false,
+    covers: (): boolean => hall.covers(),
+    roomShown: (roomId: string): void => hall.roomShown(roomId),
     /** See `HallWayIn`. */
     expects: (game: string): void => hall.expects(game),
     landing: () => hall.landing(),

@@ -100,6 +100,20 @@ export function loadIdenticonTexture(
   return pending;
 }
 
+/** Their picture is another one now, and whoever shows it shows that. */
+export async function redrawIdenticonTexture(address: string): Promise<void> {
+  const tex = textureResolved.get(identiconCacheKey(address));
+  if (!tex) return;
+  const img = new Image();
+  img.src = await identiconDataUrl(address);
+  await img.decode();
+  const canvas = tex.image as HTMLCanvasElement;
+  const g = canvas.getContext("2d");
+  g?.clearRect(0, 0, canvas.width, canvas.height);
+  g?.drawImage(img, 0, 0, canvas.width, canvas.height);
+  tex.needsUpdate = true;
+}
+
 /** Synchronous lookup after {@link loadIdenticonTexture} has resolved for this address. */
 export function peekIdenticonTexture(
   address: string

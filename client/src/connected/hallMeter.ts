@@ -168,6 +168,9 @@ export class HallMeter {
     }
 
     this.people.hidden = others.length < 2;
+    const rest = others.filter((p, i) => i > 1 && !(p.me && !watched)).length;
+    if (others.length > 3) this.people.dataset.more = String(rest);
+    else delete this.people.dataset.more;
     const same = this.people.childElementCount === others.length && others.every((p, i) => (this.people.children[i] as HTMLElement).dataset.of === p.address);
     if (!same) this.people.replaceChildren(...others.map((p) => {
       const li = el("li", "", faceOf(p.address), el("span", "", p.name), el("b"));
@@ -204,8 +207,13 @@ export class HallMeter {
   /** What to do never lies on what is counted: when both do not fit next to each other, it goes below. */
   private apart(): void {
     this.says.style.top = "";
-    const [bar, says] = [this.bar.getBoundingClientRect(), this.says.getBoundingClientRect()];
-    if (says.left < bar.right + 8 && says.top < bar.bottom + 4 && bar.width) this.says.style.top = `${Math.round(bar.bottom + 8)}px`;
+    const says = this.says.getBoundingClientRect();
+    let { top } = says;
+    for (const of of [this.bar, this.people]) {
+      const { width, right, bottom } = of.getBoundingClientRect();
+      if (width && says.left < right + 8 && top < bottom + 4) top = Math.round(bottom + 8);
+    }
+    if (top !== says.top) this.says.style.top = `${top}px`;
   }
 }
 

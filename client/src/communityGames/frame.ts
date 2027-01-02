@@ -60,7 +60,7 @@ export async function faceBitmap(url: string): Promise<ImageBitmap> {
   return createImageBitmap(canvas);
 }
 
-const framePeople = (people: PlaceState["people"], faces: Faces) => people.map(({ ref, name, here, points, address }) => ({ ref, name, here, points, face: faces.of(address) }));
+const framePeople = (people: PlaceState["people"], faces: Faces) => people.map(({ ref, name, here, points, address, hat }) => ({ ref, name, here, points, face: faces.of(address), ...(hat ? { hat: faces.of(hat) } : {}) }));
 const frameModes = (modes: PlaceMode[], faces: Faces) =>
   modes.map(({ people, best, ...m }) => ({
     ...m,
@@ -120,6 +120,9 @@ export function limitFrames(others: readonly string[] = []): void {
   meta.dataset.frames = "";
   document.head.append(meta);
 }
+
+/** What else this page shows in a frame: the wallet and the check for robots. */
+export const frameOrigins = (): string[] => [new URL(import.meta.env.VITE_HUB_URL || "https://hub.nimiq.com").origin, "https://challenges.cloudflare.com"];
 
 /** How much of each side is taken: by the bars of Space, or by the edge of the screen. In pixels. */
 export type Inset = { top: number; right: number; bottom: number; left: number };

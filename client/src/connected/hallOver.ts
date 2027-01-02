@@ -9,8 +9,9 @@ import { el, redraw, type Child } from "./coursesDom.js";
 import {
   chance, cloud, confetti, crown, dizzy, easeBoth, easeIn, easeOut, face, farClouds, mix, part, rays, rush, shorten, sky, spring, tile, type Paint2d,
 } from "./hallOverDraw.js";
+import { AGAIN_PATH, GoneSince } from "./hallAgain.js";
 import { Climb } from "./hallClimb.js";
-import type { HallClimb, HallCue, HallGameId, HallResultRow, HallRun } from "./hallTypes.js";
+import type { HallAfter, HallClimb, HallCue, HallGameId, HallResultRow, HallRun } from "./hallTypes.js";
 
 export type Ending = {
   together: boolean;
@@ -43,6 +44,8 @@ export interface EndScreen {
   show(ending: Ending, now: number): void;
   /** The buttons, and what stands above them. */
   below(...children: Child[]): void;
+  /** With others: who wants to play again, and who has gone. */
+  after(is: HallAfter | undefined, now: number): void;
   /** They want to go again, and the server has yet to say so. */
   push(now: number): void;
   /** `up`: to the next run. */
@@ -56,7 +59,7 @@ export const placeText = (s: { place: number; of: number }): string => (s.of < R
 /** How far they got, where the points do not say it. The Long Run counts the islands behind them. */
 const REACHED: Partial<Record<HallGameId, string>> = {
   "color-call": "hall.round", crossfire: "hall.stage.wave", slide: "hall.stage.room", vault: "hall.stage.room",
-  "hidden-path": "hall.stage.crossing", "paint-rush": "hall.stage.floor", "blend-in": "hall.stage.square",
+  "hidden-path": "hall.stage.crossing", "paint-rush": "hall.stage.floor", "blend-in": "hall.stage.square", overboard: "hall.stage.wave",
 };
 
 /** What the results of a run say, to the player who is `me` in it, or to somebody who only watches. */
@@ -64,14 +67,18 @@ export function endingOf({ game, mode, results, rules }: HallRun): Ending {
   const { rows, trail, dropped, record, standing, climb } = results ?? { rows: [], trail: [], dropped: false, record: false, standing: null, climb: undefined };
   const mine = rows.find((r) => r.me);
   const together = mode === "together";
-  const title = dropped ? say("hall.over.dropped")
+  const winners = rows.filter((r) => r.place === 1 && r.points > 0);
+  const title = dropped ? (results?.with?.length === 1 ? say("hall.here.left", { name: results.with[0]!.name }) : say("hall.over.dropped"))
     : !together ? (mine?.points || say("hall.over.none"))
-    : !mine ? say("hall.won", { name: rows.filter((r) => r.place === 1).slice(0, 3).map((r) => r.name).join(", ") })
-    : mine.place === 1 ? say("hall.over.won") : say("hall.over.place", { n: mine.place });
+    // Nobody has done anything, so nobody has won.
+    : !winners.length ? say("hall.over.none")
+    : !mine ? say("hall.won", { name: winners.slice(0, 3).map((r) => r.name).join(", ") })
+    // Whoever shares the first place has not beaten everybody.
+    : mine.place === 1 ? say(winners.length > 1 ? "hall.over.tie" : "hall.over.won") : say("hall.over.place", { n: mine.place });
   const rooms = !together && mine?.moves !== undefined ? mine.points : 0;
   const first = climb?.rows.some((r) => r.me && r.place === 1) ?? false;
   const facts = [
-    (dropped || !!rules) && say("hall.over.droppedAbout"),
+    dropped ? say("hall.over.droppedAbout") : !!rules && say("hall.rules.forFun"),
     first ? say(mode === "daily" ? "hall.over.firstToday" : "hall.over.first") : record && say("hall.over.record"),
     standing && (together ? mine?.place === 1 && say("hall.wins", { n: standing.points }) : !record && mode === "alone" && say("hall.yourBest", { points: standing.points.toLocaleString() })),
     // The rows of the board say it better.
@@ -79,10 +86,11 @@ export function endingOf({ game, mode, results, rules }: HallRun): Ending {
     !!rooms && say("hall.moves", { n: mine!.moves! }),
     !together && !!mine && mine.moves === undefined && !!REACHED[game] && say(REACHED[game], { n: mine.steps + 1 }),
     !together && !!mine?.steps && game === "long-run" && say("hall.over.islands", { n: mine.steps }),
+    !together && !!mine?.steps && game === "skid" && say("hall.stage.stars", { n: mine.steps }),
   ].filter((f): f is string => !!f);
   const list = together ? rows.map((r) => `${r.place}. ${r.name}, ${say("hall.points", { points: r.points })}`) : [];
   const said = [typeof title === "number" ? (rooms ? say("hall.rooms", { n: rooms }) : say("hall.points", { points: title })) : title, ...facts, ...(climb && !first && standing ? [say("hall.over.place", { n: standing.place })] : []), ...list].map((s) => (/[.!?！。]$/.test(s) ? s : `${s}.`)).join(" ");
-  const honour = first ? 2 : record || (together && !dropped && mine?.place === 1) ? 1 : 0;
+  const honour = first ? 2 : record || (together && !dropped && !!mine && winners.includes(mine)) ? 1 : 0;
   return { together, rows, trail, dropped, record, ...(climb ? { climb } : {}), honour, title, ...(rooms ? { unit: say("hall.unit.rooms", { n: rooms }) } : {}), facts, said };
 }
 
@@ -128,6 +136,10 @@ export class HallOver implements EndScreen {
   private cameAt = Infinity;
   private landAt = Infinity;
   private pushedAt = NEVER;
+  private again: readonly string[] = [];
+  private readonly since = new GoneSince();
+  /** When each of them said so. */
+  private readonly wanted = new Map<string, number>();
   private gone: { at: number; up: boolean } | null = null;
   private asked = 0;
   private drawnAt = 0;
@@ -185,6 +197,14 @@ export class HallOver implements EndScreen {
 
   below(...children: Child[]): void {
     redraw(this.foot, ...children);
+  }
+
+  after(is: HallAfter | undefined, now: number): void {
+    this.again = is?.again ?? [];
+    for (const a of [...this.wanted.keys()]) if (!this.again.includes(a)) this.wanted.delete(a);
+    for (const a of this.again) if (!this.wanted.has(a)) this.wanted.set(a, now);
+    this.since.set(is?.gone ?? [], now);
+    this.play();
   }
 
   /** Again: the cloud gives way, and throws them up as soon as the server says so. */
@@ -246,6 +266,7 @@ export class HallOver implements EndScreen {
     this.climb.set(undefined);
     this.cameAt = this.landAt = Infinity;
     this.pushedAt = NEVER;
+    this.after(undefined, 0);
     this.heard.clear();
   }
 
@@ -301,7 +322,7 @@ export class HallOver implements EndScreen {
     this.root.style.opacity = String(fade);
     const stage = this.measure();
     if (!stage) return;
-    if (ending?.together && !ending.dropped) this.towers(stage, ending, t, !still);
+    if (ending?.together && !ending.dropped) this.towers(stage, ending, t, now, !still);
     else this.landing(stage, ending, t, now, !still);
   };
 
@@ -421,7 +442,7 @@ export class HallOver implements EndScreen {
     return e.dropped ? this.landAt + 350 : TOWERS_AT + e.trail.length * this.stepMs(e) + 150;
   }
 
-  private towers({ g, w, h, box, font }: Stage, e: Ending, t: number, moves: boolean): void {
+  private towers({ g, w, h, box, font }: Stage, e: Ending, t: number, now: number, moves: boolean): void {
     const each = this.stepMs(e);
     const done = this.done(e);
     // The best one in the middle, the others in turn to the left and to the right.
@@ -470,13 +491,18 @@ export class HallOver implements EndScreen {
       const sinks = fell ? Math.max(0, spring(t - ends - 120, 6, 18)) : 0;
       const y = top(high) - d * 0.38 - hop + sinks * 6;
       const stars = fell && moves ? part(t, ends + 100, ends + 300) * (1 - part(t, done + 2200, done + 2700)) : 0;
-      if (r.left) g.globalAlpha = 0.5;
+      const there = (r.left ? 0.5 : 1) * (1 - (moves ? this.since.part(r.address, now) : Number(this.since.part(r.address, now) > 0)));
+      g.globalAlpha = there;
       dizzy(g, x, y, d, t, true, stars);
       face(g, this.faces.get(r.address), x, y, d, { turn: fell && moves ? Math.sin((t + i * 200) / 700) * 0.05 : 0, high: 1 - sinks * 0.3 });
       dizzy(g, x, y, d, t, false, stars);
       g.globalAlpha = 1;
-      const crowned = r.place === 1 ? part(t, done, done + 380) : 0;
-      if (crowned) crown(g, x, y - d * 0.55 - (1 - crowned * crowned) * 90, d * 0.21, (1 - crowned) * 2);
+      const crowned = r.place === 1 && r.points ? part(t, done, done + 380) : 0;
+      g.globalAlpha = Math.max(there, 0.35);
+      if (crowned) crown(g, x, y - d * 0.55 * Math.min(1, 0.2 + there) - (1 - crowned * crowned) * 90, d * 0.21, (1 - crowned) * 2);
+      g.globalAlpha = 1;
+      const wants = this.wanted.get(r.address);
+      if (wants !== undefined && t > done) this.calls(g, x, y - d * (r.place === 1 ? 1.02 : 0.78), d * 0.25 * (moves ? easeOut(part(now, wants, wants + 220)) : 1), moves ? now / 1600 : 0);
     });
 
     // These hide where the towers come out, and carry the names.
@@ -502,15 +528,39 @@ export class HallOver implements EndScreen {
         g.fill();
       }
       g.fillStyle = r.me ? "#ffd367" : "#5a4a86";
+      const away = this.since.part(r.address, now) > 0;
+      g.globalAlpha = away ? 0.5 : 1;
       g.fillText(name, mid, line);
       g.globalAlpha = part(t, TOWERS_AT + r.steps * each, TOWERS_AT + r.steps * each + 300);
       g.font = `800 ${pointSize}px ${font}`;
       g.fillStyle = "#2b1a5c";
-      g.fillText(r.left ? shorten(g, say("hall.over.left"), gap - 2) : r.points.toLocaleString(), x, small ? first + pointSize : line + pointSize + 4);
+      g.fillText(r.left || away ? shorten(g, say("hall.over.left"), gap - 2) : r.points.toLocaleString(), x, small ? first + pointSize : line + pointSize + 4);
       g.globalAlpha = 1;
     });
-    if (!e.rows.some((r) => r.me && r.place === 1)) return;
+    if (!e.rows.some((r) => r.me && r.place === 1 && r.points)) return;
     if (t > done) this.hear("won", "won");
     if (moves) confetti(g, w, h, t - done);
+  }
+
+  /** Somebody wants to play again, and it goes round over their head. */
+  private calls(g: Paint2d, x: number, y: number, r: number, turn: number): void {
+    if (r < 1) return;
+    g.save();
+    g.translate(x, y);
+    g.fillStyle = "#fff";
+    g.beginPath();
+    g.arc(0, 0, r, 0, 2 * Math.PI);
+    g.moveTo(-r * 0.35, r * 0.85);
+    g.lineTo(0, r * 1.45);
+    g.lineTo(r * 0.35, r * 0.85);
+    g.fill();
+    g.rotate(turn);
+    g.scale(r / 14.5, r / 14.5);
+    g.translate(-12, -12);
+    g.strokeStyle = "#4a2a94";
+    g.lineWidth = 3;
+    g.lineCap = g.lineJoin = "round";
+    g.stroke(new Path2D(AGAIN_PATH));
+    g.restore();
   }
 }
